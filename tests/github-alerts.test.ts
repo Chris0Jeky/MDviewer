@@ -73,3 +73,27 @@ describe("#343: GitHub alert blockquotes render as callouts", () => {
     expect(block.attributes.length).toBe(0);
   });
 });
+
+describe("#343: alert bodies keep their source lines (reader fields)", () => {
+  it("each field in a marker-only-line alert is bound to its own source line", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { document: doc } = await renderReaderDocument("> [!NOTE]\n> status:: first\n> owner:: second\n", DEFAULT_SETTINGS);
+    const fields = Array.from(doc.querySelectorAll(".am-field"));
+    expect(fields.map((f) => [f.getAttribute("data-am-line"), f.querySelector(".am-field-value")?.textContent?.trim()])).toEqual([
+      ["2", "first"],
+      ["3", "second"],
+    ]);
+  });
+});
+
+describe("#343: a quoted literal marker is not an alert", () => {
+  for (const src of ["> \\[!NOTE]\n> Body\n", "> &#91;!NOTE]\n> Body\n"]) {
+    it(`${JSON.stringify(src)} stays a plain blockquote with its text`, () => {
+      const root = render(src);
+      const block = blockContaining(root, "Body");
+      expect(block.localName).toBe("blockquote");
+      expect(block.attributes.length).toBe(0);
+      expect(block.textContent).toContain("[!NOTE]");
+    });
+  }
+});

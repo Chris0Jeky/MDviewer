@@ -115,7 +115,9 @@ function githubAlerts(md: MarkdownIt): void {
         leading++;
       }
       const match = GITHUB_ALERT_MARKER.exec(prefix);
-      if (!match) continue;
+      // The raw source must carry the marker too: an escaped `\[!NOTE]` or `&#91;!NOTE]`
+      // decodes to the same text but is a quoted literal, not an alert.
+      if (!match || !GITHUB_ALERT_MARKER.test(inline.content)) continue;
       const kind = match[1]!.toLowerCase() as GithubAlertKind;
       const alert = GITHUB_ALERTS[kind];
 
@@ -139,7 +141,11 @@ function githubAlerts(md: MarkdownIt): void {
       children[0]!.content = rest;
       for (let at = 1; at < leading; at++) children[at]!.content = "";
       if (!rest && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
-        children.splice(leading, 1);
+        // Drop the emptied marker text and its line break: the body now starts on the next
+        // source line, so keep the inline map in step for the reader's line-based field
+        // labels and the actionable parser.
+        children.splice(0, leading + 1);
+        if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
       }
       inline.content = inline.content.replace(
         /^[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/i,
