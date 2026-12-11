@@ -1,6 +1,7 @@
 import { getReaderHighlighter, isSupportedLanguage } from "../render/highlight";
 import type { MarkdownIt, Token } from "markdown-it";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
+import { retargetTocLinks } from "../render/buildSource";
 import { renderAllMermaid } from "../render/mermaid";
 import { sanitizeRenderedHtml } from "../render/sanitize";
 import type { Settings } from "../app/settings";
@@ -68,6 +69,9 @@ export async function renderReaderDocument(
   document.className = CLASSES.doc;
   document.setAttribute(ATTRS.codeTheme, settings.codeTheme);
   document.innerHTML = result.html;
+  // The reader presents the authored TOC raw (no buildPaginationSource pass), so apply the
+  // same h1–h3 re-pointing the paginated source gets in injectToc.
+  retargetTocLinks(document);
   if (!options.data && (frontMatter || actionable.problems.length)) document.prepend(frontMatterCard(frontMatter, fileName, actionable.problems));
   const chips = chipRow(actionable);
   if (chips) document.prepend(chips);

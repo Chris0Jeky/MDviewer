@@ -36,6 +36,14 @@ describe("reader syntax highlighting admission", () => {
     expect(getReaderHighlighter).not.toHaveBeenCalled();
   });
 
+  it("points the reader TOC at the h2 when an earlier h4 took the base slug", async () => {
+    const result = await renderReaderDocument("[[toc]]\n\n#### Foo\n\n## Foo", DEFAULT_SETTINGS);
+    expect(result.document.querySelector("h4")?.id).toBe("foo");
+    expect(result.document.querySelector("h2")?.id).toBe("foo-1");
+    expect(result.document.querySelector('.toc a[href="#foo-1"]')?.textContent).toContain("Foo");
+    expect(result.document.querySelector('.toc a[href="#foo"]')).toBeNull();
+  });
+
   for (const language of ["", "text", "plaintext", "txt", "unbundled-example"]) {
     it(`keeps the ${language || "unlabelled"} fence readable without a grammar engine`, async () => {
       const result = await renderReaderDocument(`# Plain code\n\n\`\`\`${language}\n<script>literal code</script>\n\`\`\``, DEFAULT_SETTINGS);
