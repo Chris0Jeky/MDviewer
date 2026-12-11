@@ -86,6 +86,7 @@ export const CLASSES = {
   calloutTitle: "callout-title",
   toc: "toc",
   tocLink: "toc-link",
+  tocGenerated: "toc-generated", // listClass of markdown-it-toc-done-right: marks a [[toc]]-generated list
   tocText: "toc-text", // the entry title inside a.toc-link; leader dots fill the gap after it
   xref: "xref",
   footnote: "footnote",

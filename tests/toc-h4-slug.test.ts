@@ -1,7 +1,7 @@
 // Regression test for #339 (authored [[toc]] links must resolve to the heading they name).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
-import { buildPaginationSource } from "../src/render/buildSource";
+import { buildPaginationSource, retargetTocLinks } from "../src/render/buildSource";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
 
 const settings = { ...DEFAULT_SETTINGS, showToc: true };
@@ -84,6 +84,107 @@ describe("#339: authored TOC hrefs resolve to the named heading", () => {
   it("a raw-HTML heading repeating the text does not take the Markdown heading's entry", () => {
     const root = build('[[toc]]\n\n<h2 id="other">Foo</h2>\n\n## Foo\n');
     expect(tocLinks(root).map((a) => a.getAttribute("href"))).toEqual(["#foo"]);
+  });
+});
+
+/** The TOC hrefs in both paths: the paginated source and the reader. */
+async function hrefsBothPaths(src: string): Promise<{ paged: string[]; reader: string[] }> {
+  const { renderReaderDocument } = await import("../src/desktop/render");
+  const { document: doc } = await renderReaderDocument(src, settings);
+  const reader = Array.from(doc.querySelector("nav.toc, .toc")!.querySelectorAll("a[href^='#']"), (a) => a.getAttribute("href")!);
+  return { paged: tocLinks(build(src)).map((a) => a.getAttribute("href")!), reader };
+}
+
+describe("#339: a generated TOC pairs entries to Markdown headings by position", () => {
+  it.each([
+    ["footnote marker in the first heading", "[[toc]]\n\n## Setup[^1]\n\n## Setup\n\n[^1]: n\n", ["#setup", "#setup-1"]],
+    ["inline math in the first heading", "[[toc]]\n\n## Energy $E$\n\n## Energy\n", ["#energy", "#energy-1"]],
+    ["authored id on the first of two same-text headings", "[[toc]]\n\n## Foo {#first}\n\n## Foo\n", ["#first", "#foo"]],
+    ["raw-HTML heading before a Markdown heading with an authored id", '[[toc]]\n\n<h2 id="foo">Foo</h2>\n\n## Foo {#bar}\n', ["#bar"]],
+    ["the original #339 defect", "[[toc]]\n\n#### Foo\n\n## Foo\n", ["#foo-1"]],
+  ])("%s", async (_name, src, expected) => {
+    const md = createMarkdown(null, settings);
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdown(md, src).html;
+    // Expected ids are the headings' own, in document order.
+    const ids = Array.from(root.querySelectorAll("h2:has(a.header-anchor)"), (h) => `#${h.id}`);
+    expect(ids).toEqual(expected);
+    const { paged, reader } = await hrefsBothPaths(src);
+    expect(paged).toEqual(expected);
+    expect(reader).toEqual(expected);
+  });
+
+  it("leaves hrefs as emitted when entries and Markdown headings differ in count", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<nav class="toc"><ul class="toc-generated"><li><a href="#a">A</a></li><li><a href="#b">B</a></li></ul></nav>'
+      + '<h2 id="x"><a class="header-anchor" href="#x">A</a></h2>';
+    retargetTocLinks(root);
+    expect(Array.from(root.querySelectorAll("nav a"), (a) => a.getAttribute("href"))).toEqual(["#a", "#b"]);
+  });
+
+  // Counts `Element.id` reads instead of timing (the host is loaded). Worst case for the old
+  // per-entry `bucket.find`: n same-text headings and n entries, so it read ~n^2/2 ids.
+  it.each([
+    ["generated", (n: number) => `<ul class="toc-generated">${'<li><a href="#same">Same</a></li>'.repeat(n)}</ul>`],
+    ["hand-written, every entry broken", (n: number) =>
+      `<ul>${Array.from({ length: n }, (_, i) => `<li><a href="#gone-${i}">Same</a></li>`).join("")}</ul>`],
+  ])("pairing a %s TOC is linear in document size", (_name, list) => {
+    const idReads = (n: number): number => {
+      const root = document.createElement("div");
+      root.innerHTML = `<nav class="toc">${list(n)}</nav>` + Array.from({ length: n },
+        (_, i) => `<h2 id="s-${i}"><a class="header-anchor" href="#s-${i}">Same</a></h2>`).join("");
+      const spy = vi.spyOn(Element.prototype, "id", "get");
+      try {
+        retargetTocLinks(root);
+        const links = root.querySelectorAll("nav a");
+        expect(links[n - 1]?.getAttribute("href")).toBe(`#s-${n - 1}`);
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const [small, large] = [idReads(400), idReads(1600)];
+    // 4x the input: linear is ~4x the reads, quadratic ~16x.
+    expect(large / small).toBeLessThan(6);
+  });
+});
+
+describe("#339: hand-written TOC links that resolve are kept as authored", () => {
+  const nav = (links: string): string => `<nav class="toc"><ul>${links}</ul></nav>\n\n`;
+  it.each([
+    ["two entries sharing one target", nav('<li><a href="#foo">Foo</a></li><li><a href="#foo">Foo</a></li>') + "## Foo\n\n## Foo\n", ["#foo", "#foo"]],
+    ["an entry targeting an h4", nav('<li><a href="#deeper">Deep</a></li>') + "## Deep\n\n#### Deep {#deeper}\n", ["#deeper"]],
+    ["an entry targeting a non-heading", nav('<li><a href="#para">Intro</a></li>') + "## Intro\n\nText {#para}\n", ["#para"]],
+    ["a broken entry takes the first heading no other entry targets", nav('<li><a href="#foo-1">Foo</a></li><li><a href="#gone">Foo</a></li>') + "## Foo\n\n## Foo\n", ["#foo-1", "#foo"]],
+    ["a broken entry with no heading of its text is kept", nav('<li><a href="#gone">Nothing</a></li>') + "## Foo\n", ["#gone"]],
+  ])("%s", async (_name, src, expected) => {
+    const { paged, reader } = await hrefsBothPaths(src);
+    expect(paged).toEqual(expected);
+    expect(reader).toEqual(expected);
+  });
+});
+
+describe("#339: ids Paged.js target-counter cannot query", () => {
+  it("Paged.js's own escape leaves #2024-plan an invalid selector (the call that would throw)", async () => {
+    const { querySelectorEscape } = await import("../node_modules/pagedjs/src/utils/utils.js" as string) as { querySelectorEscape: (v: string) => string };
+    const page = document.createElement("div");
+    page.innerHTML = '<h2 id="2024-plan">Plan</h2>';
+    expect(() => page.querySelector(querySelectorEscape("#2024-plan"))).toThrow();
+    expect(() => page.querySelector(querySelectorEscape("#sec-2024-plan"))).not.toThrow();
+  });
+
+  it("[[toc]] + ## Plan {#2024-plan}: the entry links the heading but is not a target-counter link", () => {
+    const root = build("[[toc]]\n\n## Plan {#2024-plan}\n\n## Next\n");
+    const links = tocLinks(root);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["#2024-plan", "#next"]);
+    expect(links.map((a) => a.classList.contains("toc-link"))).toEqual([false, true]);
+    expect(links[0]!.querySelector(".toc-text")?.textContent).toBe("Plan");
+  });
+
+  it("the synthesized TOC withholds the class from the same id", () => {
+    const root = build("## Plan {#2024-plan}\n\n## Next\n");
+    expect(Array.from(root.querySelectorAll("nav.toc a"), (a) => [a.getAttribute("href"), a.classList.contains("toc-link")]))
+      .toEqual([["#2024-plan", false], ["#next", true]]);
   });
 });
 

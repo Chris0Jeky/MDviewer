@@ -227,16 +227,24 @@ function findTocElement(root: ParentNode): Element | null {
 }
 
 /**
- * Re-point an authored TOC at the headings it names.
+ * Re-point a TOC's entries at the headings they stand for.
  *
- * `markdown-it-anchor` ids cover h1–h4 while the authored TOC lists only h1–h3, and each
- * plugin de-duplicates slugs among its own levels. An h4 that shares its text with a later
- * h1–h3 therefore takes the base slug (`foo`) and pushes the listed heading to `foo-1`,
- * while the TOC entry — slugified among h1–h3 alone — still links `#foo`, the h4. Same
- * class of drift for a heading with an authored `{#id}`. So match each TOC entry, in
- * document order, to the next unused h1–h3 heading with the same text and point it at that
- * heading's real id. Entries whose text matches no unused heading keep their href, so a
- * hand-written TOC link to anything else is left exactly as authored.
+ * GENERATED (`[[toc]]`, recognised by the `ul.toc-generated` list the plugin emits through
+ * its `listClass` option): markdown-it-toc-done-right lists every Markdown h1–h3 heading in
+ * document order, but slugifies their text among h1–h3 alone, so its hrefs drift from the
+ * ids markdown-it-anchor gave the headings (an h4 sharing the text takes the base slug, an
+ * authored `{#id}` replaces it, a footnote marker or math is in the heading text but not in
+ * the entry). So the nth entry is pointed at the nth Markdown h1–h3 heading (one carrying
+ * anchor's permalink; raw-HTML headings get no entry). When the two counts differ (a
+ * raw-HTML heading carrying its own `a.header-anchor`, or headings dropped after render),
+ * the pairing is unknown and every href is left as emitted.
+ *
+ * HAND-WRITTEN (any other TOC): a link whose href already resolves to an element in the
+ * document is left exactly as authored, even when another entry uses the same target or it
+ * targets an h4 or a non-heading. Only a link whose href resolves to nothing is re-pointed,
+ * by its text, at the first h1–h3 heading with that text that no other entry targets.
+ *
+ * Linear in headings and entries: ids and texts are indexed once, a cursor walks each text.
  */
 export function retargetTocLinks(root: ParentNode): void {
   const tocEl = findTocElement(root);
@@ -245,39 +253,60 @@ export function retargetTocLinks(root: ParentNode): void {
 }
 
 function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
+  const links = Array.from(nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']"));
   const headings = Array.from(
     root.querySelectorAll<HTMLElement>("h1[id], h2[id], h3[id]"),
   ).filter((h) => h.id && !h.closest(`nav.${CLASSES.toc}`) && !nav.contains(h));
-  if (headings.length === 0) return;
 
-  const byText = new Map<string, HTMLElement[]>();
+  if (nav.querySelector(`ul.${CLASSES.tocGenerated}`)) {
+    const markdown = headings.filter((h) => h.querySelector(HEADER_ANCHOR_SELECTOR));
+    if (markdown.length !== links.length) return;
+    links.forEach((link, index) => link.setAttribute("href", `#${markdown[index]!.id}`));
+    return;
+  }
+
+  const ids = new Set(Array.from(root.querySelectorAll("[id]"), (el) => el.id));
+  const fragment = (link: HTMLAnchorElement): string | null => {
+    try {
+      return decodeURIComponent((link.getAttribute("href") ?? "").slice(1));
+    } catch {
+      return null; // undecodable: leave it as authored
+    }
+  };
+  const broken = links.filter((link) => {
+    const id = fragment(link);
+    return id !== null && id !== "" && !ids.has(id);
+  });
+  if (broken.length === 0) return;
+
+  const taken = new Set(links.map(fragment));
+  const byText = new Map<string, { list: HTMLElement[]; next: number }>();
   for (const heading of headings) {
     const text = headingText(heading);
     const bucket = byText.get(text);
-    if (bucket) bucket.push(heading);
-    else byText.set(text, [heading]);
+    if (bucket) bucket.list.push(heading);
+    else byText.set(text, { list: [heading], next: 0 });
   }
-
-  const used = new Set<HTMLElement>();
-  nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']").forEach((link) => {
+  for (const link of broken) {
     const bucket = byText.get((link.textContent ?? "").trim());
-    let current: string | undefined;
-    try {
-      current = decodeURIComponent((link.getAttribute("href") ?? "").slice(1));
-    } catch {
-      current = undefined;
-    }
-    // An entry already on an unused h1-h3 heading with its text keeps it (a hand-written
-    // target). Otherwise prefer headings `anchor` stamped with a permalink: toc-done-right
-    // lists Markdown headings only, so a raw-HTML heading repeating the text cannot take it.
-    const heading =
-      bucket?.find((h) => !used.has(h) && h.id === current) ??
-      bucket?.find((h) => !used.has(h) && h.querySelector(HEADER_ANCHOR_SELECTOR)) ??
-      bucket?.find((h) => !used.has(h));
-    if (!heading) return;
-    used.add(heading);
+    if (!bucket) continue;
+    while (bucket.next < bucket.list.length && taken.has(bucket.list[bucket.next]!.id)) bucket.next++;
+    const heading = bucket.list[bucket.next];
+    if (!heading) continue;
+    taken.add(heading.id);
     link.setAttribute("href", `#${heading.id}`);
-  });
+  }
+}
+
+/**
+ * Whether Paged.js's `target-counter` can look this href up. It runs
+ * `querySelector(querySelectorEscape(href))`, and that escape treats index 0 (here the `#`)
+ * as the first character, so an id starting with a digit, `-` and a digit, or a lone `-`
+ * (and an empty `#`) stays an invalid selector and throws mid-pagination. Such a link keeps
+ * its href but not `a.toc-link`, so it works as a link and only loses its page number.
+ */
+function pagedSafeTocHref(href: string | null): boolean {
+  return !/^#(?:\d|-\d|-?$)/.test(href ?? "");
 }
 
 /**
@@ -304,7 +333,7 @@ function normalizeToc(tocEl: Element, root: ParentNode): void {
   retargetTocIntoHeadings(nav, root);
 
   nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']").forEach((a) => {
-    a.classList.add(CLASSES.tocLink);
+    if (pagedSafeTocHref(a.getAttribute("href"))) a.classList.add(CLASSES.tocLink);
     wrapTocTitle(a);
   });
 }
@@ -358,8 +387,8 @@ function buildTocFromHeadings(root: ParentNode): Element | null {
 
     const li = document.createElement("li");
     const a = document.createElement("a");
-    a.className = CLASSES.tocLink;
     a.setAttribute("href", `#${id}`);
+    if (pagedSafeTocHref(`#${id}`)) a.className = CLASSES.tocLink;
     const text = document.createElement("span");
     text.className = CLASSES.tocText;
     text.textContent = headingText(heading);

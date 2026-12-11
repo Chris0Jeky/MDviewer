@@ -125,6 +125,9 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       level: [1, 2, 3],
       listType: "ul",
       containerClass: CLASSES.toc,
+      // Marks the plugin's own list, so buildSource can pair its entries to headings by
+      // position rather than treating it as a hand-written TOC.
+      listClass: CLASSES.tocGenerated,
     })
     .use(footnote)
     .use(taskLists, { enabled: true, label: true })

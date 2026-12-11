@@ -188,7 +188,9 @@ describe("injectToc", () => {
   // h1-h3), so the authored entry slugified among h1-h3 alone still points at the h4.
   it("re-points an authored TOC entry past a same-text h4 to the h2 it names", () => {
     const root = rootOf(
-      `<nav class="toc"><ul><li><a href="#foo">Foo</a></li></ul></nav><h4 id="foo">Foo</h4><h2 id="foo-1">Foo</h2>`,
+      // The [[toc]] plugin's output (its list carries `toc-generated`); headings with permalinks.
+      `<nav class="toc"><ul class="toc-generated"><li><a href="#foo">Foo</a></li></ul></nav>` +
+        `<h4 id="foo"><a class="header-anchor" href="#foo">Foo</a></h4><h2 id="foo-1"><a class="header-anchor" href="#foo-1">Foo</a></h2>`,
     );
     injectToc(root, settings({ showToc: true }));
     expect(root.querySelector("h2")?.id).toBe("foo-1");
