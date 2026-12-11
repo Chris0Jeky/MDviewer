@@ -1,7 +1,7 @@
 // Regression test for #254 item 1: a task box on a line whose list markers nest on the
 // same line (`- - [ ] x`, `1. - [ ] x`, `- > - [ ] x`) is a real, writable control.
 import { describe, expect, it } from "vitest";
-import { applyPatches, parseActionable, planChange } from "../src/render/actionable";
+import { applyPatches, parseActionable, planChange, sameLineBoxPrefix } from "../src/render/actionable";
 
 function marks(text: string) {
   return parseActionable(text).controls.filter((c) => c.kind === "mark");
@@ -54,10 +54,20 @@ describe("unchanged behaviour", () => {
     expect(marks(text)).toEqual([]);
   });
 
-  it("a long marker run is parsed promptly", () => {
-    const text = "- ".repeat(4000) + "text\n";
+  it("a deep same-line prefix reaches the scanner through the parser", () => {
+    // 40 nested lists stay under markdown-it's maxNesting, so the line is a paragraph and
+    // the scanner runs; a run of thousands would stop parsing before any paragraph forms.
+    const text = "- ".repeat(40) + "[ ] deep\n";
+    expect(marks(text)).toMatchObject([{ kind: "mark", line: 1, state: " " }]);
+    expect(sameLineBoxPrefix(text)).toBe(80);
+  });
+
+  it("the scanner is linear in a long marker run", () => {
+    // Called directly: the parser never hands it a run this long (see above). A backtracking
+    // or per-position rescan takes seconds here; one pass takes about a millisecond.
+    const runs = ["- ".repeat(50000) + "x", "- ".repeat(50000) + "[ ]" + " -".repeat(50000)];
     const started = performance.now();
-    parseActionable(text);
+    expect(runs.map(sameLineBoxPrefix)).toEqual([-1, 100000]);
     expect(performance.now() - started).toBeLessThan(2000);
   });
 });

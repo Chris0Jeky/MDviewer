@@ -66,9 +66,9 @@ const FIELD_LINE = new RegExp(`^(${QUOTES}(?:${MARKER})?)([A-Za-z][A-Za-z0-9_-]{
  * on the same line (for example `- - [ ]`, `1. - [ ]` or `- > - [ ]`), or -1 when the line
  * does not start that way. One left-to-right pass, so thousands of same-line markers stay
  * linear, and at least one list marker must be the last thing before the bracket.
+ * Exported for its timing test only.
  */
-function sameLineBoxPrefix(line: string): number {
-  let index = 0;
+export function sameLineBoxPrefix(line: string): number {  let index = 0;
   let markers = 0;
   let lastWasMarker = false;
   while (index < line.length) {
