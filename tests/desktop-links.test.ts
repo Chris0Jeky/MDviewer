@@ -183,4 +183,15 @@ describe("desktop relative links, images and history", () => {
     expect(images.map(image => image.getAttribute("src"))).toEqual([null, null, null, null]);
     expect(images.map(image => image.getAttribute("data-local-src"))).toEqual(["a/b.png", null, null, null]);
   });
+
+  it("does not count a kept relative image as blocked, but counts remote images and script once each", () => {
+    const relative = sanitizeRenderedHtml('<img src="img/fig1.png" alt="figure">');
+    const relativeDoc = new DOMParser().parseFromString(relative.html, "text/html");
+    expect(relativeDoc.querySelector("img")?.getAttribute("data-local-src")).toBe("img/fig1.png");
+    expect(relativeDoc.querySelector("img")?.getAttribute("src")).toBeNull();
+    expect(relative.removedCount).toBe(0);
+    expect(sanitizeRenderedHtml('<img src="https://x.test/t.png">').removedCount).toBe(1);
+    expect(sanitizeRenderedHtml("<script>alert(1)</script><p>hi</p>").removedCount).toBe(1);
+    expect(sanitizeRenderedHtml('<script>alert(1)</script><img src="https://x.test/t.png"><img src="img/fig1.png">').removedCount).toBe(2);
+  });
 });

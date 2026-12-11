@@ -515,7 +515,8 @@ native host is present; the browser build of the desktop entry keeps today's key
 `release_document`; mode transitions never do. Save Markdown remains the copy.
 
 Links and images (S6 native half): `src/render/sanitize.ts` keeps a relative image `src` as an
-inert `data-local-src` (web output unchanged otherwise, still counted as blocked). The desktop
+inert `data-local-src` without counting it as blocked, so a kept local image raises no security
+warning; only scheme or leading-slash image references are removed and counted. The desktop
 reader fills those through `native.readAsset` as blob URLs (revoked on the next render).
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
