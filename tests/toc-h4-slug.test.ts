@@ -86,3 +86,15 @@ describe("#339: authored TOC hrefs resolve to the named heading", () => {
     expect(tocLinks(root).map((a) => a.getAttribute("href"))).toEqual(["#foo"]);
   });
 });
+
+describe("#339: hand-written TOC targets are kept", () => {
+  it("an entry already pointing at a heading with its text keeps that target", () => {
+    const root = build('<nav class="toc"><ul><li><a href="#second">Foo</a></li></ul></nav>\n\n## Foo {#first}\n\n## Foo {#second}\n');
+    expect(tocLinks(root).map((a) => a.getAttribute("href"))).toEqual(["#second"]);
+  });
+
+  it("a reversed TOC over duplicate texts keeps both destinations", () => {
+    const root = build('<nav class="toc"><ul><li><a href="#second">Foo</a></li><li><a href="#first">Foo</a></li></ul></nav>\n\n## Foo {#first}\n\n## Foo {#second}\n');
+    expect(tocLinks(root).map((a) => a.getAttribute("href"))).toEqual(["#second", "#first"]);
+  });
+});

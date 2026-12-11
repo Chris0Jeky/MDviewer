@@ -261,9 +261,17 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
   const used = new Set<HTMLElement>();
   nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']").forEach((link) => {
     const bucket = byText.get((link.textContent ?? "").trim());
-    // toc-done-right lists Markdown headings only, which `anchor` stamps with a permalink:
-    // prefer those, so a raw-HTML heading repeating the text cannot take the entry.
+    let current: string | undefined;
+    try {
+      current = decodeURIComponent((link.getAttribute("href") ?? "").slice(1));
+    } catch {
+      current = undefined;
+    }
+    // An entry already on an unused h1-h3 heading with its text keeps it (a hand-written
+    // target). Otherwise prefer headings `anchor` stamped with a permalink: toc-done-right
+    // lists Markdown headings only, so a raw-HTML heading repeating the text cannot take it.
     const heading =
+      bucket?.find((h) => !used.has(h) && h.id === current) ??
       bucket?.find((h) => !used.has(h) && h.querySelector(HEADER_ANCHOR_SELECTOR)) ??
       bucket?.find((h) => !used.has(h));
     if (!heading) return;
