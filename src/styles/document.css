@@ -467,7 +467,7 @@
   color: var(--callout-title-fg);
 }
 
-/* Leading glyph per kind. */
+/* Leading glyph per kind, on the callout's own title only: a nested callout keeps its icon. */
 .doc .callout-title::before {
   font-size: 1em;
   line-height: 1;
@@ -479,7 +479,7 @@
   --callout-title-fg: #1d4ed8;
 }
 
-.doc .callout-note .callout-title::before {
+.doc .callout-note > .callout-title::before {
   content: "\2139\fe0f"; /* ℹ️ */
 }
 
@@ -489,7 +489,7 @@
   --callout-title-fg: #0f766e;
 }
 
-.doc .callout-tip .callout-title::before {
+.doc .callout-tip > .callout-title::before {
   content: "\1f4a1"; /* 💡 */
 }
 
@@ -499,7 +499,7 @@
   --callout-title-fg: #b45309;
 }
 
-.doc .callout-warning .callout-title::before {
+.doc .callout-warning > .callout-title::before {
   content: "\26a0\fe0f"; /* ⚠️ */
 }
 
@@ -509,7 +509,7 @@
   --callout-title-fg: #b91c1c;
 }
 
-.doc .callout-danger .callout-title::before {
+.doc .callout-danger > .callout-title::before {
   content: "\1f6d1"; /* 🛑 */
 }
 
@@ -520,7 +520,7 @@
   --callout-title-fg: #6d28d9;
 }
 
-.doc .callout-important .callout-title::before {
+.doc .callout-important > .callout-title::before {
   content: "\2757"; /* ❗ */
 }
 
@@ -530,7 +530,7 @@
   --callout-title-fg: #b91c1c;
 }
 
-.doc .callout-caution .callout-title::before {
+.doc .callout-caution > .callout-title::before {
   content: "\1f6d1"; /* 🛑 */
 }
 
