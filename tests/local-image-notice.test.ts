@@ -14,7 +14,7 @@ function frag(html: string): HTMLElement {
   return div;
 }
 
-const security = (w: Array<{ kind: string }>) => w.filter((x) => x.kind === "security");
+const security = <T extends { kind: string }>(w: T[]): T[] => w.filter((x) => x.kind === "security");
 
 describe("#341: local images are not reported as blocked", () => {
   it("a relative image yields no security notice and keeps its local reference", () => {
