@@ -184,7 +184,8 @@ export function transformFootnotesToInline(root: ParentNode): void {
  * markdown-it-toc-done-right emits a `<nav class="toc">` (or a bare `.toc` list) wherever the
  * source had `[[toc]]`. When present we normalise it in place — the author chose where it
  * goes: wrap in `nav.toc` if needed, tag each intra-document link with `a.toc-link` so the
- * paged `target-counter` leader rule applies, and wrap each title in `span.toc-text`.
+ * paged `target-counter` leader rule applies, wrap each title in `span.toc-text`, and
+ * re-point each entry at the heading it names (see `retargetTocLinks`).
  * When the source had no `[[toc]]` marker, we synthesize a TOC from the rendered h1–h3 ids
  * (the very ids markdown-it-anchor produced) and insert it immediately AFTER the first `h1`
  * (top of the document when there is no h1).
@@ -198,7 +199,7 @@ export function injectToc(root: ParentNode, settings: Settings): void {
   }
 
   if (existing) {
-    normalizeToc(existing);
+    normalizeToc(existing, root);
     return;
   }
 
@@ -226,10 +227,53 @@ function findTocElement(root: ParentNode): Element | null {
 }
 
 /**
+ * Re-point an authored TOC at the headings it names.
+ *
+ * `markdown-it-anchor` ids cover h1–h4 while the authored TOC lists only h1–h3, and each
+ * plugin de-duplicates slugs among its own levels. An h4 that shares its text with a later
+ * h1–h3 therefore takes the base slug (`foo`) and pushes the listed heading to `foo-1`,
+ * while the TOC entry — slugified among h1–h3 alone — still links `#foo`, the h4. Same
+ * class of drift for a heading with an authored `{#id}`. So match each TOC entry, in
+ * document order, to the next unused h1–h3 heading with the same text and point it at that
+ * heading's real id. Entries whose text matches no unused heading keep their href, so a
+ * hand-written TOC link to anything else is left exactly as authored.
+ */
+export function retargetTocLinks(root: ParentNode): void {
+  const tocEl = findTocElement(root);
+  if (!tocEl) return;
+  retargetTocIntoHeadings(tocEl.closest(`nav.${CLASSES.toc}`) ?? tocEl, root);
+}
+
+function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
+  const headings = Array.from(
+    root.querySelectorAll<HTMLElement>("h1[id], h2[id], h3[id]"),
+  ).filter((h) => h.id && !h.closest(`nav.${CLASSES.toc}`) && !nav.contains(h));
+  if (headings.length === 0) return;
+
+  const byText = new Map<string, HTMLElement[]>();
+  for (const heading of headings) {
+    const text = headingText(heading);
+    const bucket = byText.get(text);
+    if (bucket) bucket.push(heading);
+    else byText.set(text, [heading]);
+  }
+
+  const used = new Set<HTMLElement>();
+  nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']").forEach((link) => {
+    const heading = byText
+      .get((link.textContent ?? "").trim())
+      ?.find((h) => !used.has(h));
+    if (!heading) return;
+    used.add(heading);
+    link.setAttribute("href", `#${heading.id}`);
+  });
+}
+
+/**
  * Normalise an existing TOC: ensure it is wrapped in `nav.toc`, and stamp every in-document
  * anchor with the `toc-link` class so the paged leader/target-counter rule targets it.
  */
-function normalizeToc(tocEl: Element): void {
+function normalizeToc(tocEl: Element, root: ParentNode): void {
   let nav: Element;
   if (tocEl.matches(`nav.${CLASSES.toc}`)) {
     nav = tocEl;
@@ -245,6 +289,8 @@ function normalizeToc(tocEl: Element): void {
   }
   // The nav itself must carry the toc class even if only the inner list did.
   nav.classList.add(CLASSES.toc);
+
+  retargetTocIntoHeadings(nav, root);
 
   nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']").forEach((a) => {
     a.classList.add(CLASSES.tocLink);

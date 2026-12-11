@@ -184,6 +184,27 @@ describe("injectToc", () => {
     });
   });
 
+  // An h4 shares the base slug with a later h2 (anchor ids cover h1-h4, the TOC lists
+  // h1-h3), so the authored entry slugified among h1-h3 alone still points at the h4.
+  it("re-points an authored TOC entry past a same-text h4 to the h2 it names", () => {
+    const root = rootOf(
+      `<nav class="toc"><ul><li><a href="#foo">Foo</a></li></ul></nav><h4 id="foo">Foo</h4><h2 id="foo-1">Foo</h2>`,
+    );
+    injectToc(root, settings({ showToc: true }));
+    expect(root.querySelector("h2")?.id).toBe("foo-1");
+    const link = root.querySelector("nav.toc a");
+    expect(link?.getAttribute("href")).toBe("#foo-1");
+    expect(link?.querySelector(".toc-text")?.textContent).toBe("Foo");
+  });
+
+  it("leaves an authored TOC link whose text matches no heading untouched", () => {
+    const root = rootOf(
+      `<nav class="toc"><ul><li><a href="#notes">Appendix notes</a></li></ul></nav><h2 id="notes">Notes</h2>`,
+    );
+    injectToc(root, settings({ showToc: true }));
+    expect(root.querySelector("nav.toc a")?.getAttribute("href")).toBe("#notes");
+  });
+
   // UX-8: the leader-dot fallback needs the title in its own flex item, otherwise the
   // dotted rule has nothing to grow against and runs past the page number.
   describe("span.toc-text", () => {
@@ -301,6 +322,21 @@ describe("injectToc against real markdown-it output", () => {
     expect(
       Array.from(root.querySelectorAll("a.toc-link")).map((a) => decodeURIComponent(a.getAttribute("href")!.slice(1))),
     ).toEqual(ids);
+  });
+
+  it("points an authored [[toc]] entry at the h2 when an earlier h4 took the base slug", () => {
+    const root = renderDoc("[[toc]]\n\n#### Foo\n\n## Foo\n\n### Bar\n");
+    expect(root.querySelector("h4")?.id).toBe("foo");
+    expect(root.querySelector("h2")?.id).toBe("foo-1");
+
+    injectToc(root, settings({ showToc: true }));
+    const links = Array.from(root.querySelectorAll<HTMLAnchorElement>("a.toc-link"));
+    // Every h1-h3 is still listed; the h4 is not an entry.
+    expect(links.map((a) => a.querySelector(".toc-text")?.textContent)).toEqual(["Foo", "Bar"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["#foo-1", "#bar"]);
+    const targets = links.map((a) => root.querySelector(`[id="${a.getAttribute("href")!.slice(1)}"]`));
+    expect(new Set(targets).size).toBe(targets.length);
+    expect(targets[0]?.tagName).toBe("H2");
   });
 });
 

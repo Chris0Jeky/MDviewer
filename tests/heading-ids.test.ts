@@ -111,6 +111,26 @@ describe("rendered heading ids, TOC and permalinks agree (#204)", () => {
     expect(root.querySelector(`[id="${target(link.getAttribute("href"))}"]`)).toBe(root.querySelector("h1"));
   });
 
+  it("re-points the authored TOC in the paginated source past a same-text h4", () => {
+    const source = buildPaginationSource(
+      html("[[toc]]\n\n#### Foo\n\n## Foo\n\n### Bar\n"),
+      { ...DEFAULT_SETTINGS, showToc: true },
+    );
+    const host = document.createElement("div");
+    host.append(source);
+    expect(host.querySelector("h4")?.id).toBe("foo");
+    expect(host.querySelector("h2")?.id).toBe("foo-1");
+    const links = Array.from(host.querySelectorAll<HTMLAnchorElement>("nav.toc a.toc-link"));
+    // Every h1-h3 is still listed, each to a distinct heading with the entry's text.
+    expect(links.map((a) => a.querySelector(".toc-text")?.textContent)).toEqual(["Foo", "Bar"]);
+    expect(links.map((a) => target(a.getAttribute("href")))).toEqual(["foo-1", "bar"]);
+    expect(new Set(links.map((a) => target(a.getAttribute("href")))).size).toBe(links.length);
+    for (const link of links) {
+      const resolved = host.querySelector(`[id="${target(link.getAttribute("href"))}"]`);
+      expect(resolved?.textContent).toContain(link.querySelector(".toc-text")?.textContent);
+    }
+  });
+
   it("changes no heading text and adds no executable or remote URL", () => {
     const root = render(SRC);
     expect(Array.from(root.querySelectorAll("h1,h2,h3"), (h) => h.textContent?.replace("¶", "").trim()))
