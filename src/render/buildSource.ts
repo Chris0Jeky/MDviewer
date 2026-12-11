@@ -260,9 +260,12 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
 
   const used = new Set<HTMLElement>();
   nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']").forEach((link) => {
-    const heading = byText
-      .get((link.textContent ?? "").trim())
-      ?.find((h) => !used.has(h));
+    const bucket = byText.get((link.textContent ?? "").trim());
+    // toc-done-right lists Markdown headings only, which `anchor` stamps with a permalink:
+    // prefer those, so a raw-HTML heading repeating the text cannot take the entry.
+    const heading =
+      bucket?.find((h) => !used.has(h) && h.querySelector(HEADER_ANCHOR_SELECTOR)) ??
+      bucket?.find((h) => !used.has(h));
     if (!heading) return;
     used.add(heading);
     link.setAttribute("href", `#${heading.id}`);

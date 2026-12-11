@@ -80,4 +80,9 @@ describe("#339: authored TOC hrefs resolve to the named heading", () => {
     const root = build("#### Foo\n\n## Foo\n\n## Bar\n");
     expectAllLinksResolve(root);
   });
+
+  it("a raw-HTML heading repeating the text does not take the Markdown heading's entry", () => {
+    const root = build('[[toc]]\n\n<h2 id="other">Foo</h2>\n\n## Foo\n');
+    expect(tocLinks(root).map((a) => a.getAttribute("href"))).toEqual(["#foo"]);
+  });
 });
