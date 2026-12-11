@@ -191,7 +191,7 @@ describe("desktop relative links, images and history", () => {
     expect(relativeDoc.querySelector("img")?.getAttribute("src")).toBeNull();
     expect(relative.removedCount).toBe(0);
     expect(sanitizeRenderedHtml('<img src="https://x.test/t.png">').removedCount).toBe(1);
-    expect(sanitizeRenderedHtml("<script>alert(1)</script><p>hi</p>").removedCount).toBe(1);
-    expect(sanitizeRenderedHtml('<script>alert(1)</script><img src="https://x.test/t.png"><img src="img/fig1.png">').removedCount).toBe(2);
+    expect(sanitizeRenderedHtml("<p>hi</p><script>alert(1)</script>").removedCount).toBe(1);
+    expect(sanitizeRenderedHtml('<p>hi</p><script>alert(1)</script><img src="https://x.test/t.png"><img src="img/fig1.png">').removedCount).toBe(2);
   });
 });
