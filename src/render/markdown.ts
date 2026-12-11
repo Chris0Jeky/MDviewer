@@ -99,11 +99,17 @@ const GITHUB_ALERT_MARKER = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=
 function githubAlerts(md: MarkdownIt): void {
   md.core.ruler.push("github-alerts", (state) => {
     const tokens = state.tokens;
-    // Reverse: splicing in the title (or dropping an emptied first paragraph) must
-    // not disturb blockquotes earlier in the stream, nested ones included.
-    for (let index = tokens.length - 1; index >= 0; index--) {
+    // One forward pass into a new array: splicing the title into the shared array per
+    // alert made a document of many alerts quadratic. Each blockquote_open pushes whether
+    // it became an alert; its blockquote_close pops that, so nesting needs no search.
+    const out: Token[] = [];
+    const alertStack: boolean[] = [];
+    for (let index = 0; index < tokens.length; index++) {
       const open = tokens[index]!;
-      if (open.type !== "blockquote_open") continue;
+      if (open.type === "blockquote_close" && alertStack.pop()) open.tag = "div";
+      out.push(open);
+      if (open.type !== "blockquote_open") continue; // `open` is any token until here
+      alertStack.push(false);
       const inline = tokens[index + 2];
       if (tokens[index + 1]?.type !== "paragraph_open" || inline?.type !== "inline" || !inline.children) continue;
 
@@ -120,19 +126,7 @@ function githubAlerts(md: MarkdownIt): void {
       if (!match || !GITHUB_ALERT_MARKER.test(inline.content)) continue;
       const kind = match[1]!.toLowerCase() as GithubAlertKind;
       const alert = GITHUB_ALERTS[kind];
-
-      // The matching close (nesting-aware); without it, leave the quote alone.
-      let depth = 0;
-      let closeIndex = -1;
-      for (let at = index; at < tokens.length; at++) {
-        if (tokens[at]!.type === "blockquote_open") depth++;
-        else if (tokens[at]!.type === "blockquote_close" && --depth === 0) {
-          closeIndex = at;
-          break;
-        }
-      }
-      if (closeIndex < 0) continue;
-      const close = tokens[closeIndex]!;
+      alertStack[alertStack.length - 1] = true;
 
       const rest = prefix
         .slice(match[0].length)
@@ -158,15 +152,6 @@ function githubAlerts(md: MarkdownIt): void {
       open.attrSet("data-alert", kind);
       open.tag = "div";
 
-      // A marker-only first paragraph (a blank quote line follows it) is dropped so
-      // no empty paragraph survives inside the callout.
-      if (
-        children.every((child) => child.type === "text" && !child.content.trim()) &&
-        tokens[index + 3]?.type === "paragraph_close"
-      ) {
-        tokens.splice(index + 1, 3);
-      }
-
       const level = open.level + 1;
       const titleOpen = new state.Token("paragraph_open", "p", 1);
       titleOpen.block = true;
@@ -182,10 +167,18 @@ function githubAlerts(md: MarkdownIt): void {
       const titleClose = new state.Token("paragraph_close", "p", -1);
       titleClose.block = true;
       titleClose.level = level;
-      tokens.splice(index + 1, 0, titleOpen, titleInline, titleClose);
+      out.push(titleOpen, titleInline, titleClose);
 
-      close.tag = "div";
+      // A marker-only first paragraph (a blank quote line follows it) is skipped so
+      // no empty paragraph survives inside the callout.
+      if (
+        children.every((child) => child.type === "text" && !child.content.trim()) &&
+        tokens[index + 3]?.type === "paragraph_close"
+      ) {
+        index += 3;
+      }
     }
+    state.tokens = out;
   });
 }
 
