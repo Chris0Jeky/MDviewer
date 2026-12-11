@@ -394,7 +394,8 @@ App-authored: chrome — `.toolbar-group .toolbar-divider .toolbar-spacer .toolb
 [data-view-mode] [data-highlight] --split-ratio`; doc root — `.doc` (carries `--doc-font-family`/`--doc-font-size`,
 `data-code-theme`); code — `.shiki .shiki .line .line.highlighted .with-line-numbers
 figure.code-figure`; callouts — `.callout .callout-note .callout-tip .callout-warning
-.callout-danger .callout-title`; toc — `nav.toc .toc ol a.toc-link .toc-text a.xref`
+.callout-danger .callout-important .callout-caution .callout-title`
+(`important`/`caution` come only from GitHub alerts, which also carry `data-alert`); toc — `nav.toc .toc ol a.toc-link .toc-text a.xref`
 (`.toc-text` wraps the entry title inside the link — required by the leader-dot fallback);
 footnotes — `.footnote .footnotes .footnote-item .footnote-backref`; misc — `.task-list-item
 .header-anchor .katex .katex-display .katex-error figure.mermaid-figure .mermaid
