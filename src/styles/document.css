@@ -435,7 +435,7 @@
 }
 
 /* -----------------------------------------------------------------------------
- * Callouts (.callout + .callout-{note,tip,warning,danger} + .callout-title).
+ * Callouts (.callout + .callout-{note,tip,warning,danger,important,caution} + .callout-title).
  * Accent bar + tinted background per LIBRARY_NOTES; titles carry the accent.
  * Backgrounds stay light so the export remains dark-on-white.
  * -------------------------------------------------------------------------- */
@@ -467,7 +467,7 @@
   color: var(--callout-title-fg);
 }
 
-/* Leading glyph per kind. */
+/* Leading glyph per kind, on the callout's own title only: a nested callout keeps its icon. */
 .doc .callout-title::before {
   font-size: 1em;
   line-height: 1;
@@ -479,7 +479,7 @@
   --callout-title-fg: #1d4ed8;
 }
 
-.doc .callout-note .callout-title::before {
+.doc .callout-note > .callout-title::before {
   content: "\2139\fe0f"; /* ℹ️ */
 }
 
@@ -489,7 +489,7 @@
   --callout-title-fg: #0f766e;
 }
 
-.doc .callout-tip .callout-title::before {
+.doc .callout-tip > .callout-title::before {
   content: "\1f4a1"; /* 💡 */
 }
 
@@ -499,7 +499,7 @@
   --callout-title-fg: #b45309;
 }
 
-.doc .callout-warning .callout-title::before {
+.doc .callout-warning > .callout-title::before {
   content: "\26a0\fe0f"; /* ⚠️ */
 }
 
@@ -509,7 +509,28 @@
   --callout-title-fg: #b91c1c;
 }
 
-.doc .callout-danger .callout-title::before {
+.doc .callout-danger > .callout-title::before {
+  content: "\1f6d1"; /* 🛑 */
+}
+
+/* GitHub-alert-only flavours (no ::: container): IMPORTANT reads purple, CAUTION red. */
+.doc .callout-important {
+  --callout-accent: #7c3aed;
+  --callout-bg: #f1eafd;
+  --callout-title-fg: #6d28d9;
+}
+
+.doc .callout-important > .callout-title::before {
+  content: "\2757"; /* ❗ */
+}
+
+.doc .callout-caution {
+  --callout-accent: #dc2626;
+  --callout-bg: #fdecec;
+  --callout-title-fg: #b91c1c;
+}
+
+.doc .callout-caution > .callout-title::before {
   content: "\1f6d1"; /* 🛑 */
 }
 

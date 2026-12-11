@@ -115,11 +115,18 @@ function sanitizeHtml(html: string, allowSvgStyles: boolean): SanitizedHtml {
     if (element.localName === "img") {
       const src = element.getAttribute("src");
       if (src && !SAFE_EMBEDDED_IMAGE.test(src.trim())) {
+        const trimmed = src.trim();
         element.removeAttribute("src");
-        removedCount += 1;
         // A relative reference loads nothing here; the Windows reader may resolve
-        // it natively against the document's folder (desktop main.ts, S6).
-        if (!/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(src.trim())) element.setAttribute("data-local-src", src.trim());
+        // it natively against the document's folder (desktop main.ts, S6). It is
+        // kept, not blocked, so it must not inflate removedCount (the warning in
+        // markdown.ts reports only what was actually removed). A scheme or
+        // leading-slash reference is a real removal and is counted once.
+        if (!/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(trimmed)) {
+          element.setAttribute("data-local-src", trimmed);
+        } else {
+          removedCount += 1;
+        }
       }
     } else if (element.hasAttribute("src")) {
       element.removeAttribute("src");

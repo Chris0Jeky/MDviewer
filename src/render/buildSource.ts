@@ -40,6 +40,8 @@ export const ATOMIC_BLOCK_SELECTOR = [
   ".callout-tip",
   ".callout-warning",
   ".callout-danger",
+  ".callout-important",
+  ".callout-caution",
   ".katex-display",
   "blockquote",
 ].join(",");
