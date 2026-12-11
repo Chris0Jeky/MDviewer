@@ -146,6 +146,20 @@ describe("actionable review fixes", () => {
 });
 
 describe("actionable parser robustness", () => {
+  it("recognises task boxes whose list markers nest on the same line", () => {
+    const text = "- - [ ] a\n1. - [x] b\n- > - [/] c\n";
+    const document = parseActionable(text);
+    expect(document.controls.map(control => [control.kind, control.line, control.kind === "mark" ? control.state : undefined]))
+      .toEqual([["mark", 1, " "], ["mark", 2, "x"], ["mark", 3, "/"]]);
+    const patches = planChange(text, document, document.controls[0]!, { kind: "mark", to: "x" });
+    expect(applyPatches(text, patches)).toBe("- - [x] a\n1. - [x] b\n- > - [/] c\n");
+    expect(planChange(text, document, document.controls[2]!, { kind: "mark", to: " " })[0]!.replace).toBe("- > - [ ] c");
+  });
+
+  it("gives no control to a box with no real list marker before it on the line", () => {
+    expect(parseActionable("- text [ ] a\n- > [ ] b\n[ ] c\n").controls).toEqual([]);
+  });
+
   it("stays fast on deeply nested quote prefixes", () => {
     const started = performance.now();
     parseActionable("> ".repeat(60) + "x\n" + "> ".repeat(60) + "- [ ] y\n");
