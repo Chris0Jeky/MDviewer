@@ -72,6 +72,118 @@ export const SLUGIFY: (s: string) => string = (s: string): string => {
 const CALLOUTS = ["note", "tip", "warning", "danger"] as const;
 
 /**
+ * GitHub alert kinds (`> [!NOTE]` …), mapped onto callout visuals. IMPORTANT and
+ * CAUTION have no `:::` flavour, so they keep their own class (`callout-important`,
+ * `callout-caution`) plus the nearest existing family, and `data-alert` always
+ * carries the literal GitHub type.
+ */
+const GITHUB_ALERTS = {
+  note: { classes: ["note"], title: "Note" },
+  tip: { classes: ["tip"], title: "Tip" },
+  important: { classes: ["important", "warning"], title: "Important" },
+  warning: { classes: ["warning"], title: "Warning" },
+  caution: { classes: ["caution", "danger"], title: "Caution" },
+} as const;
+type GithubAlertKind = keyof typeof GITHUB_ALERTS;
+const GITHUB_ALERT_MARKER = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=$|[ \t\r\n])/i;
+
+/**
+ * GitHub alerts: a blockquote whose first line is `[!NOTE]` (also TIP, IMPORTANT,
+ * WARNING, CAUTION) becomes the same `.callout` shape as a `:::note` container —
+ * a `<div>` with a `.callout-title` — with the marker (and the line break after
+ * it) removed and the rest of the quote kept as the body, inline Markdown intact.
+ * A body on the marker's own line (`> [!NOTE] text`) is kept too. Ordinary
+ * blockquotes, unknown markers, and markers that do not lead the quote's first
+ * paragraph are untouched.
+ */
+function githubAlerts(md: MarkdownIt): void {
+  md.core.ruler.push("github-alerts", (state) => {
+    const tokens = state.tokens;
+    // Reverse: splicing in the title (or dropping an emptied first paragraph) must
+    // not disturb blockquotes earlier in the stream, nested ones included.
+    for (let index = tokens.length - 1; index >= 0; index--) {
+      const open = tokens[index]!;
+      if (open.type !== "blockquote_open") continue;
+      const inline = tokens[index + 2];
+      if (tokens[index + 1]?.type !== "paragraph_open" || inline?.type !== "inline" || !inline.children) continue;
+
+      const children = inline.children;
+      let leading = 0;
+      let prefix = "";
+      while (children[leading]?.type === "text") {
+        prefix += children[leading]!.content;
+        leading++;
+      }
+      const match = GITHUB_ALERT_MARKER.exec(prefix);
+      if (!match) continue;
+      const kind = match[1]!.toLowerCase() as GithubAlertKind;
+      const alert = GITHUB_ALERTS[kind];
+
+      // The matching close (nesting-aware); without it, leave the quote alone.
+      let depth = 0;
+      let closeIndex = -1;
+      for (let at = index; at < tokens.length; at++) {
+        if (tokens[at]!.type === "blockquote_open") depth++;
+        else if (tokens[at]!.type === "blockquote_close" && --depth === 0) {
+          closeIndex = at;
+          break;
+        }
+      }
+      if (closeIndex < 0) continue;
+      const close = tokens[closeIndex]!;
+
+      const rest = prefix
+        .slice(match[0].length)
+        .replace(/^[ \t]+/, "")
+        .replace(/^\r?\n/, "");
+      children[0]!.content = rest;
+      for (let at = 1; at < leading; at++) children[at]!.content = "";
+      if (!rest && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
+        children.splice(leading, 1);
+      }
+      inline.content = inline.content.replace(
+        /^[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/i,
+        "",
+      );
+
+      const classes = [CLASSES.callout, ...alert.classes.map((name) => `${CLASSES.callout}-${name}`)].join(" ");
+      const existingClass = open.attrGet("class");
+      open.attrSet("class", existingClass ? `${existingClass} ${classes}` : classes);
+      open.attrSet("data-alert", kind);
+      open.tag = "div";
+
+      // A marker-only first paragraph (a blank quote line follows it) is dropped so
+      // no empty paragraph survives inside the callout.
+      if (
+        children.every((child) => child.type === "text" && !child.content.trim()) &&
+        tokens[index + 3]?.type === "paragraph_close"
+      ) {
+        tokens.splice(index + 1, 3);
+      }
+
+      const level = open.level + 1;
+      const titleOpen = new state.Token("paragraph_open", "p", 1);
+      titleOpen.block = true;
+      titleOpen.level = level;
+      titleOpen.attrSet("class", CLASSES.calloutTitle);
+      const titleInline = new state.Token("inline", "", 0);
+      titleInline.block = true;
+      titleInline.level = level;
+      titleInline.content = alert.title;
+      const titleText = new state.Token("text", "", 0);
+      titleText.content = alert.title;
+      titleInline.children = [titleText];
+      const titleClose = new state.Token("paragraph_close", "p", -1);
+      titleClose.block = true;
+      titleClose.level = level;
+      tokens.splice(index + 1, 0, titleOpen, titleInline, titleClose);
+
+      close.tag = "div";
+    }
+  });
+}
+
+/**
  * The plugin shape `md.use()` accepts. markdown-it 15 ships its own typings and, unlike the
  * old `@types/markdown-it`, no longer exports `PluginSimple`/`PluginWithParams`, so we name
  * that shape here for the one call site that has to cast into it.
@@ -128,7 +240,8 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     })
     .use(footnote)
     .use(taskLists, { enabled: true, label: true })
-    .use(actionableGlyphs);
+    .use(actionableGlyphs)
+    .use(githubAlerts);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
