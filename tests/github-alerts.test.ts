@@ -87,6 +87,17 @@ describe("#343: alert bodies keep their source lines (reader fields)", () => {
     ]);
   });
 
+  // The review's exact input: two fields with the same key must bind to lines 2 and 3.
+  it("two same-key fields each bind to their own source line", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { document: doc } = await renderReaderDocument("> [!NOTE]\n> status:: first\n> status:: second\n", DEFAULT_SETTINGS);
+    const fields = Array.from(doc.querySelectorAll(".am-field"));
+    expect(fields.map((f) => [f.getAttribute("data-am-line"), f.querySelector(".am-field-value")?.textContent?.trim()])).toEqual([
+      ["2", "first"],
+      ["3", "second"],
+    ]);
+  });
+
   it("text on the marker line keeps the next line's field bound to that line", async () => {
     const { renderReaderDocument } = await import("../src/desktop/render");
     const { document: doc } = await renderReaderDocument("> [!NOTE] x\n> status:: y\n", DEFAULT_SETTINGS);
@@ -190,7 +201,7 @@ describe("#343: a reference definition named like a marker stays the author's li
 });
 
 describe("#343: a quoted literal marker is not an alert", () => {
-  for (const src of ["> \\[!NOTE]\n> Body\n", "> &#91;!NOTE]\n> Body\n"]) {
+  for (const src of ["> \\[!NOTE]\n> Body\n", "> &#91;!NOTE]\n> Body\n", "> [!NOTE\\]\n> Body\n", "> &#x5B;!NOTE&#93;\n> Body\n"]) {
     it(`${JSON.stringify(src)} stays a plain blockquote with its text`, () => {
       const root = render(src);
       const block = blockContaining(root, "Body");
