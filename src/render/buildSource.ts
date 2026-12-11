@@ -302,11 +302,13 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
  * Whether Paged.js's `target-counter` can look this href up. It runs
  * `querySelector(querySelectorEscape(href))`, and that escape treats index 0 (here the `#`)
  * as the first character, so an id starting with a digit, `-` and a digit, or a lone `-`
- * (and an empty `#`) stays an invalid selector and throws mid-pagination. Such a link keeps
- * its href but not `a.toc-link`, so it works as a link and only loses its page number.
+ * (and an empty `#`) stays an invalid selector and throws mid-pagination; it also passes `#`
+ * through, so any `#` after index 0 starts a second, invalid id selector. Such a link keeps
+ * its href but not `a.toc-link`, so it still works as a link but loses its page number and
+ * the TOC row styling (flex row, dot leader).
  */
 function pagedSafeTocHref(href: string | null): boolean {
-  return !/^#(?:\d|-\d|-?$)/.test(href ?? "");
+  return !/^#(?:\d|-\d|-?$)/.test(href ?? "") && !(href ?? "").includes("#", 1);
 }
 
 /**

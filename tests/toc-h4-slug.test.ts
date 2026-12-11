@@ -114,6 +114,14 @@ describe("#339: a generated TOC pairs entries to Markdown headings by position",
     expect(reader).toEqual(expected);
   });
 
+  it("inline placeholder options cannot widen the generated list past h1-h3", async () => {
+    const src = '# Title\n\n$<toc{"level":[2,3,4]}>\n\n## A\n\n#### Detail\n';
+    const { paged, reader } = await hrefsBothPaths(src);
+    expect(paged).toEqual(["#title", "#a"]);
+    expect(reader).toEqual(["#title", "#a"]);
+    expect(tocLinks(build(src)).map((a) => norm(a.textContent))).toEqual(["Title", "A"]);
+  });
+
   it("leaves hrefs as emitted when entries and Markdown headings differ in count", () => {
     const root = document.createElement("div");
     root.innerHTML = '<nav class="toc"><ul class="toc-generated"><li><a href="#a">A</a></li><li><a href="#b">B</a></li></ul></nav>'
@@ -171,6 +179,16 @@ describe("#339: ids Paged.js target-counter cannot query", () => {
     page.innerHTML = '<h2 id="2024-plan">Plan</h2>';
     expect(() => page.querySelector(querySelectorEscape("#2024-plan"))).toThrow();
     expect(() => page.querySelector(querySelectorEscape("#sec-2024-plan"))).not.toThrow();
+    // It passes `#` through, so a `#` inside the id is read as a second id selector.
+    expect(() => page.querySelector(querySelectorEscape("#c#"))).toThrow();
+    expect(() => page.querySelector(querySelectorEscape("##x"))).toThrow();
+  });
+
+  it("an id containing # keeps its href but is not a target-counter link", () => {
+    const root = build("[[toc]]\n\n## C {#c#}\n\n## X {##x}\n\n## Next\n");
+    const links = tocLinks(root);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["#c#", "##x", "#next"]);
+    expect(links.map((a) => a.classList.contains("toc-link"))).toEqual([false, false, true]);
   });
 
   it("[[toc]] + ## Plan {#2024-plan}: the entry links the heading but is not a target-counter link", () => {

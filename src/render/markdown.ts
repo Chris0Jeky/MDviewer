@@ -129,8 +129,19 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       // position rather than treating it as a hand-written TOC.
       listClass: CLASSES.tocGenerated,
     })
-    .use(footnote)
-    .use(taskLists, { enabled: true, label: true })
+    .use(footnote);
+  // `$<toc{...}>` JSON is merged over these options at render time; buildSource pairs the
+  // marked list with h1-h3 by position, so inline `level` / `listClass` must not apply.
+  const tocBody = md.renderer.rules.tocBody!;
+  md.renderer.rules.tocBody = (tokens, idx, ...rest) => {
+    const inline = (tokens[idx] as { inlineOptions?: Record<string, unknown> } | undefined)?.inlineOptions;
+    if (inline) {
+      delete inline.level;
+      delete inline.listClass;
+    }
+    return tocBody(tokens, idx, ...rest);
+  };
+  md.use(taskLists, { enabled: true, label: true })
     .use(actionableGlyphs);
 
   for (const name of CALLOUTS) {
