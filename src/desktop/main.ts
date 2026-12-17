@@ -1912,7 +1912,10 @@ if (native.available) {
       }
       sessionReady = true;
       recordSession();
-    } catch { /* A missing or unreadable library never blocks startup; nothing is recorded. */ }
+    } catch { /* A missing or unreadable library never blocks startup; nothing is recorded. */ } finally {
+      // Startup restore has settled (documents committed or none), so tests and the shell can observe it.
+      document.documentElement.dataset.session = "ready";
+    }
   })().catch(error => report(`Desktop integration failed: ${errorText(error)}`));
 }
 syncDocuments();
