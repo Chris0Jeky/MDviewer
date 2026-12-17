@@ -5,7 +5,7 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::file_policy::{Encoding, Eol, MAX_FILE_BYTES};
+use crate::file_policy::{Encoding, EolState, MAX_FILE_BYTES};
 use crate::linepatch::{self, Patch, PatchError};
 use crate::registry::{FileIdentity, Token};
 use crate::replace::{self, ReplaceError, ReplaceOutcome, Snapshot};
@@ -114,7 +114,8 @@ pub(crate) async fn patch_document(
     binding.len = new.len;
     // Follow the file as written: another tool may have changed its encoding.
     binding.encoding = encoding;
-    binding.eol = Eol::detect(&text);
+    binding.eol_state = EolState::from_text(&text);
+    binding.eol = binding.eol_state.eol();
     binding.generation += 1;
     Ok(PatchResult::Saved {
         generation: binding.generation,

@@ -80,4 +80,34 @@ describe("desktop document ownership", () => {
   it("ignores host fields without a token", () => {
     expect(bindingOf({ name: "a.md", text: "", bytes: 0, token: null, path: "C:\\a.md" })).toBeUndefined();
   });
+
+  it("rejects an equal-generation append replay without double-appending", () => {
+    const token = "e".repeat(32);
+    const opened = { name: "busy.log", text: "one\n", bytes: 4, token, path: "C:\\logs\\busy.log", dir: "C:\\logs", encoding: "utf-8" as const, eol: "lf" as const };
+    const replay = { outcome: "appended" as const, appended: "two\n", generation: 1, encoding: "utf-8" as const, eol: "lf" as const, size: 8 };
+
+    const reader = new DesktopDocuments();
+    expect(reader.addBatch([opened], true)).toEqual([]);
+    const readerTarget = reader.byToken(token)!;
+    expect(reader.applyAppend(readerTarget, replay)).toBe(true);
+    expect(reader.applyAppend(readerTarget, replay)).toBe(false);
+    expect(reader.reader.documents[0]!.text).toBe("one\ntwo\n");
+    expect(reader.reader.documents[0]!.binding!.generation).toBe(1);
+
+    const docs = new DesktopDocuments();
+    expect(docs.addBatch([opened], true)).toEqual([]);
+    const store = new DocStore();
+    const app = { store, restoreDocumentPosition: vi.fn() } as unknown as App;
+    docs.adoptReaderInto(app);
+    docs.releaseReader();
+    const [doc] = store.openDocs;
+    const workspaceTarget = docs.byToken(token)!;
+    expect(docs.applyAppend(workspaceTarget, replay)).toBe(true);
+    expect(store.openDocs[0]!.text).toBe("one\ntwo\n");
+    expect(docs.baselines.get(doc!.id)!.text).toBe("one\ntwo\n");
+    expect(docs.applyAppend(workspaceTarget, replay)).toBe(false);
+    expect(store.openDocs[0]!.text).toBe("one\ntwo\n");
+    expect(docs.baselines.get(doc!.id)!.text).toBe("one\ntwo\n");
+    expect(docs.baselines.get(doc!.id)!.binding!.generation).toBe(1);
+  });
 });

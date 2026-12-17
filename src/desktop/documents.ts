@@ -193,7 +193,7 @@ export class DesktopDocuments {
    */
   applyAppend(target: SaveTarget, result: Extract<ReadResult, { outcome: "appended" }>): boolean {
     const current = target.owner === "workspace" ? this.baselines.get(target.id)?.binding : this.reader.documents.find(open => open.id === target.id)?.binding;
-    if (current && result.generation < current.generation) return false;
+    if (current && result.generation <= current.generation) return false;
     const update = (binding: Binding): void => {
       Object.assign(binding, { generation: result.generation, encoding: result.encoding, eol: result.eol, disk: "synced" });
     };

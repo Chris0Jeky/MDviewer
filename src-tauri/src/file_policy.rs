@@ -111,36 +111,98 @@ impl Eol {
         }
     }
 
+    #[cfg(test)]
     pub fn detect(text: &str) -> Self {
+        EolState::from_text(text).eol()
+    }
+}
+
+/// Incremental line-ending detector for a file that grows in pieces. Unlike `Eol` alone, it
+/// remembers a trailing `\r` so a CRLF split across two reads still counts as one CRLF.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EolState {
+    lf: bool,
+    crlf: bool,
+    cr: bool,
+    trailing_cr: bool,
+}
+
+impl EolState {
+    pub fn from_text(text: &str) -> Self {
+        let mut state = Self::default();
+        state.push(text);
+        state
+    }
+
+    /// Detector state for the uniform bytes `encode_markdown` writes for `text` with `eol`.
+    pub fn after_uniform_save(text: &str, eol: Eol) -> Self {
+        let mut breaks = 0usize;
+        let mut ends_with_break = false;
         let mut bytes = text.bytes().peekable();
-        let (mut lf, mut crlf, mut cr) = (false, false, false);
         while let Some(byte) = bytes.next() {
             match byte {
                 b'\r' if bytes.peek() == Some(&b'\n') => {
-                    crlf = true;
                     bytes.next();
+                    breaks += 1;
+                    ends_with_break = bytes.peek().is_none();
                 }
-                b'\r' => cr = true,
-                b'\n' => lf = true,
+                b'\r' | b'\n' => {
+                    breaks += 1;
+                    ends_with_break = bytes.peek().is_none();
+                }
                 _ => {}
             }
         }
-        match (lf, crlf, cr) {
-            (false, false, false) => Self::None,
-            (true, false, false) => Self::Lf,
-            (false, true, false) => Self::Crlf,
-            (false, false, true) => Self::Cr,
-            _ => Self::Mixed,
+        let mut state = Self::default();
+        if breaks == 0 {
+            return state;
         }
+        match eol {
+            Eol::Crlf => state.crlf = true,
+            Eol::Cr => {
+                state.trailing_cr = ends_with_break;
+                state.cr = breaks > usize::from(ends_with_break);
+            }
+            // `encode_markdown` writes LF for Lf, None, and Mixed after consent.
+            Eol::Lf | Eol::None | Eol::Mixed => state.lf = true,
+        }
+        state
     }
 
-    /// Combine a previously read file's line ending style with the style of text appended later.
-    pub fn merge(self, appended: Self) -> Self {
-        match (self, appended) {
-            (Self::None, other) | (other, Self::None) => other,
-            (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-            (same, other) if same == other => same,
-            _ => Self::Mixed,
+    /// Accumulate the next decoded fragment. A leading LF completes a CR pending from the
+    /// previous fragment as one CRLF instead of a CR followed by an LF.
+    pub fn push(&mut self, text: &str) {
+        let mut pending_cr = self.trailing_cr;
+        let mut bytes = text.bytes().peekable();
+        while let Some(byte) = bytes.next() {
+            if pending_cr {
+                pending_cr = false;
+                if byte == b'\n' {
+                    self.crlf = true;
+                    continue;
+                }
+                self.cr = true;
+            }
+            match byte {
+                b'\r' if bytes.peek() == Some(&b'\n') => {
+                    bytes.next();
+                    self.crlf = true;
+                }
+                b'\r' => pending_cr = true,
+                b'\n' => self.lf = true,
+                _ => {}
+            }
+        }
+        self.trailing_cr = pending_cr;
+    }
+
+    pub fn eol(self) -> Eol {
+        match (self.lf, self.crlf, self.cr || self.trailing_cr) {
+            (false, false, false) => Eol::None,
+            (true, false, false) => Eol::Lf,
+            (false, true, false) => Eol::Crlf,
+            (false, false, true) => Eol::Cr,
+            _ => Eol::Mixed,
         }
     }
 }
@@ -169,6 +231,8 @@ pub struct Document {
     pub identity: Option<FileIdentity>,
     pub encoding: Encoding,
     pub eol: Eol,
+    /// Detector state behind `eol`, kept so incremental reads can pair a split CRLF.
+    pub eol_state: EolState,
     /// A PDF's raw bytes; `text` is then empty. None for text documents.
     pub pdf: Option<Vec<u8>>,
 }
@@ -420,6 +484,7 @@ pub fn read_markdown(
             identity: revision.identity,
             encoding: Encoding::Utf8,
             eol: Eol::None,
+            eol_state: EolState::default(),
             pdf: Some(raw),
         });
     }
@@ -431,9 +496,11 @@ pub fn read_markdown(
             "Decoded text exceeds the 25 MB limit. Open fewer or smaller files.",
         ));
     }
+    let eol_state = EolState::from_text(&text);
     Ok(Document {
         name: filename(path),
-        eol: Eol::detect(&text),
+        eol: eol_state.eol(),
+        eol_state,
         text,
         bytes,
         path: path.to_path_buf(),
@@ -845,13 +912,61 @@ mod tests {
     }
 
     #[test]
-    fn line_ending_merge_treats_none_as_neutral_and_differences_as_mixed() {
-        assert_eq!(Eol::Crlf.merge(Eol::None), Eol::Crlf);
-        assert_eq!(Eol::None.merge(Eol::Lf), Eol::Lf);
-        assert_eq!(Eol::Lf.merge(Eol::Lf), Eol::Lf);
-        assert_eq!(Eol::Lf.merge(Eol::Crlf), Eol::Mixed);
-        assert_eq!(Eol::Mixed.merge(Eol::None), Eol::Mixed);
-        assert_eq!(Eol::None.merge(Eol::None), Eol::None);
+    fn incremental_line_ending_state_pairs_a_split_crlf_and_stays_mixed_once_mixed() {
+        let mut state = EolState::from_text("a\r\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+        state.push("b\r");
+        assert_eq!(state.eol(), Eol::Mixed);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        let mut state = EolState::from_text("a\r");
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        let mut state = EolState::from_text("a\r\n");
+        state.push("b\n");
+        assert_eq!(state.eol(), Eol::Mixed);
+        state.push("c\r\n");
+        assert_eq!(state.eol(), Eol::Mixed);
+
+        let mut state = EolState::from_text("");
+        state.push("x");
+        assert_eq!(state.eol(), Eol::None);
+        state.push("\r");
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+    }
+
+    #[test]
+    fn saved_file_state_tracks_the_written_endings() {
+        let mut state = EolState::after_uniform_save("a\r\nb\r\n", Eol::Crlf);
+        assert_eq!(state.eol(), Eol::Crlf);
+        state.push("c\r");
+        assert_eq!(state.eol(), Eol::Mixed);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        let mut state = EolState::after_uniform_save("a\nb\n", Eol::Cr);
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Mixed);
+
+        let mut state = EolState::after_uniform_save("a\n", Eol::Cr);
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        assert_eq!(
+            EolState::after_uniform_save("a", Eol::Crlf).eol(),
+            Eol::None
+        );
+        assert_eq!(
+            EolState::after_uniform_save("a\n", Eol::Mixed).eol(),
+            Eol::Lf
+        );
     }
 
     #[test]

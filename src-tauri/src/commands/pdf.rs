@@ -94,6 +94,7 @@ mod tests {
             len: document.bytes,
             encoding: document.encoding,
             eol: document.eol,
+            eol_state: document.eol_state,
             generation: 0,
         }
     }

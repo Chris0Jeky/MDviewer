@@ -12,7 +12,7 @@ use tauri::State;
 
 use crate::file_policy::{
     decode_appended, is_append_only_path, is_local_file_path, read_markdown, Document, Encoding,
-    Eol, FileIdentity, MAX_FILE_BYTES,
+    EolState, FileIdentity, MAX_FILE_BYTES,
 };
 use crate::registry::{capture_revision, file_identity, Binding, Registry, Token};
 use crate::DesktopState;
@@ -52,7 +52,7 @@ struct AppendedDocument {
     bytes: u64,
     digest: [u8; 32],
     identity: Option<FileIdentity>,
-    eol: Eol,
+    eol_state: EolState,
 }
 
 enum Fetched {
@@ -103,11 +103,45 @@ fn within_decoded_cap(encoding: Encoding, bytes: u64) -> bool {
     }
 }
 
+/// Read the bytes after the bound prefix, hashing them and keeping the total within the raw
+/// and decoded caps. A file that grows while it is read can cross either cap here.
+fn read_tail(
+    file: &mut impl Read,
+    buffer: &mut [u8],
+    hasher: &mut Sha256,
+    len: u64,
+    encoding: Encoding,
+) -> Result<Option<Vec<u8>>, ()> {
+    let mut tail = Vec::new();
+    loop {
+        let read = file.read(buffer).map_err(|_| ())?;
+        if read == 0 {
+            break;
+        }
+        if len
+            .saturating_add(tail.len() as u64)
+            .saturating_add(read as u64)
+            > MAX_FILE_BYTES
+        {
+            return Ok(None);
+        }
+        hasher.update(&buffer[..read]);
+        tail.extend_from_slice(&buffer[..read]);
+    }
+    let bytes = len.saturating_add(tail.len() as u64);
+    if tail.is_empty() || !within_decoded_cap(encoding, bytes) {
+        return Ok(None);
+    }
+    Ok(Some(tail))
+}
+
 /// Read only the bytes appended to an append-only file when the prefix matches this binding.
 /// Returns `Ok(None)` whenever the full read must decide (other kinds, truncation/rewrite,
 /// unchanged length, decode failure or a cap hit).
 fn read_appended(path: &Path, binding: &Binding) -> Result<Option<AppendedDocument>, ()> {
-    if !is_append_only_path(path) || !is_local_file_path(path) {
+    // An empty file has no established encoding or line endings yet: let the full read
+    // detect a BOM and the first content instead of decoding a leading BOM as text.
+    if !is_append_only_path(path) || !is_local_file_path(path) || binding.len == 0 {
         return Ok(None);
     }
     let metadata = fs::metadata(path).map_err(|_| ())?;
@@ -142,42 +176,30 @@ fn read_appended(path: &Path, binding: &Binding) -> Result<Option<AppendedDocume
     if prefix_digest != binding.digest {
         return Ok(None);
     }
-    let mut tail = Vec::with_capacity((expected - binding.len) as usize);
-    loop {
-        let read = file.read(&mut buffer).map_err(|_| ())?;
-        if read == 0 {
-            break;
-        }
-        if binding
-            .len
-            .saturating_add(tail.len() as u64)
-            .saturating_add(read as u64)
-            > MAX_FILE_BYTES
-        {
-            return Ok(None);
-        }
-        hasher.update(&buffer[..read]);
-        tail.extend_from_slice(&buffer[..read]);
-    }
-    if tail.is_empty() {
+    let Some(tail) = read_tail(
+        &mut file,
+        &mut buffer,
+        &mut hasher,
+        binding.len,
+        binding.encoding,
+    )?
+    else {
         return Ok(None);
-    }
+    };
     let bytes = binding.len + tail.len() as u64;
-    if !within_decoded_cap(binding.encoding, bytes) {
-        return Ok(None);
-    }
     let digest: [u8; 32] = hasher.finalize().into();
     let identity = file_identity(&file);
     let Ok(text) = decode_appended(tail, binding.encoding) else {
         return Ok(None);
     };
-    let eol = binding.eol.merge(Eol::detect(&text));
+    let mut eol_state = binding.eol_state;
+    eol_state.push(&text);
     Ok(Some(AppendedDocument {
         text,
         bytes,
         digest,
         identity,
-        eol,
+        eol_state,
     }))
 }
 
@@ -243,7 +265,8 @@ fn settle_appended(
     binding.identity = doc.identity;
     binding.digest = doc.digest;
     binding.len = doc.bytes;
-    binding.eol = doc.eol;
+    binding.eol_state = doc.eol_state;
+    binding.eol = binding.eol_state.eol();
     binding.generation += 1;
     ReadResult::Appended {
         appended: doc.text,
@@ -285,6 +308,7 @@ fn settle(binding: &mut Binding, doc: Document, adopt: bool, seen: u64) -> ReadR
     binding.len = doc.bytes;
     binding.encoding = doc.encoding;
     binding.eol = doc.eol;
+    binding.eol_state = doc.eol_state;
     binding.generation += 1;
     ReadResult::Changed {
         text: Some(doc.text),
@@ -315,7 +339,7 @@ pub(crate) async fn read_document(
 mod tests {
     use super::*;
     use crate::commands::save::save_bound;
-    use crate::file_policy::read_batch;
+    use crate::file_policy::{read_batch, Eol};
 
     fn open(registry: &Mutex<Registry>, path: &std::path::Path) -> Token {
         let doc = read_batch([path.to_path_buf()], capture_revision)
@@ -330,6 +354,7 @@ mod tests {
                 len: doc.bytes,
                 encoding: doc.encoding,
                 eol: doc.eol,
+                eol_state: doc.eol_state,
                 generation: 0,
             })
             .unwrap()
@@ -697,7 +722,106 @@ mod tests {
     }
 
     #[test]
-    fn a_tail_read_respects_the_size_cap() {
+    fn a_crlf_pair_split_across_reads_stays_crlf() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Mutex::new(Registry::default());
+        let path = dir.path().join("busy.log");
+        std::fs::write(&path, b"one\r\n").unwrap();
+        let token = open(&registry, &path);
+        // The writer appended "two\r" and the watcher read before the "\n".
+        append_bytes(&path, b"two\r");
+        assert_eq!(
+            reread(&registry, &token, true, 0, true),
+            ReadResult::Appended {
+                appended: "two\r".into(),
+                generation: 1,
+                encoding: "utf-8",
+                eol: "mixed",
+                size: 9,
+            }
+        );
+        append_bytes(&path, b"\n");
+        assert_eq!(
+            reread(&registry, &token, true, 1, true),
+            ReadResult::Appended {
+                appended: "\n".into(),
+                generation: 2,
+                encoding: "utf-8",
+                eol: "crlf",
+                size: 10,
+            }
+        );
+        // Later uniform CRLF tails stay CRLF instead of sticking at mixed.
+        append_bytes(&path, b"three\r\n");
+        assert_eq!(
+            reread(&registry, &token, true, 2, true),
+            ReadResult::Appended {
+                appended: "three\r\n".into(),
+                generation: 3,
+                encoding: "utf-8",
+                eol: "crlf",
+                size: 17,
+            }
+        );
+        {
+            let binding = lock(&registry);
+            let binding = binding.get(&token).unwrap();
+            assert_eq!(binding.eol, Eol::Crlf);
+            assert_eq!(binding.eol_state.eol(), Eol::Crlf);
+            assert_eq!(binding.len, 17);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\r\ntwo\r\nthree\r\n");
+        assert_eq!(Eol::detect("one\r\ntwo\r\nthree\r\n"), Eol::Crlf);
+
+        // An initial read that caught a trailing CR also pairs with a leading LF in the tail.
+        let path = dir.path().join("initial.log");
+        std::fs::write(&path, b"one\r").unwrap();
+        let token = open(&registry, &path);
+        append_bytes(&path, b"\ntwo\r\n");
+        assert_eq!(
+            reread(&registry, &token, true, 0, true),
+            ReadResult::Appended {
+                appended: "\ntwo\r\n".into(),
+                generation: 1,
+                encoding: "utf-8",
+                eol: "crlf",
+                size: 10,
+            }
+        );
+        assert_eq!(lock(&registry).get(&token).unwrap().eol, Eol::Crlf);
+    }
+
+    #[test]
+    fn the_first_append_to_an_empty_log_full_reads_to_detect_a_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fresh.log");
+        std::fs::write(&path, b"").unwrap();
+        let registry = Mutex::new(Registry::default());
+        let token = open(&registry, &path);
+        assert_eq!(
+            lock(&registry).get(&token).unwrap().encoding,
+            Encoding::Utf8
+        );
+        append_bytes(&path, b"\xef\xbb\xbfone\r\n");
+        assert_eq!(
+            reread(&registry, &token, true, 0, true),
+            ReadResult::Changed {
+                text: Some("one\r\n".into()),
+                generation: 1,
+                encoding: "utf-8-bom",
+                eol: "crlf",
+            }
+        );
+        let binding = lock(&registry);
+        let binding = binding.get(&token).unwrap();
+        assert_eq!(
+            (binding.len, binding.encoding, binding.eol),
+            (8, Encoding::Utf8Bom, Eol::Crlf)
+        );
+    }
+
+    #[test]
+    fn an_over_cap_file_skips_the_tail_read_and_the_full_read_fails() {
         assert!(within_decoded_cap(Encoding::Utf8, MAX_FILE_BYTES));
         assert!(!within_decoded_cap(Encoding::Utf8, MAX_FILE_BYTES + 1));
         assert!(within_decoded_cap(Encoding::Utf16Le, 16_666_666));
@@ -707,6 +831,8 @@ mod tests {
         std::fs::write(&path, b"one\n").unwrap();
         let registry = Mutex::new(Registry::default());
         let token = open(&registry, &path);
+        // Already over MAX_FILE_BYTES before the tail read starts: `read_appended` declines at
+        // its metadata guard, and the over-cap full-read fallback fails without moving the binding.
         std::fs::OpenOptions::new()
             .write(true)
             .open(&path)
@@ -717,7 +843,106 @@ mod tests {
             reread(&registry, &token, true, 0, true),
             ReadResult::Failed { code: "unreadable" }
         );
-        assert_eq!(lock(&registry).get(&token).unwrap().len, 4);
+        let binding = lock(&registry);
+        let binding = binding.get(&token).unwrap();
+        assert_eq!((binding.len, binding.generation), (4, 0));
+    }
+
+    #[test]
+    fn a_utf16_tail_crossing_the_decoded_cap_falls_back_to_a_full_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big-utf16.log");
+        let mut prefix = vec![0xff, 0xfe];
+        for unit in "one\r\n".encode_utf16() {
+            prefix.extend_from_slice(&unit.to_le_bytes());
+        }
+        std::fs::write(&path, &prefix).unwrap();
+        let registry = Mutex::new(Registry::default());
+        let token = open(&registry, &path);
+        // The raw length crosses within_decoded_cap's conservative UTF-16 estimate but stays
+        // under MAX_FILE_BYTES, and ASCII content keeps the real decoded text under 25 MB.
+        let target = 16_666_668u64;
+        assert!(within_decoded_cap(Encoding::Utf16Le, target - 2));
+        assert!(!within_decoded_cap(Encoding::Utf16Le, target));
+        assert!(target <= MAX_FILE_BYTES);
+        let mut left = target - prefix.len() as u64;
+        let chunk = [b'a', 0].repeat(4096);
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        use std::io::Write;
+        while left > 0 {
+            let count = left.min(chunk.len() as u64) as usize;
+            file.write_all(&chunk[..count]).unwrap();
+            left -= count as u64;
+        }
+        drop(file);
+        let result = reread(&registry, &token, true, 0, true);
+        let ReadResult::Changed {
+            text: Some(text),
+            generation: 1,
+            encoding: "utf-16le",
+            eol: "crlf",
+        } = result
+        else {
+            panic!("expected a full read, got {result:?}");
+        };
+        assert_eq!(text.len(), 8_333_333);
+        assert!(text.starts_with("one\r\naaa"));
+        let binding = lock(&registry);
+        let binding = binding.get(&token).unwrap();
+        assert_eq!(
+            (
+                binding.len,
+                binding.generation,
+                binding.encoding,
+                binding.eol
+            ),
+            (target, 1, Encoding::Utf16Le, Eol::Crlf)
+        );
+    }
+
+    struct RepeatedBytes {
+        remaining: u64,
+    }
+
+    impl Read for RepeatedBytes {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 {
+                return Ok(0);
+            }
+            let count = (buf.len() as u64).min(self.remaining) as usize;
+            buf[..count].fill(b'x');
+            self.remaining -= count as u64;
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_file_that_grows_past_either_cap_during_the_tail_read_falls_back() {
+        let mut buffer = vec![0u8; 64 * 1024];
+        // Two bytes past the raw cap, as if the writer grew the file after opened.len() was checked.
+        let raw_limit = read_tail(
+            &mut RepeatedBytes { remaining: 2 },
+            &mut buffer,
+            &mut Sha256::new(),
+            MAX_FILE_BYTES - 1,
+            Encoding::Utf8,
+        );
+        assert!(matches!(raw_limit, Ok(None)));
+        // Two UTF-16 bytes can cross the decoded cap while the raw total is still under 25 MB.
+        let len = 16_666_666;
+        assert!(within_decoded_cap(Encoding::Utf16Le, len));
+        assert!(!within_decoded_cap(Encoding::Utf16Le, len + 2));
+        let decoded_limit = read_tail(
+            &mut RepeatedBytes { remaining: 2 },
+            &mut buffer,
+            &mut Sha256::new(),
+            len,
+            Encoding::Utf16Le,
+        );
+        assert!(matches!(decoded_limit, Ok(None)));
     }
 
     /// #329 measurement: a 20.0 MB busy `.log` (100-byte lines) with one line appended before each
