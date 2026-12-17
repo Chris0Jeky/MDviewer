@@ -21,10 +21,24 @@ export interface FakeSeed {
   templates?: Record<string, [string, string]>;
   /** Where Save As "chooses" to write. */
   saveAs?: { name: string; dir: string };
+  /** Files passed at launch, [name, text]: the first `take_pending_files` returns them, bound. */
+  pending?: Array<[string, string]>;
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
+  /** Emit `mdviewer:files-changed` when a patch writes, as the native watcher can before the reply (#345). */
+  watch?: boolean;
 }
-export interface FakeState { calls: Array<[string, Record<string, unknown>]> }
+export interface FakeState {
+  calls: Array<[string, Record<string, unknown>]>;
+  /** Current text of each bound file by token. */
+  files: Record<string, string>;
+  /** Bodies of `save_export` calls (Save a copy), base64 in order. */
+  savedExports: string[];
+  /** Deliver a host event to the listeners the shell registered. */
+  emit(event: string, payload: unknown): void;
+  /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
+  forward(files: Array<[string, string]>): void;
+}
 declare global { interface Window { __fake: FakeState } }
 
 export const fakeEntry = (id: string, name: string, dir: string): FakeEntry => ({ id, name, dir, path: `${dir}\\${name}`, at: 1 });
@@ -37,12 +51,64 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       seen: new Set<string>(),
       files: new Map<string, { name: string; text: string; generation: number }>(),
     };
-    const fake: FakeState = { calls: [] };
+    const callbacks = new Map<number, (payload: unknown) => void>();
+    const listeners = new Map<string, number[]>();
+    const emit = (event: string, payload: unknown): void => {
+      for (const id of [...(listeners.get(event) ?? [])]) {
+        callbacks.get(id)?.({ event, id: 0, payload });
+      }
+    };
+    const pending: Array<[string, string]> = [...(seed.pending ?? [])];
+    let pendingSequence = 0;
+    const fake: FakeState = {
+      calls: [], files: {}, savedExports: [], emit,
+      forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
+    };
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
+    const remember = (token: string, name: string, text: string, generation: number): void => {
+      state.files.set(token, { name, text, generation });
+      fake.files[token] = text;
+    };
     const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
-      take_pending_files: () => empty,
+      take_pending_files: () => {
+        const launch = pending.splice(0).map(([name, text]) => {
+          const token = `p${++pendingSequence}`.padEnd(32, "0");
+          remember(token, name, text, 0);
+          return { name, text, bytes: text.length, token, path: `C:\\work\\${name}`, dir: "C:\\work", encoding: "utf-8", eol: "lf" };
+        });
+        return { documents: launch, errors: [], canceled: false };
+      },
+      // The A2 line patch: each patch replaces one line whose current text is `expect`.
+      patch_document: ({ token, patches }) => {
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        const changes = patches as Array<{ line: number; expect: string; replace: string }>;
+        if (!changes.length || changes.length > 256
+          || changes.some(patch => !Number.isInteger(patch.line) || patch.line < 1 || /[\0\r\n]/.test(patch.expect) || /\0/.test(patch.replace))) {
+          return { outcome: "failed", code: "invalid" };
+        }
+        const lines = file.text.split(/\r\n|\r|\n/);
+        const misplaced = changes.findIndex(patch => /[\r\n]/.test(patch.replace) || lines[patch.line - 1] !== patch.expect);
+        if (misplaced >= 0) return { outcome: "unplaced", index: misplaced, text: file.text };
+        for (const patch of changes) lines[patch.line - 1] = patch.replace;
+        file.text = lines.join("\n");
+        file.generation += 1;
+        fake.files[token as string] = file.text;
+        // The native watcher can report the write before this reply reaches the shell.
+        if (seed.watch) emit("mdviewer:files-changed", [token]);
+        return { outcome: "saved", generation: file.generation, text: file.text };
+      },
+      // Host re-read after a change notification (reload.rs settle): our own write echoes the
+      // text with the new generation while the webview still holds the old generation.
+      read_document: ({ token, adopt, generation }) => {
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        if (file.generation === generation) return { outcome: "unchanged" };
+        return { outcome: "changed", text: adopt ? file.text : null, generation: file.generation, encoding: "utf-8", eol: "lf" };
+      },
+      "plugin:event|unlisten": () => null,
       session_restore: () => empty,
       library_list: () => ({ recent: state.recent, pinned: state.pinned, projects: state.projects }),
       library_read_template: ({ id }) => {
@@ -64,25 +130,9 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         const [name, text] = seed.texts?.[id as string] ?? ["missing.md", "# Missing\n"];
         state.seen.add(id as string);
         const token = (id as string).padEnd(32, "0");
-        state.files.set(token, { name, text, generation: 0 });
+        remember(token, name, text, 0);
         const document = { name, text, bytes: text.length, token, path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
         return { documents: [document], errors: [], canceled: false };
-      },
-      patch_document: ({ token, patches }) => {
-        const file = state.files.get(token as string);
-        if (!file) return { outcome: "failed", code: "revoked" };
-        const changes = patches as Array<{ line: number; expect: string; replace: string }>;
-        if (!changes.length || changes.length > 256
-          || changes.some(patch => !Number.isInteger(patch.line) || patch.line < 1 || /[\0\r\n]/.test(patch.expect) || /\0/.test(patch.replace))) {
-          return { outcome: "failed", code: "invalid" };
-        }
-        const lines = file.text.split(/\r\n|\r|\n/);
-        const misplaced = changes.findIndex(patch => /[\r\n]/.test(patch.replace) || lines[patch.line - 1] !== patch.expect);
-        if (misplaced >= 0) return { outcome: "unplaced", index: misplaced, text: file.text };
-        for (const patch of changes) lines[patch.line - 1] = patch.replace;
-        file.text = lines.join("\n");
-        file.generation += 1;
-        return { outcome: "saved", generation: file.generation, text: file.text };
       },
       library_pin: ({ id }) => {
         const found = state.recent.find(item => item.id === id);
@@ -96,6 +146,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       },
       library_forget: ({ id }) => { state.recent = state.recent.filter(item => item.id !== id); },
       library_mark_seen: ({ id }) => { state.seen.add(id as string); },
+      library_mark_seen_many: ({ ids }) => { for (const id of ids as string[]) state.seen.add(id); },
       library_clear: () => { state.recent = []; state.pinned = []; state.projects = []; },
       save_document_as: () => {
         if (!seed.saveAs) return { outcome: "canceled" };
@@ -107,13 +158,28 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
-      "plugin:event|listen": () => ++callback,
+      save_export: body => {
+        const bytes = body instanceof Uint8Array ? body : new Uint8Array(body as unknown as ArrayBuffer);
+        let text = "";
+        for (const byte of bytes) text += String.fromCharCode(byte);
+        fake.savedExports.push(btoa(text));
+        return { canceled: false };
+      },
+      "plugin:event|listen": ({ event, handler }) => {
+        const id = ++callback;
+        listeners.set(event as string, [...(listeners.get(event as string) ?? []), handler as number]);
+        return id;
+      },
     };
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
         metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
-        transformCallback: () => ++callback,
+        transformCallback: (fn: (payload: unknown) => void) => {
+          const id = ++callback;
+          callbacks.set(id, fn);
+          return id;
+        },
         convertFileSrc: (path: string) => path,
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
           // Byte bodies (Save) are not recorded; only command names and object arguments.
@@ -128,3 +194,6 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
 
 /** Command names the shell sent, in order. */
 export const fakeCalls = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.calls.map(([cmd]) => cmd));
+
+/** Export bodies the shell sent to `save_export` (Save a copy), as base64 in order. */
+export const fakeSavedExports = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.savedExports);
