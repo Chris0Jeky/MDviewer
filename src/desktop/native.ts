@@ -57,6 +57,11 @@ export type ReadResult =
     outcome: "changed"; text: string | null; generation: number;
     encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be"; eol: "lf" | "crlf" | "cr" | "mixed" | "none";
   }
+  /** An append-only file (`.log`, `.jsonl`, `.ndjson`) grew from the bytes this document holds. */
+  | {
+    outcome: "appended"; appended: string; generation: number; size: number;
+    encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be"; eol: "lf" | "crlf" | "cr" | "mixed" | "none";
+  }
   | { outcome: "missing" }
   | { outcome: "failed"; code: string };
 
@@ -92,8 +97,12 @@ export interface Host {
   /** Ask for a destination, then save and rebind there. */
   saveDocumentAs(token: string | null, name: string, text: string, acceptLf: boolean): Promise<SaveResult>;
   releaseDocument(token: string): Promise<void>;
-  /** Re-read a bound file after a change notification; `adopt` moves the binding to the new bytes. */
-  readDocument(token: string, adopt: boolean, generation: number): Promise<ReadResult>;
+  /**
+   * Re-read a bound file after a change notification; `adopt` moves the binding to the new bytes.
+   * `tail` allows the digest-checked append result for append-only kinds (`.log`, `.jsonl`,
+   * `.ndjson`); an explicit Reload omits it to demand the whole file.
+   */
+  readDocument(token: string, adopt: boolean, generation: number, tail?: boolean): Promise<ReadResult>;
   /** The library (S4). Entries are opaque ids. */
   library: {
     list(): Promise<LibraryView>;

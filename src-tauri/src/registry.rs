@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub use crate::file_policy::{Encoding, Eol, FileIdentity};
+pub use crate::file_policy::{Encoding, Eol, EolState, FileIdentity};
 use crate::file_policy::{ReadRevision, MAX_BATCH_FILES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -33,6 +33,8 @@ pub struct Binding {
     pub len: u64,
     pub encoding: Encoding,
     pub eol: Eol,
+    /// Detector state for incremental tail reads; `eol` is its reported style.
+    pub eol_state: EolState,
     pub generation: u64,
 }
 
@@ -97,7 +99,7 @@ pub fn capture_revision(file: &File, raw: &[u8]) -> ReadRevision {
 }
 
 #[cfg(windows)]
-fn file_identity(file: &File) -> Option<FileIdentity> {
+pub(crate) fn file_identity(file: &File) -> Option<FileIdentity> {
     use std::mem::{size_of, MaybeUninit};
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -127,7 +129,7 @@ fn file_identity(file: &File) -> Option<FileIdentity> {
 }
 
 #[cfg(not(windows))]
-fn file_identity(_: &File) -> Option<FileIdentity> {
+pub(crate) fn file_identity(_: &File) -> Option<FileIdentity> {
     None
 }
 
@@ -144,6 +146,7 @@ mod tests {
             len: 0,
             encoding: Encoding::Utf8,
             eol: Eol::None,
+            eol_state: EolState::default(),
             generation: 0,
         }
     }

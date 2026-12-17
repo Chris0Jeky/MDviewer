@@ -1205,7 +1205,7 @@ async function followChange(token: string): Promise<void> {
   const epoch = modeEpoch;
   const sent = target.binding?.generation ?? 0;
   let result: ReadResult;
-  try { result = await native.readDocument(token, !target.dirty, sent); }
+  try { result = await native.readDocument(token, !target.dirty, sent, true); }
   catch { return; } // A failed re-read changes nothing; the next notification retries.
   if (changingMode) { pendingFollow.add(token); return; }
   // A write-back of ours may still be in flight: its watcher echo can return the written text with
@@ -1227,6 +1227,25 @@ async function followChange(token: string): Promise<void> {
   if (result.outcome === "missing") {
     docs.markDisk(token, "missing");
     report(`${current.name} was moved or deleted. Your text is still open. ${SAVE_AS_HINT}`);
+    syncDocuments();
+    return;
+  }
+  if (result.outcome === "appended") {
+    if (current.dirty) {
+      // Typed meanwhile: keep the edits and mark the conflict, as for a full change.
+      dismissedConflicts.delete(token);
+      refollowed.delete(token);
+      docs.markDisk(token, "changed");
+      syncDocuments();
+      return;
+    }
+    if (!docs.applyAppend(current, result)) return;
+    refollowed.delete(token);
+    if (current.owner === "reader") {
+      const doc = docs.reader.documents.find(open => open.id === current.id);
+      if (doc) writeback.checkOverwritten(doc);
+    }
+    if (current.owner === "reader" && docs.reader.activeId === current.id) void render();
     syncDocuments();
     return;
   }
@@ -1262,7 +1281,8 @@ async function reloadFromDisk(): Promise<void> {
   const epoch = modeEpoch;
   reloading.add(token);
   let result: ReadResult | null;
-  try { result = await native.readDocument(token, true, target.binding.generation).catch(() => null); }
+  // An explicit Reload always asks for the whole file, never an incremental tail.
+  try { result = await native.readDocument(token, true, target.binding.generation, false).catch(() => null); }
   finally { reloading.delete(token); }
   if (changingMode || epoch !== modeEpoch) {
     // The owner changed while this read ran: the watcher path follows it under the new owner.
@@ -1281,13 +1301,17 @@ async function reloadFromDisk(): Promise<void> {
     refollowed.delete(token);
     if (now.owner === "reader" && docs.reader.activeId === now.id) void render();
     report(`Reloaded ${target.name} from disk.`);
+  } else if (result?.outcome === "appended" && !now.dirty && docs.applyAppend(now, result)) {
+    refollowed.delete(token);
+    if (now.owner === "reader" && docs.reader.activeId === now.id) void render();
+    report(`Reloaded ${target.name} from disk.`);
   } else if (result?.outcome === "unchanged") {
     docs.markDisk(token, "synced");
     report(`${target.name} already matches the file on disk.`);
   } else if (result?.outcome === "missing") {
     docs.markDisk(token, "missing");
     report(`${target.name} was moved or deleted. Your text is still open. ${SAVE_AS_HINT}`);
-  } else if (!result || result.outcome === "failed") {
+  } else if (!result || result.outcome === "failed" || result.outcome === "appended") {
     report(`Could not reload ${target.name} from disk. Try again.`);
   }
   syncDocuments();
