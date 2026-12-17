@@ -816,7 +816,7 @@ unrelated common grammar assets unloaded until Export PDF… prepares the worksp
 Readable data, D3 webview half (`docs/design/READABLE_DATA.md`). `src/app/renderText.ts`
 `renderTextOf(name, text, scale?)` is the one seam from document text to render text: Markdown
 renders as written; a data document (`dataDocumentKind`: JSON, JSON Lines, YAML, TOML, CSV/TSV, plain
-text) renders `toReadable(...).markdown` from `src/data/`, with budgets scaled by the reader's
+text, HTML, source code and diffs; READABLE_DATA.md D7) renders `toReadable(...).markdown` from `src/data/`, with budgets scaled by the reader's
 "Show more" (doubles) and lifted by "Show all". The reader and the Edit preview (`main.ts`
 `render`) and the PDF workspace (`App.ts`, before front matter) all call it; the document keeps
 its raw text, which the editors show and Save writes (`markdownFilename` keeps a data

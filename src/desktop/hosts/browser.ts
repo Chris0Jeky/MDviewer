@@ -12,8 +12,8 @@ import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, enc
  * Save re-reads the file and compares its bytes (size, then SHA-256) with what this document
  * last read or wrote before writing: it checks for outside changes before writing,
  * but a write by another program between that check and the commit is not excluded (the
- * native host holds the file open across that window; a browser cannot). Nothing here is
- * persisted: tokens and handles live in page memory until W5 adds the handle store.
+ * native host holds the file open across that window; a browser cannot). Document tokens live
+ * in page memory; only handles and display metadata are persisted (W5 `handle-store.ts`).
  */
 
 // The parts of the File System Access API this host uses (Chromium; not in lib.dom yet).
@@ -42,7 +42,12 @@ function overLineCap(text: string): boolean {
 }
 const DOCUMENT_TYPES: PickerType[] = [
   { description: "Markdown", accept: { "text/markdown": [".md", ".markdown"] } },
-  { description: "Data and text", accept: { "text/plain": [".json", ".jsonc", ".jsonl", ".ndjson", ".txt", ".log", ".yaml", ".yml", ".toml", ".csv", ".tsv"] } },
+  { description: "Data and text", accept: { "text/plain": [
+    ".json", ".jsonc", ".jsonl", ".ndjson", ".txt", ".log", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".html", ".htm",
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".go", ".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
+    ".php", ".rb", ".kt", ".kts", ".swift", ".scala", ".sh", ".bash", ".zsh", ".ps1", ".sql", ".css", ".vue", ".svelte",
+    ".graphql", ".gql", ".r", ".tex", ".latex", ".mk", ".tf", ".hcl", ".nginx", ".dockerfile", ".diff", ".patch",
+  ] } },
   { description: "PDF", accept: { "application/pdf": [".pdf"] } },
 ];
 /** PDFs (PDF_WORKBENCH.md, P1b): opened by handle, read on demand by `readPdf`, never decoded as text. */
@@ -112,7 +117,7 @@ async function readOne(handle: Handle, prompt: "request" | "query", limit: numbe
     return { name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" };
   }
   if (!documentExtension(handle.name)) {
-    throw new Error("Only Markdown, JSON, JSON Lines, YAML, TOML, CSV, TSV, HTML and plain text (.txt, .log) files are supported.");
+    throw new Error("Only Markdown, PDF, data, text, HTML, source code and diff (.diff, .patch) files are supported.");
   }
   const allowed = prompt === "query" ? await queryOnly(handle) : await permitted(handle, "read");
   if (!allowed) {

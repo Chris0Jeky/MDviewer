@@ -2,8 +2,9 @@ import { dataKindOf, prepare, toReadable, type DataKind, type Readable } from ".
 
 /**
  * The one place where a document's text becomes its render text (READABLE_DATA.md, "The seam").
- * Markdown renders as written. A data document (JSON, JSON Lines, plain text) renders its
- * readable view; the document keeps its raw text, which Edit shows and Save writes. The reader,
+ * Markdown renders as written. A data document (JSON, JSON Lines, YAML, TOML, CSV/TSV, plain
+ * text, HTML, source code, diff) renders its readable view; the document keeps its raw text,
+ * which Edit shows and Save writes. The reader,
  * the Edit preview and the PDF workspace all call this, so the three views cannot drift.
  */
 export interface DataView {
@@ -17,10 +18,11 @@ export interface RenderText {
   data: DataView | null;
 }
 
-/** Every format `src/data/` reads (D1, D4). */
-const OPENABLE: ReadonlySet<DataKind> = new Set(["json", "jsonl", "text", "yaml", "toml", "csv", "html"]);
+/** Every format `src/data/` reads (D1, D4, D7). */
+const OPENABLE: ReadonlySet<DataKind> = new Set(["json", "jsonl", "text", "yaml", "toml", "csv", "html", "code", "diff"]);
 const LABELS: Record<DataKind, string> = {
   json: "JSON", jsonl: "JSON Lines", yaml: "YAML", toml: "TOML", csv: "CSV", text: "Plain text", html: "HTML",
+  code: "Source code", diff: "Diff",
 };
 /** The data kind a file opens as, or null for Markdown (and for formats not yet supported). */
 export function dataDocumentKind(fileName: string): DataKind | null {

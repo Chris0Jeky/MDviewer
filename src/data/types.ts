@@ -1,11 +1,11 @@
-export type DataKind = "json" | "jsonl" | "yaml" | "toml" | "csv" | "text" | "html";
+export type DataKind = "json" | "jsonl" | "yaml" | "toml" | "csv" | "text" | "html" | "code" | "diff";
 
 export interface ReadableOptions {
   fileName?: string;
   timeZone?: string;
   maxValues?: number;
   maxRecords?: number;
-  /** Plain text: lines shown before the view is cut (default 20,000). */
+  /** Text-shaped kinds (plain text, source code, diff): lines shown before the view is cut (default 20,000). */
   maxLines?: number;
 }
 

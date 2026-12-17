@@ -115,6 +115,32 @@ test("Export PDF paginates the readable view", async ({ page }) => {
   await expect(page.locator("#editor-input")).toHaveValue(CONFIG);
 });
 
+test("source code and diff files open as readable views (D7)", async ({ page }) => {
+  const code = "export const answer: number = 42;\nconsole.log(answer);\n";
+  const patch = [
+    "diff --git a/app.ts b/app.ts",
+    "--- a/app.ts",
+    "+++ b/app.ts",
+    "@@ -1 +1 @@",
+    "-export const answer: number = 41;",
+    "+export const answer: number = 42;",
+    "",
+  ].join("\n");
+  await openFiles(page, [{ name: "app.ts", text: code }, { name: "fix.patch", text: patch }]);
+  await ready(page);
+  await expect(doc(page).locator("h1").first()).toHaveText("app.ts");
+  await expect(doc(page)).toContainText("TypeScript · ");
+  await expect(doc(page).locator("pre")).toContainText("export const answer: number = 42;");
+  await expect(page.locator("#reader-status")).toContainText("Source code");
+  await selectDocument(page, "fix.patch");
+  await ready(page);
+  await expect(doc(page).locator("h1").first()).toHaveText("fix.patch");
+  await expect(doc(page)).toContainText("1 file · +1 −1 lines");
+  await expect(doc(page).getByRole("heading", { name: "app.ts" })).toBeVisible();
+  await expect(doc(page).locator("pre")).toContainText("+export const answer: number = 42;");
+  await expect(page.locator("#reader-status")).toContainText("Diff");
+});
+
 test("a transcript-shaped JSON Lines file reads as a conversation", async ({ page }) => {
   const chat = [
     JSON.stringify({ role: "user", content: "Please list the files." }),
