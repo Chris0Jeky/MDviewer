@@ -377,6 +377,57 @@ second
         );
     }
 
+    /// The browser host mirrors this validation (`browser.ts` patchDocument, #325): patches
+    /// are checked in order, so the first patch decides — an unplaced patch 1 beats a
+    /// malformed patch 2, and the 65,536-code-point per-line cap is `Invalid`, like a NUL.
+    #[test]
+    fn validation_is_in_order_and_the_line_cap_is_invalid() {
+        let raw = b"- [ ] One\n- [ ] Two\n";
+        assert_eq!(
+            apply(
+                raw,
+                &[
+                    patch(1, None, "- [ ] Gone", "- [x] Gone"),
+                    patch(2, None, "- [ ] Two", "a\0b"),
+                ]
+            ),
+            Err(PatchError::Unplaced(0))
+        );
+        assert_eq!(
+            apply(
+                raw,
+                &[
+                    patch(1, None, "- [ ] One", "a\0b"),
+                    patch(2, None, "- [ ] Gone", "- [x] Gone"),
+                ]
+            ),
+            Err(PatchError::Invalid(0))
+        );
+        assert_eq!(
+            apply(
+                raw,
+                &[
+                    patch(1, None, "- [ ] One", "- [x] One"),
+                    patch(0, None, "- [ ] Two", "- [x] Two"),
+                ]
+            ),
+            Err(PatchError::Invalid(1))
+        );
+        let over = "x".repeat(MAX_LINE_CHARS + 1);
+        assert_eq!(
+            apply(raw, &[patch(1, None, "- [ ] One", &over)]),
+            Err(PatchError::Invalid(0))
+        );
+        assert_eq!(
+            apply(raw, &[patch(1, None, &over, "y")]),
+            Err(PatchError::Invalid(0))
+        );
+        // Exactly at the cap places, astral characters counting once each.
+        let emoji = "😀".repeat(MAX_LINE_CHARS);
+        let (bytes, _) = apply(raw, &[patch(1, None, "- [ ] One", &emoji)]).unwrap();
+        assert_eq!(bytes.len(), emoji.len() + b"\n- [ ] Two\n".len());
+    }
+
     #[test]
     fn a_multi_patch_change_is_all_or_nothing() {
         let raw = b"( ) red <!-- id: r -->\n(x) green <!-- id: g -->\n( ) blue\n";

@@ -75,7 +75,11 @@ export interface Host {
    * them as unbound copies). `copies` hands back files that have no file behind them, to be
    * read as copies. Call synchronously inside the drop event: the items expire after it.
    */
-  openDropped?(items: DataTransferItemList): Promise<OpenBatch | { copies: File[] }> | null;
+  /**
+   * Bound handles open as an `OpenBatch`; items with no usable handle fall back to copies
+   * for the shell to read itself — alone (`copies`) or beside the bound batch (`opened`).
+   */
+  openDropped?(items: DataTransferItemList): Promise<OpenBatch | { copies: File[]; opened?: OpenBatch }> | null;
   external(url: string): Promise<void>;
   /** Paint the native window and webview behind the reader to match the active screen theme. */
   setBackgroundColor?(color: string): Promise<void>;

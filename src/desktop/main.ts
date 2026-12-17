@@ -599,14 +599,14 @@ async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolea
   else { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale read adds its tab without taking the active mark
 }
 
-function commitBatch(batch: OpenBatch, request: number): void {
-  if (changingMode) { queuedBatches.push({ batch, request }); return; }
+function commitBatch(batch: OpenBatch, request: number, retainedErrors: readonly string[] = []): string[] {
+  if (changingMode) { queuedBatches.push({ batch, request }); return []; }
   const pdfDocuments = batch.documents.filter(doc => doc.kind === "pdf");
   if (pdfDocuments.length) {
     batch = { ...batch, documents: batch.documents.filter(doc => doc.kind !== "pdf") };
     void openNativePdfs(pdfDocuments, !batch.documents.length && request === generation, request);
   }
-  const errors = batch.errors.map(error => `${error.name}: ${error.message}`);
+  const errors = [...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)];
   const previousActiveId = docs.reader.activeId;
   const keepPdf = pdfShown() && request !== generation;
   errors.push(...docs.addBatch(batch.documents, request === generation));
@@ -615,6 +615,7 @@ function commitBatch(batch: OpenBatch, request: number): void {
   if (errors.length) report(errors.join(" "));
   // Capture the notices for this batch only, after publishing its immediate errors.
   if (!app && batch.documents.length && docs.reader.activeId !== previousActiveId) void render(errors);
+  return errors;
 }
 
 function canRestoreDocument(doc: Readonly<Pick<Doc, "name" | "text">>): boolean {
@@ -624,7 +625,7 @@ function canRestoreDocument(doc: Readonly<Pick<Doc, "name" | "text">>): boolean 
   return errors.length === 0;
 }
 
-async function readFiles(files: File[]): Promise<void> {
+async function readFiles(files: File[], retainedErrors: readonly string[] = []): Promise<void> {
   const request = ++generation;
   const batch: OpenBatch = { documents: [], errors: [], canceled: false };
   let total = 0;
@@ -662,8 +663,8 @@ async function readFiles(files: File[]): Promise<void> {
   // Only the newest import may take the view (a slow PDF read must not override a later choice).
   const showPdfNow = openedPdf && !batch.documents.length && request === generation && !app && !changingMode;
   if (showPdfNow) { pdfs.activeId = pdfs.lastAdded; focusPdf(); }
-  commitBatch(batch, request);
-  if (showPdfNow) void render(batch.errors.map(error => `${error.name}: ${error.message}`));
+  commitBatch(batch, request, retainedErrors);
+  if (showPdfNow) void render([...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)]);
   else if (openedPdf) { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale import adds its tab without taking the active mark
 }
 
@@ -1101,13 +1102,16 @@ window.addEventListener("drop", event => {
   void readFiles(Array.from(event.dataTransfer.files));
 });
 
-async function openBound(dropped: Promise<OpenBatch | { copies: File[] }>): Promise<void> {
+async function openBound(dropped: Promise<OpenBatch | { copies: File[]; opened?: OpenBatch }>): Promise<void> {
   const request = ++generation;
   report("");
   try {
     const batch = await dropped;
-    if ("copies" in batch) await readFiles(batch.copies);
-    else commitBatch(batch, request);
+    if ("copies" in batch) {
+      // Keep the bound portion's errors visible after the copies are read (readFiles reports its own).
+      const openedErrors = batch.opened ? commitBatch(batch.opened, request) : [];
+      if (batch.copies.length) await readFiles(batch.copies, openedErrors);
+    } else commitBatch(batch, request);
   } catch (error) { report(`Could not open files: ${errorText(error)}`); }
 }
 
