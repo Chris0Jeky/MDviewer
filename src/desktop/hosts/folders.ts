@@ -38,6 +38,15 @@ export class NeedsFolder extends Error {
 
 export const MAX_PROJECTS = 64;
 
+/** A granted project as the handle store persists it (W5). */
+export interface FolderProject { id: string; handle: DirHandle; at: number }
+/** Per-scan metadata from the persisted library: stored ids to reuse and seen stamps by relative path. */
+export interface ScanSeeds { ids?: ReadonlyMap<string, string>; seen?: ReadonlyMap<string, number> }
+/** What a scanned file id resolves to (W5). */
+export interface ScannedInfo {
+  handle: FileSystemFileHandle; projectId: string; projectName: string; relative: string; name: string;
+}
+
 export interface FolderDeps {
   /** Open files as bound documents (the host's ordinary open). */
   open(handles: FileSystemFileHandle[]): Promise<OpenBatch>;
@@ -85,9 +94,32 @@ export function createFolders(deps: FolderDeps) {
   const scanned = new Map<string, Scanned>();
   /** In-flight scans by project id, coalesced so concurrent callers never interleave map updates. */
   const scans = new Map<string, Promise<ProjectScan>>();
-  /** Ids are opaque and never reused after Clear, as native `library::Ids`. */
-  let nextScanId = 0;
   const clock = deps.now ?? (() => performance.now());
+
+  /**
+   * Mirror the persisted project list (W5): existing projects keep their resolved ids and
+   * scanned entries, new ones get a fresh id map, and removed/cleared ones drop out. Never
+   * touches permissions or handles' contents.
+   */
+  function sync(restored: ReadonlyArray<FolderProject>): void {
+    const existing = new Map(projects.map(project => [project.id, project]));
+    const next: Project[] = [];
+    const keep = new Set<string>();
+    for (const item of restored) {
+      keep.add(item.id);
+      const known = existing.get(item.id);
+      if (known) {
+        known.handle = item.handle;
+        known.at = item.at;
+        next.push(known);
+      } else {
+        next.push({ id: item.id, handle: item.handle, at: item.at, ids: new Map() });
+      }
+    }
+    projects = next;
+    for (const [key, file] of scanned) if (!keep.has(file.project.id)) scanned.delete(key);
+    for (const id of [...scans.keys()]) if (!keep.has(id)) scans.delete(id);
+  }
 
   const entry = (project: Project): LibraryEntry => ({ id: project.id, name: project.handle.name, dir: "", path: project.handle.name, at: project.at });
 
@@ -113,7 +145,7 @@ export function createFolders(deps: FolderDeps) {
   }
 
   /** The bounded walk of `library.rs` `scan`: depth 8, 5,000 files, 10,000 directories, 5 s, the same skips and listings. */
-  async function runScan(project: Project): Promise<ProjectScan> {
+  async function runScan(project: Project, seeds?: ScanSeeds): Promise<ProjectScan> {
     if (!projects.includes(project)) throw projectGone();
     if (!await readable(project.handle)) {
       if (!projects.includes(project)) throw projectGone();
@@ -149,10 +181,11 @@ export function createFolders(deps: FolderDeps) {
             if (!projects.includes(project)) throw projectGone();
             const key = JSON.stringify(path);
             let id = project.ids.get(key);
-            if (!id) { id = `s${++nextScanId}`; project.ids.set(key, id); }
+            if (!id) { id = newId(); project.ids.set(key, id); }
             const relative = path.join("/");
+            const seenAt = seeds?.seen?.get(relative.toLowerCase());
             files.push({ id, name, relative, path: `${project.handle.name}/${relative}`, modified,
-              agent: isAgentFile(path) || isAgentData(path), unseen: false });
+              agent: isAgentFile(path) || isAgentData(path), unseen: seenAt === undefined || modified > seenAt });
             found.push({ id, segments: path, handle });
           }
         }
@@ -183,6 +216,28 @@ export function createFolders(deps: FolderDeps) {
   return {
     list: (): LibraryEntry[] => projects.map(entry),
     has: (id: string): boolean => projects.some(project => project.id === id),
+    /** Mirror persisted projects without dropping ids/scans of surviving projects. */
+    sync,
+    projectInfo(id: string): FolderProject | undefined {
+      const project = projects.find(item => item.id === id);
+      return project ? { id: project.id, handle: project.handle, at: project.at } : undefined;
+    },
+    /** The scanned file behind an id (W5 library open/pin/mark-seen). */
+    fileInfo(id: string): ScannedInfo | undefined {
+      const file = scanned.get(id);
+      if (!file || !projects.includes(file.project)) return undefined;
+      const relative = file.segments.join("/");
+      return { handle: file.handle, projectId: file.project.id, projectName: file.project.handle.name, relative, name: file.handle.name };
+    },
+    /** Where a file handle lives inside a granted folder (recent/pinned opens inside a project). */
+    async locateHandle(handle: FileSystemFileHandle): Promise<{ projectId: string; projectName: string; relative: string } | null> {
+      let best: { project: Project; segments: string[] } | null = null;
+      for (const project of projects) {
+        const segments = await project.handle.resolve(handle).catch(() => null);
+        if (segments?.length && (!best || segments.length > best.segments.length)) best = { project, segments };
+      }
+      return best ? { projectId: best.project.id, projectName: best.project.handle.name, relative: best.segments.join("/") } : null;
+    },
 
     /** Grant a folder; the same folder twice is one project. Resolves to its id, or null on cancel. */
     async add(): Promise<string | null> {
@@ -203,12 +258,18 @@ export function createFolders(deps: FolderDeps) {
     clear(): void { projects = []; scanned.clear(); scans.clear(); },
 
     /** The bounded walk of `library.rs` `scan`: depth 8, 5,000 files, 10,000 directories, 5 s, the same skips and listings. */
-    scan(id: string): Promise<ProjectScan> {
+    scan(id: string, seeds?: ScanSeeds): Promise<ProjectScan> {
       const project = projects.find(item => item.id === id);
       if (!project) return Promise.reject(new Error("This project is no longer in the library."));
+      if (seeds?.ids) {
+        for (const [relative, fileId] of seeds.ids) {
+          const key = JSON.stringify(relative.split("/"));
+          if (!project.ids.has(key)) project.ids.set(key, fileId);
+        }
+      }
       const existing = scans.get(id);
       if (existing) return existing;
-      const tracked = runScan(project).finally(() => { if (scans.get(id) === tracked) scans.delete(id); });
+      const tracked = runScan(project, seeds).finally(() => { if (scans.get(id) === tracked) scans.delete(id); });
       scans.set(id, tracked);
       return tracked;
     },

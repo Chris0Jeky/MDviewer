@@ -638,3 +638,70 @@ describe("browser host: PDFs (PDF_WORKBENCH.md, P1b)", () => {
     expect(batch.errors).toEqual([{ name: "beyond.pdf", message: "This file is not a PDF." }]);
   });
 });
+
+describe("browser host: library and session wiring (W5)", () => {
+  it("records successful opens and saves as recent, and never records a failed open", async () => {
+    const notes = new FakeHandle("notes.md", utf8("# Notes\n"));
+    const doc = await open(notes);
+    let view = await host.library.list();
+    expect(view.recent.map(entry => entry.name)).toEqual(["notes.md"]);
+    expect(view.recent[0]?.id).toBeTruthy();
+
+    pick = [new FakeHandle("bad.bin", utf8("nope"))];
+    const failed = await host.open();
+    expect(failed.documents).toEqual([]);
+    expect(failed.errors).toHaveLength(1);
+    expect((await host.library.list()).recent.map(entry => entry.name)).toEqual(["notes.md"]);
+
+    saveTo = new FakeHandle("saved.md", utf8(""));
+    const saved = await host.saveDocumentAs(doc.token!, "saved.md", "# Saved\n", false);
+    expect(saved.outcome).toBe("saved");
+    view = await host.library.list();
+    expect(view.recent.map(entry => entry.name)).toEqual(["saved.md", "notes.md"]);
+
+    const inPlace = await host.saveDocument((saved as { token: string }).token, 0, "# Saved again\n", false);
+    expect(inPlace).toMatchObject({ outcome: "saved" });
+    expect((await host.library.list()).recent[0]?.name).toBe("saved.md");
+  });
+
+  it("pins an open document, forgets and unpins by id, and reports memory-only session settings", async () => {
+    const handle = new FakeHandle("pinned.md", utf8("# Pinned\n"));
+    const doc = await open(handle);
+    expect(await host.library.pinDocument("unknown")).toBe(false);
+    expect(await host.library.pinDocument(doc.token!)).toBe(true);
+    let view = await host.library.list();
+    expect(view.pinned.map(entry => entry.name)).toEqual(["pinned.md"]);
+    expect(view.pinned[0]?.id).toBe(view.recent[0]?.id);
+    expect(await host.library.pinEntry(view.recent[0]!.id)).toBe(true);
+    expect((await host.library.list()).pinned).toHaveLength(1);
+
+    await host.library.forget(view.recent[0]!.id);
+    view = await host.library.list();
+    expect(view.recent).toEqual([]);
+    expect(view.pinned).toHaveLength(1);
+    await host.library.unpin(view.pinned[0]!.id);
+    expect((await host.library.list()).pinned).toEqual([]);
+
+    // jsdom has no IndexedDB: the host degrades to memory and says the preference was not persisted.
+    expect(await host.session.setting(null)).toEqual({ restore: true, persisted: true });
+    expect(await host.session.setting(false)).toEqual({ restore: false, persisted: false });
+    expect(await host.session.setting(null)).toEqual({ restore: false, persisted: true });
+    expect(await host.session.setting(true)).toEqual({ restore: true, persisted: false });
+    expect(await host.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
+  });
+
+  it("keeps the Library and session inert without the File System Access API", async () => {
+    Object.assign(window, { showOpenFilePicker: undefined, showSaveFilePicker: undefined });
+    vi.resetModules();
+    const inert = (await import("../src/desktop/hosts/browser")).browserHost;
+    expect(inert.available).toBe(false);
+    expect(await inert.library.list()).toEqual({ recent: [], pinned: [], projects: [] });
+    expect(await inert.library.pinDocument("token")).toBe(false);
+    expect(await inert.library.pinEntry("id")).toBe(false);
+    expect(await inert.library.addProject()).toBeNull();
+    expect(await inert.session.setting(null)).toEqual({ restore: false, persisted: false });
+    expect(await inert.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
+    await expect(inert.session.record(["token"])).resolves.toBeUndefined();
+    await expect(inert.library.clear()).resolves.toBeUndefined();
+  });
+});

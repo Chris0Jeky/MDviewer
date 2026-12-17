@@ -1,6 +1,6 @@
 # The browser host (web parity)
 
-Status: **W0, W1, W2a, W3 and W4 implemented; W2b and W5 open.** Contract: Track W in
+Status: **W0, W1, W2a, W3, W4 and W5 implemented; W2b open.** Contract: Track W in
 [`2026-11-13-complete-push.md`](2026-11-13-complete-push.md). This note records how the browser host
 meets the native file rules in [`FILE_LIFECYCLE.md`](FILE_LIFECYCLE.md) and where it cannot.
 
@@ -20,8 +20,8 @@ its file input, Save Copy download and in-memory documents.
 
 - A document is bound only to a handle the user picked (`showOpenFilePicker`), dropped
   (`DataTransferItem.getAsFileSystemHandle`, requested inside the drop event) or launched the
-  installed app with (`file_handlers` with `launchQueue`). Tokens and handles live in page memory;
-  nothing is persisted until W5.
+  installed app with (`file_handlers` with `launchQueue`). Document tokens live in page memory;
+  the handles and display metadata are kept by the W5 handle store below.
 - On open the host records the file's size, `lastModified` and SHA-256, plus its encoding and line
   endings. The rules are the native ones, mirrored in `src/desktop/hosts/codec.ts` and tested with
   the Rust cases in `tests/browser-codec.test.ts`.
@@ -95,25 +95,66 @@ PDF via Open is available on the browser host since `readPdf` landed (P1b, on ma
 branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
 cases open through the picker on both hosts rather than by drop.
 
-Not yet on the web shell (W5): the persisted Library and session restore. The browser host's
-granted folders, project scan, relative links, local images and templates are in-page only (W4
-below), so after a reload the Library is empty, Recent and Pinned stay empty, and session restore
-returns no documents. The shell still shows the Library tab, so the default flip (W2b) must state
-or hide what is not built yet.
+## Library and session (W5)
+
+- **Store.** One IndexedDB database, `mdviewer.library.v1` (object store `state`, key `library`),
+  holds a single record `{ revision, state }`. `src/desktop/hosts/handle-store.ts` opens it lazily
+  on the first library or session call, never at page load or first paint. `state` is only File
+  System Access handles and display metadata: Recent (up to 500), Pinned (up to 64), Projects (up to
+  64), seen stamps (up to 5,000), the session list (up to 32) and the reopen-on-launch preference.
+  It never holds document text, bytes, digests, sizes, encodings or line endings; `sanitizeState`
+  drops unknown fields and malformed records on every read and write. Clear library does not delete
+  the database: it writes an empty state (keeping the preference) with a bumped `clearEpoch`.
+  `tests/browser-library.test.ts` asserts the stored record carries no content marker or
+  content-derived fields; `tests/webhost-e2e/library.spec.ts` inspects the record in Chromium.
+- **Coordinator.** `src/desktop/hosts/library.ts` mirrors the native rules of `library.rs` and
+  `commands/library.rs` over the store: `list`, `scan`, `open`, `pinDocument`/`pinEntry`, `unpin`,
+  `forget`, `markSeen`/`markSeenMany` (one store write), `addProject`, `clear`, `readTemplate`, and
+  `session.record`/`restore`/`setting`, with `browser.ts` wiring them to the `Host`. Writes are
+  serialized in the page and compare-and-swap on the stored revision, so two tabs' changes merge
+  and a Clear in one tab is not undone by an open that began before it in another. A failed write
+  keeps the change in memory and reports the native errors (`The library file could not be
+  saved...`, `The library could not be cleared...`); `session.setting` returns `persisted: false`
+  when the preference only lasts this run. Without IndexedDB the coordinator degrades to memory
+  for the page. Clear still tries to write after an unreadable load once storage answers, as
+  native Clear does. Opens and saves record Recent best-effort off the open path; a Library open
+  marks a project file seen.
+- **Display metadata limits.** The browser exposes only a handle's name, not an absolute path, so
+  a project's `path` and a file's `dir`/`path` show the granted folder name (`proj`, `proj\docs`,
+  `proj/docs/a.md`) rather than a drive path. Seen stamps use `p:<projectId>:<relative lowercase>`
+  (case-folded as native `seen_key`). Stored recent/pinned/session entries keep their project id
+  and relative path so a rescan seeds the same opaque id; scan ids are random per project + path
+  and never reused after Clear or project removal.
+- **Session restore and permission.** `session.record` keeps the open bound tokens followed by
+  files carried from the last session that were not reopened (up to 32), matching native
+  `record_session`. `session.restore` reopens only handles whose permission still `queryPermission`
+  reports `granted`; it never calls `requestPermission`, so startup cannot raise a browser prompt.
+  A blocked or denied file is reported in the batch and stays in the carried list until the user
+  opens it from the Library (a click may request permission) or clears the library. With
+  reopen-on-launch off, no session is recorded, an existing stored session is emptied and restore
+  returns nothing.
+- **Browsers without File System Access (Firefox and Safari today).** `browserHost.available` is
+  false; the shell registers no Library tab and no library command, and `takePending`, `session`
+  and `library` methods return empty results without touching IndexedDB. The file input and Save
+  Copy fallbacks stay in use. `tests/webhost-e2e/library.spec.ts` asserts in Firefox that no
+  Library tab is offered and `indexedDB.open` is never called.
 
 ## Granted folders, links, images and templates (W4)
 
 - **Grant model and permissions.** A project is a folder the user picks with
   `showDirectoryPicker({ id: "mdviewer-project", mode: "read" })`; the same folder picked twice is
-  one project (`isSameEntry`), up to 64 projects. Grants and scanned files live in page memory
-  until W5, and the picker handle can be lost on reload, which is why the browser reports a lost or
-  denied grant as "Choose it again." Reading a folder or template first queries `queryPermission`
+  one project (`isSameEntry`), up to 64 projects. Resolved grants and scanned ids live in host page
+  memory, synced from the W5 handle store's persisted project handles; a scan is seeded with the
+  stored ids and seen stamps of the project's remembered files. A picker handle can still be lost
+  or denied on reload, which is why the browser reports a lost or denied grant as "Choose it
+  again." Reading a folder or template first queries `queryPermission`
   for `read`, then asks only through `requestPermission`; a denial, rejection or missing grant is
   reported as the same access error from `scan()`, `openRelative()` and `readTemplate()`, and as
   `unreadable` from `readAsset()`, never assumed. Project removal (`remove()`) drops that
   project's scanned entries immediately; `clear()` drops every project, scanned entry and queued
   scan, so old file ids and handles stop working (`open()`/`readTemplate()` also verify the
-  project is still granted). Picked handles and grant state are never persisted.
+  project is still granted). Only handles and display metadata are persisted (W5); permission
+  itself is never assumed and is queried (or, for a user action, requested) again after reload.
 - **Confinement, and its known limit.** References are resolved as segment lists relative to the
   document's folder inside the granted root (`paths.ts` `resolveReference`, mirroring
   `assets::resolve`): a leading `@` import marker, `/` and `\` separators, `./`/`../`, a dropped
@@ -174,7 +215,17 @@ or hide what is not built yet.
 
 ## Proof
 
-`tests/browser-host.test.ts` runs the host on in-memory handles. W4's proof lives in
+`tests/browser-host.test.ts` runs the host on in-memory handles, including the W5 wiring
+(recents from opens and saves, memory-only setting fallback, inert library/session without File
+System Access). `tests/browser-library.test.ts` proves the W5 coordinator on a revisioned in-memory
+store shaped like IndexedDB: round trip across a reload, caps, canonical ids, pin/unpin/forget,
+seen marks and batched mark-seen, Clear epoch and Clear after an unreadable load, session carry and
+query-only restore, persistence failures, concurrent-tab merge and Clear, templates read-only, and
+no stored content. `tests/webhost-e2e/library.spec.ts` proves in Chromium with real OPFS handles:
+Recent, Pinned, Projects and seen marks across reloads; session restore reopening a bound file;
+restore off and Clear keeping the preference; the stored record shape without content; and (with
+a prototype permission override) that startup restore queries only while a Library click requests
+and opens. In Firefox it proves no Library tab is offered and IndexedDB is never opened. W4's proof lives in
 `src/desktop/hosts/folders.ts` (handle grants, permissions, scan, stable ids, relative opens,
 templates and images) and `src/desktop/hosts/paths.ts` (pure path/scan rules), covered by
 `tests/browser-paths.test.ts` (Rust mirror cases including literal `%`,
@@ -191,8 +242,9 @@ checks byte-for-byte round trips for UTF-8, UTF-8 with BOM, UTF-16 LE and BE, an
 the outside-change refusal, and Save As. In Firefox it proves the fallback: open through the file
 input, Ctrl+S downloads a copy.
 
-Not covered by automation: the real OS pickers, permission prompts, a file on a network or removable
-drive, the installed PWA's `launchQueue`, and symlinks/junctions planted inside a granted folder
-(the browser host cannot detect them; the native host refuses reparse points). These are human
-acceptance (AI-11, added with W2; W4's folder acceptance must note the lexical-only confinement
-limit).
+Not covered by automation: the real OS pickers, real permission prompts, a file on a network or
+removable drive, the installed PWA's `launchQueue`, and symlinks/junctions planted inside a
+granted folder (the browser host cannot detect them; the native host refuses reparse points).
+Two-tab races are unit-tested with two coordinators over one revisioned store, not driven across
+two real tabs. These are human acceptance (AI-11, added with W2; W4's folder acceptance must note
+the lexical-only confinement limit).

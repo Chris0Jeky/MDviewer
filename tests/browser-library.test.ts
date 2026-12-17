@@ -1,0 +1,635 @@
+import { describe, expect, it, vi } from "vitest";
+import type { OpenBatch } from "../src/desktop/native";
+import { createFolders, type DirHandle } from "../src/desktop/hosts/folders";
+import { createBrowserLibrary } from "../src/desktop/hosts/library";
+import { emptyState, MAX_PINS, MAX_RECENT, MAX_SEEN, MAX_SESSION, sanitizeState, type LibraryStore, type StoredState } from "../src/desktop/hosts/handle-store";
+
+/**
+ * The browser library and session coordinator (web parity W5) on in-memory handles and a
+ * revisioned in-memory store shaped like IndexedDB. Real handles, IDB and reloads are exercised
+ * in tests/webhost-e2e/library.spec.ts.
+ */
+type PermissionResult = "granted" | "denied" | "prompt";
+const encoder = new TextEncoder();
+
+class FakeFileHandle {
+  readonly kind = "file" as const;
+  parent: FakeDirHandle | null = null;
+  modified: number;
+  error?: Error;
+  queryResult: PermissionResult = "granted";
+  requestResult: PermissionResult = "granted";
+  queryPermission = vi.fn(async (_options: { mode: "read" | "readwrite" }): Promise<PermissionResult> => this.queryResult);
+  requestPermission = vi.fn(async (_options: { mode: "read" | "readwrite" }): Promise<PermissionResult> => this.requestResult);
+  constructor(public name: string, public bytes: Uint8Array, options: { modified?: number } = {}) {
+    this.modified = options.modified ?? 1_000;
+  }
+  async getFile(): Promise<File> {
+    if (this.error) throw this.error;
+    const bytes = this.bytes;
+    return {
+      name: this.name, size: bytes.length, lastModified: this.modified, type: "",
+      arrayBuffer: async () => bytes.slice().buffer as ArrayBuffer,
+    } as unknown as File;
+  }
+  async isSameEntry(other: unknown): Promise<boolean> { return other === this; }
+}
+
+class FakeDirHandle {
+  readonly kind = "directory" as const;
+  parent: FakeDirHandle | null = null;
+  children = new Map<string, FakeDirHandle | FakeFileHandle>();
+  queryResult: PermissionResult = "granted";
+  requestResult: PermissionResult = "granted";
+  queryPermission = vi.fn(async (_options: { mode: "read" | "readwrite" }): Promise<PermissionResult> => this.queryResult);
+  requestPermission = vi.fn(async (_options: { mode: "read" | "readwrite" }): Promise<PermissionResult> => this.requestResult);
+  constructor(public name: string) {}
+  addDir(name: string): FakeDirHandle {
+    const child = new FakeDirHandle(name);
+    child.parent = this;
+    this.children.set(name, child);
+    return child;
+  }
+  addFile(name: string, text: string, options: { modified?: number } = {}): FakeFileHandle {
+    const child = new FakeFileHandle(name, encoder.encode(text), options);
+    child.parent = this;
+    this.children.set(name, child);
+    return child;
+  }
+  async *entries(): AsyncIterableIterator<[string, FakeDirHandle | FakeFileHandle]> {
+    for (const entry of [...this.children.entries()]) yield entry;
+  }
+  async getDirectoryHandle(name: string): Promise<FakeDirHandle> {
+    const child = this.children.get(name);
+    if (!child) throw new DOMException("missing", "NotFoundError");
+    if (child.kind !== "directory") throw new DOMException("type mismatch", "TypeMismatchError");
+    return child;
+  }
+  async getFileHandle(name: string): Promise<FakeFileHandle> {
+    const child = this.children.get(name);
+    if (!child) throw new DOMException("missing", "NotFoundError");
+    if (child.kind !== "file") throw new DOMException("type mismatch", "TypeMismatchError");
+    return child;
+  }
+  async isSameEntry(other: unknown): Promise<boolean> { return other === this; }
+  async resolve(possibleDescendant: FakeDirHandle | FakeFileHandle): Promise<string[] | null> {
+    if (possibleDescendant === this) return [];
+    const segments: string[] = [];
+    let current: FakeDirHandle | FakeFileHandle | null = possibleDescendant;
+    while (current && current !== this) {
+      segments.unshift(current.name);
+      current = current.parent;
+    }
+    return current === this ? segments : null;
+  }
+}
+
+function addFileAt(root: FakeDirHandle, path: string, text: string, options: { modified?: number } = {}): FakeFileHandle {
+  const parts = path.split("/");
+  let current = root;
+  for (const part of parts.slice(0, -1)) {
+    const existing = current.children.get(part);
+    current = existing instanceof FakeDirHandle ? existing : current.addDir(part);
+  }
+  return current.addFile(parts.at(-1)!, text, options);
+}
+
+class MemoryStore implements LibraryStore {
+  readonly persistent = true;
+  revision = 0;
+  state: StoredState = emptyState();
+  writes = 0;
+  reads = 0;
+  failReads = false;
+  failWrites = false;
+  async read() {
+    this.reads += 1;
+    if (this.failReads) throw new Error("read failed");
+    return { state: sanitizeState(this.state), revision: this.revision };
+  }
+  async write(expected: number, next: StoredState): Promise<boolean> {
+    this.writes += 1;
+    if (this.failWrites) throw new Error("write failed");
+    if (expected !== this.revision) return false;
+    this.state = sanitizeState(next);
+    this.revision += 1;
+    return true;
+  }
+}
+
+interface HostOptions {
+  pick?: FakeDirHandle[];
+  idSeq?: { value: number };
+  clock?: { value: number };
+}
+
+function makeHost(store: LibraryStore, options: HostOptions = {}) {
+  const tokens = new Map<string, FakeFileHandle>();
+  const pick = options.pick ?? [];
+  const ids = options.idSeq ?? { value: 0 };
+  const clock = options.clock ?? { value: 1_000 };
+  let tokenSeq = 0;
+  const permission = async (handle: FakeFileHandle, request: boolean): Promise<boolean> => {
+    if (await handle.queryPermission({ mode: "read" }) === "granted") return true;
+    if (!request) return false;
+    try { return await handle.requestPermission({ mode: "read" }) === "granted"; } catch { return false; }
+  };
+  const read = async (handle: FileSystemFileHandle, request: boolean): Promise<OpenBatch["documents"][number]> => {
+    const file = handle as unknown as FakeFileHandle;
+    if (!await permission(file, request)) {
+      throw new Error(request ? "Could not read this file. Check that you have access." : "Open this file from the Library to grant access again.");
+    }
+    const blob = await file.getFile();
+    const text = new TextDecoder().decode(await blob.arrayBuffer());
+    const token = `t${++tokenSeq}`;
+    tokens.set(token, file);
+    return { name: file.name, text, bytes: blob.size, token, path: file.name, dir: "", encoding: "utf-8", eol: "lf" };
+  };
+  const folders = createFolders({
+    open: async handles => ({ documents: await Promise.all(handles.map(handle => read(handle, true))), errors: [], canceled: false }),
+    handleOf: token => tokens.get(token) as unknown as FileSystemFileHandle | undefined,
+    pick: async () => {
+      const next = pick.shift();
+      if (!next) throw new DOMException("canceled", "AbortError");
+      return next as unknown as DirHandle;
+    },
+  });
+  const library = createBrowserLibrary({
+    store, folders,
+    now: () => ++clock.value,
+    newId: () => `id${++ids.value}`,
+    readHandle: handle => read(handle, true),
+    restoreHandle: handle => read(handle, false),
+    openHandles: () => [...tokens.values()] as unknown as FileSystemFileHandle[],
+    tokenHandle: token => (tokens.get(token) as unknown as FileSystemFileHandle | undefined) ?? null,
+  });
+  return {
+    library, folders, tokens, pick,
+    bind(token: string, handle: FakeFileHandle): void { tokens.set(token, handle); },
+  };
+}
+
+const fileA = (text = "# A\n"): FakeFileHandle => new FakeFileHandle("a.md", encoder.encode(text));
+
+describe("browser library: metadata, pins, projects and seen marks (W5)", () => {
+  it("round-trips recent, pins, projects, seen marks and session across a fresh host without storing content", async () => {
+    const store = new MemoryStore();
+    const ids = { value: 0 };
+    const clock = { value: 1_000 };
+    const root = new FakeDirHandle("proj");
+    const a = addFileAt(root, "docs/a.md", "SECRET-CONTENT-MARKER A", { modified: 100 });
+    addFileAt(root, "docs/b.md", "SECRET-CONTENT-MARKER B", { modified: 200 });
+    addFileAt(root, ".claude/settings.json", "{\"secret\":\"marker\"}", { modified: 50 });
+    const pick = [root];
+    const first = makeHost(store, { pick, idSeq: ids, clock });
+    const epoch = await first.library.epoch();
+    await first.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], epoch, false);
+    first.bind("ta", a);
+    expect(await first.library.pinDocument("ta")).toBe(true);
+
+    const projectId = (await first.library.addProject())!;
+    expect(first.folders.has(projectId)).toBe(true);
+    const scan = await first.library.scan(projectId);
+    expect(scan.files.map(file => file.relative).sort()).toEqual([".claude/settings.json", "docs/a.md", "docs/b.md"]);
+    expect(scan.files.every(file => file.unseen)).toBe(true);
+    const scannedA = scan.files.find(file => file.relative === "docs/a.md")!;
+    expect(await first.library.pinEntry(scannedA.id)).toBe(true);
+
+    // Opening a scanned entry marks it seen, records it as recent with its project scope, and reuses its id.
+    const opened = await first.library.open(scannedA.id);
+    expect(opened.documents[0]?.name).toBe("a.md");
+    const afterOpen = await first.library.scan(projectId);
+    expect(afterOpen.files.find(file => file.relative === "docs/a.md")?.unseen).toBe(false);
+    expect(afterOpen.files.find(file => file.relative === "docs/b.md")?.unseen).toBe(true);
+    expect(afterOpen.files.find(file => file.relative === "docs/a.md")?.id).toBe(scannedA.id);
+
+    // Batching seen marks writes once and updates only the listed files.
+    const scannedB = afterOpen.files.find(file => file.relative === "docs/b.md")!;
+    const writesBefore = store.writes;
+    await first.library.markSeenMany([scannedA.id, scannedB.id, scannedA.id, "unknown"]);
+    expect(store.writes).toBe(writesBefore + 1);
+    const third = await first.library.scan(projectId);
+    expect(third.files.find(file => file.relative === "docs/a.md")?.unseen).toBe(false);
+    expect(third.files.find(file => file.relative === "docs/b.md")?.unseen).toBe(false);
+    expect(third.files.find(file => file.relative === ".claude/settings.json")?.unseen).toBe(true);
+
+    const sessionToken = opened.documents[0]!.token!;
+    await first.library.session.record([sessionToken]);
+
+    const stored = store.state;
+    expect(stored.recent.map(entry => entry.name)).toContain("a.md");
+    expect(stored.pinned.length).toBeGreaterThan(0);
+    expect(stored.projects.map(project => project.id)).toEqual([projectId]);
+    expect(stored.session).toHaveLength(1);
+    const serialized = JSON.stringify({ ...stored, recent: stored.recent.map(entry => ({ ...entry, handle: undefined })), pinned: stored.pinned.map(entry => ({ ...entry, handle: undefined })), projects: stored.projects.map(entry => ({ ...entry, handle: undefined })), session: stored.session.map(entry => ({ ...entry, handle: undefined })) });
+    expect(serialized).not.toContain("SECRET-CONTENT-MARKER");
+    for (const entry of [...stored.recent, ...stored.pinned, ...stored.session]) {
+      expect(Object.keys(entry).sort()).toEqual(expect.arrayContaining(["at", "dir", "handle", "id", "name", "path"]));
+      for (const forbidden of ["text", "bytes", "digest", "size", "encoding", "eol"]) expect(entry).not.toHaveProperty(forbidden);
+    }
+
+    // A fresh host over the same store (page reload) lists the metadata and restores the session.
+    const second = makeHost(store, { idSeq: ids, clock });
+    const view = await second.library.list();
+    expect(view.projects.map(project => project.name)).toEqual(["proj"]);
+    expect(view.recent.map(entry => entry.name)).toContain("a.md");
+    expect(view.pinned.map(entry => entry.name)).toContain("a.md");
+    expect(view.recent.find(entry => entry.name === "a.md")?.dir).toBe("proj\\docs");
+    expect(view.recent.find(entry => entry.name === "a.md")?.path).toBe("proj/docs/a.md");
+
+    const restored = await second.library.session.restore();
+    expect(restored.errors).toEqual([]);
+    expect(restored.documents.map(doc => doc.name)).toEqual(["a.md"]);
+    expect(restored.documents[0]?.token).toBeTruthy();
+    expect(second.tokens.has(restored.documents[0]!.token!)).toBe(true);
+
+    // Recent and Pinned share one canonical id; after reload a restored project seeds that id
+    // from the stored scope, so scan rows match the persisted entries.
+    const recentId = view.recent.find(entry => entry.name === "a.md")!.id;
+    expect(view.pinned.find(entry => entry.name === "a.md")?.id).toBe(recentId);
+    const rescanned = await second.library.scan(projectId);
+    expect(rescanned.files.find(file => file.relative === "docs/a.md")?.id).toBe(recentId);
+    expect(rescanned.files.find(file => file.relative === "docs/a.md")?.unseen).toBe(false);
+    expect(rescanned.files.find(file => file.relative === "docs/b.md")?.unseen).toBe(false);
+    expect(rescanned.files.find(file => file.relative === ".claude/settings.json")?.unseen).toBe(true);
+  });
+
+  it("caps Recent and Pinned lists and dedupes by handle", async () => {
+    const store = new MemoryStore();
+    const host = makeHost(store);
+    const handles = Array.from({ length: MAX_RECENT + 5 }, (_, index) => new FakeFileHandle(`f${index}.md`, encoder.encode(`# ${index}\n`)));
+    const epoch = await host.library.epoch();
+    await host.library.recordOpened(handles.map(handle => ({ handle: handle as unknown as FileSystemFileHandle })), epoch, false);
+    let view = await host.library.list();
+    expect(view.recent).toHaveLength(MAX_RECENT);
+    expect(view.recent[0]?.name).toBe(`f${MAX_RECENT + 4}.md`);
+    expect(view.recent.some(entry => entry.name === "f0.md")).toBe(false);
+
+    // Re-opening an older file moves it to the front without duplicating it.
+    await host.library.recordOpened([{ handle: handles[1] as unknown as FileSystemFileHandle }], epoch, false);
+    view = await host.library.list();
+    expect(view.recent[0]?.name).toBe("f1.md");
+    expect(view.recent.filter(entry => entry.name === "f1.md")).toHaveLength(1);
+
+    for (let index = 0; index < MAX_PINS; index++) {
+      const token = `pin-token-${index}`;
+      host.bind(token, handles[index]!);
+      expect(await host.library.pinDocument(token)).toBe(true);
+    }
+    const extra = new FakeFileHandle("extra.md", encoder.encode("# x\n"));
+    host.bind("extra-token", extra);
+    expect(await host.library.pinDocument("extra-token")).toBe(false);
+    // Re-pinning a file already pinned is still true at the cap.
+    host.bind("again", handles[0]!);
+    expect(await host.library.pinDocument("again")).toBe(true);
+    expect((await host.library.list()).pinned).toHaveLength(MAX_PINS);
+    expect(await host.library.pinDocument("missing-token")).toBe(false);
+  });
+
+  it("pins and unpins entries, forgets recent entries, and unpinning a project removes its grant", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    const a = addFileAt(root, "a.md", "# A\n");
+    const host = makeHost(store, { pick: [root] });
+    const epoch = await host.library.epoch();
+    await host.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], epoch, false);
+    const recent = (await host.library.list()).recent[0]!;
+
+    expect(await host.library.pinEntry(recent.id)).toBe(true);
+    let view = await host.library.list();
+    expect(view.pinned.map(entry => entry.id)).toEqual([recent.id]);
+    // Pinning again keeps one row.
+    expect(await host.library.pinEntry(recent.id)).toBe(true);
+    expect((await host.library.list()).pinned).toHaveLength(1);
+
+    await host.library.forget(recent.id);
+    view = await host.library.list();
+    expect(view.recent).toEqual([]);
+    expect(view.pinned).toHaveLength(1);
+
+    await host.library.unpin(recent.id);
+    view = await host.library.list();
+    expect(view.pinned).toEqual([]);
+    // Unknown ids are harmless no-ops.
+    await host.library.unpin("nope");
+    await host.library.forget("nope");
+    await host.library.markSeen("nope");
+
+    const projectId = (await host.library.addProject())!;
+    await host.library.scan(projectId);
+    await host.library.unpin(projectId);
+    expect((await host.library.list()).projects).toEqual([]);
+    expect(host.folders.has(projectId)).toBe(false);
+    await expect(host.library.scan(projectId)).rejects.toThrow("This project is no longer in the library.");
+    await expect(host.library.open(projectId)).rejects.toThrow("This library entry is no longer available.");
+  });
+
+  it("clears everything except the restore preference, wins over opens in flight, and invalidates stale ids", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    const a = addFileAt(root, "a.md", "# A\n");
+    const b = new FakeFileHandle("b.md", encoder.encode("# B\n"));
+    const host = makeHost(store, { pick: [root] });
+    const epoch = await host.library.epoch();
+    await host.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], epoch, false);
+    await host.library.addProject();
+    const projectId = (await host.library.list()).projects[0]!.id;
+    await host.library.scan(projectId);
+    host.bind("ta", a);
+    await host.library.pinDocument("ta");
+    await host.library.session.record(["ta"]);
+    expect(await host.library.session.setting(false)).toEqual({ restore: false, persisted: true });
+
+    const inFlight = await host.library.epoch();
+    const staleId = (await host.library.list()).recent[0]!.id;
+    await host.library.clear();
+    const view = await host.library.list();
+    expect(view).toEqual({ recent: [], pinned: [], projects: [] });
+    expect(host.folders.has(projectId)).toBe(false);
+    expect(await host.library.session.setting(null)).toEqual({ restore: false, persisted: true });
+    expect(store.state.seen).toEqual([]);
+    expect(store.state.session).toEqual([]);
+    expect(store.state.clearEpoch).toBeGreaterThan(inFlight);
+
+    // An open that began before Clear must not write its path back afterward.
+    await host.library.recordOpened([{ handle: b as unknown as FileSystemFileHandle }], inFlight, true);
+    expect((await host.library.list()).recent).toEqual([]);
+    await expect(host.library.open(staleId)).rejects.toThrow("This library entry is no longer available.");
+    expect(await host.library.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
+
+    // With restore off, recording keeps no session.
+    await host.library.session.record(["ta"]);
+    expect(store.state.session).toEqual([]);
+  });
+
+  it("keeps scans bounded by the seen cap and sanitizes malformed stored data", async () => {
+    const parsed = sanitizeState({
+      version: 99, clearEpoch: -3, restoreOff: true,
+      recent: [
+        { id: "ok", handle: fileA(), name: "ok.md", dir: "", path: "ok.md", at: 5 },
+        { id: "ok", handle: fileA(), name: "dupe.md", dir: "", path: "dupe.md", at: 6 },
+        { id: "bad", handle: { kind: "file" }, name: "bad.md", dir: "", path: "bad.md", at: 1 },
+        null,
+      ],
+      pinned: "nope",
+      projects: [{ id: "p", handle: new FakeDirHandle("p"), name: "p", at: 2 }, { id: "p2", handle: { kind: "directory" }, name: "bad", at: 1 }],
+      seen: [{ key: "p:1:a.md", at: 10 }, { key: "p:1:a.md", at: 11 }, { key: "", at: 1 }],
+      session: [],
+    });
+    expect(parsed.version).toBe(1);
+    expect(parsed.clearEpoch).toBe(0);
+    expect(parsed.restoreOff).toBe(true);
+    expect(parsed.recent.map(entry => entry.id)).toEqual(["ok"]);
+    expect(parsed.pinned).toEqual([]);
+    expect(parsed.projects.map(project => project.id)).toEqual(["p"]);
+    expect(parsed.seen).toEqual([{ key: "p:1:a.md", at: 10 }]);
+    const many = sanitizeState({ seen: Array.from({ length: MAX_SEEN + 10 }, (_, index) => ({ key: `k${index}`, at: index })) });
+    expect(many.seen).toHaveLength(MAX_SEEN);
+
+    // Extra content-like fields on a stored record never survive a read/write round trip.
+    const store = new MemoryStore();
+    (store.state.recent as unknown[]).push({
+      id: "extra", handle: fileA(), name: "x.md", dir: "", path: "x.md", at: 1, text: "SECRET", bytes: 10, digest: "abc",
+    });
+    const host = makeHost(store);
+    const view = await host.library.list();
+    expect(view.recent).toHaveLength(1);
+    expect(view.recent[0]).not.toHaveProperty("text");
+    expect(store.writes).toBe(0);
+  });
+});
+
+describe("browser library: session restore and permission (W5)", () => {
+  it("queries permission during restore, never prompts, carries blocked files, and restores after re-grant", async () => {
+    const store = new MemoryStore();
+    const ids = { value: 0 };
+    const clock = { value: 1_000 };
+    const a = fileA("# A\n");
+    const b = new FakeFileHandle("b.md", encoder.encode("# B\n"));
+    const first = makeHost(store, { idSeq: ids, clock });
+    first.bind("ta", a);
+    first.bind("tb", b);
+    const firstEpoch = await first.library.epoch();
+    await first.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }, { handle: b as unknown as FileSystemFileHandle }], firstEpoch, false);
+    await first.library.session.record(["ta", "tb"]);
+    expect(store.state.session.map(entry => entry.name)).toEqual(["a.md", "b.md"]);
+
+    // Reload: A now needs permission; automatic restore must not ask the browser.
+    a.queryResult = "prompt";
+    a.requestResult = "granted";
+    a.queryPermission.mockClear();
+    a.requestPermission.mockClear();
+    const second = makeHost(store, { idSeq: ids, clock });
+    const batch = await second.library.session.restore();
+    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md"]);
+    expect(batch.errors.map(error => error.name)).toEqual(["a.md"]);
+    expect(batch.errors[0]?.message).toContain("grant access again");
+    expect(a.queryPermission).toHaveBeenCalledWith({ mode: "read" });
+    expect(a.requestPermission).not.toHaveBeenCalled();
+
+    // The shell records the open bound file afterwards; A stays unrestored and carried in the session.
+    await second.library.session.record([batch.documents[0]!.token!]);
+    expect(store.state.session.map(entry => entry.name)).toEqual(["b.md", "a.md"]);
+
+    // A user action (Library open) may request permission and settles the file; seen is stamped too.
+    a.queryResult = "prompt";
+    a.requestResult = "granted";
+    const view = await second.library.list();
+    const recentA = view.recent.find(entry => entry.name === "a.md")!;
+    const opened = await second.library.open(recentA.id);
+    expect(opened.errors).toEqual([]);
+    expect(opened.documents[0]?.name).toBe("a.md");
+    expect(a.requestPermission).toHaveBeenCalledWith({ mode: "read" });
+
+    // Restore with a denied handle reports the error and keeps the entry; a granted one reopens.
+    a.queryResult = "granted";
+    b.queryResult = "denied";
+    b.requestPermission.mockClear();
+    const third = makeHost(store, { idSeq: ids, clock });
+    const denied = await third.library.session.restore();
+    expect(denied.documents.map(doc => doc.name)).toEqual(["a.md"]);
+    expect(denied.errors.map(error => error.name)).toEqual(["b.md"]);
+    expect(b.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it("skips already open files, respects the free batch slots, and honours the restore toggle", async () => {
+    const store = new MemoryStore();
+    const host = makeHost(store);
+    const handles = Array.from({ length: MAX_SESSION + 2 }, (_, index) => new FakeFileHandle(`s${index}.md`, encoder.encode(`# ${index}\n`)));
+    for (let index = 0; index < handles.length; index++) host.bind(`t${index}`, handles[index]!);
+    await host.library.session.record(handles.map((_, index) => `t${index}`));
+    expect(store.state.session).toHaveLength(MAX_SESSION);
+
+    // Fill all 32 slots with already open documents: restore has no room and returns nothing.
+    const busy = makeHost(store);
+    for (let index = 0; index < MAX_SESSION; index++) busy.bind(`open${index}`, handles[index]!);
+    expect((await busy.library.session.restore()).documents).toEqual([]);
+
+    // Two slots open: the other 30 session files restore, ordered.
+    const partial = makeHost(store);
+    partial.bind("open0", handles[0]!);
+    partial.bind("open1", handles[1]!);
+    const restored = await partial.library.session.restore();
+    expect(restored.documents).toHaveLength(MAX_SESSION - 2);
+    expect(restored.documents[0]?.name).toBe("s2.md");
+    expect(restored.documents.every(doc => doc.name !== "s0.md" && doc.name !== "s1.md")).toBe(true);
+
+    expect(await host.library.session.setting(null)).toEqual({ restore: true, persisted: true });
+    expect(await host.library.session.setting(false)).toEqual({ restore: false, persisted: true });
+    expect(store.state.restoreOff).toBe(true);
+    expect(store.state.session).toEqual([]);
+    expect(await host.library.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
+    expect(await host.library.session.setting(true)).toEqual({ restore: true, persisted: true });
+  });
+
+  it("reports persistence failure for the restore setting while applying it in memory, and degrades on an unreadable store", async () => {
+    const store = new MemoryStore();
+    const host = makeHost(store);
+    store.failWrites = true;
+    expect(await host.library.session.setting(false)).toEqual({ restore: false, persisted: false });
+    expect(await host.library.session.setting(null)).toEqual({ restore: false, persisted: true });
+    store.failWrites = false;
+    expect(await host.library.session.setting(true)).toEqual({ restore: true, persisted: true });
+    expect(store.state.restoreOff).toBe(false);
+
+    const unreadable = new MemoryStore();
+    unreadable.failReads = true;
+    const degraded = makeHost(unreadable);
+    const a = fileA("# A\n");
+    expect(await degraded.library.list()).toEqual({ recent: [], pinned: [], projects: [] });
+    await expect(degraded.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], 0, false)).resolves.toBeUndefined();
+    degraded.bind("ta", a);
+    await expect(degraded.library.pinDocument("ta")).rejects.toThrow("could not be saved");
+    expect((await degraded.library.list()).recent.map(entry => entry.name)).toEqual(["a.md"]);
+    expect(unreadable.writes).toBe(0);
+  });
+
+  it("clears even after an unreadable load once storage answers again, as native Clear does", async () => {
+    const store = new MemoryStore();
+    const old = fileA("# Old\n");
+    store.state.recent.push({ id: "old", handle: old as unknown as FileSystemFileHandle, name: "a.md", dir: "", path: "a.md", at: 1 });
+    store.state.projects.push({ id: "p1", handle: new FakeDirHandle("proj") as unknown as FileSystemDirectoryHandle, name: "proj", at: 1 });
+    store.state.restoreOff = true;
+    store.revision = 4;
+    store.failReads = true;
+    const host = makeHost(store);
+    expect(await host.library.list()).toEqual({ recent: [], pinned: [], projects: [] });
+    expect(host.folders.has("p1")).toBe(false);
+
+    // The next read succeeds: Clear re-reads the current revision, then overwrites it.
+    store.failReads = false;
+    await host.library.clear();
+    expect(store.writes).toBe(1);
+    expect(store.revision).toBe(5);
+    expect(store.state.recent).toEqual([]);
+    expect(store.state.projects).toEqual([]);
+    expect(store.state.clearEpoch).toBe(1);
+    expect(store.state.restoreOff).toBe(true);
+    expect(await host.library.list()).toEqual({ recent: [], pinned: [], projects: [] });
+
+    // Still unreadable: Clear clears memory, writes nothing and reports the failure.
+    const stuck = new MemoryStore();
+    stuck.state.recent.push({ id: "keep", handle: old as unknown as FileSystemFileHandle, name: "a.md", dir: "", path: "a.md", at: 1 });
+    stuck.failReads = true;
+    const degraded = makeHost(stuck);
+    await degraded.library.list();
+    await expect(degraded.library.clear()).rejects.toThrow("The library could not be cleared");
+    expect(stuck.writes).toBe(0);
+    expect((await degraded.library.list()).recent).toEqual([]);
+  });
+
+  it("reports explicit write failures without losing the in-memory change, then retries on the next change", async () => {
+    const store = new MemoryStore();
+    const host = makeHost(store);
+    const a = fileA("# A\n");
+    host.bind("ta", a);
+    await host.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], await host.library.epoch(), false);
+    store.failWrites = true;
+    await expect(host.library.pinDocument("ta")).rejects.toThrow("could not be saved");
+    expect((await host.library.list()).pinned.map(entry => entry.name)).toEqual(["a.md"]);
+    const revision = store.revision;
+    store.failWrites = false;
+    await host.library.unpin("missing");
+    const recent = (await host.library.list()).recent[0]!;
+    await host.library.forget(recent.id);
+    expect(store.revision).toBe(revision + 1);
+    expect(store.state.pinned.map(entry => entry.name)).toEqual(["a.md"]);
+    expect(store.state.recent).toEqual([]);
+  });
+
+  it("merges concurrent tab writes by revision and lets another tab's Clear win over an in-flight open", async () => {
+    const base = new MemoryStore();
+    let release!: () => void;
+    let reach!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const reached = new Promise<void>(resolve => { reach = resolve; });
+    let armed = true;
+    const delayed: LibraryStore = {
+      persistent: true,
+      read: () => base.read(),
+      write: async (expected, state) => {
+        if (armed) {
+          armed = false;
+          reach();
+          await gate;
+        }
+        return base.write(expected, state);
+      },
+    };
+    const a = fileA("# A\n");
+    const b = new FakeFileHandle("b.md", encoder.encode("# B\n"));
+    const hostA = makeHost(delayed);
+    const hostB = makeHost(base);
+    const epochA = await hostA.library.epoch();
+    const epochB = await hostB.library.epoch();
+
+    // Tab A reads revision 0 and stalls inside its write; tab B writes revision 1 meanwhile.
+    const pending = hostA.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], epochA, false);
+    await reached;
+    await hostB.library.recordOpened([{ handle: b as unknown as FileSystemFileHandle }], epochB, false);
+    expect(base.revision).toBe(1);
+    release();
+    await pending;
+    // Tab A's compare-and-swap failed, so it re-read and re-applied its change on top of B's.
+    expect(base.revision).toBe(2);
+    expect(base.state.recent.map(entry => entry.name).sort()).toEqual(["a.md", "b.md"]);
+    expect((await hostA.library.list()).recent.map(entry => entry.name).sort()).toEqual(["a.md", "b.md"]);
+
+    // Clear in tab A bumps the epoch; tab B's open started before it must not write its path back.
+    const staleEpoch = await hostB.library.epoch();
+    await hostA.library.clear();
+    const writes = base.writes;
+    await hostB.library.recordOpened([{ handle: b as unknown as FileSystemFileHandle }], staleEpoch, false);
+    expect(base.writes).toBe(writes);
+    expect(base.state.recent).toEqual([]);
+    expect((await hostB.library.list()).recent).toEqual([]);
+  });
+
+  it("lists metadata without touching permissions or writing, and reads templates read-only", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    addFileAt(root, "templates/T.md", "# {{title}}\n");
+    addFileAt(root, "notes.md", "# Notes\n");
+    const first = makeHost(store, { pick: [root] });
+    const projectId = (await first.library.addProject())!;
+
+    const second = makeHost(store);
+    const writes = store.writes;
+    root.queryPermission.mockClear();
+    root.requestPermission.mockClear();
+    const view = await second.library.list();
+    expect(view.projects.map(project => project.name)).toEqual(["proj"]);
+    expect(root.queryPermission).not.toHaveBeenCalled();
+    expect(root.requestPermission).not.toHaveBeenCalled();
+    expect(store.writes).toBe(writes);
+
+    // Scanning and reading a template still never writes to the store or records a recent/seen entry.
+    const scan = await second.library.scan(projectId);
+    const templateId = scan.files.find(file => file.relative === "templates/T.md")!.id;
+    expect(await second.library.readTemplate(templateId)).toEqual({ name: "T.md", text: "# {{title}}\n" });
+    expect(store.writes).toBe(writes);
+    expect(store.state.recent).toEqual([]);
+    expect(store.state.seen).toEqual([]);
+    await expect(second.library.list()).resolves.toMatchObject({ recent: [] });
+  });
+});

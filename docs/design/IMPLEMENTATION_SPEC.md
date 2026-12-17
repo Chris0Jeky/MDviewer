@@ -306,7 +306,7 @@ textarea; preview positions restore only after the corresponding identity render
 See `SESSION_NAVIGATION.md`, position/navigation units and both production
 `session-navigation.spec.ts` suites. This is session navigation, not persisted recents.
 
-Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory. Explicit user-selected saves/exports write their requested files without adding automatic/app-managed document or session storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
+Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory. Explicit user-selected saves/exports write their requested files without adding automatic/app-managed document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
 
 Worker activation and document reload are distinct. UpdatePrompt remains dismissible during activation; it recovers after failure or timeout. A cancelled reload can be retried without waiting for a second controllerchange. Dismissal removes owned listeners/timers and invalidates queued activation work. Plugin and native readiness converge idempotently; another tab's activation is not consent to reload this one.
 
@@ -538,7 +538,12 @@ batch/admission/notice path (`openFromLibrary` in `main.ts`). Palette commands:
 from Recent), Projects (expand to Agent files and "Changed since you looked", Mark all as seen,
 Remove) and Activity, which scans every project only while shown and lists changed files newest
 first (20 at most). Every action sends an opaque id. Proof: `tests/desktop-e2e/library.spec.ts`
-against an in-page fake host.
+against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
+rules over the IndexedDB handle store (`handle-store.ts`: handles and display metadata only; caps
+500 recent, 64 pins, 64 projects, 5,000 seen, 32 session; CAS revision and clear epoch; lazy open).
+`session.restore` there queries permission only (never prompts), and browsers without File System
+Access register no Library tab or library command and open no database (`docs/design/WEB_HOST.md`,
+W5).
 
 Live reload: `native.onFilesChanged(tokens)` drives `followChange(token)` in
 `main.ts`. A clean document re-reads with `adopt: true, tail: true`; `ReadResult.changed`

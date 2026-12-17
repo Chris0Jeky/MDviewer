@@ -54,7 +54,7 @@ function folderOf(entry: LibraryEntry): string {
 
 export function mountLibrary(host: HTMLElement): () => void {
   if (!native.available) {
-    host.append(node("p", "shell-library-note", "Pinned files, recent files and projects are available in the Windows app."));
+    host.append(node("p", "shell-library-note", "Pinned files, recent files and projects need local file access (a Chromium-based browser) or the Windows app."));
     return () => undefined;
   }
   const status = node("p", "shell-library-note");
