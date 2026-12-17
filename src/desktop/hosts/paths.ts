@@ -132,7 +132,7 @@ export function isSkippedFolder(segments: readonly string[], rootName = ""): boo
   return SKIPPED.includes(name) || (name === "worktrees" && parent?.toLowerCase() === ".claude");
 }
 
-/** A data file the Library lists (`is_agent_data`): in an agent folder, or the root `.mcp.json`; never a credential store. */
+/** A readable file the Library lists (`is_agent_data`): any document extension (data, text, HTML, source code or diff) in an agent folder, or the root `.mcp.json`; never a credential store. */
 export function isAgentData(segments: readonly string[]): boolean {
   const name = segments.at(-1) ?? "";
   const data = DOCUMENT_EXTENSIONS.includes(extensionOf(name) as (typeof DOCUMENT_EXTENSIONS)[number]) && !MARKDOWN.includes(extensionOf(name));

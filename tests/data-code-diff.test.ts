@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { dataKindOf, prepare, toReadable } from "../src/data";
 import { CODE_EXTENSIONS, CODE_LANGUAGES } from "../src/data/code";
+import { DOCUMENT_EXTENSIONS } from "../src/desktop/hosts/codec";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { findFenceLanguages, isSupportedLanguage } from "../src/render/highlight";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
@@ -36,6 +38,34 @@ const CODE_CASES: Array<[string, string, string]> = [
 ];
 
 describe("source code readable view (D7)", () => {
+  it("keeps every host extension list in step across TypeScript, Rust and HTML", () => {
+    const documents = [...DOCUMENT_EXTENSIONS];
+    expect(new Set(documents).size, "duplicate document extension").toBe(documents.length);
+    const sorted = [...documents].sort();
+    const rust = readFileSync("src-tauri/src/file_policy.rs", "utf8");
+    const rustList = (name: string): string[] => {
+      const start = rust.indexOf(`pub const ${name}: &[&str] = &[`);
+      expect(start, name).toBeGreaterThanOrEqual(0);
+      const end = rust.indexOf("];", start);
+      return [...rust.slice(start, end).matchAll(/"([a-z0-9]+)"/g)].map(match => match[1]!);
+    };
+    expect([...rustList("MARKDOWN_EXTENSIONS"), ...rustList("DATA_EXTENSIONS")].sort()).toEqual(sorted);
+    const browser = readFileSync("src/desktop/hosts/browser.ts", "utf8");
+    const typesStart = browser.indexOf("const DOCUMENT_TYPES");
+    const types = browser.slice(typesStart, browser.indexOf("const MAX_PDF_BYTES", typesStart));
+    const picked = [...types.matchAll(/"\.([a-z0-9]+)"/g)].map(match => match[1]!).filter(ext => ext !== "pdf");
+    expect([...picked].sort()).toEqual(sorted);
+    for (const html of ["index.html", "desktop.html"]) {
+      const accepts = [...readFileSync(html, "utf8").matchAll(/accept="([^"]+)"/g)].map(match => match[1]!);
+      expect(accepts.length, html).toBeGreaterThan(0);
+      for (const accept of accepts) {
+        const exts = accept.split(",").filter(token => token.startsWith(".")).map(token => token.slice(1))
+          .filter(ext => ext !== "pdf").sort();
+        expect(exts, html).toEqual(sorted);
+      }
+    }
+  });
+
   it("maps every source extension to a bundled Shiki language and a valid fenced view", async () => {
     expect(CODE_EXTENSIONS).toEqual(CODE_CASES.map(([extension]) => extension));
     for (const [extension, language, format] of CODE_CASES) {
@@ -253,6 +283,19 @@ describe("diff readable view (D7)", () => {
     expect(plainView.markdown).toContain("## café\\.txt\n\n+1 −1 lines");
   });
 
+  it("keeps a git path containing ' b/' whole when old and new paths are identical", () => {
+    const patch = [
+      "diff --git a/notes b/report.png b/notes b/report.png",
+      "new file mode 100644",
+      "index 0000000..1111111",
+      "Binary files /dev/null and b/notes b/report.png differ",
+      "",
+    ].join("\n");
+    const view = toReadable(patch, "diff", { fileName: "embedded.diff" });
+    expect(view.markdown).toContain("1 file · +0 −0 lines · 1 binary file");
+    expect(view.markdown).toContain("## notes b\\/report\\.png\n\n+0 −0 lines · new file · binary");
+  });
+
   it("gives each standalone plain binary record its own recognised file section", () => {
     const patch = [
       "Binary files old/image.png and new/image.png differ",
@@ -277,6 +320,24 @@ describe("diff readable view (D7)", () => {
     ].join("\n");
     const gitView = toReadable(gitPatch, "diff", { fileName: "rock.patch" });
     expect(gitView.markdown).toContain("## rock and roll\\.png\n\n+0 −0 lines · binary");
+  });
+
+  it("keeps an interleaved plain hunk together when a removed line looks like a file header", () => {
+    const patch = [
+      "--- a/inter.txt",
+      "+++ b/inter.txt",
+      "@@ -1,2 +1 @@",
+      "--- foo",
+      "+++ bar",
+      "--- baz",
+      "",
+    ].join("\n");
+    const view = toReadable(patch, "diff", { fileName: "interleaved.diff" });
+    expect(view.markdown).toContain("Diff · ");
+    expect(view.markdown).toContain(" · 1 file · +1 −2 lines\n");
+    expect(view.markdown).toContain("## inter\\.txt\n\n+1 −2 lines");
+    expect(view.markdown).not.toContain("## foo");
+    expect(view.markdown.match(/^```diff$/gm)).toHaveLength(1);
   });
 
   it("reads plain ---/+++ multi-file patches with CRLF, timestamps, multiple hunks and header-like hunk lines", () => {
@@ -395,6 +456,7 @@ describe("diff readable view (D7)", () => {
     const manyHeaders = "--- a\n".repeat(60_000);
     const hostile = toReadable(manyHeaders, "diff", { fileName: "hostile.diff", maxLines: 100 });
     expect(hostile.truncated).toBe(true);
+    expect(hostile.markdown).toContain("1 file · +0 −0 lines");
     expect(hostile.markdown).toContain("Showing 100 of 60,000 lines.");
     expect(performance.now() - started).toBeLessThan(5_000);
   });

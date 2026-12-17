@@ -148,6 +148,16 @@ function splitGitPaths(rest: string): [string | undefined, string | undefined] {
       return [first.value, rest.slice(at)];
     }
   }
+  // Git repeats the path after the `a/` and `b/` prefixes when the old and new paths are equal.
+  // Resolve that shape first so a filename containing ` b/` or spaces cannot split it wrongly.
+  if (rest.startsWith("a/") && (rest.length - 5) % 2 === 0) {
+    const half = (rest.length - 5) / 2;
+    const middle = 2 + half;
+    if (rest.slice(middle, middle + 3) === " b/") {
+      const path = rest.slice(2, middle);
+      if (rest.slice(middle + 3) === path) return [rest.slice(0, middle), rest.slice(middle + 1)];
+    }
+  }
   const marker = rest.indexOf(" b/");
   if (marker >= 0) return [rest.slice(0, marker), rest.slice(marker + 1)];
   const space = rest.indexOf(" ");
@@ -325,10 +335,26 @@ function parseGitSpan(lines: readonly string[], start: number, end: number, out:
 
 function parsePlainRange(lines: readonly string[], start: number, end: number, out: FileSection[]): void {
   let current: FileSection | null = null;
+  // True while `current` holds only a plain ---/+++ header block with no hunk or binary record.
+  let headerOnly = false;
   let i = start;
   while (i < end) {
     const line = lines[i]!;
     if ((!current || !current.hunk) && line.startsWith("--- ")) {
+      // A plain header block with no hunk or binary record is incomplete or malformed. Fold a
+      // following header into it instead of allocating a section per line for hostile input
+      // such as `--- a` repeated thousands of times.
+      if (headerOnly && current) {
+        current.lines.push(line);
+        setHeader(current, line, "old", false);
+        i += 1;
+        if (i < end && lines[i]!.startsWith("+++ ")) {
+          setHeader(current, lines[i]!, "new", false);
+          current.lines.push(lines[i]!);
+          i += 1;
+        }
+        continue;
+      }
       const section = newSection(false, true);
       section.unrecognized = false;
       setHeader(section, line, "old", false);
@@ -341,6 +367,7 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
       }
       out.push(section);
       current = section;
+      headerOnly = true;
       continue;
     }
     // Plain unified diffs report binary changes as a standalone `Binary files old and new differ`
@@ -354,9 +381,11 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
         parseBinaryLine(section, line);
         out.push(section);
         current = section;
+        headerOnly = false;
         i += 1;
         continue;
       }
+      headerOnly = false;
     }
     if (!current) {
       current = newSection(false, true);
@@ -366,20 +395,24 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
     if (line.startsWith("@@")) {
       current.lines.push(line);
       startHunk(current, line);
+      headerOnly = false;
       i += 1;
       continue;
     }
     if (current.hunk) {
       // Recover a file boundary from a truncated or miscounted hunk: a ---/+++ pair directly
-      // followed by a hunk header, another file header or EOF is a new file unless consuming
-      // it would have finished the hunk exactly (a legitimate pair of header-like hunk lines
-      // can only be the last old and new line of that hunk in a well-formed diff).
+      // followed by a hunk header, another complete file header pair, EOF or a binary marker is
+      // a new file unless consuming it would have finished the hunk exactly (a legitimate pair
+      // of header-like hunk lines can only be the last old and new line of that hunk in a
+      // well-formed diff). A lone `--- ` line after the pair is a removed `-- ...` hunk line,
+      // not a new file header, unless a `+++ ` line follows it.
       if (line.startsWith("--- ") && i + 1 < end && lines[i + 1]!.startsWith("+++ ")) {
         const hunk = current.hunk;
         const exactEnd = !hunk.unknown && hunk.oldLeft === 1 && hunk.newLeft === 1;
         const after = i + 2 < end ? lines[i + 2]! : "";
+        const afterStartsPair = after.startsWith("--- ") && i + 3 < end && lines[i + 3]!.startsWith("+++ ");
         const headerNext = i + 2 >= end || after.startsWith("@@") || after.startsWith("diff --git ")
-          || after.startsWith("--- ") || after.startsWith("GIT binary patch") || after.startsWith("Binary files ");
+          || afterStartsPair || after.startsWith("GIT binary patch") || after.startsWith("Binary files ");
         if (hunk.unknown || (headerNext && !exactEnd)) {
           current.hunk = null;
           continue;
@@ -393,6 +426,7 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
       continue;
     }
     current.lines.push(line);
+    headerOnly = false;
     if (line.startsWith("Binary files ")) parseBinaryLine(current, line);
     i += 1;
   }

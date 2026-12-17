@@ -22,11 +22,13 @@ pub const SCAN_FILES: usize = 5_000;
 pub const SCAN_DIRS: usize = 10_000;
 pub const SCAN_TIME: Duration = Duration::from_secs(5);
 const SKIPPED: [&str; 6] = ["node_modules", ".git", "target", "dist", "build", ".venv"];
-/// Folders whose data files the Library lists as agent data (D5).
+/// Folders whose readable files the Library lists as agent data (D5).
 const AGENT_FOLDERS: [&str; 3] = [".claude", ".codex", ".agent-harness"];
 
-/// A data file the Library lists (Readable data D5): one with a data extension inside an agent
-/// folder anywhere in the project, or the project's root `.mcp.json`. Other data files stay out.
+/// A readable file the Library lists as agent data (Readable data D5, D7): one with a
+/// [`crate::file_policy::DATA_EXTENSIONS`] extension (data, text, HTML, source code or diff) inside
+/// an agent folder anywhere in the project, or the project's root `.mcp.json`. Other readable
+/// files stay out; credential stores are excluded by name.
 pub fn is_agent_data(relative: &Path) -> bool {
     let data = relative
         .extension()
@@ -1065,7 +1067,10 @@ mod tests {
             ("notes.md", "x"),
             (".claude/settings.json", "{}"),
             (".claude/projects/run.jsonl", "{}"),
+            (".claude/hooks/guard.py", "pass"),
+            (".claude/notes.diff", "--- a/x"),
             (".codex/config.toml", "a = 1"),
+            (".codex/scripts/run.ts", "export {};"),
             (".agent-harness/tier.json", "{}"),
             (".mcp.json", "{}"),
             ("data/config.json", "{}"),
@@ -1093,9 +1098,12 @@ mod tests {
             files,
             [
                 (".agent-harness/tier.json".to_string(), true),
+                (".claude/hooks/guard.py".to_string(), true),
+                (".claude/notes.diff".to_string(), true),
                 (".claude/projects/run.jsonl".to_string(), true),
                 (".claude/settings.json".to_string(), true),
                 (".codex/config.toml".to_string(), true),
+                (".codex/scripts/run.ts".to_string(), true),
                 (".mcp.json".to_string(), true),
                 ("notes.md".to_string(), false),
             ]

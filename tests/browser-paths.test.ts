@@ -96,6 +96,10 @@ describe("link targets, images and the scan", () => {
     expect(isAgentData([".claude", "credentials.json"])).toBe(false);
     expect(isAgentData([".codex", "auth.json"])).toBe(false);
     expect(isAgentData([".agent-harness", "tier.json"])).toBe(true);
+    expect(isScanned([".claude", "hooks", "guard.py"])).toBe(true);
+    expect(isAgentData([".codex", "scripts", "run.ts"])).toBe(true);
+    expect(isAgentData([".claude", "notes.diff"])).toBe(true);
+    expect(isAgentData(["src", "index.ts"])).toBe(false);
   });
 
   it("marks agent files and templates as the native scan does", () => {
