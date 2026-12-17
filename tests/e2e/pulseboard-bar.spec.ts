@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
+
+const SDK_SOURCE = readFileSync("public/pulseboard.js", "utf8");
 
 /**
  * The preview pane marks itself as the SDK's scroll source: since SDK 3.2 the
@@ -90,4 +93,57 @@ test("the Beta pill and panel render inside the session strip, never over the ca
   await page.emulateMedia({ media: "print" });
   await expect(page.locator(".pb-pill")).toBeHidden();
   await expect(page.locator(".pb-panel")).toBeHidden();
+});
+
+/**
+ * The vendored SDK is inert on localhost and under automation, so serve its real code on its
+ * registered production origin through routes. This exercises the actual consent panel:
+ * OK collapses to the inline Beta button, the button reopens the panel, and Escape closes it
+ * and returns focus to the button.
+ */
+test("the real SDK privacy panel closes on Escape and returns focus to the Beta button", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "webdriver", {
+      configurable: true,
+      get: () => false,
+    });
+  });
+  await page.route("https://mdviewer-c9r.pages.dev/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") {
+      await route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html><body><div data-pulseboard-bar></div><div data-pulseboard-slot></div><script defer src="/pulseboard.js"></script></body></html>',
+      });
+    } else if (path === "/pulseboard.js") {
+      await route.fulfill({ contentType: "application/javascript", body: SDK_SOURCE });
+    } else {
+      await route.abort();
+    }
+  });
+  await page.route(
+    "https://pulseboard-observatory.commit-atlas.workers.dev/**",
+    (route) => route.fulfill({ contentType: "application/json", body: '{"v":1,"region":"other"}' }),
+  );
+  await page.goto("https://mdviewer-c9r.pages.dev/");
+
+  const bar = page.locator("[data-pulseboard-bar]");
+  await bar.getByRole("button", { name: "OK", exact: true }).click();
+  const pill = page.locator("[data-pulseboard-slot] .pb-pill");
+  await expect(pill).toBeVisible();
+  await expect(pill).toBeFocused();
+  await expect(pill).toHaveAttribute("aria-expanded", "false");
+
+  await pill.click();
+  const panel = page.locator("[data-pulseboard-slot] .pb-panel");
+  await expect(panel).toBeVisible();
+  await expect(pill).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.locator("input").first()).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(pill).toHaveAttribute("aria-expanded", "false");
+  await expect(pill).toBeFocused();
 });
