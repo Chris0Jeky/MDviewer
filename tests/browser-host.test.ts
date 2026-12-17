@@ -114,6 +114,25 @@ describe("browser host: open and save", () => {
     expect(batch.errors[0]!.message).toContain("source code and diff");
   });
 
+  it("charges decoded UTF-8 bytes rather than raw bytes across a batch", async () => {
+    const cjkUtf16 = (name: string, chars: number): FakeHandle => {
+      const bytes = new Uint8Array(2 + chars * 2);
+      bytes[0] = 0xff;
+      bytes[1] = 0xfe;
+      for (let index = 0; index < chars; index++) {
+        bytes[2 + index * 2] = 0x00;
+        bytes[3 + index * 2] = 0x4e; // U+4E00: 2 bytes in UTF-16LE, 3 bytes in UTF-8
+      }
+      return new FakeHandle(name, bytes);
+    };
+    // Raw totals are 17 MB (under 25 MB), but decoded UTF-8 totals 25.5 MB.
+    pick = [cjkUtf16("first.md", 5_000_000), cjkUtf16("second.md", 3_500_000)];
+    const batch = await host.open();
+    expect(batch.documents.map(doc => doc.name)).toEqual(["first.md"]);
+    expect(batch.errors.map(error => error.name)).toEqual(["second.md"]);
+    expect(batch.errors[0]!.message).toContain("25 MB");
+  });
+
   it("Save writes the editor's LF text back in the file's encoding and endings, byte for byte", async () => {
     const handle = new FakeHandle("notes.md", utf16le("# Notes\r\n\r\nText.\r\n"));
     const doc = await open(handle);

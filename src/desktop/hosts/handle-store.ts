@@ -25,6 +25,8 @@ export interface StoredFile {
   dir: string;
   path: string;
   at: number;
+  /** Random per-handle tag shared by every stored entry for the same handle (sanitize reconciliation). */
+  handleKey?: string;
   /** Present when the file lives inside a granted project (seeds stable scan ids and seen marks). */
   projectId?: string;
   relative?: string;
@@ -66,8 +68,9 @@ export interface StoreSnapshot {
 export interface LibraryStore {
   /** False when IndexedDB is not available (the coordinator then stays in memory). */
   readonly persistent: boolean;
+  /** Returns a sanitized snapshot (`sanitizeState` runs in the store, once per read). */
   read(): Promise<StoreSnapshot>;
-  /** Compare-and-swap by revision; false when another writer moved it first. */
+  /** Sanitizes and writes with compare-and-swap by revision; false when another writer moved it first. */
   write(expectedRevision: number, state: StoredState): Promise<boolean>;
 }
 
@@ -119,6 +122,7 @@ function cleanFile(raw: unknown, projectIds: ReadonlySet<string>, allowOwners = 
     path: bounded(item.path, handleName, MAX_PATH),
     at: finiteAt(item.at),
   };
+  if (typeof item.handleKey === "string" && ID_PATTERN.test(item.handleKey)) file.handleKey = item.handleKey;
   // A file's project scope is valid only while that project exists; unpinned-project entries keep
   // their display metadata but no live scope, so opens cannot stamp seen marks for a dead project.
   if (typeof item.projectId === "string" && projectIds.has(item.projectId)) {
@@ -187,14 +191,31 @@ async function sameHandle(a: FileSystemFileHandle, b: FileSystemFileHandle): Pro
   }
 }
 
-interface CanonicalHandle { id: string; handle: FileSystemFileHandle }
+interface CanonicalHandle { id: string; handle: FileSystemFileHandle; tag: string }
+const newHandleKey = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, "0")).join("");
 
-/** Give every occurrence of one entry one canonical id and handle reference, using real handle identity. */
+/**
+ * Give every occurrence of one entry one canonical id and handle reference, using real handle
+ * identity. Entries written by the coordinator carry `handleKey` (one random tag per handle, shared
+ * across lists), so distinct same-named files need no pairwise `isSameEntry` calls; legacy or
+ * hand-written entries without a tag fall back to real identity comparison.
+ */
 async function reconcileHandles(state: StoredState): Promise<StoredState> {
   const byId = new Map<string, CanonicalHandle>();
   const byRef = new Map<FileSystemFileHandle, CanonicalHandle>();
+  const byTag = new Map<string, CanonicalHandle>();
   const buckets = new Map<string, CanonicalHandle[]>();
   const bucketKey = (handle: FileSystemFileHandle): string => `${handle.kind}\u0000${handle.name}`;
+  const tagKey = (handle: FileSystemFileHandle, tag: string): string => `${bucketKey(handle)}\u0000${tag}`;
+  const remember = (canonical: CanonicalHandle): void => {
+    byId.set(canonical.id, canonical);
+    byRef.set(canonical.handle, canonical);
+    byTag.set(tagKey(canonical.handle, canonical.tag), canonical);
+    const key = bucketKey(canonical.handle);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(canonical); else buckets.set(key, [canonical]);
+  };
   const reconcileList = async (list: StoredFile[]): Promise<StoredFile[]> => {
     const out: StoredFile[] = [];
     const listed = new Set<CanonicalHandle>();
@@ -205,27 +226,35 @@ async function reconcileHandles(state: StoredState): Promise<StoredState> {
         // same file name) is dropped instead of aliasing two entries under one id.
         if (!await sameHandle(canonical.handle, entry.handle)) continue;
       } else {
-        canonical = byRef.get(entry.handle);
-        if (!canonical) {
-          for (const candidate of buckets.get(bucketKey(entry.handle)) ?? []) {
-            if (await sameHandle(candidate.handle, entry.handle)) { canonical = candidate; break; }
+        let tag = entry.handleKey;
+        if (tag) {
+          const tagged = byTag.get(tagKey(entry.handle, tag));
+          if (tagged) {
+            if (await sameHandle(tagged.handle, entry.handle)) canonical = tagged;
+            else tag = newHandleKey(); // a colliding tag on a different handle gets its own key
           }
+        } else {
+          // Legacy entry without a tag: find its canonical handle by real identity, checking only
+          // entries that share its kind and name.
+          canonical = byRef.get(entry.handle);
+          if (!canonical) {
+            for (const candidate of buckets.get(bucketKey(entry.handle)) ?? []) {
+              if (await sameHandle(candidate.handle, entry.handle)) { canonical = candidate; break; }
+            }
+          }
+          tag = canonical?.tag;
         }
         if (!canonical) {
-          canonical = { id: entry.id, handle: entry.handle };
-          byId.set(canonical.id, canonical);
-          byRef.set(canonical.handle, canonical);
-          const key = bucketKey(canonical.handle);
-          const bucket = buckets.get(key);
-          if (bucket) bucket.push(canonical); else buckets.set(key, [canonical]);
+          canonical = { id: entry.id, handle: entry.handle, tag: tag ?? newHandleKey() };
+          remember(canonical);
         }
       }
       // The same handle listed twice in one list is one entry (first wins); across lists it
-      // shares the canonical id and handle reference.
+      // shares the canonical id, handle reference and tag.
       if (listed.has(canonical)) continue;
       listed.add(canonical);
-      out.push(entry.id === canonical.id && entry.handle === canonical.handle
-        ? entry : { ...entry, id: canonical.id, handle: canonical.handle });
+      out.push(entry.id === canonical.id && entry.handle === canonical.handle && entry.handleKey === canonical.tag
+        ? entry : { ...entry, id: canonical.id, handle: canonical.handle, handleKey: canonical.tag });
     }
     return out;
   };

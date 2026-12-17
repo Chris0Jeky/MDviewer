@@ -104,7 +104,13 @@ async function queryOnly(handle: Handle): Promise<boolean> {
  * drop, link or library click); `query` only checks an already granted permission and fails
  * for a prompt/denied handle, so automatic session restore can never raise a browser prompt.
  */
-async function readOne(handle: Handle, prompt: "request" | "query", limit: number | null = null): Promise<OpenBatch["documents"][number]> {
+interface ReadOutcome {
+  document: OpenBatch["documents"][number];
+  /** Bytes charged against the 25 MB aggregate text limit: max(raw, decoded UTF-8); 0 for PDFs. */
+  chargedBytes: number;
+}
+
+async function readOneWithCharge(handle: Handle, prompt: "request" | "query", limit: number | null = null): Promise<ReadOutcome> {
   if (handle.kind !== "file") throw new Error("Choose a regular file, not a folder or device.");
   if (/\.pdf$/i.test(handle.name)) {
     const allowed = prompt === "query" ? await queryOnly(handle) : await permitted(handle, "read");
@@ -118,7 +124,10 @@ async function readOne(handle: Handle, prompt: "request" | "query", limit: numbe
     if (!hasPdfSignature(head)) throw new Error("This file is not a PDF.");
     const token = newToken();
     pdfBindings.set(token, { handle, size: file.size, modified: file.lastModified });
-    return { name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" };
+    return {
+      document: { name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" },
+      chargedBytes: 0,
+    };
   }
   if (!documentExtension(handle.name)) {
     throw new Error("Only Markdown, PDF, data, text, HTML, source code and diff (.diff, .patch) files are supported.");
@@ -136,7 +145,14 @@ async function readOne(handle: Handle, prompt: "request" | "query", limit: numbe
   }
   const token = newToken();
   bindings.set(token, { handle, size: read.size, textBytes: decodedBytes, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
-  return { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol };
+  return {
+    document: { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol },
+    chargedBytes: Math.max(read.size, decodedBytes),
+  };
+}
+
+async function readOne(handle: Handle, prompt: "request" | "query", limit: number | null = null): Promise<OpenBatch["documents"][number]> {
+  return (await readOneWithCharge(handle, prompt, limit)).document;
 }
 
 /** Read handles as one batch, under the native read's file-type, count and size rules. */
@@ -150,8 +166,8 @@ async function readHandles(handles: readonly Handle[], options: { startedEpoch?:
   let total = 0;
   for (const handle of handles.slice(0, MAX_BATCH_FILES)) {
     try {
-      const document = await readOne(handle, options.prompt ?? "request", documentExtension(handle.name) ? total : null);
-      if (document.kind !== "pdf") total += document.bytes;
+      const { document, chargedBytes } = await readOneWithCharge(handle, options.prompt ?? "request", documentExtension(handle.name) ? total : null);
+      if (document.kind !== "pdf") total += chargedBytes;
       batch.documents.push(document);
       opened.push(handle);
     } catch (error) {
@@ -308,6 +324,7 @@ const library = createBrowserLibrary({
   openHandles: () => [...bindings.values()].map(binding => binding.handle),
   openBytes: () => [...bindings.values()].reduce((total, binding) => total + binding.textBytes, 0),
   tokenHandle: token => bindings.get(token)?.handle ?? null,
+  releaseToken: token => { bindings.delete(token); pdfBindings.delete(token); },
 });
 
 export const browserHost: Host = {

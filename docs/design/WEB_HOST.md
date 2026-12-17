@@ -103,13 +103,17 @@ cases open through the picker on both hosts rather than by drop.
   System Access handles and display metadata: Recent (up to 500), Pinned (up to 64), Projects (up to
   64), seen stamps (up to 5,000), the session list (up to 32) and the reopen-on-launch preference.
   It never holds document text, bytes, digests, sizes, encodings or line endings; session entries
-  also carry only ephemeral owner-tab ids. `sanitizeState` (async, so handle identity uses
+  also carry only ephemeral owner-tab ids, and entries carry an opaque random `handleKey` shared by
+  every stored reference to one handle. `sanitizeState` (async, so handle identity uses
   `isSameEntry`) drops unknown fields and malformed records on every read and write, caps metadata
   string lengths, gives each underlying handle one canonical id and handle reference across lists
-  (dropping a duplicate handle in one list and an id collision with a different handle — even one
-  with the same file name — or with a project id), strips project scopes and seen stamps whose
+  (dropping a duplicate handle in one list and an id collision with a different handle - even one
+  with the same file name - or with a project id), strips project scopes and seen stamps whose
   project no longer exists (or whose relative path climbs), validates session owner ids, and
-  clamps future seen stamps. Clear library does not delete the database: it writes an empty state
+  clamps future seen stamps. Distinct same-named files are reconciled by their stored `handleKey`
+  without pairwise `isSameEntry` calls; only legacy/hand-written entries without a key fall back
+  to real identity comparisons. The store sanitizes once per read/write; the coordinator does not
+  repeat the pass on adopted snapshots. Clear library does not delete the database: it writes an empty state
   (keeping the preference) with bumped `clearEpoch` and `sessionEpoch`.
   `tests/browser-library.test.ts` asserts the stored record carries no content marker or
   content-derived fields and covers the sanitize rules; `tests/handle-store-idb.test.ts` covers
@@ -158,10 +162,15 @@ cases open through the picker on both hosts rather than by drop.
   carried entry; a reload's released lock cannot leave a stale owner behind. Files this tab
   restored or recorded as open are in its open set, matching native
   `record_session`/`settle_restore`; a Clear or turning reopen-off/on bumps `sessionEpoch` (Clear
-  also `clearEpoch`) and drops carried entries and stale ownership in other tabs. `session.restore`
+  also `clearEpoch`) and drops carried entries and stale ownership in other tabs. A carried entry
+  is kept only while it is still in the stored session, so a file another tab opens and closes is
+  not resurrected by a stale tab. If a Clear or reopen-off lands while `session.restore` is rereading
+  files, the restore discards those documents, releases their host tokens and returns an empty
+  batch. `session.restore`
   reopens only handles whose permission still `queryPermission` reports `granted`; it never calls
-  `requestPermission`, so startup cannot raise a browser prompt. Restore enforces the aggregate
-  25 MB text limit as native `read_batch_with_pdf_limit` does — charging the larger of raw bytes
+  `requestPermission`, so startup cannot raise a browser prompt. Restore and ordinary batch opens
+  enforce the aggregate
+  25 MB text limit as native `read_batch_with_pdf_limit` does - charging the larger of raw bytes
   and decoded UTF-8 per file, starting from the text bytes of documents already open in the tab
   (launch files are drained before restore) — passing the already-used size to the host before it
   reads or decodes the next file; an over-budget file is reported in the batch and left carried,
@@ -182,9 +191,10 @@ cases open through the picker on both hosts rather than by drop.
 
 - **Grant model and permissions.** A project is a folder the user picks with
   `showDirectoryPicker({ id: "mdviewer-project", mode: "read" })`; the same folder picked twice is
-  one project (`isSameEntry`), up to 64 projects. The capacity is re-checked inside the persisted
-  mutation, so two tabs adding folders at the limit reject the later addition instead of evicting
-  an existing project, and the rejected tab drops its local grant. Resolved grants and scanned ids live in host page
+  one project (`isSameEntry`), up to 64 projects. The handle identity and capacity are re-checked
+  inside the persisted mutation, so two tabs picking the same folder converge on one stored project
+  id and two tabs adding different folders at the limit reject the later addition instead of
+  evicting an existing project; a rejected or duplicate local grant is dropped. Resolved grants and scanned ids live in host page
   memory, synced from the W5 handle store's persisted project handles; a scan is seeded with the
   stored ids and seen stamps of the project's remembered files. A picker handle can still be lost
   or denied on reload, which is why the browser reports a lost or denied grant as "Choose it

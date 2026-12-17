@@ -195,6 +195,7 @@ function makeHost(store: LibraryStore, options: HostOptions = {}) {
     openHandles: () => [...tokens.values()] as unknown as FileSystemFileHandle[],
     openBytes: () => [...tokens.values()].reduce((sum, handle) => sum + handle.bytes.length, 0),
     tokenHandle: token => (tokens.get(token) as unknown as FileSystemFileHandle | undefined) ?? null,
+    releaseToken: token => { tokens.delete(token); },
   });
   return {
     library, folders, tokens, pick, tabId,
@@ -910,7 +911,8 @@ describe("browser library: session restore and permission (W5)", () => {
     await reader.library.clear();
     release();
     const batch = await restoring;
-    expect(batch.documents.map(doc => doc.name)).toEqual(["x.md"]);
+    expect(batch).toEqual({ documents: [], errors: [], canceled: false });
+    expect(reader.tokens.size).toBe(0);
     expect(store.state.session).toEqual([]);
     await reader.library.session.record([]);
     expect(store.state.session).toEqual([]);
@@ -968,6 +970,37 @@ describe("browser library: session restore and permission (W5)", () => {
     expect(later.errors.map(error => error.name)).toEqual(["remembered.md"]);
   });
 
+  it("does not resurrect a carried entry that another tab opened and closed", async () => {
+    const store = new MemoryStore();
+    const x = new FakeFileHandle("x.md", encoder.encode("# X\n"));
+    const seed = makeHost(store);
+    seed.bind("tx", x);
+    const epoch = await seed.library.epoch();
+    await seed.library.recordOpened([{ handle: x as unknown as FileSystemFileHandle }], epoch, false);
+    await seed.library.session.record(["tx"]);
+    seed.close();
+
+    // Both tabs start with x in their carried (unrestored) session and cannot query permission.
+    x.queryResult = "prompt";
+    x.requestResult = "granted";
+    const tabA = makeHost(store);
+    const tabB = makeHost(store);
+    expect((await tabA.library.session.restore()).documents).toEqual([]);
+    expect((await tabB.library.session.restore()).documents).toEqual([]);
+
+    // B opens x from Recent, records it, then closes it: x leaves the stored session.
+    const recent = (await tabB.library.list()).recent.find(entry => entry.name === "x.md")!;
+    const opened = await tabB.library.open(recent.id);
+    await tabB.library.session.record([opened.documents[0]!.token!]);
+    expect(store.state.session.map(entry => entry.name)).toEqual(["x.md"]);
+    await tabB.library.session.record([]);
+    expect(store.state.session).toEqual([]);
+
+    // A still carries x from startup, but recording from A must not put it back.
+    await tabA.library.session.record([]);
+    expect(store.state.session).toEqual([]);
+  });
+
   it("does not carry a restored file back after it is closed before the next record", async () => {
     const store = new MemoryStore();
     const x = new FakeFileHandle("x.md", encoder.encode("# X\n"));
@@ -980,6 +1013,40 @@ describe("browser library: session restore and permission (W5)", () => {
     expect(restored.documents.map(doc => doc.name)).toEqual(["x.md"]);
     await second.library.session.record([]);
     expect(store.state.session).toEqual([]);
+  });
+
+  it("stores one project when two tabs add the same folder concurrently", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const entered = new Promise<void>(resolve => { reached = resolve; });
+    let armed = true;
+    const delayed: LibraryStore = {
+      persistent: true,
+      read: () => store.read(),
+      write: async (expected, state) => {
+        if (armed) {
+          armed = false;
+          reached();
+          await gate;
+        }
+        return store.write(expected, state);
+      },
+    };
+    const tabA = makeHost(delayed, { pick: [root], idSeq: { value: 100 }, clock: { value: 2_000 } });
+    const tabB = makeHost(delayed, { pick: [root], idSeq: { value: 200 }, clock: { value: 2_000 } });
+    const pendingA = tabA.library.addProject();
+    await entered;
+    const idB = await tabB.library.addProject();
+    expect(idB).toBeTruthy();
+    release();
+    const idA = await pendingA;
+    expect(idA).toBe(idB);
+    expect(store.state.projects.map(project => project.id)).toEqual([idB]);
+    expect(tabA.folders.list().map(project => project.id)).toEqual([idB]);
+    expect(tabB.folders.list().map(project => project.id)).toEqual([idB]);
   });
 
   it("keeps existing projects when two tabs add folders past capacity", async () => {
@@ -1006,6 +1073,34 @@ describe("browser library: session restore and permission (W5)", () => {
     const persisted = store.state.projects.map(project => project.id).sort();
     expect(tabA.folders.list().map(project => project.id).sort()).toEqual(persisted);
     expect(tabB.folders.list().map(project => project.id).sort()).toEqual(persisted);
+  });
+
+  it("reconciles tagged same-name handles without pairwise handle comparisons", async () => {
+    const handles = Array.from({ length: MAX_RECENT }, (_, index) => new FakeFileHandle("index.md", encoder.encode(`# ${index}\n`)));
+    const spies = handles.map(handle => vi.spyOn(handle, "isSameEntry"));
+    const state = await sanitizeState({
+      ...emptyState(),
+      recent: handles.map((handle, index) => ({
+        id: `f${index}`, handle: handle as unknown as FileSystemFileHandle, name: "index.md", dir: "", path: `p${index}/index.md`, at: index, handleKey: `k${index}`,
+      })),
+    });
+    expect(state.recent).toHaveLength(MAX_RECENT);
+    expect(state.recent.map(entry => entry.handleKey)).toEqual(handles.map((_, index) => `k${index}`));
+    expect(spies.reduce((total, spy) => total + spy.mock.calls.length, 0)).toBe(0);
+
+    // A forged tag shared by different handles never aliases them.
+    const first = new FakeFileHandle("index.md", encoder.encode("# A\n"));
+    const second = new FakeFileHandle("index.md", encoder.encode("# B\n"));
+    const collided = await sanitizeState({
+      ...emptyState(),
+      recent: [
+        { id: "a", handle: first as unknown as FileSystemFileHandle, name: "index.md", dir: "", path: "a/index.md", at: 1, handleKey: "shared" },
+        { id: "b", handle: second as unknown as FileSystemFileHandle, name: "index.md", dir: "", path: "b/index.md", at: 2, handleKey: "shared" },
+      ],
+    });
+    expect(collided.recent.map(entry => entry.id)).toEqual(["a", "b"]);
+    expect(collided.recent[0]!.handleKey).toBe("shared");
+    expect(collided.recent[1]!.handleKey).not.toBe("shared");
   });
 
   it("serializes snapshot reads with mutations so a stale read never overwrites a write", async () => {

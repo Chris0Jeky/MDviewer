@@ -1,6 +1,6 @@
 import type { LibraryEntry, LibraryView, OpenBatch, ProjectScan } from "../native";
 import {
-  emptyState, MAX_PINS, MAX_PROJECTS, MAX_RECENT, MAX_SEEN, MAX_SESSION, sanitizeState,
+  emptyState, MAX_PINS, MAX_PROJECTS, MAX_RECENT, MAX_SEEN, MAX_SESSION,
   type LibraryStore, type StoredFile, type StoredProject, type StoredState,
 } from "./handle-store";
 import type { FolderProject, ScannedInfo, ScanSeeds } from "./folders";
@@ -73,6 +73,8 @@ export interface BrowserLibraryDeps {
   openBytes?(): number;
   /** The bound handle behind a session-managed document token, if any. */
   tokenHandle(token: string): FileSystemFileHandle | null;
+  /** Drop a bound document token whose restore was overtaken by a Clear or reopen-off. */
+  releaseToken(token: string): void;
 }
 
 interface Change<T> { changed: boolean; value: T }
@@ -167,7 +169,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         }
         try {
           const snapshot = await store.read();
-          apply(await sanitizeState(snapshot.state), snapshot.revision, true);
+          apply(snapshot.state, snapshot.revision, true);
           writable = true;
         } catch {
           // An unreadable store is a read-only session, as native `library::load`; never overwrite it blindly.
@@ -192,7 +194,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       if (store.persistent && writable && !dirty) {
         try {
           const fresh = await store.read();
-          apply(await sanitizeState(fresh.state), fresh.revision, false);
+          apply(fresh.state, fresh.revision, false);
         } catch {
           // Keep the last known state; reads never fail because storage hiccuped.
         }
@@ -212,7 +214,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         if (options.recover && !writable && store.persistent) {
           try {
             const fresh = await store.read();
-            apply(await sanitizeState(fresh.state), fresh.revision, false);
+            apply(fresh.state, fresh.revision, false);
             writable = true;
             dirty = false;
           } catch {
@@ -231,7 +233,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         } else {
           try {
             const fresh = await store.read();
-            apply(await sanitizeState(fresh.state), fresh.revision, false);
+            apply(fresh.state, fresh.revision, false);
             base = { state: memory, revision };
           } catch {
             offline = true;
@@ -319,7 +321,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
 
   function fileEntry(handle: FileSystemFileHandle, id: string, scope: { projectId: string; relative: string; projectName?: string } | null,
     state: StoredState, at: number): StoredFile {
-    const entry: StoredFile = { id, handle, name: handle.name, dir: "", path: handle.name, at };
+    const entry: StoredFile = { id, handle, name: handle.name, dir: "", path: handle.name, at, handleKey: id };
     if (scope?.projectId && scope.relative) {
       const projectName = scope.projectName || state.projects.find(item => item.id === scope.projectId)?.name || "";
       const parts = scope.relative.split("/");
@@ -333,6 +335,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
   }
 
   function keepScope(entry: StoredFile, existing: StoredFile | undefined): void {
+    if (existing?.handleKey) entry.handleKey = existing.handleKey;
     if (!existing || (entry.projectId && entry.relative)) return;
     if (existing.projectId && existing.relative) {
       entry.projectId = existing.projectId;
@@ -550,22 +553,26 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       const info = folders.projectInfo(id);
       if (!info) return id;
       const full = `The library holds at most ${MAX_PROJECTS} projects. Remove one first.`;
+      let canonical: string;
       try {
-        await mutate(state => {
-          // Another tab may have filled the last slot after this tab's folder pick; never evict an
-          // existing project, and re-checking inside the mutation keeps the count exact on retry.
-          if (!state.projects.some(item => item.id === id) && state.projects.length >= MAX_PROJECTS) {
-            throw new Error(full);
+        canonical = await mutate(async state => {
+          // Another tab may already hold this folder under its own id: reuse that project instead
+          // of persisting a duplicate grant, and check capacity against the latest state so a
+          // concurrent addition at the cap never evicts an existing project.
+          for (const existing of state.projects) {
+            if (await sameEntry(existing.handle, info.handle)) return { changed: false, value: existing.id };
           }
+          if (state.projects.length >= MAX_PROJECTS) throw new Error(full);
           const project: StoredProject = { id: info.id, handle: info.handle, name: info.handle.name, at: info.at };
-          state.projects = [project, ...state.projects.filter(item => item.id !== project.id)];
-          return { changed: true, value: undefined };
+          state.projects = [project, ...state.projects];
+          return { changed: true, value: project.id };
         });
       } catch (error) {
         if (error instanceof Error && error.message === full) folders.remove(id);
         throw error;
       }
-      return id;
+      if (canonical !== id) folders.remove(id);
+      return canonical;
     },
 
     async clear(): Promise<void> {
@@ -632,7 +639,10 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           }
           const remaining: StoredFile[] = [];
           for (const entry of carried) {
-            if (!await mentions(openEntries, entry.handle)) remaining.push(entry);
+            if (await mentions(openEntries, entry.handle)) continue;
+            // A carried entry survives only while it is still in the stored session: if another
+            // tab closed it (removing it from state.session), this tab must not resurrect it.
+            if (await findEntry([state.session], entry.handle)) remaining.push(entry);
           }
           // Files this tab previously had open and just closed release this tab's ownership; an
           // entry another live tab still owns stays, and carried unrestored files stay.
@@ -720,29 +730,39 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             batch.errors.push({ name: entry.name, message: errorMessage(error) });
           }
         }
-        if (reopened.length) {
+        if (batch.documents.length || batch.errors.length) {
+          let stale = false;
           await serial(async () => {
             if (store.persistent && writable && !dirty) {
               try {
                 const fresh = await store.read();
-                apply(await sanitizeState(fresh.state), fresh.revision, false);
+                apply(fresh.state, fresh.revision, false);
               } catch {
                 // Keep the in-memory state when storage hiccups.
               }
             }
             // A Clear or reopen-off that landed while files were rereading wins over this
-            // startup's carried entries and ownership.
-            if (memory.clearEpoch !== startedEpoch || memory.sessionEpoch !== startedSessionEpoch) return;
-            const done = new Set(reopened.map(entry => entry.id));
-            unrestored = unrestored.filter(entry => !done.has(entry.id));
-            // Reopened files are owned by this tab's open set: closing one before the next record
-            // must remove it from the session, not carry it back.
-            for (const entry of reopened) {
-              if (!ownedOpen.some(open => open.id === entry.id)) ownedOpen.push(entry);
+            // startup: never let its documents repopulate the cleared session.
+            if (memory.clearEpoch !== startedEpoch || memory.sessionEpoch !== startedSessionEpoch) {
+              stale = true;
+              return;
             }
-            carriedEpoch = memory.clearEpoch;
-            carriedSessionEpoch = memory.sessionEpoch;
+            if (reopened.length) {
+              const done = new Set(reopened.map(entry => entry.id));
+              unrestored = unrestored.filter(entry => !done.has(entry.id));
+              // Reopened files are owned by this tab's open set: closing one before the next record
+              // must remove it from the session, not carry it back.
+              for (const entry of reopened) {
+                if (!ownedOpen.some(open => open.id === entry.id)) ownedOpen.push(entry);
+              }
+              carriedEpoch = memory.clearEpoch;
+              carriedSessionEpoch = memory.sessionEpoch;
+            }
           });
+          if (stale) {
+            for (const document of batch.documents) if (document.token) deps.releaseToken(document.token);
+            return { documents: [], errors: [], canceled: false };
+          }
         }
         return batch;
       },
@@ -766,7 +786,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             } else {
               try {
                 const fresh = await store.read();
-                apply(await sanitizeState(fresh.state), fresh.revision, false);
+                apply(fresh.state, fresh.revision, false);
                 base = { state: memory, revision };
               } catch {
                 offline = true;
