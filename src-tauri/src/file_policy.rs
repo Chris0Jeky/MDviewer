@@ -10,8 +10,8 @@ pub const MAX_FILE_BYTES: u64 = 25_000_000;
 
 /// Markdown documents. With [`DATA_EXTENSIONS`], every extension MDviewer opens and saves.
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
-/// Data, text, HTML, source-code and diff documents (docs/design/READABLE_DATA.md): read and
-/// saved as raw text under the same path, size and encoding rules; the webview derives their view.
+/// Data, text, HTML, source-code, diff, XML and subtitle documents (docs/design/READABLE_DATA.md):
+/// read and saved as raw text under the same path, size and encoding rules; the webview derives their view.
 pub const DATA_EXTENSIONS: &[&str] = &[
     "json",
     "jsonc",
@@ -68,6 +68,9 @@ pub const DATA_EXTENSIONS: &[&str] = &[
     "dockerfile",
     "diff",
     "patch",
+    "xml",
+    "srt",
+    "vtt",
 ];
 /// Append-only data kinds (#329): live reload may follow a matching prefix and read only the tail.
 pub const APPEND_ONLY_EXTENSIONS: &[&str] = &["log", "jsonl", "ndjson"];
@@ -512,7 +515,7 @@ pub fn read_markdown(
     if !supported {
         return Err(error_for(
             path,
-            "Only Markdown, PDF, data, text, HTML, source code and diff (.diff, .patch) files are supported.",
+            "Only Markdown, PDF, data, text, HTML, source code, diff, XML and subtitle files are supported.",
         ));
     }
     let metadata = fs::metadata(path).map_err(|_| {
@@ -983,6 +986,9 @@ mod tests {
             "v.cpp",
             "w.nginx",
             "x.dockerfile",
+            "y.XML",
+            "z.srt",
+            "aa.VTT",
         ] {
             let path = dir.write(name, b"{\"k\": 1}\r\n");
             let document = read_markdown(&path, 25_000_000).unwrap();
@@ -995,7 +1001,11 @@ mod tests {
         assert_eq!(document_extension("x.YML").as_deref(), Some("yml"));
         assert_eq!(document_extension("x.TS").as_deref(), Some("ts"));
         assert_eq!(document_extension("x.patch").as_deref(), Some("patch"));
-        assert_eq!(document_extension("x.xml"), None);
+        assert_eq!(document_extension("x.xml").as_deref(), Some("xml"));
+        assert_eq!(document_extension("x.SRT").as_deref(), Some("srt"));
+        assert_eq!(document_extension("x.vtt").as_deref(), Some("vtt"));
+        assert_eq!(document_extension("x.ini"), None);
+        assert_eq!(document_extension("x.svg"), None);
     }
 
     #[test]
@@ -1157,7 +1167,7 @@ mod tests {
     #[test]
     fn rejects_non_markdown_files_and_directories() {
         let dir = TestDirectory::new();
-        for name in ["notes.xml", "notes.md.exe", "notes.json.bak", "notes"] {
+        for name in ["notes.ini", "notes.md.exe", "notes.json.bak", "notes"] {
             let path = dir.write(name, b"# Valid text");
             assert!(read_markdown(&path, 25_000_000).is_err());
         }

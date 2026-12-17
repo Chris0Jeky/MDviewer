@@ -1,8 +1,9 @@
 # MDviewer for Windows
 
 The experimental Windows app opens Markdown directly in a continuous reading view. JSON,
-JSON Lines, YAML, TOML, CSV/TSV and plain text files open as a readable view of their data; Edit shows their raw
-text and Save writes it unchanged ([Readable data](design/READABLE_DATA.md)).
+JSON Lines, YAML, TOML, CSV/TSV, plain text, HTML, source code, diffs, XML and `.srt`/`.vtt`
+subtitle files open as a readable view of their data; Edit shows their raw text and Save writes it
+unchanged ([Readable data](design/READABLE_DATA.md)).
 It uses Windows' WebView2 runtime in its own window. The source editor loads when you
 choose **Edit** (`Ctrl+E`) or **New**; the paginated PDF workspace when you choose
 **Export PDF…** (More, `Ctrl+Shift+E`) or print (`Ctrl+P`).
@@ -92,7 +93,7 @@ edits are not kept between runs; save before closing.
 The library remembers recent files and lets you pin files and project folders. A pinned
 project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
 SKILL.md, agent definitions, memory files, ACTION_ITEMS.md and similar) and marks files that
-changed since you last opened them. Readable files (data such as JSON, YAML, TOML and CSV, HTML, source code and diffs)
+changed since you last opened them. Readable files (data such as JSON, YAML, TOML and CSV, HTML, source code, diffs, XML and subtitles)
 inside a `.claude`, `.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files;
 credential files such as `auth.json` are never listed, and checkouts under `.claude/worktrees` are not scanned.
 It stores only paths and times in `library.json` in the
@@ -191,7 +192,7 @@ The host accepts local Markdown (`.md`, `.markdown`), data (`.json`, `.jsonc`, `
 common source-code files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.c`, `.h`,
 `.cc`, `.cpp`, `.hpp`, `.cs`, `.php`, `.rb`, `.kt`, `.kts`, `.swift`, `.scala`, `.sh`, `.bash`, `.zsh`, `.ps1`,
 `.sql`, `.css`, `.vue`, `.svelte`, `.graphql`, `.gql`, `.r`, `.tex`, `.latex`, `.mk`, `.tf`, `.hcl`, `.nginx`,
-`.dockerfile`) and diffs (`.diff`, `.patch`) files, including names containing spaces
+`.dockerfile`), diffs (`.diff`, `.patch`), XML (`.xml`) and subtitle (`.srt`, `.vtt`) files, including names containing spaces
 or Unicode. It reads UTF-8, UTF-8 with a BOM, and UTF-16 LE/BE with a BOM. Malformed
 text is rejected. Explicit UNC and device paths are not accepted. File batches and
 open documents, including new notes, are bounded to 32 documents and 25,000,000

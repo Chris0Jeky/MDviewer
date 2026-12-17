@@ -41,7 +41,7 @@ test("keyboard New, layout, Find and Save expose usable names, states and focus"
 });
 
 test("an invalid Open announces a recoverable error and keyboard retry opens the file", async ({ page }) => {
-  await openFiles(page, [{ name: "not-supported.xml", text: "Rejected source" }], "shortcut");
+  await openFiles(page, [{ name: "not-supported.ini", text: "Rejected source" }], "shortcut");
   const notice = page.locator("#reader-notice");
   await expect(notice).toBeVisible();
   await expect(notice).toHaveAttribute("role", "status");

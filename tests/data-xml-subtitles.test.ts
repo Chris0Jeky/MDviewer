@@ -1,0 +1,409 @@
+import { describe, expect, it } from "vitest";
+import { dataKindOf, prepare, toReadable } from "../src/data";
+import { createMarkdown, renderMarkdown } from "../src/render/markdown";
+import { findFenceLanguages } from "../src/render/highlight";
+import { DEFAULT_SETTINGS } from "../src/app/settings";
+
+const md = createMarkdown(null, DEFAULT_SETTINGS);
+function rendered(markdown: string): HTMLElement {
+  const root = document.createElement("div");
+  root.innerHTML = renderMarkdown(md, markdown).html;
+  return root;
+}
+function clean(root: Element): void {
+  expect(root.querySelectorAll("script, img, iframe, form, input, link, style")).toHaveLength(0);
+}
+function sizeOf(text: string): string {
+  const bytes = new TextEncoder().encode(text).length;
+  return bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${(bytes / 1000).toFixed(1)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+/** Rendered text with the reader's typographic quotes normalized to straight quotes. */
+function textOf(root: Element): string {
+  return (root.textContent ?? "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+}
+
+const CATALOG = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<!DOCTYPE catalog [<!ELEMENT catalog ANY>]>',
+  '<catalog xmlns="urn:books" xmlns:x="urn:extra" version="2">',
+  "  <!-- demo catalog -->",
+  '  <book id="1" x:lang="en">',
+  "    <title>First &amp; Best</title>",
+  "    <notes>",
+  "      Line one",
+  "      Line two",
+  "    </notes>",
+  "    <empty/>",
+  "    <cd><![CDATA[<b>raw</b> & stuff]]></cd>",
+  "  </book>",
+  "</catalog>",
+  "",
+].join("\n");
+
+describe("XML readable view (D7)", () => {
+  it("opens .xml as its own kind, case-insensitively, and needs no lazy loader", async () => {
+    expect(dataKindOf("feed.xml")).toBe("xml");
+    expect(dataKindOf("FEED.XML")).toBe("xml");
+    expect(dataKindOf("feed.svg")).toBeNull();
+    await expect(prepare("xml")).resolves.toBeUndefined();
+  });
+
+  it("renders a readable tree with attributes, namespaces, comments, CDATA and multi-line text", () => {
+    const view = toReadable(CATALOG, "xml", { fileName: "catalog.xml" });
+    expect(view.truncated).toBe(false);
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("# catalog\\.xml\n");
+    expect(view.markdown).toContain(`XML · ${sizeOf(CATALOG)} · 6 elements · 5 attributes · 2 namespaces · 1 comment · 1 DOCTYPE\n`);
+    expect(view.markdown).toContain("- **&lt;catalog\\>** xmlns=\"urn\\:books\"");
+    expect(view.markdown).toContain("xmlns=\"urn\\:books\"");
+    expect(view.markdown).toContain("xmlns\\:x=\"urn\\:extra\"");
+    expect(view.markdown).toContain("&lt;title\\>"); // escaped tag text, never an HTML element
+    expect(view.markdown).toContain("> Line one\n");
+    expect(view.markdown).toContain("> Line two\n");
+
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.querySelector("h1")?.textContent).toBe("catalog.xml");
+    expect(root.querySelectorAll("h2, h3")).toHaveLength(0);
+    const lists = root.querySelectorAll("ul");
+    expect(lists.length).toBeGreaterThan(0);
+    const text = textOf(root);
+    expect(text).toContain(`<catalog> xmlns="urn:books" xmlns:x="urn:extra" version="2"`);
+    expect(text).toContain(`<book> id="1" x:lang="en"`);
+    expect(text).toContain("<title> — First & Best");
+    expect(text).toContain("<!-- demo catalog -->");
+    expect(text).toContain("<cd> — <b>raw</b> & stuff");
+    expect(text).toContain("Line one");
+    expect(text).toContain("Line two");
+    // CDATA markup and comment text stay text, never elements.
+    expect(root.querySelectorAll("b")).toHaveLength(0);
+    // The XML declaration and DOCTYPE are framing (counted in the overview), not tree content.
+    expect(text).not.toContain("<?xml");
+    expect(text).not.toContain("<!DOCTYPE");
+    expect(text).not.toContain("<!ELEMENT");
+    const notes = [...root.querySelectorAll("blockquote")];
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.textContent?.replace(/\s+/g, " ").trim()).toBe("Line one Line two");
+  });
+
+  it("decodes predefined and numeric references, keeps unknown entities literal, and normalizes attribute whitespace", () => {
+    const source = '<r a="one\n two\tthree" b="&#65;&#x42;&quot;">Fish &amp; Chips &lt;3 &unknown; &#x1F600;</r>';
+    const view = toReadable(source, "xml", { fileName: "refs.xml" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("- **&lt;r\\>** a=\"one two three\" b=\"AB\\\"\"");
+    const root = rendered(view.markdown);
+    clean(root);
+    const text = textOf(root);
+    expect(text).toContain(`<r> a="one two three" b="AB"`);
+    expect(text).toContain("Fish & Chips <3 &unknown; 😀");
+    expect(root.querySelectorAll("b")).toHaveLength(0);
+  });
+
+  it("shows mixed content, processing instructions and self-closing or empty elements in order", () => {
+    const source = '<?xml-stylesheet href="s.css"?><doc><p>Hello <b>bold</b> end</p><empty></empty><self /></doc>';
+    const view = toReadable(source, "xml", { fileName: "mixed.xml" });
+    const root = rendered(view.markdown);
+    clean(root);
+    const text = textOf(root);
+    expect(text).toContain("<?xml-stylesheet href=\"s.css\"?>");
+    expect(text.indexOf("Hello")).toBeLessThan(text.indexOf("<b>"));
+    expect(text.indexOf("<b>")).toBeLessThan(text.indexOf("end"));
+    expect(text).toContain("<empty>");
+    expect(text).toContain("<self>");
+    expect(root.querySelectorAll("b")).toHaveLength(0);
+    expect(view.problems).toEqual([]);
+  });
+
+  it("never lets XML names, attribute values, text or comments escape into Markdown or HTML", () => {
+    const source = [
+      "<root>",
+      '  <item title="**bold** [link](x) &lt;img src=x onerror=alert(1)&gt;">',
+      "    # heading",
+      "    - [ ] task",
+      "    **bold** _em_ `code`",
+      "    &lt;script&gt;alert(1)&lt;/script&gt;",
+      "    <!-- <b>comment</b> `tick` -->",
+      "  </item>",
+      "</root>",
+    ].join("\n");
+    const view = toReadable(source, "xml", { fileName: "evil <img src=x>.xml" });
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.querySelector("h1")?.textContent).toBe("evil <img src=x>.xml");
+    expect(root.querySelectorAll("h2, h3, a:not(.header-anchor), input[type=checkbox]")).toHaveLength(0);
+    expect([...root.querySelectorAll("strong")].map(node => node.textContent)).toEqual(["<root>", "<item>"]);
+    const text = textOf(root);
+    expect(text).toContain("# heading");
+    expect(text).toContain("- [ ] task");
+    expect(text).toContain("**bold** _em_ `code`");
+    expect(text).toContain("<script>alert(1)</script>");
+    expect(text).toContain("<img src=x onerror=alert(1)>");
+    expect(text).toContain("<!-- <b>comment</b> `tick` -->");
+    expect(root.querySelectorAll("b")).toHaveLength(0);
+  });
+
+  it("reports the first problem with line and column and shows the raw text for invalid XML", () => {
+    const cases: Array<[string, string, number, number]> = [
+      ["<a>\n  <b></a>\n", "does not match <b>", 2, 6],
+      ["<a><b></b>", "Element <a> is not closed.", 1, 1],
+      ["<a x=1></a>", "must have a quoted value", 1, 6],
+      ["<a>&bad</a>", "Malformed entity reference", 1, 4],
+      ["<a>&#0;</a>", "Invalid character reference", 1, 4],
+      ["  text <a/>", "Text before the root element.", 1, 3],
+      ["<a/><b/>", "Only one root element is allowed.", 1, 5],
+      ["<a><!-- open", "Unterminated comment.", 1, 4],
+      ["", "This file has no root element.", 1, 1],
+    ];
+    for (const [source, message, line, column] of cases) {
+      const view = toReadable(source, "xml", { fileName: "bad.xml" });
+      expect(view.problems, source).toHaveLength(1);
+      expect(view.problems[0]).toMatchObject({ line, column });
+      expect(view.problems[0]!.message, source).toContain(message);
+      expect(view.markdown, source).toContain("invalid document");
+      expect(view.markdown, source).toContain(`Line ${line}, column ${column}: `);
+      // The raw text is kept in a literal fence.
+      expect(view.markdown, source).toContain(`\`\`\`\n${source}\n\`\`\``);
+      expect(view.truncated, source).toBe(false);
+    }
+    const raw = rendered(toReadable("<a>\n  <b></a>\n", "xml", { fileName: "bad.xml" }).markdown);
+    clean(raw);
+    expect(raw.querySelectorAll("pre")).toHaveLength(1);
+    expect((raw.querySelector("pre")?.textContent ?? "").trimEnd()).toBe("<a>\n  <b></a>");
+  });
+
+  it("bounds the tree with maxValues, reporting the whole count and setting truncated", () => {
+    const source = "<r a=\"1\"><one/><two/><three/></r>";
+    // Values: r (1) + attribute a (1) + one, two, three (3) = 5.
+    const full = toReadable(source, "xml", { fileName: "small.xml" });
+    expect(full.truncated).toBe(false);
+    expect(full.markdown).not.toContain("Showing");
+    const cut = toReadable(source, "xml", { fileName: "small.xml", maxValues: 3 });
+    expect(cut.truncated).toBe(true);
+    expect(cut.markdown).toContain("Showing 3 of 5 values.");
+    const cutRoot = rendered(cut.markdown);
+    clean(cutRoot);
+    const text = textOf(cutRoot);
+    expect(text).toContain("<r> a=\"1\"");
+    expect(text).toContain("<one>");
+    expect(text).not.toContain("<two>");
+    const zero = toReadable(source, "xml", { fileName: "small.xml", maxValues: 0 });
+    expect(zero.truncated).toBe(true);
+    expect(zero.markdown).toContain("Showing 0 of 5 values.");
+    expect(zero.markdown).not.toContain("<one>");
+  });
+
+  it("shows a deep subtree as one fenced XML block instead of nesting past renderer limits", () => {
+    const depth = 32;
+    const source = `${"<n>".repeat(depth)}bottom${"</n>".repeat(depth)}`;
+    const view = toReadable(source, "xml", { fileName: "deep.xml" });
+    expect(view.truncated).toBe(false);
+    expect(findFenceLanguages(view.markdown)).toContain("xml");
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.textContent ?? "").toContain("bottom");
+    expect(root.querySelectorAll("pre")).toHaveLength(1);
+    expect(root.querySelector("pre")?.textContent ?? "").toContain("bottom");
+  });
+
+  it("stays linear on hostile input: deep unclosed tags and huge attribute names", () => {
+    const started = performance.now();
+    const deep = toReadable("<a>".repeat(120_000), "xml", { fileName: "deep.xml" });
+    expect(deep.problems).toHaveLength(1);
+    expect(deep.problems[0]!.message).toContain("is not closed");
+    expect(performance.now() - started).toBeLessThan(5_000);
+    const attrStarted = performance.now();
+    const attr = toReadable(`<a ${"x".repeat(200_000)} `, "xml", { fileName: "attr.xml" });
+    expect(attr.problems).toHaveLength(1);
+    expect(performance.now() - attrStarted).toBeLessThan(5_000);
+    const entityStarted = performance.now();
+    const entity = toReadable(`<a>${"&".repeat(200_000)}</a>`, "xml", { fileName: "entity.xml" });
+    expect(entity.problems).toHaveLength(1);
+    expect(performance.now() - entityStarted).toBeLessThan(5_000);
+  });
+});
+
+const SRT = [
+  "1",
+  "00:00:01,000 --> 00:00:03,500",
+  "Hello <i>world</i>.",
+  "",
+  "2",
+  "00:01:02,250 --> 00:01:05,000",
+  "Second line one",
+  "Second line two",
+  "",
+  "3",
+  "1:02:03,000 --> 1:02:04,000",
+  "Long one",
+  "",
+].join("\r\n");
+
+describe("subtitle readable view (SRT and WebVTT, D7)", () => {
+  it("opens .srt and .vtt as the subtitle kind and needs no lazy loader", async () => {
+    expect(dataKindOf("movie.srt")).toBe("subtitle");
+    expect(dataKindOf("movie.VTT")).toBe("subtitle");
+    expect(dataKindOf("movie.sub")).toBeNull();
+    await expect(prepare("subtitle")).resolves.toBeUndefined();
+  });
+
+  it("renders SRT cues as a timeline list with index, times and literal text", () => {
+    const view = toReadable(SRT, "subtitle", { fileName: "movie.srt" });
+    expect(view.problems).toEqual([]);
+    expect(view.truncated).toBe(false);
+    expect(view.markdown).toContain("# movie\\.srt\n");
+    expect(view.markdown).toContain(`SRT · ${sizeOf(SRT)} · 3 cues · span 1:02:03\n`);
+    expect(view.markdown).toContain("- **1** · 00:01 → 00:03.500 — Hello &lt;i\\>world&lt;\\/i\\>\\.");
+    expect(view.markdown).toContain("- **2** · 01:02.250 → 01:05 — Second line one<br>Second line two");
+    expect(view.markdown).toContain("- **3** · 1:02:03 → 1:02:04 — Long one");
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.querySelector("h1")?.textContent).toBe("movie.srt");
+    expect(root.querySelectorAll("h2")).toHaveLength(0);
+    expect(root.querySelectorAll("ul > li")).toHaveLength(3);
+    const text = textOf(root);
+    expect(text).toContain("Hello <i>world</i>."); // markup tags are shown, never interpreted
+    expect(root.querySelectorAll("i")).toHaveLength(0);
+    expect(root.querySelectorAll("br")).toHaveLength(1);
+  });
+
+  it("renders WebVTT with identifier labels, settings, and counted NOTE/STYLE/REGION blocks", () => {
+    const vtt = [
+      "WEBVTT - demo",
+      "",
+      "STYLE",
+      "::cue { color: lime; }",
+      "",
+      "NOTE",
+      "a note",
+      "across lines",
+      "",
+      "REGION",
+      "id:r1 width:40%",
+      "",
+      "intro",
+      "00:01.000 --> 00:03.500 align:start position:10%",
+      "<v Roger>Hello & welcome",
+      "",
+      "00:00:05.000 --> 00:00:06.000",
+      "Second",
+      "",
+    ].join("\n");
+    const view = toReadable(vtt, "subtitle", { fileName: "clip.vtt" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain(`WebVTT · ${sizeOf(vtt)} · 2 cues · span 00:05 · 1 note · 1 style block · 1 region\n`);
+    expect(view.markdown).toContain("- **intro** · 00:01 → 00:03.500 (align\\:start position\\:10\\%) — &lt;v Roger\\>Hello &amp; welcome");
+    expect(view.markdown).toContain("- **2** · 00:05 → 00:06 — Second");
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.querySelectorAll("ul > li")).toHaveLength(2);
+    const text = textOf(root);
+    expect(text).toContain("<v Roger>Hello & welcome");
+    expect(root.querySelectorAll("v")).toHaveLength(0);
+    // Skipped blocks are counted, never shown as cues.
+    expect(text).not.toContain("a note");
+    expect(text).not.toContain("lime");
+  });
+
+  it("lists invalid cue blocks with line and column while showing the valid cues", () => {
+    const broken = [
+      "1",
+      "00:00:01,000 --> 00:00:02,000",
+      "Good",
+      "",
+      "2",
+      "00:00:bad --> 00:00:03,000",
+      "Bad start",
+      "",
+      "not a cue",
+      "",
+      "3",
+      "00:00:05,000 --> 00:00:04,000",
+      "Backwards",
+      "",
+    ].join("\n");
+    const view = toReadable(broken, "subtitle", { fileName: "broken.srt" });
+    expect(view.truncated).toBe(false);
+    expect(view.markdown).toContain("4 cues, 3 not valid");
+    expect(view.markdown).toContain("- **1** · 00:01 → 00:02 — Good");
+    expect(view.markdown).not.toContain("Bad start");
+    expect(view.markdown).toContain("## Problems");
+    expect(view.markdown).toContain("Line 6, column 1: Invalid start time");
+    expect(view.markdown).toContain("Line 9, column 1: Cue has no timing line");
+    expect(view.markdown).toContain("Line 12, column 1: The cue ends before it starts");
+    expect(view.problems.map(problem => problem.line)).toEqual([6, 9, 12]);
+    const root = rendered(view.markdown);
+    clean(root);
+    expect([...root.querySelectorAll("h2")].map(h => h.textContent)).toEqual(["Problems"]);
+    expect(root.querySelectorAll("li").length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("shows an invalid document with its first problem and raw text when no cue is valid", () => {
+    const garbage = "just some text\nwithout timing\n";
+    const view = toReadable(garbage, "subtitle", { fileName: "bad.srt" });
+    expect(view.markdown).toContain("invalid document");
+    expect(view.markdown).toContain("Line 1, column 1: Cue has no timing line");
+    expect(view.markdown).toContain(`\`\`\`\n${garbage}\n\`\`\``);
+    expect(view.problems).toHaveLength(1);
+  });
+
+  it("tolerates a missing WebVTT header when cues parse and reports the header problem", () => {
+    const vtt = toReadable("00:01.000 --> 00:02.000\nText\n", "subtitle", { fileName: "noheader.vtt" });
+    expect(vtt.problems).toEqual([{ message: "Missing WEBVTT header.", line: 1, column: 1 }]);
+    expect(vtt.markdown).toContain("WebVTT · ");
+    expect(vtt.markdown).toContain("1 cue · span 00:01");
+    expect(vtt.markdown).toContain("- **1** · 00:01 → 00:02 — Text");
+    expect(vtt.markdown).toContain("## Problems");
+    expect(vtt.markdown).toContain("Line 1, column 1: Missing WEBVTT header");
+  });
+
+  it("accepts SRT blocks without index numbers and empty files", () => {
+    const noIndex = "00:00:01,000 --> 00:00:02,500\nNo index\n";
+    const view = toReadable(noIndex, "subtitle", { fileName: "loose.srt" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("- **1** · 00:01 → 00:02.500 — No index");
+    const empty = toReadable("", "subtitle", { fileName: "empty.srt" });
+    expect(empty.problems).toEqual([]);
+    expect(empty.truncated).toBe(false);
+    expect(empty.markdown).toBe("# empty\\.srt\nSRT · 0 B · 0 cues\n");
+    const headerOnly = toReadable("WEBVTT\n", "subtitle", { fileName: "empty.vtt" });
+    expect(headerOnly.problems).toEqual([]);
+    expect(headerOnly.markdown).toBe("# empty\\.vtt\nWebVTT · 7 B · 0 cues\n");
+  });
+
+  it("bounds cues with maxRecords and maxValues, reporting the whole count", () => {
+    const view = toReadable(SRT, "subtitle", { fileName: "movie.srt", maxRecords: 2 });
+    expect(view.truncated).toBe(true);
+    expect(view.markdown).toContain("Showing 2 of 3 cues.");
+    expect(view.markdown).not.toContain("Long one");
+    const zero = toReadable(SRT, "subtitle", { fileName: "movie.srt", maxRecords: 0 });
+    expect(zero.truncated).toBe(true);
+    expect(zero.markdown).toContain("Showing 0 of 3 cues.");
+    const oneValue = toReadable(SRT, "subtitle", { fileName: "movie.srt", maxValues: 1 });
+    expect(oneValue.truncated).toBe(true);
+    expect(oneValue.markdown).toContain("Showing 1 of 3 cues.");
+    expect(oneValue.markdown).not.toContain("Second line");
+    const all = toReadable(SRT, "subtitle", { fileName: "movie.srt" });
+    expect(all.markdown).not.toContain("Showing");
+  });
+
+  it("never lets subtitle text create Markdown or HTML structure", () => {
+    const srt = [
+      "1",
+      "00:00:01,000 --> 00:00:02,000",
+      "# not a heading",
+      "**bold** [link](https://example.test) <img src=x onerror=alert(1)>",
+      "<script>alert(1)</script>",
+      "",
+    ].join("\n");
+    const view = toReadable(srt, "subtitle", { fileName: "evil.srt" });
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.querySelectorAll("h2, a:not(.header-anchor)")).toHaveLength(0);
+    expect([...root.querySelectorAll("strong")].map(node => node.textContent)).toEqual(["1"]);
+    expect(root.querySelectorAll("ul > li")).toHaveLength(1);
+    const text = textOf(root);
+    expect(text).toContain("# not a heading");
+    expect(text).toContain("**bold** [link](https://example.test) <img src=x onerror=alert(1)>");
+    expect(text).toContain("<script>alert(1)</script>");
+  });
+});
