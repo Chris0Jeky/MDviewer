@@ -112,6 +112,16 @@ function plainText(value: JsonValue | undefined): string {
   return value?.kind === "string" ? value.value.replace(/\r\n|\r|\n/g, " ") : "";
 }
 
+/** Compact JSON representation of an arbitrary `application/json` output value. */
+function jsonOutput(value: JsonValue): string {
+  switch (value.kind) {
+    case "object": return `{${value.entries.map(entry => `${JSON.stringify(entry.key)}: ${jsonOutput(entry.value)}`).join(", ")}}`;
+    case "array": return `[${value.items.map(jsonOutput).join(", ")}]`;
+    case "string": return JSON.stringify(value.value);
+    default: return value.raw;
+  }
+}
+
 function errorText(value: JsonValue | undefined): string {
   const text = value?.kind === "string" ? value.value.replace(/\r\n|\r|\n/g, " ") : "";
   return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL)}…` : text;
@@ -182,8 +192,11 @@ function outputFromData(
   if (textPlain !== undefined) return { kind: "text", label, text: normalizeNewlines(textPlain), language: "", path };
   const html = stringValue(outputMember(node, data, "text/html"));
   if (html !== undefined) return { kind: "text", label, text: normalizeNewlines(html), language: "html", path };
-  const json = stringValue(outputMember(node, data, "application/json"));
-  if (json !== undefined) return { kind: "text", label, text: normalizeNewlines(json), language: "json", path };
+  const jsonValue = outputMember(node, data, "application/json");
+  if (jsonValue !== undefined) {
+    const json = jsonValue.kind === "string" ? jsonValue.value : jsonOutput(jsonValue);
+    return { kind: "text", label, text: normalizeNewlines(json), language: "json", path };
+  }
   const markdown = stringValue(outputMember(node, data, "text/markdown"));
   if (markdown !== undefined) return { kind: "text", label, text: normalizeNewlines(markdown), language: "markdown", path };
   counters.omittedOutputs += 1;

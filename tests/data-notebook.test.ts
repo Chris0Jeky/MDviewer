@@ -159,6 +159,28 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(textOf(root)).toContain("Image output (image/png) not shown: larger than 2 MB.");
   });
 
+  it("fences application/json and text/html outputs literally, whatever the JSON value shape", () => {
+    const source = JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [{
+        cell_type: "code", execution_count: 1, source: "show()", outputs: [
+          { output_type: "display_data", data: { "application/json": { b: 2, a: [1, "two", null, true] } } },
+          { output_type: "execute_result", execution_count: 1, data: { "text/html": ["<b>Hi</b>"] } },
+        ],
+      }],
+    });
+    const view = toReadable(source, "notebook", { fileName: "outputs.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("**Display output**\n\n```json\n{\"b\": 2, \"a\": [1, \"two\", null, true]}\n```");
+    expect(view.markdown).toContain("**Out [1]**\n\n```html\n<b>Hi</b>\n```");
+    const root = rendered(view.markdown);
+    expect(root.querySelectorAll("b")).toHaveLength(0);
+    expect([...root.querySelectorAll("pre")].map(node => node.textContent ?? "")).toEqual(expect.arrayContaining([
+      "show()\n", "{\"b\": 2, \"a\": [1, \"two\", null, true]}\n", "<b>Hi</b>\n",
+    ]));
+    expect(textOf(root)).toContain("<b>Hi</b>");
+  });
+
   it("reports invalid JSON, non-notebook JSON and cells that are not readable as invalid documents", () => {
     const broken = '{"cells": [';
     const bad = toReadable(broken, "notebook", { fileName: "bad.ipynb" });
