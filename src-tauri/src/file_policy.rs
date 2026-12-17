@@ -16,6 +16,21 @@ pub const DATA_EXTENSIONS: &[&str] = &[
     "json", "jsonc", "jsonl", "ndjson", "txt", "log", "yaml", "yml", "toml", "csv", "tsv", "html",
     "htm",
 ];
+/// Append-only data kinds (#329): live reload may follow a matching prefix and read only the tail.
+pub const APPEND_ONLY_EXTENSIONS: &[&str] = &["log", "jsonl", "ndjson"];
+
+/// True when `name` is an append-only data kind allowed to use the digest-checked tail read.
+pub fn is_append_only_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        APPEND_ONLY_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+    })
+}
+
+pub fn is_append_only_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_append_only_name)
+}
 
 /// The lower-case extension of `name` when it is one MDviewer opens, else None.
 pub fn document_extension(name: &str) -> Option<String> {
@@ -119,26 +134,98 @@ impl Eol {
         }
     }
 
+    #[cfg(test)]
     pub fn detect(text: &str) -> Self {
+        EolState::from_text(text).eol()
+    }
+}
+
+/// Incremental line-ending detector for a file that grows in pieces. Unlike `Eol` alone, it
+/// remembers a trailing `\r` so a CRLF split across two reads still counts as one CRLF.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EolState {
+    lf: bool,
+    crlf: bool,
+    cr: bool,
+    trailing_cr: bool,
+}
+
+impl EolState {
+    pub fn from_text(text: &str) -> Self {
+        let mut state = Self::default();
+        state.push(text);
+        state
+    }
+
+    /// Detector state for the uniform bytes `encode_markdown` writes for `text` with `eol`.
+    pub fn after_uniform_save(text: &str, eol: Eol) -> Self {
+        let mut breaks = 0usize;
+        let mut ends_with_break = false;
         let mut bytes = text.bytes().peekable();
-        let (mut lf, mut crlf, mut cr) = (false, false, false);
         while let Some(byte) = bytes.next() {
             match byte {
                 b'\r' if bytes.peek() == Some(&b'\n') => {
-                    crlf = true;
                     bytes.next();
+                    breaks += 1;
+                    ends_with_break = bytes.peek().is_none();
                 }
-                b'\r' => cr = true,
-                b'\n' => lf = true,
+                b'\r' | b'\n' => {
+                    breaks += 1;
+                    ends_with_break = bytes.peek().is_none();
+                }
                 _ => {}
             }
         }
-        match (lf, crlf, cr) {
-            (false, false, false) => Self::None,
-            (true, false, false) => Self::Lf,
-            (false, true, false) => Self::Crlf,
-            (false, false, true) => Self::Cr,
-            _ => Self::Mixed,
+        let mut state = Self::default();
+        if breaks == 0 {
+            return state;
+        }
+        match eol {
+            Eol::Crlf => state.crlf = true,
+            Eol::Cr => {
+                state.trailing_cr = ends_with_break;
+                state.cr = breaks > usize::from(ends_with_break);
+            }
+            // `encode_markdown` writes LF for Lf, None, and Mixed after consent.
+            Eol::Lf | Eol::None | Eol::Mixed => state.lf = true,
+        }
+        state
+    }
+
+    /// Accumulate the next decoded fragment. A leading LF completes a CR pending from the
+    /// previous fragment as one CRLF instead of a CR followed by an LF.
+    pub fn push(&mut self, text: &str) {
+        let mut pending_cr = self.trailing_cr;
+        let mut bytes = text.bytes().peekable();
+        while let Some(byte) = bytes.next() {
+            if pending_cr {
+                pending_cr = false;
+                if byte == b'\n' {
+                    self.crlf = true;
+                    continue;
+                }
+                self.cr = true;
+            }
+            match byte {
+                b'\r' if bytes.peek() == Some(&b'\n') => {
+                    bytes.next();
+                    self.crlf = true;
+                }
+                b'\r' => pending_cr = true,
+                b'\n' => self.lf = true,
+                _ => {}
+            }
+        }
+        self.trailing_cr = pending_cr;
+    }
+
+    pub fn eol(self) -> Eol {
+        match (self.lf, self.crlf, self.cr || self.trailing_cr) {
+            (false, false, false) => Eol::None,
+            (true, false, false) => Eol::Lf,
+            (false, true, false) => Eol::Crlf,
+            (false, false, true) => Eol::Cr,
+            _ => Eol::Mixed,
         }
     }
 }
@@ -167,6 +254,8 @@ pub struct Document {
     pub identity: Option<FileIdentity>,
     pub encoding: Encoding,
     pub eol: Eol,
+    /// Detector state behind `eol`, kept so incremental reads can pair a split CRLF.
+    pub eol_state: EolState,
     /// A PDF's raw bytes; `text` is then empty. None for text documents.
     pub pdf: Option<Vec<u8>>,
 }
@@ -454,6 +543,7 @@ pub fn read_markdown(
             identity: revision.identity,
             encoding: Encoding::Utf8,
             eol: Eol::None,
+            eol_state: EolState::default(),
             pdf: Some(raw),
         });
     }
@@ -465,9 +555,11 @@ pub fn read_markdown(
             "Decoded text exceeds the 25 MB limit. Open fewer or smaller files.",
         ));
     }
+    let eol_state = EolState::from_text(&text);
     Ok(Document {
         name: filename(path),
-        eol: Eol::detect(&text),
+        eol: eol_state.eol(),
+        eol_state,
         text,
         bytes,
         path: path.to_path_buf(),
@@ -541,6 +633,41 @@ pub fn encode_markdown(
         return Err(EncodeError::TooLarge);
     }
     Ok(bytes)
+}
+
+/// Decode only bytes appended after an already decoded file. The encoding is the one established
+/// by the original file, so its BOM stays with the prefix and is not expected again.
+pub fn decode_appended(bytes: Vec<u8>, encoding: Encoding) -> Result<String, &'static str> {
+    const ENCODING_ERROR: &str =
+        "This file is not valid UTF-8 or UTF-16 text. Save it as UTF-8 and try again.";
+    let text = match encoding {
+        Encoding::Utf8 | Encoding::Utf8Bom => {
+            String::from_utf8(bytes).map_err(|_| ENCODING_ERROR)?
+        }
+        Encoding::Utf16Le | Encoding::Utf16Be => {
+            if !bytes.len().is_multiple_of(2) {
+                return Err(ENCODING_ERROR);
+            }
+            let little_endian = encoding == Encoding::Utf16Le;
+            let units = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| {
+                    if little_endian {
+                        u16::from_le_bytes(pair)
+                    } else {
+                        u16::from_be_bytes(pair)
+                    }
+                })
+                .collect::<Vec<_>>();
+            String::from_utf16(&units).map_err(|_| ENCODING_ERROR)?
+        }
+    };
+    if text.contains('\0') {
+        return Err(ENCODING_ERROR);
+    }
+    Ok(text)
 }
 
 fn decode_markdown(bytes: Vec<u8>) -> Result<String, &'static str> {
@@ -796,6 +923,109 @@ mod tests {
         assert_eq!(document_extension("x.Json").as_deref(), Some("json"));
         assert_eq!(document_extension("x.YML").as_deref(), Some("yml"));
         assert_eq!(document_extension("x.xml"), None);
+    }
+
+    #[test]
+    fn append_only_names_are_log_and_json_lines_in_any_case() {
+        for name in [
+            "busy.log",
+            "a.LOG",
+            "events.jsonl",
+            "events.JSONL",
+            "lines.ndjson",
+            "a.NdJson",
+        ] {
+            assert!(is_append_only_name(name), "{name}");
+        }
+        for name in ["notes.md", "notes.txt", "status.json", "log", "a.log.bak"] {
+            assert!(!is_append_only_name(name), "{name}");
+        }
+        assert!(is_append_only_path(Path::new("C:\\logs\\busy.log")));
+        assert!(!is_append_only_path(Path::new("C:\\logs\\busy.txt")));
+    }
+
+    #[test]
+    fn appended_bytes_decode_without_the_prefix_bom() {
+        let utf16 = {
+            let mut bytes =
+                encode_markdown("appended", Encoding::Utf16Le, Eol::None, true).unwrap();
+            bytes.drain(..2);
+            bytes
+        };
+        assert_eq!(
+            decode_appended(utf16, Encoding::Utf16Le).unwrap(),
+            "appended"
+        );
+        assert_eq!(
+            decode_appended(b"more\n".to_vec(), Encoding::Utf8).unwrap(),
+            "more\n"
+        );
+        // A BOM that starts the tail is a character, not a prefix marker.
+        assert_eq!(
+            decode_appended(b"\xef\xbb\xbfmore".to_vec(), Encoding::Utf8Bom).unwrap(),
+            "\u{feff}more"
+        );
+        assert!(decode_appended(vec![0xc3], Encoding::Utf8).is_err());
+        assert!(decode_appended(vec![b'a'], Encoding::Utf16Le).is_err());
+        assert!(decode_appended(vec![0, 0], Encoding::Utf16Be).is_err());
+    }
+
+    #[test]
+    fn incremental_line_ending_state_pairs_a_split_crlf_and_stays_mixed_once_mixed() {
+        let mut state = EolState::from_text("a\r\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+        state.push("b\r");
+        assert_eq!(state.eol(), Eol::Mixed);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        let mut state = EolState::from_text("a\r");
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        let mut state = EolState::from_text("a\r\n");
+        state.push("b\n");
+        assert_eq!(state.eol(), Eol::Mixed);
+        state.push("c\r\n");
+        assert_eq!(state.eol(), Eol::Mixed);
+
+        let mut state = EolState::from_text("");
+        state.push("x");
+        assert_eq!(state.eol(), Eol::None);
+        state.push("\r");
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+    }
+
+    #[test]
+    fn saved_file_state_tracks_the_written_endings() {
+        let mut state = EolState::after_uniform_save("a\r\nb\r\n", Eol::Crlf);
+        assert_eq!(state.eol(), Eol::Crlf);
+        state.push("c\r");
+        assert_eq!(state.eol(), Eol::Mixed);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        let mut state = EolState::after_uniform_save("a\nb\n", Eol::Cr);
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Mixed);
+
+        let mut state = EolState::after_uniform_save("a\n", Eol::Cr);
+        assert_eq!(state.eol(), Eol::Cr);
+        state.push("\n");
+        assert_eq!(state.eol(), Eol::Crlf);
+
+        assert_eq!(
+            EolState::after_uniform_save("a", Eol::Crlf).eol(),
+            Eol::None
+        );
+        assert_eq!(
+            EolState::after_uniform_save("a\n", Eol::Mixed).eol(),
+            Eol::Lf
+        );
     }
 
     #[test]

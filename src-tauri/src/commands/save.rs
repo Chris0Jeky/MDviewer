@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::export_policy::{export_destination, export_name, ExportKind};
 use crate::file_policy::{
-    encode_markdown, EncodeError, Encoding, Eol, DATA_EXTENSIONS, MARKDOWN_EXTENSIONS,
+    encode_markdown, EncodeError, Encoding, Eol, EolState, DATA_EXTENSIONS, MARKDOWN_EXTENSIONS,
     MAX_FILE_BYTES,
 };
 use crate::registry::{Binding, FileIdentity, Registry, Token};
@@ -114,7 +114,7 @@ fn snapshot_of(binding: &Binding) -> Option<Snapshot> {
     })
 }
 
-fn rebind(binding: &mut Binding, new: &Snapshot, eol: Eol) {
+fn rebind(binding: &mut Binding, new: &Snapshot, eol: Eol, eol_state: EolState) {
     binding.identity = Some(FileIdentity {
         volume_serial: new.volume_serial,
         file_id: new.file_id,
@@ -122,6 +122,7 @@ fn rebind(binding: &mut Binding, new: &Snapshot, eol: Eol) {
     binding.digest = new.digest;
     binding.len = new.len;
     binding.eol = eol;
+    binding.eol_state = eol_state;
     binding.generation += 1;
 }
 
@@ -213,6 +214,7 @@ pub(crate) fn save_bound(
         Ok(bytes) => bytes,
         Err(result) => return result,
     };
+    let eol_state = EolState::after_uniform_save(text, eol);
     recover_interrupted(&path);
     // The registry lock is not held during I/O; the generation fences reentry.
     match replace::replace_if_unchanged(&path, &expected, &bytes) {
@@ -221,7 +223,7 @@ pub(crate) fn save_bound(
             let written_eol = if eol == Eol::Mixed { Eol::Lf } else { eol };
             match registry.get_mut(token) {
                 Some(binding) if binding.generation == generation => {
-                    rebind(binding, &new, written_eol);
+                    rebind(binding, &new, written_eol, eol_state);
                     saved(Some(token.clone()), binding)
                 }
                 // Released while writing: the bytes are on disk, the capability is gone.
@@ -268,6 +270,7 @@ pub(crate) fn save_to_path(
         Ok(bytes) => bytes,
         Err(result) => return result,
     };
+    let eol_state = EolState::after_uniform_save(text, eol);
     recover_interrupted(destination);
     // Choosing this document's own file by name gets exactly Save's check: what is
     // there now must still be what this document read, even if it was replaced or
@@ -286,6 +289,7 @@ pub(crate) fn save_to_path(
             destination,
             encoding,
             eol,
+            eol_state,
             replace::replace_if_unchanged(destination, snapshot, &bytes),
         );
     }
@@ -312,7 +316,15 @@ pub(crate) fn save_to_path(
         }
         Err(_) => return conflict(ConflictKind::Locked),
     };
-    finish_save_as(registry, previous, destination, encoding, eol, outcome)
+    finish_save_as(
+        registry,
+        previous,
+        destination,
+        encoding,
+        eol,
+        eol_state,
+        outcome,
+    )
 }
 
 fn finish_save_as(
@@ -321,6 +333,7 @@ fn finish_save_as(
     destination: &Path,
     encoding: Encoding,
     eol: Eol,
+    eol_state: EolState,
     outcome: Result<ReplaceOutcome, ReplaceError>,
 ) -> SaveResult {
     let new = match outcome {
@@ -334,12 +347,14 @@ fn finish_save_as(
         len: 0,
         encoding,
         eol,
+        eol_state,
         generation: 0,
     };
     rebind(
         &mut binding,
         &new,
         if eol == Eol::Mixed { Eol::Lf } else { eol },
+        eol_state,
     );
     binding.generation = 0;
     let mut registry = lock(registry);
@@ -579,6 +594,7 @@ mod tests {
                 len: doc.bytes,
                 encoding: doc.encoding,
                 eol: doc.eol,
+                eol_state: doc.eol_state,
                 generation: 0,
             })
             .unwrap();

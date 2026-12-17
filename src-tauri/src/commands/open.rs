@@ -120,6 +120,7 @@ impl OpenBatch {
                         len: doc.bytes,
                         encoding: doc.encoding,
                         eol: doc.eol,
+                        eol_state: doc.eol_state,
                         generation: 0,
                     };
                     // A PDF's token lives in its own registry, so no text command

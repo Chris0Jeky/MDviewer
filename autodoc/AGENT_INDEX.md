@@ -354,9 +354,11 @@ document carries a `key` (from `session.ts` `nextDocumentKey`) and, for
 host-opened files with a token, a display-only `Binding {token, path, dir,
 encoding, eol, disk, generation}`. Save reads it (`saveTarget`, `completeSave`);
 closing releases it through `onRelease` (never during a mode transition). Live reload:
-`src-tauri/src/watch.rs` + `commands/reload.rs` (`read_document`), frontend
-`byToken`/`markDisk`/`applyReload` and `main.ts` `followChange`; tests
-`tests/desktop-live-reload.test.ts`. Links/images: `src-tauri/src/{assets.rs,commands/links.rs}`, `main.ts`
+`src-tauri/src/watch.rs` + `commands/reload.rs` (`read_document(token, adopt,
+generation, tail)`; `appended` tail for `.log`/`.jsonl`/`.ndjson` after a prefix
+digest check), frontend `byToken`/`markDisk`/`applyReload`/`applyAppend` and
+`main.ts` `followChange`/`reloadFromDisk`; tests `tests/desktop-live-reload.test.ts`
+and `reload.rs` (including the ignored `measure_busy_log_reload`). Links/images: `src-tauri/src/{assets.rs,commands/links.rs}`, `main.ts`
 `followRelativeLink`/`loadLocalImages`/back-forward, sanitizer `data-local-src`; tests
 `tests/desktop-links.test.ts`. Library: `src-tauri/src/{library.rs,commands/library.rs}`,
 `src/desktop/library.ts` (`openLibraryEntry`), `native.library.*`; tests in `library.rs` and

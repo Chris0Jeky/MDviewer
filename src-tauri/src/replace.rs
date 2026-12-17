@@ -1323,6 +1323,7 @@ mod win {
                         len: doc.bytes,
                         encoding: doc.encoding,
                         eol: doc.eol,
+                        eol_state: doc.eol_state,
                         generation: 0,
                     })
                     .unwrap();
@@ -1342,7 +1343,10 @@ mod win {
                 assert!(!path.exists(), "the crash left the original aside");
                 // #249: the document's own path is recovered before it is read.
                 if reopen_by_reread {
-                    assert_eq!(reread(&registry, &token, true, 0), ReadResult::Unchanged);
+                    assert_eq!(
+                        reread(&registry, &token, true, 0, false),
+                        ReadResult::Unchanged
+                    );
                 } else {
                     let batch = read_batch([path.clone()], capture_revision);
                     assert!(batch.errors.is_empty(), "open after the crash failed");
