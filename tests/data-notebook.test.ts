@@ -402,5 +402,39 @@ describe("Jupyter notebook readable view (D7)", () => {
     }), "notebook", { fileName: "tilde.ipynb" });
     expect(tilde.markdown).toContain("~~~\nopen\n~~~");
     expect(textOf(rendered(tilde.markdown))).toContain("after");
+
+    const listCells = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "- ```js\n  x\n  ```" },
+        { cell_type: "code", execution_count: 1, source: "print('next')", outputs: [] },
+      ],
+    });
+    const listBalanced = toReadable(listCells, "notebook", { fileName: "list.ipynb" });
+    const listRoot = rendered(listBalanced.markdown);
+    expect([...listRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").trimEnd())).toEqual(["x", "print('next')"]);
+    expect(strongTexts(listRoot)).toEqual(["In [1]"]);
+    expect(listBalanced.markdown).not.toContain("x\n```\n```");
+
+    const listOpen = toReadable(JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "- ```js\n  x" },
+        { cell_type: "code", execution_count: 2, source: "print('after')", outputs: [] },
+      ],
+    }), "notebook", { fileName: "list-open.ipynb" });
+    const listOpenRoot = rendered(listOpen.markdown);
+    expect([...listOpenRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").trimEnd())).toEqual(["x", "print('after')"]);
+    expect(strongTexts(listOpenRoot)).toEqual(["In [2]"]);
+
+    const comment = toReadable(JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [
+        { cell_type: "markdown", source: "<!-- note\nmore" },
+        { cell_type: "markdown", source: "visible" },
+      ],
+    }), "notebook", { fileName: "comment.ipynb" });
+    expect(comment.markdown).toContain("<!-- note\nmore\n-->");
+    expect(textOf(rendered(comment.markdown))).toContain("visible");
   });
 });

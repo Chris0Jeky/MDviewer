@@ -1,3 +1,4 @@
+import MarkdownIt from "markdown-it";
 import { cellText, fence } from "./escape";
 import { parseJson, type JsonValue } from "./json";
 import { budget, count, type Lens } from "./lens";
@@ -344,23 +345,33 @@ function cellLineCount(cell: Cell): number {
   return total;
 }
 
-/** A closing fence for a fenced code block left open by these Markdown lines, or null. */
-function closingFence(lines: readonly string[]): string | null {
-  let open: { char: string; length: number } | null = null;
-  for (const line of lines) {
-    if (!open) {
-      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (!match) continue;
-      const marker = match[1]!;
-      // A backtick fence's info string may not contain a backtick (CommonMark).
-      if (marker.charAt(0) === "`" && match[2]!.includes("`")) continue;
-      open = { char: marker.charAt(0), length: marker.length };
-    } else {
-      const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
-      if (close && close[1]!.charAt(0) === open.char && close[1]!.length >= open.length) open = null;
+const BOUNDARY_PARSER = new MarkdownIt({ html: true });
+const BOUNDARY_PROBE = "mdviewer-cell-boundary-probe-9f3c2";
+
+/**
+ * Markdown blocks opened in one cell (a fenced code block, comment or raw pre/script/style/
+ * textarea block) would otherwise swallow the lines that follow the cell. Parse the shown slice
+ * with the same CommonMark block rules and a probe line after a blank boundary: a top-level
+ * block that still contains the probe at its end gets the closing fence or tag appended.
+ * Blocks inside a list item or blockquote end with the container, so they need no closer.
+ */
+function markdownCellCloser(lines: readonly string[]): string | null {
+  if (!lines.some(line => /```|~~~|<!--|<!\[CDATA\[|<\?|<(?:pre|script|style|textarea)(?=[\s>]|$)/i.test(line))) return null;
+  const tokens = BOUNDARY_PARSER.parse(`${lines.join("\n")}\n\n${BOUNDARY_PROBE}`, {});
+  for (const token of tokens) {
+    if (token.level !== 0 || !token.content.endsWith(BOUNDARY_PROBE)) continue;
+    if (token.type === "fence") return token.markup;
+    if (token.type === "html_block") {
+      const content = token.content;
+      if (/^ {0,3}<!--/.test(content)) return "-->";
+      if (/^ {0,3}<\?/.test(content)) return "?>";
+      if (/^ {0,3}<!\[CDATA\[/.test(content)) return "]]>";
+      if (/^ {0,3}<![A-Z]/.test(content)) return ">";
+      const tag = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i.exec(content);
+      if (tag) return `</${tag[1]!.toLowerCase()}>`;
     }
   }
-  return open ? open.char.repeat(open.length) : null;
+  return null;
 }
 
 export function notebookView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
@@ -554,8 +565,8 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
     if (cell.kind === "markdown") {
       if (take > 0) {
         const shown = cell.lines.slice(0, take);
-        const closing = closingFence(shown);
-        // A cell's unclosed fence (or one cut by maxLines) must end here so it cannot swallow
+        const closing = markdownCellCloser(shown);
+        // A cell's unclosed block (or one cut by maxLines) must end here so it cannot swallow
         // later cells, labels or the truncation notice.
         lens.line(closing ? `${shown.join("\n")}\n${closing}` : shown.join("\n"), cell.path);
       }
