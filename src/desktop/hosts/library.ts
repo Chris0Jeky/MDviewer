@@ -109,10 +109,12 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
   const folderProjects = (state: StoredState): FolderProject[] =>
     state.projects.map(project => ({ id: project.id, handle: project.handle, at: project.at }));
 
-  function apply(state: StoredState, rev: number, first: boolean, syncFolders = true): void {
+  function apply(state: StoredState, rev: number, first: boolean): void {
     memory = state;
     revision = rev;
-    if (syncFolders) folders.sync(folderProjects(memory));
+    // Every adopted state (including another tab's projects) keeps the folder resolver in step,
+    // so a project that appears after load can be scanned without a reload.
+    folders.sync(folderProjects(memory));
     if (first) {
       unrestored = memory.session.slice();
       carriedEpoch = memory.clearEpoch;
@@ -171,7 +173,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       if (store.persistent && writable && !dirty) {
         try {
           const fresh = await store.read();
-          apply(sanitizeState(fresh.state), fresh.revision, false, false);
+          apply(sanitizeState(fresh.state), fresh.revision, false);
         } catch {
           // Keep the last known state; reads never fail because storage hiccuped.
         }
@@ -191,7 +193,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         if (options.recover && !writable && store.persistent) {
           try {
             const fresh = await store.read();
-            apply(sanitizeState(fresh.state), fresh.revision, false, true);
+            apply(sanitizeState(fresh.state), fresh.revision, false);
             writable = true;
             dirty = false;
           } catch {
@@ -205,7 +207,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         } else {
           try {
             const fresh = await store.read();
-            apply(sanitizeState(fresh.state), fresh.revision, false, false);
+            apply(sanitizeState(fresh.state), fresh.revision, false);
             base = { state: memory, revision };
           } catch {
             offline = true;
@@ -652,7 +654,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             } else {
               try {
                 const fresh = await store.read();
-                apply(sanitizeState(fresh.state), fresh.revision, false, false);
+                apply(sanitizeState(fresh.state), fresh.revision, false);
                 base = { state: memory, revision };
               } catch {
                 offline = true;

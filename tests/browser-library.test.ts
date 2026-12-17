@@ -763,6 +763,21 @@ describe("browser library: session restore and permission (W5)", () => {
     expect(base.state.recent.map(entry => entry.name)).toEqual(["a.md"]);
   });
 
+  it("registers a project another tab added so a refresh can scan it", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    addFileAt(root, "notes/a.md", "# A\n");
+    const tabA = makeHost(store, { pick: [root], idSeq: { value: 0 }, clock: { value: 1_000 } });
+    const tabB = makeHost(store, { idSeq: { value: 100 }, clock: { value: 1_000 } });
+    await tabB.library.list();
+    const projectId = (await tabA.library.addProject())!;
+    // Tab B sees the stored project on refresh and its folder resolver knows the handle.
+    const listed = await tabB.library.list();
+    expect(listed.projects.map(project => project.id)).toEqual([projectId]);
+    const scan = await tabB.library.scan(projectId);
+    expect(scan.files.map(file => file.relative)).toEqual(["notes/a.md"]);
+  });
+
   it("drops carried session entries when another tab clears the library", async () => {
     const store = new MemoryStore();
     const a = fileA("# A\n");

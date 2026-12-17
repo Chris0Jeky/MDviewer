@@ -119,7 +119,8 @@ cases open through the picker on both hosts rather than by drop.
   loaded once through a shared promise, and snapshot reads are serialized with mutations, so a
   concurrent startup read cannot apply stale state over a write; writes are compare-and-swap on
   the stored revision, so two tabs' list changes merge and a Clear in one tab is not undone by an
-  open or carried session entry from before it in another tab. A failed write keeps
+  open or carried session entry from before it in another tab; every adopted state also keeps
+  the folder resolver in step, so a project another tab added is scannable after a refresh. A failed write keeps
   the change in memory and reports the native errors (`The library file could not be saved...`,
   `The library could not be cleared...`); `session.setting` returns `persisted: false` when the
   preference only lasts this run. Without IndexedDB the coordinator degrades to memory for the
