@@ -46,6 +46,18 @@ export default defineConfig({
         // the light --bg-toolbar token.
         theme_color: "#ffffff",
         background_color: "#f3f4f6",
+        // The installed PWA can be launched with local files (W1; browser.ts consumes
+        // `launchQueue.setConsumer`). Keep this list to the two everyday document kinds:
+        // Markdown and PDF. Data/text files open through the in-app picker and drops.
+        file_handlers: [
+          {
+            action: "/",
+            accept: {
+              "text/markdown": [".md", ".markdown"],
+              "application/pdf": [".pdf"],
+            },
+          },
+        ],
         icons: [
           { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
           { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -75,11 +87,12 @@ export default defineConfig({
         // ~4.4 MiB PDFium wasm and the entry/Mermaid chunks.
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         // A single-page app: any offline navigation resolves to the shell, except the
-        // companion shell entry /desktop.html, which is its own precached HTML entry.
-        // Without the denylist the navigation route serves index.html for /desktop.html
-        // even after the worker is active (Codex P1 on #357).
+        // separate HTML entries /desktop.html (Tauri/webhost shell alias) and /app.html (the
+        // original workspace app), which are their own precached entries. Without the
+        // denylist the navigation route serves index.html for them even after the worker is
+        // active (Codex P1 on #357).
         navigateFallback: "index.html",
-        navigateFallbackDenylist: [/\/desktop\.html$/],
+        navigateFallbackDenylist: [/\/desktop\.html$/, /\/app\.html$/],
         // Required for the update prompt to work, not a nicety. In "prompt" mode the reload is
         // driven by a `controlling` event, which only fires for a page the worker controls.
         // Without clientsClaim the very first (uncontrolled) page load can show the prompt but
@@ -97,11 +110,12 @@ export default defineConfig({
       },
     }),
   ],
-  // The companion shell (desktop.html) is a second entry on the web, on the browser host
-  // (src/desktop/native.ts; web parity W2a). index.html stays the default until W2b.
-  // REGISTER_SW is this build only: src/desktop/pwa.ts (loaded by desktop.html) registers
-  // the worker from the shell entry, while vite.desktop.config.ts defines it "0" and
-  // stubs virtual:pwa-register, so the Windows/webhost bundles register nothing.
+  // Web parity W2b: index.html is the companion shell on the browser host
+  // (src/desktop/native.ts). desktop.html stays the shell entry for the Windows/webhost
+  // builds, and app.html keeps the original workspace app at its own URL for tests and
+  // fallback. REGISTER_SW is this build only: src/desktop/pwa.ts registers the worker from
+  // the shell entry, while vite.desktop.config.ts defines it "0" and stubs
+  // virtual:pwa-register, so the Windows/webhost bundles register nothing.
   define: {
     "import.meta.env.VITE_MDV_BROWSER_HOST": JSON.stringify("1"),
     "import.meta.env.VITE_MDV_REGISTER_SW": JSON.stringify("1"),
@@ -110,7 +124,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     target: "es2022",
-    rollupOptions: { input: { main: "index.html", shell: "desktop.html" } },
+    rollupOptions: { input: { app: "app.html", main: "index.html", shell: "desktop.html" } },
     // Public deployments should not publish the full source tree. Opt in when a
     // debugging build specifically needs source maps.
     sourcemap: process.env.SOURCE_MAPS === "true",

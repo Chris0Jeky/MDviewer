@@ -481,7 +481,13 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
   // The Pulseboard SDK renders its Beta pill (and the privacy-choices panel) into this slot
   // instead of floating it bottom-left over the editor and the page chip. It stays empty
   // wherever the SDK is inert (any origin but production, automation, GPC/DNT, blocked).
-  const pulseSlot = el("span", { class: "workspace-pulse", attrs: { "data-pulseboard-slot": "" } });
+  // Reuse the shell's footer slot when the workspace is mounted inside the companion shell, so
+  // the SDK's captured node moves into the session strip instead of a second slot appearing.
+  const existingSlot = document.querySelector<HTMLElement>("[data-pulseboard-slot]");
+  const pulseSlot = existingSlot && !root.contains(existingSlot)
+    ? existingSlot
+    : el("span", { class: "workspace-pulse", attrs: { "data-pulseboard-slot": "" } });
+  pulseSlot.className = "workspace-pulse";
   const sessionRow = el("div", { class: "workspace-session" },
     el("span", { class: "workspace-local" }, "Local session"),
     pulseSlot,

@@ -30,6 +30,17 @@ import { createWriteback, type Notice } from "./reader/writeback";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
 import { downloadMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
+import { installErrorShield } from "../app/pulse";
+import { syncThemeColor } from "../app/themeColor";
+
+// The web build loads the optional Pulseboard SDK; keep document text quoting errors away from
+// it before any other code runs. The Windows and webhost builds define REGISTER_SW "0".
+if (import.meta.env.VITE_MDV_REGISTER_SW === "1") installErrorShield();
+
+// Browser-owned shortcuts (Ctrl+P/K/W/N/O/S) get web-safe alternatives listed in the palette.
+const webSafe = import.meta.env.VITE_MDV_BROWSER_HOST === "1";
+const webKeys = (desktopKeys: readonly string[], ...alternates: string[]): readonly string[] =>
+  webSafe ? [...desktopKeys, ...alternates] : desktopKeys;
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -56,6 +67,15 @@ const saveState = element("reader-save-state");
 const panel = element("shell-panel");
 const panelToggle = element<HTMLButtonElement>("shell-panel-toggle");
 const returnButton = element<HTMLButtonElement>("reader-return");
+// The Pulseboard SDK captures [data-pulseboard-slot] once at load. The shell footer carries it
+// first; the workspace toolbar adopts the same node while mounted and this returns it on exit.
+const readerFooter = shell.querySelector<HTMLElement>(".reader-footer");
+const readerPulseSlot = readerFooter?.querySelector<HTMLElement>("[data-pulseboard-slot]") ?? null;
+function restoreReaderPulseSlot(): void {
+  if (!readerPulseSlot || !readerFooter || readerPulseSlot.parentElement === readerFooter) return;
+  readerPulseSlot.className = "reader-pulse";
+  readerFooter.append(readerPulseSlot);
+}
 const settings = loadSettings();
 // The single owner of open documents across reading and the PDF workspace.
 const docs = new DesktopDocuments();
@@ -234,6 +254,7 @@ function applyTheme(): void {
     saveSettings({ ...loadSettings(), screenTheme: settings.screenTheme, followSystemTheme: true });
   }
   document.documentElement.dataset.appTheme = settings.screenTheme;
+  syncThemeColor(settings.screenTheme);
   syncNativeBackground(settings.screenTheme);
 }
 systemDark?.addEventListener?.("change", () => { if (!app) applyTheme(); });
@@ -942,6 +963,7 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
     report(failure);
     if (!app) {
       workspace.hidden = true; shell.hidden = false; document.body.classList.remove("desktop-editing");
+      restoreReaderPulseSlot();
       void render([failure]);
     }
   } finally { appRoot.inert = false; finishMode(); }
@@ -983,6 +1005,7 @@ async function returnToReader(): Promise<void> {
     app.destroy(); app = null;
     docs.returnToReader(next);
     appRoot.replaceChildren();
+    restoreReaderPulseSlot();
     workspace.hidden = true; shell.hidden = false;
     document.body.classList.remove("desktop-editing");
     Object.assign(settings, loadSettings());
@@ -1339,7 +1362,7 @@ for (const { bar } of conflictBars) {
 
 // Reading-mode actions; the workspace keeps its own shortcuts while mounted.
 const reading = (): boolean => !changingMode;
-registerCommand({ id: "document.new", title: "New document", keys: ["Mod+N"], enabled: reading, run: () => createDocument() });
+registerCommand({ id: "document.new", title: "New document", keys: webKeys(["Mod+N"], "Alt+Shift+M"), enabled: reading, run: () => createDocument() });
 // Templates (A4) need the host's read-only template read; until it exists the entry stays hidden.
 const readTemplate = (native.library as { readTemplate?: (id: string) => Promise<{ name: string; text: string }> } | undefined)?.readTemplate;
 if (native.available && readTemplate) {

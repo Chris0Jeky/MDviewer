@@ -68,7 +68,7 @@ export async function openPalette(source: PaletteSource): Promise<void> {
 
   const commandEntries = (): Entry[] => listCommands()
     .filter(command => isEnabled(command) && command.id !== "palette.open")
-    .map(command => ({ group: "Commands", label: command.title, keys: command.keys?.[0], run: () => runCommand(command.id) }));
+    .map(command => ({ group: "Commands", label: command.title, keys: command.keys?.map(shortcutLabel).join(" / "), run: () => runCommand(command.id) }));
   const documentEntries = (): Entry[] => source.documents().map(doc => ({
     group: "Open documents", label: doc.label, detail: doc.active ? `${doc.detail} · current` : doc.detail,
     run: () => source.activate(doc.id),
@@ -112,7 +112,7 @@ export async function openPalette(source: PaletteSource): Promise<void> {
       }
       if (entry.keys) {
         const keys = document.createElement("kbd");
-        keys.textContent = shortcutLabel(entry.keys);
+        keys.textContent = entry.keys;
         option.append(keys);
       }
       option.addEventListener("pointerdown", event => { event.preventDefault(); choose(index); });
