@@ -30,6 +30,7 @@ export interface FakeSeed {
 }
 export interface FakeState {
   calls: Array<[string, Record<string, unknown>]>;
+  /** Current text of each bound file by token. */
   files: Record<string, string>;
   /** Deliver a host event to the listeners the shell registered. */
   emit(event: string, payload: unknown): void;
@@ -46,8 +47,8 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     const state = {
       recent: [...(seed.recent ?? [])], pinned: [...(seed.pinned ?? [])], projects: [...(seed.projects ?? [])],
       seen: new Set<string>(),
+      files: new Map<string, { name: string; text: string; generation: number }>(),
     };
-    const generations: Record<string, number> = {};
     const callbacks = new Map<number, (payload: unknown) => void>();
     const listeners = new Map<string, number[]>();
     const emit = (event: string, payload: unknown): void => {
@@ -64,40 +65,46 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
+    const remember = (token: string, name: string, text: string, generation: number): void => {
+      state.files.set(token, { name, text, generation });
+      fake.files[token] = text;
+    };
     const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       take_pending_files: () => {
         const launch = pending.splice(0).map(([name, text]) => {
           const token = `p${++pendingSequence}`.padEnd(32, "0");
-          fake.files[token] = text;
-          generations[token] = 0;
+          remember(token, name, text, 0);
           return { name, text, bytes: text.length, token, path: `C:\\work\\${name}`, dir: "C:\\work", encoding: "utf-8", eol: "lf" };
         });
         return { documents: launch, errors: [], canceled: false };
       },
       // The A2 line patch: each patch replaces one line whose current text is `expect`.
       patch_document: ({ token, patches }) => {
-        const text = fake.files[token as string];
-        if (text === undefined) return { outcome: "failed", code: "revoked" };
-        const lines = text.split("\n");
-        for (const patch of patches as Array<{ line: number; expect: string; replace: string }>) {
-          if (lines[patch.line - 1] !== patch.expect) return { outcome: "unplaced", index: 0, text };
-          lines[patch.line - 1] = patch.replace;
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        const changes = patches as Array<{ line: number; expect: string; replace: string }>;
+        if (!changes.length || changes.length > 256
+          || changes.some(patch => !Number.isInteger(patch.line) || patch.line < 1 || /[\0\r\n]/.test(patch.expect) || /\0/.test(patch.replace))) {
+          return { outcome: "failed", code: "invalid" };
         }
-        fake.files[token as string] = lines.join("\n");
-        const generation = ++saved;
-        generations[token as string] = generation;
+        const lines = file.text.split(/\r\n|\r|\n/);
+        const misplaced = changes.findIndex(patch => /[\r\n]/.test(patch.replace) || lines[patch.line - 1] !== patch.expect);
+        if (misplaced >= 0) return { outcome: "unplaced", index: misplaced, text: file.text };
+        for (const patch of changes) lines[patch.line - 1] = patch.replace;
+        file.text = lines.join("\n");
+        file.generation += 1;
+        fake.files[token as string] = file.text;
         // The native watcher can report the write before this reply reaches the shell.
         if (seed.watch) emit("mdviewer:files-changed", [token]);
-        return { outcome: "saved", generation, text: fake.files[token as string] };
+        return { outcome: "saved", generation: file.generation, text: file.text };
       },
       // Host re-read after a change notification (reload.rs settle): our own write echoes the
       // text with the new generation while the webview still holds the old generation.
       read_document: ({ token, adopt, generation }) => {
-        const text = fake.files[token as string];
-        if (text === undefined) return { outcome: "failed", code: "revoked" };
-        const current = generations[token as string] ?? 0;
-        if (current === generation) return { outcome: "unchanged" };
-        return { outcome: "changed", text: adopt ? text : null, generation: current, encoding: "utf-8", eol: "lf" };
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        if (file.generation === generation) return { outcome: "unchanged" };
+        return { outcome: "changed", text: adopt ? file.text : null, generation: file.generation, encoding: "utf-8", eol: "lf" };
       },
       "plugin:event|unlisten": () => null,
       session_restore: () => empty,
@@ -121,10 +128,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         const [name, text] = seed.texts?.[id as string] ?? ["missing.md", "# Missing\n"];
         state.seen.add(id as string);
         const token = (id as string).padEnd(32, "0");
-        if (generations[token] === undefined) {
-          fake.files[token] = text;
-          generations[token] = 0;
-        }
+        remember(token, name, text, 0);
         const document = { name, text, bytes: text.length, token, path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
         return { documents: [document], errors: [], canceled: false };
       },

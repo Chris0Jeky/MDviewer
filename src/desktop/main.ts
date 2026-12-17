@@ -93,10 +93,22 @@ actionNotice.setAttribute("role", "status");
 actionNotice.hidden = true;
 document.body.append(actionNotice);
 let actionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+let actionFocusKey: string | null = null;
+function restoreActionFocus(key: string | null): void {
+  const inReader = !content.hidden && !scroll.hidden && !shell.hidden;
+  const control = key && inReader ? content.querySelector<HTMLElement>(`[data-am-key="${key}"]`) : null;
+  const target = control ?? (inReader ? content : null) ?? (workspace.hidden ? panelToggle : returnButton);
+  target?.focus({ preventScroll: true });
+}
 function showActionNotice(notice: Notice | null): void {
   clearTimeout(actionNoticeTimer);
+  const hadFocus = actionNotice.contains(document.activeElement);
+  const previousKey = actionFocusKey;
   actionNotice.replaceChildren();
   actionNotice.hidden = !notice;
+  actionFocusKey = notice?.focusKey ?? null;
+  // Removing a focused notice button drops focus to <body>, outside the reader's scroll container.
+  if (hadFocus) restoreActionFocus(actionFocusKey ?? previousKey);
   if (!notice) return;
   const text = document.createElement("span");
   text.textContent = notice.text;
