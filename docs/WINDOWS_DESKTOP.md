@@ -187,7 +187,11 @@ after WebView2 is installed. Clicking a normal HTTP(S) link opens your default
 browser; other link schemes and automatic remote resource loads are blocked.
 
 The host accepts local Markdown (`.md`, `.markdown`), data (`.json`, `.jsonc`, `.jsonl`, `.ndjson`,
-`.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`) and plain text (`.txt`, `.log`) files, including names containing spaces
+`.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`), plain text (`.txt`, `.log`), HTML (`.html`, `.htm`),
+common source-code files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.c`, `.h`,
+`.cc`, `.cpp`, `.hpp`, `.cs`, `.php`, `.rb`, `.kt`, `.kts`, `.swift`, `.scala`, `.sh`, `.bash`, `.zsh`, `.ps1`,
+`.sql`, `.css`, `.vue`, `.svelte`, `.graphql`, `.gql`, `.r`, `.tex`, `.latex`, `.mk`, `.tf`, `.hcl`, `.nginx`,
+`.dockerfile`) and diffs (`.diff`, `.patch`) files, including names containing spaces
 or Unicode. It reads UTF-8, UTF-8 with a BOM, and UTF-16 LE/BE with a BOM. Malformed
 text is rejected. Explicit UNC and device paths are not accepted. File batches and
 open documents, including new notes, are bounded to 32 documents and 25,000,000

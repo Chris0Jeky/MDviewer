@@ -48,10 +48,11 @@ directory, and never splits a path on spaces. Native drag/drop is disabled so th
 reader's regular browser `File` drop handling can be used.
 
 The native reader accepts Markdown (`.md`, `.markdown`) and, for Readable data
-(docs/design/READABLE_DATA.md; owner-requested boundary change 2026-11-12), data and
-plain text (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`,
-`.txt`, `.log`; `.yaml` to `.tsv` were added for D4, a further boundary change), all case-insensitive
-and read as raw text under the same rules (`file_policy::DATA_EXTENSIONS`): UTF-8 with or
+(docs/design/READABLE_DATA.md; owner-requested boundary change 2026-11-12), data, plain text,
+HTML, common source-code files and diffs (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`,
+`.toml`, `.csv`, `.tsv`, `.txt`, `.log`, `.html`, `.htm`, the source-code extensions in
+`src/data/code.ts`, `.diff`, `.patch`; D4 and D7 added further boundary changes), all
+case-insensitive and read as raw text under the same rules (`file_policy::DATA_EXTENSIONS`): UTF-8 with or
 without a BOM, and UTF-16 LE/BE with a BOM. Invalid encodings are rejected rather
 than silently replaced. Metadata and the actual read are both bounded. Each file
 and each batch is limited to 25,000,000 disk/decoded bytes, and one batch/launch

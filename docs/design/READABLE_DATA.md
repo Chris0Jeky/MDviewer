@@ -1,8 +1,9 @@
 # Readable data, version 1
 
 Status: **specification drafted 2026-11-12 on the owner's request. D0 to D3 (including both halves of
-D3), D4 (parsers #281, native #284, webview #288), the D6 readability pass (#293) and D5's pure copy functions
-(#289) and the D5 webview (copy menu and Save readable view as Markdown, #299) are done.** Owner direction: MDviewer should "take structured JSON and other similar difficult to read
+D3), D4 (parsers #281, native #284, webview #288), the D6 readability pass (#293), D5's pure copy functions
+(#289) and the D5 webview (copy menu and Save readable view as Markdown, #299), and D7's HTML (`.html`, `.htm`,
+#347), source code by extension and diffs (`.diff`, `.patch`) are done.** Owner direction: MDviewer should "take structured JSON and other similar difficult to read
 files" and create "structured more human readable versions".
 
 ## The idea
@@ -227,7 +228,7 @@ not make. No real file ever becomes a fixture.
 | D4 | YAML, TOML, CSV and TSV | D1, D3 |
 | D5 | Copy value, path and subtree; agent data files in the Library; save the readable view as Markdown (done: #289, #290, #299) | D3 |
 | D6 | Readability pass: one table per object, row-sized values inline, record tables with shallow nesting and for JSON Lines, typed strings quoted, literal blocks | D1 to D4 |
-| D7 | More text-shaped kinds ([complete push](2026-11-13-complete-push.md), Track D). **HTML (`.html`, `.htm`):** the body is shown as HTML through the reader's own pipeline, so the one sanitizer decides what survives (no scripts, styles, frames, forms, autoloading or remote resources; relative images load as for Markdown; authored inputs stay inert). The view is a title, an overview line naming the title, links and images, a line naming what was not run or loaded, and the body as one HTML block (blank lines become empty comments so the block cannot end early, also inside `<pre>`). Edit shows the source, which Save writes unchanged; no copy menu (no values). | D3 |
+| D7 | More text-shaped kinds ([complete push](2026-11-13-complete-push.md), Track D). **HTML (`.html`, `.htm`):** the body is shown as HTML through the reader's own pipeline, so the one sanitizer decides what survives (no scripts, styles, frames, forms, autoloading or remote resources; relative images load as for Markdown; authored inputs stay inert). The view is a title, an overview line naming the title, links and images, a line naming what was not run or loaded, and the body as one HTML block (blank lines become empty comments so the block cannot end early, also inside `<pre>`). **Source code:** common source files by extension (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.php`, `.rb`, `.kt`, `.kts`, `.swift`, `.scala`, `.sh`, `.bash`, `.zsh`, `.ps1`, `.sql`, `.css`, `.vue`, `.svelte`, `.graphql`, `.gql`, `.r`, `.tex`, `.latex`, `.mk`, `.tf`, `.hcl`, `.nginx`, `.dockerfile`) show an overview line with format, size and line count, then one fenced block in the matching bundled Shiki language with a fence longer than any backtick run in the shown content. The `maxLines` budget (default 20,000) closes the fence and states `Showing X of Y lines.` when cut; empty files, CRLF and missing final newlines are handled. **Diffs (`.diff`, `.patch`):** a pure linear parser reads `diff --git` and plain `---`/`+++` multi-file patches, new, deleted, renamed, copied and binary files, multiple hunks and `\ No newline at end of file`; malformed or truncated input is shown rather than dropped. The overview line has size, file count, total added and removed lines and any binary file count; each file gets a safely escaped heading, a +/− line count with its status, and a fenced `diff` block of its raw patch. Whole-file stats stay complete while `maxLines` bounds shown patch lines across sections, closing any cut fence and stating `Showing X of Y lines.`. Edit shows the source, which Save writes unchanged; HTML, source code and diffs have no copy menu (no values). | D3 |
 
 ## Later, not in version 1
 
