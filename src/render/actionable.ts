@@ -168,19 +168,25 @@ export function codeSpans(content: string): CodeSpan[] {
     const opener = runs[open]!;
     let before = opener.index - 1;
     while (before >= 0 && content[before] === "\\") before--;
-    if ((opener.index - 1 - before) % 2 === 1) continue; // an escaped backtick opens nothing
+    let openerAt = opener.index;
+    let mark = opener[0];
+    if ((opener.index - 1 - before) % 2 === 1) {
+      // markdown-it's escape consumes one backtick; any further backticks in the run remain.
+      if (mark.length === 1) continue;
+      openerAt += 1;
+      mark = mark.slice(1);
+    }
     let close = open + 1;
-    while (close < runs.length && runs[close]![0].length !== opener[0].length) close++;
+    while (close < runs.length && runs[close]![0].length !== mark.length) close++;
     if (close === runs.length) continue;
     const closer = runs[close]!;
-    const mark = opener[0];
-    const raw = content.slice(opener.index + mark.length, closer.index);
+    const raw = content.slice(openerAt + mark.length, closer.index);
     let text = raw.replace(/\n/g, " ");
     if (text.startsWith(" ") && text.endsWith(" ") && /[^ ]/.test(text)) text = text.slice(1, -1);
     spans.push({
       markup: mark, text, newlines: (raw.match(/\n/g) ?? []).length,
-      firstLine: lineAt(opener.index), lastLine: lineAt(closer.index),
-      start: opener.index + mark.length, end: closer.index + mark.length,
+      firstLine: lineAt(openerAt), lastLine: lineAt(closer.index),
+      start: openerAt + mark.length, end: closer.index + mark.length,
     });
     open = close;
   }

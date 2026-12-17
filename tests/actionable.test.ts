@@ -143,6 +143,12 @@ describe("actionable review fixes", () => {
     expect(document.controls).toEqual([expect.objectContaining({ kind: "field", key: "real", line: 4, id: "a" })]);
     expect(document.problems).toEqual([]);
   });
+
+  it("treats one escaped backtick before a longer run as an opener for the rest of the run", () => {
+    const text = "\\``a\nowner:: Ada` x\nreal:: yes\n";
+    const document = parseActionable(text);
+    expect(document.controls).toEqual([expect.objectContaining({ kind: "field", key: "real", line: 3 })]);
+  });
 });
 
 describe("actionable review fixes: fields and ids (#254)", () => {
@@ -223,6 +229,30 @@ describe("actionable review fixes: fields and ids (#254)", () => {
       f.querySelector(".am-field-key")?.textContent,
       f.querySelector(".am-field-value")?.textContent?.trim(),
     ])).toEqual([["3", "owner", "Ada"], ["4", "owner", "Grace"]]);
+  });
+
+  it("ignores a backtick pair inside inline HTML when matching a real multi-line code span", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "<span title=\"`a b`\"></span> `a\nb` x\nowner:: Ada\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "owner", "Ada"]]);
+  });
+
+  it("labels a field after an escaped first backtick in a longer run", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "\\``a\nowner:: Ada` x\nreal:: yes\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "real", "yes"]]);
   });
 
   it("treats a chip key and a mark, choice or field id as one namespace", () => {
