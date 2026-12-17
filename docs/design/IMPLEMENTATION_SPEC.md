@@ -675,12 +675,14 @@ are its callers. Coverage: `tests/desktop-e2e/text-first.spec.ts` (first text un
 Actionable Markdown, A1 (static; `docs/design/ACTIONABLE_MARKDOWN.md`).
 `src/render/actionable.ts` is DOM-free: `parseActionable(text, tokens?)` finds marks, choices
 (grouped per list), fields, front matter chips and ids from the CommonMark block parse (never in
-code or HTML blocks), the `marks:` cycle and the `actionable:` version; `planChange` and
+code or HTML blocks), the `marks:` cycle and the `actionable:` version; a chip's key is its id and
+shares the duplicate-id pass with marks, choices and fields (#254); `planChange` and
 `applyPatches` produce and apply byte-exact line patches (BOM, every terminator and the final
 newline kept). `src/render/actionableGlyphs.ts`, in `createMarkdown`, draws `[/] [-] [!] [?]`
 and `( ) (x)` as named static glyphs in both pipelines; `[ ]`/`[x]` stay with task lists, so
 ordinary documents render unchanged. The reader (`src/desktop/reader/actionable.ts`) labels field
-keys, shows chips above the document and reports actionable problems on the Properties card; the
+keys from the parser's controls (so a multi-line code span or inline HTML does not shift later
+lines), shows chips above the document and reports actionable problems on the Properties card; the
 paginated output keeps fields as text and omits chips with the front matter. Conformance:
 `tests/fixtures/actionable/*` (byte-exact, `-text` in `.gitattributes`), `tests/actionable.test.ts`,
 `tests/desktop-e2e/actionable.spec.ts`.
@@ -692,7 +694,9 @@ context-menu key or Shift+F10 opens all six, digits pick), choices are radios in
 (one tab stop; arrows move; click or Space selects), field values edit inline (Enter commits,
 Escape or blur cancels) and chips step their options. Only a trusted gesture writes.
 `src/desktop/reader/writeback.ts` `createWriteback(deps)` owns the write: a bound, clean document
-on the Windows host saves at once through `patch_document`, adopts the returned text and binding
+on the Windows host saves at once through `patch_document` (patches are planned from the host's
+bound text, whose line endings are kept and whose bytes stay byte-exact in `linepatch.rs`),
+adopts the returned text and binding
 generation (so the next Save is not stale) and offers Undo (inverse patches) in a 10 s
 `role="status"` notice; an unplaced patch is re-derived once from the file's current text
 (`relocate`, the span must still hold the value the reader saw) or refused with nothing written;

@@ -97,4 +97,19 @@ describe("actionable write-back in the desktop entry", () => {
     expect(boundary.saveDocument).toHaveBeenCalledWith(TOKEN, 7, after + "More.\n", false);
     await vi.waitFor(() => expect(notice()).toBe("Saved card.md."));
   });
+
+  it("plans a bound file's patch on its raw mixed line endings, not a normalised copy", async () => {
+    const text = "---\r\nstatus: draft\r\nstatus.options: [draft, done]\r\n---\r\n\r\n- [ ] Ship <!-- id: ship -->\n- [ ] Later";
+    const after = text.replace("- [ ] Ship", "- [x] Ship");
+    boundary.open.mockResolvedValueOnce(bound("raw.md", text, { encoding: "utf-8-bom", eol: "mixed" }));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(document.getElementById("reader-document")!.textContent).toBe(text));
+    boundary.patch.mockResolvedValueOnce({ outcome: "saved", generation: 2, text: after });
+    const { controlHandler } = await import("../src/desktop/reader/controls");
+    controlHandler()!(parseActionable(text).controls.find(control => control.kind === "mark")!, { kind: "mark", to: "x" });
+    await vi.waitFor(() => expect(document.getElementById("reader-document")!.textContent).toBe(after));
+    expect(boundary.patch).toHaveBeenCalledWith(TOKEN, [{
+      line: 6, id: "ship", expect: "- [ ] Ship <!-- id: ship -->", replace: "- [x] Ship <!-- id: ship -->",
+    }]);
+  });
 });
