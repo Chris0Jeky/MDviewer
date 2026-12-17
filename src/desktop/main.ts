@@ -1679,10 +1679,12 @@ async function followRelativeLink(href: string): Promise<void> {
   if (changingMode) return;
   const from = source.owner === "reader" ? source.id : null;
   const request = ++generation;
+  const before = docs.reader.activeId;
   report("");
   try {
     commitBatch(await native.openRelative(source.binding.token, href), request);
-    if (!app && docs.reader.activeId) visit(docs.reader.activeId, from);
+    const active = docs.reader.activeId;
+    if (!app && request === generation && active && active !== before) visit(active, from);
   } catch (error) {
     // The browser host resolves links only inside a folder the user granted: offer it in place.
     if (error instanceof Error && error.name === "NeedsFolder") {
@@ -1702,18 +1704,26 @@ async function grantAndFollow(offer: FolderOffer): Promise<void> {
   if (!projectId) { clearFolderOffer(); return; }
   window.dispatchEvent(new Event("mdviewer:library-changed"));
   // A tab switch while the picker was open must not redirect the link to another document.
-  const live = docs.byToken(offer.token);
-  if (!live || live.id !== offer.id) {
+  // Resolve by document id so a Save As that rebound the same document still follows its link.
+  const live = docs.byId(offer.id);
+  if (!live) {
     clearFolderOffer();
     report(`${offer.name} is no longer open, so the link was not followed.`);
     return;
   }
+  if (!live.binding) {
+    clearFolderOffer();
+    report(`${offer.name} is no longer linked to its file, so the link was not followed.`);
+    return;
+  }
   const from = live.owner === "reader" ? live.id : null;
   const request = ++generation;
+  const before = docs.reader.activeId;
   report("");
   try {
-    commitBatch(await native.openRelative(offer.token, offer.href), request);
-    if (!app && docs.reader.activeId) visit(docs.reader.activeId, from);
+    commitBatch(await native.openRelative(live.binding.token, offer.href), request);
+    const active = docs.reader.activeId;
+    if (!app && request === generation && active && active !== before) visit(active, from);
   } catch (error) {
     // A wrong folder (still NeedsFolder) or another failure closes this offer; the user can retry.
     report(errorText(error));

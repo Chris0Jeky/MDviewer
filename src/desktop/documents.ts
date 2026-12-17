@@ -150,6 +150,19 @@ export class DesktopDocuments {
     return doc ? { owner: "reader", id: doc.id, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) } : null;
   }
 
+  /** The open document with this id, in whichever mode owns it now. */
+  byId(id: string): SaveTarget | null {
+    const app = this.workspace;
+    if (app) {
+      const doc = app.store.openDocs.find(open => open.id === id);
+      if (!doc) return null;
+      const binding = this.baselines.get(doc.id)?.binding;
+      return { owner: "workspace", id: doc.id, name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(binding ? { binding } : {}) };
+    }
+    const doc = this.reader.documents.find(open => open.id === id);
+    return doc ? { owner: "reader", id: doc.id, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) } : null;
+  }
+
   /** Record what the watcher found on disk for `token` (shown by the shell). */
   markDisk(token: string, disk: DiskState): void {
     const target = this.byToken(token);

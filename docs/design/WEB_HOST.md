@@ -109,11 +109,11 @@ or hide what is not built yet.
   until W5, and the picker handle can be lost on reload, which is why the browser reports a lost or
   denied grant as "Choose it again." Reading a folder or template first queries `queryPermission`
   for `read`, then asks only through `requestPermission`; a denial, rejection or missing grant is
-  reported as the same access error from `scan()`, `openRelative()`, `readAsset()` and
-  `readTemplate()`, never assumed. Project removal (`remove()`) drops that project's scanned
-  entries immediately; `clear()` drops every project, scanned entry and queued scan, so old file
-  ids and handles stop working (`open()`/`readTemplate()` also verify the project is still
-  granted). Picked handles and grant state are never persisted.
+  reported as the same access error from `scan()`, `openRelative()` and `readTemplate()`, and as
+  `unreadable` from `readAsset()`, never assumed. Project removal (`remove()`) drops that
+  project's scanned entries immediately; `clear()` drops every project, scanned entry and queued
+  scan, so old file ids and handles stop working (`open()`/`readTemplate()` also verify the
+  project is still granted). Picked handles and grant state are never persisted.
 - **Confinement, and its known limit.** References are resolved as segment lists relative to the
   document's folder inside the granted root (`paths.ts` `resolveReference`, mirroring
   `assets::resolve`): a leading `@` import marker, `/` and `\` separators, `./`/`../`, a dropped
@@ -135,35 +135,42 @@ or hide what is not built yet.
 - **Folder scan.** `scan()` mirrors `library.rs`: depth 8, 5,000 files, 10,000 directories and a
   5-second deadline (checked before each directory and inside each folder's entry loop); any bound
   stops the walk and sets `truncated`. It skips `node_modules`, `.git`, `target`, `dist`, `build`,
-  `.venv` and `.claude/worktrees` (including case variants), keeps dot-folders such as `.claude`,
-  skips unreadable folders, lists Markdown plus agent data files (data extensions under
-  `.claude`/`.codex`/`.agent-harness` or root `.mcp.json`, never credential stores), and marks
-  agent files/templates as natively. File ids are opaque, stable per project + path across scans,
-  distinct across projects and never reused after Clear (matching native `library::Ids`); the
-  scanned map is updated in place per scan and entries no longer seen are pruned only after the
-  walk commits. Concurrent scans of one project are coalesced so map updates never interleave; a
-  scan whose project is removed/cleared mid-walk rejects without committing entries.
+  `.venv` and `.claude/worktrees` (including case variants and a grant rooted at `.claude`), keeps
+  dot-folders such as `.claude`, skips unreadable folders, lists Markdown plus agent data files
+  (data extensions under `.claude`/`.codex`/`.agent-harness` or root `.mcp.json`, never credential
+  stores), and marks agent files/templates as natively. File ids are opaque, stable per project +
+  path across scans, distinct across projects and never reused after Clear (matching native
+  `library::Ids`); the scanned map is updated in place per scan and entries no longer seen are
+  pruned only after a complete (non-truncated) walk commits, so a truncated rescan keeps unvisited
+  ids resolvable. Concurrent scans of one project are coalesced so map updates never interleave; a
+  scan whose project is removed/cleared mid-walk rejects without committing entries and stops at
+  the next entry or awaited read.
 - **Links, images and templates.** Relative links and `@imports` open Markdown documents only
   (extensionless wiki names get `.md`); only `NotFoundError` becomes the missing-file batch error,
   while permission or type failures surface as access/unreadable errors. Local images support
   `png`, `jpg`/`jpeg`, `gif`, `webp` and `svg` only, cap at 20 MB, and resolve from the same
   document binding; failures surface as `not-local`, `unsupported-type`, `unreadable` or
   `too-large`. Templates are read-only, must be Markdown directly inside a granted project's
-  `templates/` folder, cap at 1 MB, and go through the same permission query/request flow. Nothing
-  in this path needs or makes a network request.
+  `templates/` folder, cap at 1 MB in both raw bytes and decoded UTF-8 size, and go through the
+  same permission query/request flow. Nothing in this path needs or makes a network request.
+  A trailing-dot link name (`note.`) keeps Rust `Path::extension()` parity: it is not given `.md`
+  and is refused as a non-Markdown target. The scan deadline uses a monotonic clock
+  (`performance.now()`).
 - **Overlapping grants.** When a document's handle is contained by more than one granted project,
   `locate()` picks the outermost project (the longest resolved segment list), so granting both
   `proj` and `proj/docs` resolves `../README.md` from `proj/docs/note.md` against `proj` rather
   than depending on grant order.
 - **Offering a grant for a link.** A relative link without a covering grant raises `NeedsFolder`;
-  the shell offers "Choose folder…" in place. The offer captures the source document's binding
-  token, id and name; after the picker the link is resolved against that captured source (and
-  skipped with a report if the source closed meanwhile), never against a tab that became active
-  later. Cancel, failure, a wrong folder, dismiss/timeout or a library clear/removal clears the
-  offer state so the user can retry by following the link again; one live offer is shown per
-  source link/attempt so repeated clicks do not stack notices. Granting a project from the palette
-  or Library panel announces `mdviewer:library-changed`, which retries failed local images in the
-  active reader document and clears stale folder-offer state.
+  the shell offers "Choose folder…" in place. The offer captures the source document's id, name
+  and binding token; after the picker the link is resolved against that still-open document by
+  id using its current binding token (so a Save As that rebound it still follows the link, and a
+  tab switch cannot redirect it), and skipped with a report if the source closed meanwhile. Back
+  history is recorded only when this navigation owns the newest request and actually activated a
+  newly opened document. Cancel, failure, a wrong folder, dismiss/timeout or a library
+  clear/removal clears the offer state so the user can retry by following the link again; one
+  live offer is shown per source link/attempt so repeated clicks do not stack notices. Granting a
+  project from the palette or Library panel announces `mdviewer:library-changed`, which retries
+  failed local images in the active reader document and clears stale folder-offer state.
 
 ## Proof
 
@@ -173,8 +180,9 @@ templates and images) and `src/desktop/hosts/paths.ts` (pure path/scan rules), c
 `tests/browser-paths.test.ts` (Rust mirror cases including literal `%`,
 device names and C1 controls), `tests/browser-folders.test.ts` (in-memory folder handles:
 permissions, `NeedsFolder`, scan depth/file/directory/time bounds, skips, stable ids/rescan/
-concurrent scans, remove/clear cleanup, template and image limits, error mapping and overlapping
-grants), `tests/desktop-links.test.ts` (source capture and folder-offer retry) and
+concurrent scans, truncated-rescan id retention, mid-walk remove/clear, template raw/decoded
+limits, error mapping and overlapping grants), `tests/desktop-links.test.ts` (source capture,
+Save As rebinding, folder-offer retry and timeout, no false Back entries) and
 `tests/webhost-e2e/folders.spec.ts` (links, imports, images, scan, Library and templates in
 Chromium). `tests/webhost-e2e/save.spec.ts` runs the built shell in Chromium on origin private file
 system handles. The OS pickers cannot be driven headless, so a test-only override returns those

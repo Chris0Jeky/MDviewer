@@ -35,6 +35,7 @@ describe("resolveReference: assets::resolve inside the granted folder", () => {
     expect(resolveReference(doc, "100% done.md")).toEqual(["docs", "guide", "100% done.md"]);
     expect(resolveReference(doc, "notes%ZZ.md")).toEqual(["docs", "guide", "notes%ZZ.md"]);
     expect(resolveReference(doc, "100%25.md")).toEqual(["docs", "guide", "100%.md"]);
+    expect(resolveReference(doc, "note.")).toEqual(["docs", "guide", "note."]);
     expect(resolveReference(doc, "caf%C3%A9.md")).toEqual(["docs", "guide", "café.md"]);
     expect(resolveReference(doc, "%2e%2e/%2e%2e/%2e%2e/x.md")).toBeNull();
     expect(resolveReference(doc, "%2e%2e/other.md")).toEqual(["docs", "other.md"]);
@@ -60,8 +61,17 @@ describe("link targets, images and the scan", () => {
   it("adds .md to a wiki name and opens Markdown targets only", () => {
     expect(withMarkdownExtension(["docs", "Plan"])).toEqual(["docs", "Plan.md"]);
     expect(withMarkdownExtension(["notes.markdown"])).toEqual(["notes.markdown"]);
+    // Rust `Path::extension()`: a trailing dot is an empty extension (Some("")), a leading dot is none.
+    expect(withMarkdownExtension(["docs", "note."])).toEqual(["docs", "note."]);
+    expect(withMarkdownExtension(["foo.."])).toEqual(["foo.."]);
+    expect(withMarkdownExtension([".md"])).toEqual([".md.md"]);
     expect(["a.md", "B.MARKDOWN"].map(isMarkdownName)).toEqual([true, true]);
-    expect(["a.json", "a.txt", "md", ".md"].map(isMarkdownName)).toEqual([false, false, false, false]);
+    expect(["a.json", "a.txt", "md", ".md", "note."].map(isMarkdownName)).toEqual([false, false, false, false, false]);
+    expect(isSkippedFolder(["worktrees"], ".claude")).toBe(true);
+    expect(isSkippedFolder(["worktrees"], ".CLAUDE")).toBe(true);
+    expect(isSkippedFolder(["worktrees"], "proj")).toBe(false);
+    expect(isSkippedFolder(["worktrees"])).toBe(false);
+    expect(isSkippedFolder(["a", "worktrees"], ".claude")).toBe(false);
   });
 
   it("knows the image types and nothing else", () => {

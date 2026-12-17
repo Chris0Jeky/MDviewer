@@ -45,9 +45,11 @@ export interface FolderDeps {
   handleOf(token: string): FileSystemFileHandle | undefined;
   /** Ask the user for a folder; rejects with AbortError on cancel. */
   pick(): Promise<DirHandle>;
-  /** Clock for the scan deadline (tests inject); defaults to `Date.now`. */
+  /** Monotonic clock for the scan deadline (tests inject); defaults to `performance.now`. */
   now?: () => number;
 }
+
+const projectGone = (): Error => new Error("This project is no longer in the library.");
 
 const errorName = (error: unknown): string =>
   typeof error === "object" && error !== null && "name" in error ? String((error as { name?: unknown }).name) : "";
@@ -85,7 +87,7 @@ export function createFolders(deps: FolderDeps) {
   const scans = new Map<string, Promise<ProjectScan>>();
   /** Ids are opaque and never reused after Clear, as native `library::Ids`. */
   let nextScanId = 0;
-  const clock = deps.now ?? Date.now;
+  const clock = deps.now ?? (() => performance.now());
 
   const entry = (project: Project): LibraryEntry => ({ id: project.id, name: project.handle.name, dir: "", path: project.handle.name, at: project.at });
 
@@ -112,12 +114,12 @@ export function createFolders(deps: FolderDeps) {
 
   /** The bounded walk of `library.rs` `scan`: depth 8, 5,000 files, 10,000 directories, 5 s, the same skips and listings. */
   async function runScan(project: Project): Promise<ProjectScan> {
-    if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+    if (!projects.includes(project)) throw projectGone();
     if (!await readable(project.handle)) {
-      if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+      if (!projects.includes(project)) throw projectGone();
       throw new Error(`MDviewer no longer has access to ${project.handle.name}. Choose it again.`);
     }
-    if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+    if (!projects.includes(project)) throw projectGone();
     const deadline = clock() + SCAN_TIME_MS;
     const files: ProjectFile[] = [];
     const found: ScannedFound[] = [];
@@ -125,23 +127,26 @@ export function createFolders(deps: FolderDeps) {
     let dirs = 0;
     const stack: Array<{ dir: DirHandle; segments: string[] }> = [{ dir: project.handle, segments: [] }];
     walk: while (stack.length) {
-      if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+      if (!projects.includes(project)) throw projectGone();
       if (dirs >= SCAN_DIRS || clock() >= deadline) { truncated = true; break; }
       const { dir, segments } = stack.pop()!;
       dirs += 1;
       try {
         for await (const [name, child] of dir.entries()) {
+          // A removed/cleared project stops the walk at the next entry (or awaited read).
+          if (!projects.includes(project)) throw projectGone();
           // A huge flat folder must not outlast the deadline either (`library.rs`).
           if (clock() >= deadline) { truncated = true; break walk; }
           const path = [...segments, name];
           if (child.kind === "directory") {
-            if (isSkippedFolder(path)) continue;
+            if (isSkippedFolder(path, project.handle.name)) continue;
             if (path.length >= SCAN_DEPTH) { truncated = true; continue; }
             stack.push({ dir: child as DirHandle, segments: path });
           } else if (isScanned(path)) {
             if (files.length >= SCAN_FILES) { truncated = true; break walk; }
             const handle = child as FileSystemFileHandle;
             const modified = await handle.getFile().then(file => file.lastModified, () => 0);
+            if (!projects.includes(project)) throw projectGone();
             const key = JSON.stringify(path);
             let id = project.ids.get(key);
             if (!id) { id = `s${++nextScanId}`; project.ids.set(key, id); }
@@ -151,9 +156,13 @@ export function createFolders(deps: FolderDeps) {
             found.push({ id, segments: path, handle });
           }
         }
-      } catch { continue; } // an unreadable folder is skipped, as natively
+      } catch {
+        // Never swallow our own removal error as an "unreadable folder".
+        if (!projects.includes(project)) throw projectGone();
+        continue; // an unreadable folder is skipped, as natively
+      }
     }
-    if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+    if (!projects.includes(project)) throw projectGone();
     const seen = new Set<string>();
     for (const item of found) {
       seen.add(item.id);
@@ -165,7 +174,8 @@ export function createFolders(deps: FolderDeps) {
         scanned.set(item.id, { project, segments: item.segments, handle: item.handle });
       }
     }
-    for (const [id, value] of scanned) if (value.project === project && !seen.has(id)) scanned.delete(id);
+    // A truncated walk did not visit every file: keep unvisited ids resolvable (native `library::Ids`).
+    if (!truncated) for (const [id, value] of scanned) if (value.project === project && !seen.has(id)) scanned.delete(id);
     files.sort((a, b) => b.modified - a.modified);
     return { files, truncated };
   }
@@ -218,7 +228,10 @@ export function createFolders(deps: FolderDeps) {
       if (!projects.includes(file.project)) throw new Error("This is not a template of a pinned project.");
       const blob = await file.handle.getFile().catch(() => { throw new Error("This template could not be read."); });
       if (blob.size > MAX_TEMPLATE_BYTES) throw new Error("This template is larger than 1 MB.");
-      return { name: blob.name, text: decodeText(new Uint8Array(await blob.arrayBuffer())).text };
+      const text = decodeText(new Uint8Array(await blob.arrayBuffer())).text;
+      // As native `read_markdown(..., MAX_TEMPLATE_BYTES)`: the decoded text (UTF-8 bytes) is capped too.
+      if (new TextEncoder().encode(text).length > MAX_TEMPLATE_BYTES) throw new Error("This template is larger than 1 MB.");
+      return { name: blob.name, text };
     },
 
     /** Open a relative Markdown link or `@import` from the bound document `token`. */

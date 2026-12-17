@@ -104,9 +104,12 @@ export function resolveReference(from: readonly string[], reference: string): st
 }
 
 /** `[[name]]` → `name.md` (`with_markdown_extension`). */
+/** True when Rust `Path::extension()` is `Some`, including the empty extension after a trailing dot (`"foo."`). */
+const hasExtension = (name: string): boolean => name.lastIndexOf(".") > 0;
+
 export function withMarkdownExtension(segments: readonly string[]): string[] {
   const last = segments.at(-1) ?? "";
-  return extensionOf(last) ? [...segments] : [...segments.slice(0, -1), `${last}.md`];
+  return hasExtension(last) ? [...segments] : [...segments.slice(0, -1), `${last}.md`];
 }
 
 /** A link opens another Markdown document only (`is_markdown_target`). */
@@ -118,10 +121,15 @@ const IMAGE_TYPES: Record<string, string> = {
 /** The image types the reader shows from a local file (`image_type`); null otherwise. */
 export const imageType = (name: string): string | null => IMAGE_TYPES[extensionOf(name)] ?? null;
 
-/** A folder the scan never enters: build output, dependencies, and the checkouts under `.claude/worktrees`. */
-export function isSkippedFolder(segments: readonly string[]): boolean {
+/**
+ * A folder the scan never enters: build output, dependencies, and the checkouts under
+ * `.claude/worktrees`. `rootName` is the granted folder's name, so a grant rooted at `.claude`
+ * still skips its `worktrees` child as native `is_nested_checkouts` does.
+ */
+export function isSkippedFolder(segments: readonly string[], rootName = ""): boolean {
   const name = segments.at(-1)?.toLowerCase() ?? "";
-  return SKIPPED.includes(name) || (name === "worktrees" && segments.at(-2)?.toLowerCase() === ".claude");
+  const parent = segments.length >= 2 ? segments.at(-2) : rootName;
+  return SKIPPED.includes(name) || (name === "worktrees" && parent?.toLowerCase() === ".claude");
 }
 
 /** A data file the Library lists (`is_agent_data`): in an agent folder, or the root `.mcp.json`; never a credential store. */

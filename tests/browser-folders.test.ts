@@ -374,6 +374,84 @@ describe("browser folders: bounded scan and stable ids (W4)", () => {
     release();
     await expect(scanning).rejects.toThrow("This project is no longer in the library.");
   });
+
+  it("removing or clearing mid-walk stops at the next entry instead of reading the whole folder", async () => {
+    for (const action of ["remove", "clear"] as const) {
+      const root = new FakeDirHandle("proj");
+      root.addFile("a.md", "A");
+      const b = root.addFile("b.md", "B");
+      let bReads = 0;
+      const read = b.getFile.bind(b);
+      b.getFile = async () => { bReads += 1; return read(); };
+      let firstYielded!: () => void;
+      const reached = new Promise<void>(resolve => { firstYielded = resolve; });
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      root.entries = async function* () {
+        let first = true;
+        for (const entry of [...root.children.entries()]) {
+          yield entry;
+          if (first) { first = false; firstYielded(); await gate; }
+        }
+      };
+      const h = harness(root);
+      h.pick.push(root);
+      const projectId = (await h.folders.add())!;
+      const scanning = h.folders.scan(projectId);
+      await reached;
+      if (action === "remove") h.folders.remove(projectId); else h.folders.clear();
+      release();
+      await expect(scanning).rejects.toThrow("This project is no longer in the library.");
+      expect(bReads, action).toBe(0);
+    }
+  });
+
+  it("a truncated rescan keeps ids for unvisited files; a complete rescan still prunes", async () => {
+    const root = new FakeDirHandle("proj");
+    root.addFile("a.md", "A");
+    root.addFile("b.md", "B");
+    let cut = false;
+    let calls = 0;
+    const now = (): number => {
+      calls += 1;
+      return cut && calls > 3 ? SCAN_TIME_MS + 1 : 0;
+    };
+    const h = harness(root, now);
+    h.pick.push(root);
+    const projectId = (await h.folders.add())!;
+    const first = await h.folders.scan(projectId);
+    expect(first.truncated).toBe(false);
+    const ids = new Map(first.files.map(file => [file.relative, file.id]));
+    // Deadline passes after the first entry was read: b.md is never visited.
+    calls = 0;
+    cut = true;
+    const partial = await h.folders.scan(projectId);
+    expect(partial.truncated).toBe(true);
+    expect(partial.files.map(file => file.relative)).toEqual(["a.md"]);
+    expect((await h.folders.open(ids.get("b.md")!))?.documents[0]?.name).toBe("b.md");
+    expect((await h.folders.open(ids.get("a.md")!))?.documents[0]?.name).toBe("a.md");
+
+    // A complete walk prunes a file that is really gone, keeping ids stable for the rest.
+    cut = false;
+    calls = 0;
+    root.children.delete("b.md");
+    const complete = await h.folders.scan(projectId);
+    expect(complete.truncated).toBe(false);
+    expect(await h.folders.open(ids.get("b.md")!)).toBeNull();
+    expect((await h.folders.open(ids.get("a.md")!))?.documents[0]?.name).toBe("a.md");
+  });
+
+  it("skips .claude/worktrees when the granted root itself is .claude", async () => {
+    const root = new FakeDirHandle(".claude");
+    root.addFile("README.md", "x");
+    addFileAt(root, "worktrees/copy/README.md", "x");
+    addFileAt(root, "agents/reviewer.md", "x");
+    const h = harness(root);
+    h.pick.push(root);
+    const id = (await h.folders.add())!;
+    const scan = await h.folders.scan(id);
+    expect(relativeSet(scan)).toEqual(["README.md:false", "agents/reviewer.md:false"]);
+  });
 });
 
 describe("browser folders: templates, images and relative links (W4)", () => {
@@ -405,6 +483,22 @@ describe("browser folders: templates, images and relative links (W4)", () => {
 
     h.folders.remove(projectId);
     await expect(h.folders.readTemplate(id("templates/Meeting.md"))).rejects.toThrow("This is not a template of a pinned project.");
+  });
+
+  it("caps a template by decoded UTF-8 size, not only raw bytes", async () => {
+    const root = new FakeDirHandle("proj");
+    // 400,000 CJK characters: 800,002 raw UTF-16 bytes (under 1 MB) but 1,200,000 UTF-8 bytes (over 1 MB).
+    const wide = new Uint8Array(2 + 400_000 * 2);
+    wide[0] = 0xff; wide[1] = 0xfe;
+    const view = new DataView(wide.buffer);
+    for (let index = 0; index < 400_000; index++) view.setUint16(2 + index * 2, 0x6c49, true);
+    addFileAt(root, "templates/wide.md", wide);
+    const h = harness(root);
+    h.pick.push(root);
+    const projectId = (await h.folders.add())!;
+    const scan = await h.folders.scan(projectId);
+    const id = scan.files.find(file => file.relative === "templates/wide.md")!.id;
+    await expect(h.folders.readTemplate(id)).rejects.toThrow("This template is larger than 1 MB.");
   });
 
   it("reads typed bounded local images and refuses types, size, escapes, missing files and denied access", async () => {
@@ -449,6 +543,8 @@ describe("browser folders: templates, images and relative links (W4)", () => {
     expect((await h.folders.openRelative("guide", "Plan")).documents[0]?.name).toBe("Plan.md");
     expect(h.opened.at(-1)).toBe(plan);
     await expect(h.folders.openRelative("guide", "rows.csv")).rejects.toThrow("Links open Markdown documents only. Open other files with Open.");
+    docs.addFile("note..md", "Trap");
+    await expect(h.folders.openRelative("guide", "note.")).rejects.toThrow("Links open Markdown documents only. Open other files with Open.");
     await expect(h.folders.openRelative("guide", "../../outside.md")).rejects.toThrow("inside the folder you chose");
     expect(await h.folders.openRelative("guide", "missing.md")).toEqual({
       documents: [], errors: [{ name: "missing.md", message: "This linked file does not exist." }], canceled: false,

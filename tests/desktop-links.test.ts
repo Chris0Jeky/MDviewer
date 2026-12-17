@@ -7,10 +7,12 @@ import { activeTab, tabTexts } from "./helpers/desktopTabs";
 // The real desktop entry; the host and the layout-dependent render are stubbed.
 const boundary = vi.hoisted(() => ({
   open: vi.fn(), pending: vi.fn(), render: vi.fn(), openRelative: vi.fn(), readAsset: vi.fn(), external: vi.fn(), addProject: vi.fn(),
+  saveDocumentAs: vi.fn(),
 }));
 vi.mock("../src/desktop/native", () => ({ native: {
   available: true, open: boundary.open, takePending: boundary.pending, external: boundary.external,
   openRelative: boundary.openRelative, readAsset: boundary.readAsset, releaseDocument: vi.fn(async () => {}),
+  saveDocumentAs: boundary.saveDocumentAs,
   library: { addProject: boundary.addProject },
   onPending: vi.fn(async () => () => {}), onClose: vi.fn(async () => () => {}), onFilesChanged: vi.fn(async () => () => {}),
 } }));
@@ -54,6 +56,7 @@ beforeEach(async () => {
   await vi.waitFor(() => expect(boundary.pending).toHaveBeenCalledOnce());
 });
 afterEach(() => {
+  vi.useRealTimers();
   removeListeners.splice(0).forEach(remove => remove());
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -235,6 +238,101 @@ describe("desktop relative links, images and history", () => {
     releasePick("p2");
     await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("no longer open"));
     expect(boundary.openRelative.mock.calls.length).toBe(callsBeforeClose); // only the click's failed attempt; no second resolution
+  });
+
+  it("a folder offer dismissed by the notice timeout can be offered again", async () => {
+    await openGuide();
+    const needsFolder = Object.assign(new Error("Local links resolve inside a folder you choose. Choose the folder that holds this document to follow them."), { name: "NeedsFolder" });
+    boundary.openRelative.mockRejectedValueOnce(needsFolder);
+    vi.useFakeTimers();
+    try {
+      document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!.click();
+      await vi.advanceTimersByTimeAsync(1);
+      const offer = document.querySelector<HTMLElement>(".am-notice")!;
+      expect(offer.hidden).toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(offer.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    boundary.openRelative.mockRejectedValueOnce(needsFolder);
+    document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>(".am-notice")!.hidden).toBe(false));
+    expect(document.querySelector<HTMLElement>(".am-notice")!.textContent).toContain("Choose the folder that holds this document");
+  });
+
+  it("a folder offer follows the captured document's current binding after Save As", async () => {
+    await openGuide();
+    const needsFolder = Object.assign(new Error("Local links resolve inside a folder you choose. Choose the folder that holds this document to follow them."), { name: "NeedsFolder" });
+    boundary.openRelative.mockRejectedValueOnce(needsFolder);
+    document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!.click();
+    const offer = document.querySelector<HTMLElement>(".am-notice")!;
+    await vi.waitFor(() => expect(offer.hidden).toBe(false));
+    let releasePick!: (id: string | null) => void;
+    boundary.addProject.mockReturnValueOnce(new Promise(resolve => { releasePick = resolve; }));
+    offer.querySelector<HTMLButtonElement>(".am-notice-action")!.click();
+    await vi.waitFor(() => expect(boundary.addProject).toHaveBeenCalled());
+    // Save As rebinds the still-open source document to a new token while the picker is open.
+    boundary.saveDocumentAs.mockResolvedValueOnce({
+      outcome: "saved", token: "9".repeat(32), generation: 1, name: "guide.md", path: "C:\\new\\guide.md", dir: "C:\\new",
+      encoding: "utf-8", eol: "lf",
+    });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(boundary.saveDocumentAs).toHaveBeenCalled());
+    boundary.openRelative.mockResolvedValueOnce(batch("next.md", "Next page", "b".repeat(32)));
+    releasePick("p2");
+    await vi.waitFor(() => expect(shown()).toBe("Next page"));
+    expect(boundary.openRelative).toHaveBeenLastCalledWith("9".repeat(32), "../docs/next.md#part");
+  });
+
+  it("a folder offer whose link target is missing does not record a false Back entry", async () => {
+    await openGuide();
+    const needsFolder = Object.assign(new Error("Local links resolve inside a folder you choose. Choose the folder that holds this document to follow them."), { name: "NeedsFolder" });
+    boundary.openRelative.mockRejectedValueOnce(needsFolder);
+    document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!.click();
+    const offer = document.querySelector<HTMLElement>(".am-notice")!;
+    await vi.waitFor(() => expect(offer.hidden).toBe(false));
+    boundary.open.mockResolvedValueOnce(batch("other.md", "Other page", "f".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(shown()).toBe("Other page"));
+    boundary.addProject.mockResolvedValueOnce("p1");
+    boundary.openRelative.mockResolvedValueOnce({ documents: [], errors: [{ name: "next.md", message: "This linked file does not exist." }], canceled: false });
+    offer.querySelector<HTMLButtonElement>(".am-notice-action")!.click();
+    await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("next.md"));
+    expect(activeTab()).toBe("other.md");
+    alt("ArrowLeft");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(activeTab()).toBe("other.md");
+    expect(shown()).toBe("Other page");
+  });
+
+  it("a relative link that resolves after a newer navigation opens passively and adds no history", async () => {
+    await openGuide();
+    let resolveLink!: (value: OpenBatch) => void;
+    boundary.openRelative.mockReturnValueOnce(new Promise<OpenBatch>(resolve => { resolveLink = resolve; }));
+    document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!.click();
+    await vi.waitFor(() => expect(boundary.openRelative).toHaveBeenCalledOnce());
+    boundary.open.mockResolvedValueOnce(batch("other.md", "Other page", "f".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(shown()).toBe("Other page"));
+    resolveLink(batch("next.md", "Next page", "b".repeat(32)));
+    await vi.waitFor(() => expect(tabTexts()).toEqual(["guide.md", "other.md", "next.md"]));
+    expect(activeTab()).toBe("other.md");
+    alt("ArrowLeft");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(activeTab()).toBe("other.md");
+  });
+
+  it("a folder grant from the command palette announces the library change and retries failed local images", async () => {
+    boundary.readAsset.mockRejectedValueOnce(new Error("not-local")).mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]).buffer);
+    boundary.open.mockResolvedValueOnce(batch("pic.md", "Pic ![](img/pic.png)", "c".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".doc img")?.getAttribute("alt")).toBe("img/pic.png could not be loaded"));
+    const { runCommand } = await import("../src/desktop/commands");
+    boundary.addProject.mockResolvedValueOnce("p1");
+    expect(runCommand("library.addProject")).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>(".doc img")?.getAttribute("src")).toBe("blob:local-image"));
+    expect(boundary.addProject).toHaveBeenCalledOnce();
   });
 
   it("a failed local image retries when the library changes (folder grant from the panel or palette)", async () => {
