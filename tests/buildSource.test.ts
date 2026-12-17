@@ -184,6 +184,29 @@ describe("injectToc", () => {
     });
   });
 
+  // An h4 shares the base slug with a later h2 (anchor ids cover h1-h4, the TOC lists
+  // h1-h3), so the authored entry slugified among h1-h3 alone still points at the h4.
+  it("re-points an authored TOC entry past a same-text h4 to the h2 it names", () => {
+    const root = rootOf(
+      // The [[toc]] plugin's output (its list carries `toc-generated`); headings with permalinks.
+      `<nav class="toc"><ul class="toc-generated"><li><a href="#foo">Foo</a></li></ul></nav>` +
+        `<h4 id="foo"><a class="header-anchor" href="#foo">Foo</a></h4><h2 id="foo-1"><a class="header-anchor" href="#foo-1">Foo</a></h2>`,
+    );
+    injectToc(root, settings({ showToc: true }));
+    expect(root.querySelector("h2")?.id).toBe("foo-1");
+    const link = root.querySelector("nav.toc a");
+    expect(link?.getAttribute("href")).toBe("#foo-1");
+    expect(link?.querySelector(".toc-text")?.textContent).toBe("Foo");
+  });
+
+  it("leaves an authored TOC link whose text matches no heading untouched", () => {
+    const root = rootOf(
+      `<nav class="toc"><ul><li><a href="#notes">Appendix notes</a></li></ul></nav><h2 id="notes">Notes</h2>`,
+    );
+    injectToc(root, settings({ showToc: true }));
+    expect(root.querySelector("nav.toc a")?.getAttribute("href")).toBe("#notes");
+  });
+
   // UX-8: the leader-dot fallback needs the title in its own flex item, otherwise the
   // dotted rule has nothing to grow against and runs past the page number.
   describe("span.toc-text", () => {
@@ -285,24 +308,37 @@ describe("injectToc against real markdown-it output", () => {
   });
 
   /**
-   * RESIDUAL (documented, not fixed): SLUGIFY drops every non-ASCII character, so ids for
-   * non-Latin headings are lossy. It is NOT a correctness bug — markdown-it-anchor
-   * de-duplicates colliding slugs (`caf`, `caf-1`) and the TOC link text is now correct
-   * either way. Making SLUGIFY unicode-aware would percent-encode the id, and
-   * handler.ts:fillTocPageNumbers resolves targets via `decodeURIComponent(href)`, so the
-   * screen-preview page numbers would stop resolving. Locked down here so the trade-off is
-   * visible if anyone revisits it.
+   * Non-ASCII headings keep their letters in the id (#204; full matrix in
+   * heading-ids.test.ts). `Café` and `Caf` no longer collide, and the TOC link text is
+   * unchanged either way.
    */
-  it("documents the ASCII-only slug behaviour and its de-duplication", () => {
-    const root = renderDoc("## Café\n\n## Caf\n\n## Ünïcödé\n");
+  it("keeps Unicode letters in ids and de-duplicates colliding slugs", () => {
+    const root = renderDoc("## Café\n\n## Caf\n\n## Ünïcödé\n\n## Café\n");
     const ids = Array.from(root.querySelectorAll("h2")).map((h) => h.id);
-    expect(ids).toEqual(["caf", "caf-1", "ncd"]);
-    expect(new Set(ids).size, "ids stay unique despite the lossy slug").toBe(ids.length);
+    expect(ids).toEqual(["café", "caf", "ünïcödé", "café-1"]);
 
     injectToc(root, settings({ showToc: true }));
     expect(
       Array.from(root.querySelectorAll("a.toc-link .toc-text")).map((s) => s.textContent),
-    ).toEqual(["Café", "Caf", "Ünïcödé"]);
+    ).toEqual(["Café", "Caf", "Ünïcödé", "Café"]);
+    expect(
+      Array.from(root.querySelectorAll("a.toc-link")).map((a) => decodeURIComponent(a.getAttribute("href")!.slice(1))),
+    ).toEqual(ids);
+  });
+
+  it("points an authored [[toc]] entry at the h2 when an earlier h4 took the base slug", () => {
+    const root = renderDoc("[[toc]]\n\n#### Foo\n\n## Foo\n\n### Bar\n");
+    expect(root.querySelector("h4")?.id).toBe("foo");
+    expect(root.querySelector("h2")?.id).toBe("foo-1");
+
+    injectToc(root, settings({ showToc: true }));
+    const links = Array.from(root.querySelectorAll<HTMLAnchorElement>("a.toc-link"));
+    // Every h1-h3 is still listed; the h4 is not an entry.
+    expect(links.map((a) => a.querySelector(".toc-text")?.textContent)).toEqual(["Foo", "Bar"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["#foo-1", "#bar"]);
+    const targets = links.map((a) => root.querySelector(`[id="${a.getAttribute("href")!.slice(1)}"]`));
+    expect(new Set(targets).size).toBe(targets.length);
+    expect(targets[0]?.tagName).toBe("H2");
   });
 });
 
