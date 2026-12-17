@@ -167,16 +167,49 @@ function setGitPaths(section: FileSection, line: string): void {
   }
 }
 
+/**
+ * The two paths of `Binary files <old> and <new> differ`. Quoted forms decode first; identical
+ * unquoted paths (`a/X and b/X` or `X and X`) are recognised without splitting at an embedded
+ * ` and ` inside the filename; otherwise the last separator is used as before.
+ */
+function splitBinaryPaths(body: string): { oldPath: string; newPath: string } | null {
+  if (body.startsWith('"')) {
+    const first = parseQuotedPrefix(body);
+    if (!first || body.slice(first.end, first.end + 5) !== " and ") return null;
+    const rest = body.slice(first.end + 5);
+    if (rest.startsWith('"')) {
+      const second = parseQuotedPrefix(rest);
+      return second && second.end === rest.length ? { oldPath: first.value, newPath: second.value } : null;
+    }
+    return { oldPath: first.value, newPath: rest };
+  }
+  if (body.startsWith("a/") && (body.length - 9) % 2 === 0) {
+    const half = (body.length - 9) / 2;
+    const at = 2 + half;
+    if (body.slice(at, at + 5) === " and " && body.slice(at + 5, at + 7) === "b/"
+      && body.slice(2, at) === body.slice(at + 7)) return { oldPath: body.slice(0, at), newPath: body.slice(at + 5) };
+  }
+  if ((body.length - 5) % 2 === 0) {
+    const half = (body.length - 5) / 2;
+    if (body.slice(half, half + 5) === " and " && body.slice(0, half) === body.slice(half + 5)) {
+      return { oldPath: body.slice(0, half), newPath: body.slice(half + 5) };
+    }
+  }
+  const at = body.lastIndexOf(" and ");
+  if (at < 0) return null;
+  return { oldPath: cleanPath(body.slice(0, at)), newPath: cleanPath(body.slice(at + 5)) };
+}
+
 function parseBinaryLine(section: FileSection, line: string): void {
   section.binary = true;
   section.headerPhase = false;
+  // A git section already parsed the authoritative paths from its `diff --git` line.
+  if (section.git && section.gitOld !== undefined && section.gitNew !== undefined) return;
   const rest = line.slice("Binary files ".length);
   if (!rest.endsWith(" differ")) return;
-  const body = rest.slice(0, -" differ".length);
-  const at = body.lastIndexOf(" and ");
-  if (at < 0) return;
-  const oldPath = cleanPath(body.slice(0, at));
-  const newPath = cleanPath(body.slice(at + 5));
+  const paths = splitBinaryPaths(rest.slice(0, -" differ".length));
+  if (!paths) return;
+  const { oldPath, newPath } = paths;
   if (oldPath === "/dev/null") section.oldIsNull = true;
   else if (!section.headerOld) section.headerOld = oldPath.startsWith("a/") ? oldPath.slice(2) : oldPath;
   if (newPath === "/dev/null") section.newIsNull = true;

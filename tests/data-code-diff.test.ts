@@ -257,14 +257,26 @@ describe("diff readable view (D7)", () => {
     const patch = [
       "Binary files old/image.png and new/image.png differ",
       "Binary files /dev/null and b/added.png differ",
+      "Binary files a/rock and roll.png and b/rock and roll.png differ",
+      'Binary files "a/quote and name.png" and "b/quote and name.png" differ',
       "",
     ].join("\n");
     const view = toReadable(patch, "diff", { fileName: "plain-binary.diff" });
-    expect(view.markdown).toContain("2 files · +0 −0 lines · 2 binary files");
+    expect(view.markdown).toContain("4 files · +0 −0 lines · 4 binary files");
     expect(view.markdown).toContain("## new\\/image\\.png\n\n+0 −0 lines · binary");
     expect(view.markdown).toContain("## added\\.png\n\n+0 −0 lines · new file · binary");
+    expect(view.markdown).toContain("## rock and roll\\.png\n\n+0 −0 lines · binary");
+    expect(view.markdown).toContain("## quote and name\\.png\n\n+0 −0 lines · binary");
     expect(view.markdown).not.toContain("Unrecognised content");
-    expect(view.markdown.match(/^```diff$/gm)).toHaveLength(2);
+    expect(view.markdown.match(/^```diff$/gm)).toHaveLength(4);
+    const gitPatch = [
+      "diff --git a/rock and roll.png b/rock and roll.png",
+      "index 111..222 100644",
+      "Binary files a/rock and roll.png and b/rock and roll.png differ",
+      "",
+    ].join("\n");
+    const gitView = toReadable(gitPatch, "diff", { fileName: "rock.patch" });
+    expect(gitView.markdown).toContain("## rock and roll\\.png\n\n+0 −0 lines · binary");
   });
 
   it("reads plain ---/+++ multi-file patches with CRLF, timestamps, multiple hunks and header-like hunk lines", () => {
