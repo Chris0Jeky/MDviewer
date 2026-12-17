@@ -35,7 +35,7 @@ pub fn export_name(name: &str) -> Result<ExportKind, &'static str> {
         "pdf" => Ok(ExportKind::Pdf),
         extension if MARKDOWN_EXTENSIONS.contains(&extension) => Ok(ExportKind::Markdown),
         extension if DATA_EXTENSIONS.contains(&extension) => Ok(ExportKind::Data),
-        _ => Err("Only Markdown, PDF, data, text, HTML, source code, diff, XML and subtitle files are supported."),
+        _ => Err("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle and notebook files are supported."),
     }
 }
 
@@ -95,7 +95,7 @@ mod tests {
         assert!(export_name("a.ini").is_err());
         for name in [
             "a.yaml", "a.YML", "a.toml", "a.csv", "a.tsv", "a.ts", "a.TSX", "a.diff", "a.PATCH",
-            "a.xml", "a.SRT", "a.vtt",
+            "a.xml", "a.SRT", "a.vtt", "a.ipynb", "a.IPYNB",
         ] {
             assert_eq!(export_name(name), Ok(ExportKind::Data), "{name}");
         }

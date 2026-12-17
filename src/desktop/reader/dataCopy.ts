@@ -23,10 +23,10 @@ export function trackDataTarget(root: HTMLElement): void {
 /** The tracked selection, unless the reader has since replaced the DOM it sat in. */
 const target = (root: Element): Node | null => (anchor && root.contains(anchor) ? anchor : null);
 
-/** Text-shaped kinds (plain text, HTML, source code, diffs, XML, subtitles) have no parsed values to point at. */
+/** Text-shaped kinds (plain text, HTML, source code, diffs, XML, subtitles, notebooks) have no parsed values to point at. */
 export const hasValues = (view: DataView | null | undefined): view is DataView =>
   !!view && view.kind !== "text" && view.kind !== "html" && view.kind !== "code" && view.kind !== "diff"
-  && view.kind !== "xml" && view.kind !== "subtitle";
+  && view.kind !== "xml" && view.kind !== "subtitle" && view.kind !== "notebook";
 
 /**
  * The value path of the readable-view block a node sits on: the first line of its stamped range

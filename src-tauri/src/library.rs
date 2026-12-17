@@ -26,7 +26,7 @@ const SKIPPED: [&str; 6] = ["node_modules", ".git", "target", "dist", "build", "
 const AGENT_FOLDERS: [&str; 3] = [".claude", ".codex", ".agent-harness"];
 
 /// A readable file the Library lists as agent data (Readable data D5, D7): one with a
-/// [`crate::file_policy::DATA_EXTENSIONS`] extension (data, text, HTML, source code, diff, XML or subtitles) inside
+/// [`crate::file_policy::DATA_EXTENSIONS`] extension (data, text, HTML, source code, diff, XML, subtitles or notebooks) inside
 /// an agent folder anywhere in the project, or the project's root `.mcp.json`. Other readable
 /// files stay out; credential stores are excluded by name.
 pub fn is_agent_data(relative: &Path) -> bool {

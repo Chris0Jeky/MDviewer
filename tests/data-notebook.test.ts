@@ -1,0 +1,281 @@
+import { describe, expect, it } from "vitest";
+import { dataKindOf, prepare, toReadable } from "../src/data";
+import { createMarkdown, renderMarkdown } from "../src/render/markdown";
+import { findFenceLanguages } from "../src/render/highlight";
+import { DEFAULT_SETTINGS } from "../src/app/settings";
+
+const md = createMarkdown(null, DEFAULT_SETTINGS);
+function rendered(markdown: string): HTMLElement {
+  const root = document.createElement("div");
+  root.innerHTML = renderMarkdown(md, markdown).html;
+  return root;
+}
+function sizeOf(text: string): string {
+  const bytes = new TextEncoder().encode(text).length;
+  return bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${(bytes / 1000).toFixed(1)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+function textOf(root: Element): string {
+  return (root.textContent ?? "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+}
+function strongTexts(root: Element): string[] {
+  return [...root.querySelectorAll("strong")].map(node => node.textContent ?? "");
+}
+
+// A 1x1 transparent PNG.
+const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+const RICH = JSON.stringify({
+  nbformat: 4, nbformat_minor: 5,
+  metadata: { language_info: { name: "python" }, kernelspec: { name: "python3", display_name: "Python 3" } },
+  cells: [
+    { cell_type: "markdown", metadata: {}, source: ["# Title\n", "\n", "Some *text* with <b>bold</b>."] },
+    {
+      cell_type: "code", execution_count: 3, metadata: {},
+      source: ["print('hi')\n", "x = ```code```"],
+      outputs: [
+        { output_type: "stream", name: "stdout", text: ["hi\n", "second\n"] },
+        { output_type: "execute_result", execution_count: 3, data: { "text/plain": ["42"], "text/html": ["<b>42</b>"] }, metadata: {} },
+        { output_type: "display_data", data: { "image/png": PNG_B64, "text/plain": ["<Figure>"] }, metadata: {} },
+        { output_type: "error", ename: "ValueError", evalue: "bad <value>", traceback: ["\u001b[31mTraceback\u001b[0m", "  line 1"] },
+      ],
+    },
+    { cell_type: "code", execution_count: null, source: "x = 1", outputs: [] },
+    { cell_type: "raw", source: "raw text\n# not heading" },
+  ],
+}, null, 2);
+
+describe("Jupyter notebook readable view (D7)", () => {
+  it("opens .ipynb as the notebook kind, case-insensitively, and needs no lazy loader", async () => {
+    expect(dataKindOf("demo.ipynb")).toBe("notebook");
+    expect(dataKindOf("DEMO.IPYNB")).toBe("notebook");
+    expect(dataKindOf("demo.ini")).toBeNull();
+    await expect(prepare("notebook")).resolves.toBeUndefined();
+  });
+
+  it("renders markdown cells, code cells with counts and language, and each output kind", () => {
+    const view = toReadable(RICH, "notebook", { fileName: "demo.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.truncated).toBe(false);
+    expect(view.markdown).toContain("# demo\\.ipynb\n");
+    expect(view.markdown).toContain(
+      `Jupyter Notebook · ${sizeOf(RICH)} · 4 cells (1 Markdown, 2 code, 1 raw) · 4 outputs`,
+    );
+    // Markdown cells are Markdown; code is fenced in the notebook language with a safe fence.
+    expect(view.markdown).toContain("# Title");
+    expect(view.markdown).toContain("Some *text* with <b>bold</b>.");
+    expect(view.markdown).toContain("**In [3]** · python");
+    expect(view.markdown).toContain("````python\nprint('hi')\nx = ```code```\n````");
+    expect(view.markdown).toContain("**Code cell** · python");
+    expect(view.markdown).toContain("**Raw cell**");
+    // Stream text keeps trailing newlines out of the fence; text/plain wins over text/html.
+    expect(view.markdown).toContain("**stdout**\n\n```\nhi\nsecond\n```");
+    expect(view.markdown).toContain("**Out [3]**\n\n```\n42\n```");
+    // A raster image is embedded as a base64 data URL only; its text/plain fallback is not duplicated.
+    expect(view.markdown).toContain(`![Cell output image](data:image/png;base64,${PNG_B64})`);
+    expect(view.markdown).not.toContain("&lt;Figure&gt;");
+    // Error labels are escaped and terminal colour codes are stripped.
+    expect(view.markdown).toContain("**Error** · ValueError: bad &lt;value\\>");
+    expect(view.markdown).not.toContain("\u001b");
+
+    const root = rendered(view.markdown);
+    expect(root.querySelector("h1")?.textContent).toBe("demo.ipynb");
+    expect([...root.querySelectorAll("h1")].map(node => node.textContent)).toEqual(["demo.ipynb", "Title"]);
+    expect(root.querySelectorAll("script, iframe, form, input, link, style")).toHaveLength(0);
+    const images = root.querySelectorAll("img");
+    expect(images).toHaveLength(1);
+    expect(images[0]!.getAttribute("src")).toBe(`data:image/png;base64,${PNG_B64}`);
+    expect(strongTexts(root)).toEqual([
+      "In [3]", "stdout", "Out [3]", "Display output", "Error", "Code cell", "Raw cell",
+    ]);
+    const pre = [...root.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""));
+    expect(pre).toContain("print('hi')\nx = ```code```");
+    expect(pre).toContain("hi\nsecond");
+    expect(pre).toContain("42");
+    expect(pre).toContain("Traceback\n  line 1");
+    expect(pre).toContain("x = 1");
+    expect(pre).toContain("raw text\n# not heading");
+    const text = textOf(root);
+    expect(text).toContain("bad <value>");
+    expect(text).toContain("Display output");
+    expect(findFenceLanguages(view.markdown)).toEqual(["python"]);
+  });
+
+  it("keeps hostile code, output and error text out of Markdown and HTML structure", () => {
+    const hostile = JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [
+        { cell_type: "code", execution_count: 1, metadata: {},
+          source: "```\n<script>alert(1)</script>",
+          outputs: [
+            { output_type: "stream", name: "stdout", text: "# Not a heading\n<script>alert(2)</script>\n**not bold**\n" },
+            { output_type: "stream", name: "evil\n**name**", text: "named" },
+            { output_type: "error", ename: "Bad<img src=x>", evalue: "boom", traceback: ["<img src=y>"] },
+          ] },
+        { cell_type: "raw", source: "## Not a heading\n<b>raw</b>" },
+      ],
+    });
+    const view = toReadable(hostile, "notebook", { fileName: "evil <img src=x>.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("````\n```\n<script>alert(1)</script>\n````");
+    const root = rendered(view.markdown);
+    expect(root.querySelector("h1")?.textContent).toBe("evil <img src=x>.ipynb");
+    expect(root.querySelectorAll("h2, h3, script, img, iframe")).toHaveLength(0);
+    // Only our own labels are bold: the stream label, the escaped hostile name, and Error.
+    expect(strongTexts(root)).toEqual(["In [1]", "stdout", "evil **name**", "Error", "Raw cell"]);
+    const text = textOf(root);
+    expect(text).toContain("# Not a heading");
+    expect(text).toContain("**not bold**");
+    expect(text).toContain("Bad<img src=x>: boom");
+    expect(text).toContain("## Not a heading");
+    const pre = [...root.querySelectorAll("pre")].map(node => node.textContent ?? "");
+    expect(pre.some(node => node.includes("<script>alert(1)</script>"))).toBe(true);
+    expect(pre.some(node => node.includes("<script>alert(2)</script>"))).toBe(true);
+    expect(pre.some(node => node.includes("<img src=y>"))).toBe(true);
+  });
+
+  it("embeds only valid, bounded raster images and names or falls back for the rest", () => {
+    const source = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "code", execution_count: 1, source: "a", outputs: [
+          { output_type: "display_data", data: { "image/png": "not base64!!", "text/plain": "fallback text" } },
+          { output_type: "display_data", data: { "image/png": "A".repeat(2_000_004) } },
+          { output_type: "display_data", data: { "image/svg+xml": "<svg onload=alert(1)>" } },
+        ] },
+      ],
+    });
+    const view = toReadable(source, "notebook", { fileName: "images.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("3 outputs");
+    expect(view.markdown).toContain("1 other output not shown");
+    expect(view.markdown).toContain("2 images not shown");
+    expect(view.markdown).toContain("fallback text");
+    expect(view.markdown).toContain("Image output (image/png) not shown: larger than 2 MB");
+    expect(view.markdown).toContain("Output not shown (image\\/svg\\+xml)");
+    expect(view.markdown).not.toContain("data:image/");
+    const root = rendered(view.markdown);
+    expect(root.querySelectorAll("img, svg, script")).toHaveLength(0);
+    expect(textOf(root)).toContain("Output not shown (image/svg+xml).");
+    expect(textOf(root)).toContain("Image output (image/png) not shown: larger than 2 MB.");
+  });
+
+  it("reports invalid JSON, non-notebook JSON and cells that are not readable as invalid documents", () => {
+    const broken = '{"cells": [';
+    const bad = toReadable(broken, "notebook", { fileName: "bad.ipynb" });
+    expect(bad.problems).toHaveLength(1);
+    expect(bad.problems[0]!.message.length).toBeGreaterThan(0);
+    expect(bad.markdown).toContain(`Jupyter Notebook · ${sizeOf(broken)} · invalid document`);
+    const badRoot = rendered(bad.markdown);
+    expect(badRoot.querySelector("pre")?.textContent?.trimEnd()).toBe(broken);
+
+    for (const source of ['{"hello": 1}', '{"cells": "nope"}', "[]"]) {
+      const view = toReadable(source, "notebook", { fileName: "shape.ipynb" });
+      expect(view.problems, source).toHaveLength(1);
+      expect(view.problems[0]).toMatchObject({ line: 1, column: 1 });
+      expect(view.problems[0]!.message, source).toContain("Not a Jupyter notebook");
+      expect(view.markdown, source).toContain("invalid document");
+      expect(view.markdown, source).toContain("Not a Jupyter notebook");
+      expect(rendered(view.markdown).querySelector("pre")?.textContent).toContain(source);
+    }
+
+    const allBad = toReadable('{"cells": [7, {}]}', "notebook", { fileName: "allbad.ipynb" });
+    expect(allBad.problems.map(problem => problem.message)).toEqual([
+      "Cell 1 is not a valid cell object.",
+      "Cell 2 is missing a valid cell type.",
+    ]);
+    expect(allBad.markdown).toContain("invalid document");
+    expect(allBad.markdown).toContain("Cell 1 is not a valid cell object");
+    expect(rendered(allBad.markdown).querySelector("pre")?.textContent).toContain('{"cells": [7, {}]}');
+  });
+
+  it("shows valid cells beside malformed ones and lists the problems", () => {
+    const source = '{\n"cells": [\n{},\n{"cell_type": "alien", "source": "x"},\n{"cell_type": "markdown", "source": "# Good"}\n]\n}';
+    const view = toReadable(source, "notebook", { fileName: "mixed.ipynb" });
+    expect(view.problems).toHaveLength(2);
+    expect(view.problems.map(problem => problem.message)).toEqual([
+      "Cell 1 is missing a valid cell type.",
+      'Cell 2 has an unsupported cell type "alien".',
+    ]);
+    expect(view.problems[0]).toMatchObject({ line: 3, column: 1 });
+    expect(view.problems[1]).toMatchObject({ line: 4, column: 1 });
+    expect(view.markdown).toContain("3 cells, 2 not valid (1 Markdown)");
+    expect(view.markdown).toContain("## Problems");
+    const root = rendered(view.markdown);
+    expect([...root.querySelectorAll("h1")].map(node => node.textContent)).toEqual(["mixed.ipynb", "Good"]);
+    expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual(["Problems"]);
+    expect(textOf(root)).toContain("Cell 1 is missing a valid cell type.");
+    expect(root.querySelectorAll("script, img")).toHaveLength(0);
+  });
+
+  it("reads a v3 notebook: worksheets, heading, input, prompt_number, stream, pyout and pyerr", () => {
+    const v3 = JSON.stringify({
+      nbformat: 3, nbformat_minor: 0, metadata: {},
+      worksheets: [{ cells: [
+        { cell_type: "heading", level: 2, source: "Intro" },
+        { cell_type: "code", language: "python", input: "print(1)\n", prompt_number: 7, outputs: [
+          { output_type: "stream", stream: "stdout", text: ["1\n"] },
+          { output_type: "pyout", prompt_number: 7, text: "7" },
+          { output_type: "pyerr", ename: "KeyError", evalue: "'x'", traceback: ["Traceback"] },
+        ] },
+        { cell_type: "markdown", source: "Explanation" },
+      ] }],
+    });
+    const view = toReadable(v3, "notebook", { fileName: "old.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("3 cells (2 Markdown, 1 code) · 3 outputs");
+    expect(view.markdown).toContain("## Intro");
+    expect(view.markdown).toContain("Explanation");
+    expect(view.markdown).toContain("**In [7]** · python");
+    expect(view.markdown).toContain("```python\nprint(1)\n```");
+    const root = rendered(view.markdown);
+    expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual(["Intro"]);
+    expect(strongTexts(root)).toEqual(["In [7]", "stdout", "Out [7]", "Error"]);
+    const text = textOf(root);
+    expect(text).toContain("KeyError: 'x'");
+    expect(text).toContain("Traceback");
+  });
+
+  it("bounds cells by maxRecords and lines by maxLines, closing cut fences and stating what was shown", () => {
+    const cells = JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [
+        { cell_type: "markdown", source: "one" },
+        { cell_type: "markdown", source: "two" },
+        { cell_type: "markdown", source: "three" },
+      ],
+    });
+    const full = toReadable(cells, "notebook", { fileName: "cells.ipynb" });
+    expect(full.markdown).toContain("three");
+    expect(full.truncated).toBe(false);
+    const cutCells = toReadable(cells, "notebook", { fileName: "cells.ipynb", maxRecords: 2 });
+    expect(cutCells.truncated).toBe(true);
+    expect(cutCells.markdown).toContain("Showing 2 of 3 cells.");
+    expect(cutCells.markdown).toContain("one");
+    expect(cutCells.markdown).toContain("two");
+    expect(cutCells.markdown).not.toContain("three");
+
+    const lines = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "first\nsecond" },
+        { cell_type: "code", execution_count: 1, source: "a\nb\nc", outputs: [{ output_type: "stream", name: "stdout", text: "done\n" }] },
+      ],
+    });
+    const fullLines = toReadable(lines, "notebook", { fileName: "lines.ipynb" });
+    expect(fullLines.truncated).toBe(false);
+    const cutLines = toReadable(lines, "notebook", { fileName: "lines.ipynb", maxLines: 4 });
+    expect(cutLines.truncated).toBe(true);
+    expect(cutLines.markdown).toContain("Showing 4 of 6 lines.");
+    expect(cutLines.markdown).toContain("```python\na\nb\n```");
+    expect(cutLines.markdown).not.toContain("\nc\n");
+    expect(cutLines.markdown).not.toContain("done");
+    const cutRoot = rendered(cutLines.markdown);
+    expect([...cutRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["a\nb"]);
+
+    const zero = toReadable(lines, "notebook", { fileName: "lines.ipynb", maxLines: 0 });
+    expect(zero.truncated).toBe(true);
+    expect(zero.markdown).toContain("Showing 0 of 6 lines.");
+    expect(zero.markdown).not.toContain("```");
+    expect(zero.markdown).not.toContain("first");
+  });
+});

@@ -34,9 +34,9 @@ follow-ups (#254) closed via #378 and #398.
 [Readable data v1](design/READABLE_DATA.md) (owner request, 2026-11-12) opens data files as a
 readable view derived on the device. D0 to D4 and the D6 readability pass are merged on main, and JSON,
 JSON Lines, YAML, TOML, CSV, TSV and plain text open as readable views; D5 (copy) is merged (#316). D7 `.html` is
-merged (#347); D7 source code and `.diff`/`.patch` views are in review (PR #400); the remaining D7 kinds
-(`.ipynb`, `.env`/`.properties`/`.conf`, `.svg`/raster images) and D8 containers are not
-merged yet.
+merged (#347); D7 source code and `.diff`/`.patch` views are in review (PR #400), and D7 XML, subtitles and
+notebooks are in review (PR #403); the remaining D7 kinds (`.env`/`.properties`/`.conf`, `.svg`/raster images)
+and D8 containers are not merged yet.
 
 [PDF workbench](design/PDF_WORKBENCH.md) (owner direction, 2026-11-13; contract
 [complete push](design/2026-11-13-complete-push.md), track P): P0 design and engine decision merged
