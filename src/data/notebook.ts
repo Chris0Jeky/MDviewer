@@ -356,7 +356,7 @@ const BOUNDARY_PROBE = "mdviewer-cell-boundary-probe-9f3c2";
  * Blocks inside a list item or blockquote end with the container, so they need no closer.
  */
 function markdownCellCloser(lines: readonly string[]): string | null {
-  if (!lines.some(line => /```|~~~|<!--|<!\[CDATA\[|<\?|<(?:pre|script|style|textarea)(?=[\s>]|$)/i.test(line))) return null;
+  if (!lines.some(line => /```|~~~|<!--|<!\[CDATA\[|<![A-Za-z]|<\?|<(?:pre|script|style|textarea)(?=[\s>]|$)/i.test(line))) return null;
   const tokens = BOUNDARY_PARSER.parse(`${lines.join("\n")}\n\n${BOUNDARY_PROBE}`, {});
   for (const token of tokens) {
     if (token.level !== 0 || !token.content.endsWith(BOUNDARY_PROBE)) continue;
@@ -366,7 +366,7 @@ function markdownCellCloser(lines: readonly string[]): string | null {
       if (/^ {0,3}<!--/.test(content)) return "-->";
       if (/^ {0,3}<\?/.test(content)) return "?>";
       if (/^ {0,3}<!\[CDATA\[/.test(content)) return "]]>";
-      if (/^ {0,3}<![A-Z]/.test(content)) return ">";
+      if (/^ {0,3}<![A-Za-z]/.test(content)) return ">";
       const tag = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i.exec(content);
       if (tag) return `</${tag[1]!.toLowerCase()}>`;
     }

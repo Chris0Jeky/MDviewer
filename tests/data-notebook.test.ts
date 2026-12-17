@@ -436,5 +436,26 @@ describe("Jupyter notebook readable view (D7)", () => {
     }), "notebook", { fileName: "comment.ipynb" });
     expect(comment.markdown).toContain("<!-- note\nmore\n-->");
     expect(textOf(rendered(comment.markdown))).toContain("visible");
+
+    for (const declaration of ["<!DOCTYPE html", "<!doctype html"]) {
+      const decl = toReadable(JSON.stringify({
+        nbformat: 4, metadata: { language_info: { name: "python" } },
+        cells: [
+          { cell_type: "markdown", source: declaration },
+          { cell_type: "code", execution_count: 1, source: "print('after')", outputs: [] },
+        ],
+      }), "notebook", { fileName: "decl.ipynb" });
+      expect(decl.markdown).toContain(`${declaration}\n>`);
+      const declRoot = rendered(decl.markdown);
+      expect([...declRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["print('after')"]);
+      expect(strongTexts(declRoot)).toEqual(["In [1]"]);
+    }
+    const declCut = toReadable(JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [{ cell_type: "markdown", source: "<!DOCTYPE html\nmore" }],
+    }), "notebook", { fileName: "decl-cut.ipynb", maxLines: 1 });
+    expect(declCut.truncated).toBe(true);
+    expect(declCut.markdown).toContain("<!DOCTYPE html\n>");
+    expect(textOf(rendered(declCut.markdown))).toContain("Showing 1 of 2 lines.");
   });
 });
