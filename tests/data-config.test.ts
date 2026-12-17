@@ -350,6 +350,42 @@ describe("config file readable view (D7)", () => {
     expect(scriptRows.map(row => row.key)).toEqual(["SCRIPT", "NAME"]);
     expect(scriptRows[0]!.value).toContain("X=1");
 
+    const scriptClose = 'SCRIPT="echo start\nX=1"\nNAME=ok\n';
+    const scriptCloseView = toReadable(scriptClose, "config", { fileName: ".env" });
+    expect(scriptCloseView.problems).toEqual([]);
+    const scriptCloseRows = tableRows(rendered(scriptCloseView.markdown))[0]!;
+    expect(scriptCloseRows.map(row => row.key)).toEqual(["SCRIPT", "NAME"]);
+    expect(scriptCloseRows[0]!.value).toContain("X=1");
+
+    const manyQuoted = Array.from({ length: 16_000 }, (_, index) => `K${index}="start\nend"`).join("\n");
+    const quotedStarted = performance.now();
+    const manyQuotedView = toReadable(manyQuoted, "config", { fileName: "many.env" });
+    expect(performance.now() - quotedStarted).toBeLessThan(2000);
+    expect(manyQuotedView.problems).toEqual([]);
+    expect(manyQuotedView.markdown).toContain("16,000 entries");
+
+    const envLeak = [
+      "MY-PASSWORD=super-secret",
+      "1PASSWORD=second-secret",
+      "note PASSWORD=third-secret",
+      "# PASSWORD=fourth-secret",
+      "broken",
+    ].join("\n");
+    const envLeakView = toReadable(envLeak, "config", { fileName: ".env" });
+    expect(envLeakView.markdown).not.toMatch(/super-secret|second-secret|third-secret|fourth-secret/);
+    expect(envLeakView.markdown).toContain("<redacted>");
+
+    const iniLeak = "# PASSWORD=ini-secret\n# DATABASE_URL=postgres://user:pw@host/db\nbroken\n";
+    const iniLeakView = toReadable(iniLeak, "config", { fileName: "app.ini" });
+    expect(iniLeakView.markdown).not.toContain("ini-secret");
+    expect(iniLeakView.markdown).not.toContain("user:pw");
+    expect(iniLeakView.markdown).toContain("<redacted>");
+
+    const propertiesLeak = "# PASSWORD=prop-secret\n=badkey\n";
+    const propertiesLeakView = toReadable(propertiesLeak, "config", { fileName: "app.properties" });
+    expect(propertiesLeakView.markdown).not.toContain("prop-secret");
+    expect(propertiesLeakView.markdown).toContain("<redacted>");
+
     const loose = [
       "PASSWORD: colon-secret",
       "PASSWORD space-secret",

@@ -182,13 +182,45 @@ function lineHasClosingQuote(line: string, quote: string): boolean {
   return false;
 }
 
+interface EnvLineInfo {
+  assignments: Uint8Array;
+  closingDouble: Uint8Array;
+  closingSingle: Uint8Array;
+}
+
+/** Per-file assignment and suffix quote flags, built once so multiline values stay linear. */
+function envLineInfo(lines: readonly string[]): EnvLineInfo {
+  const assignments = new Uint8Array(lines.length);
+  const closingDouble = new Uint8Array(lines.length + 1);
+  const closingSingle = new Uint8Array(lines.length + 1);
+  for (let index = 0; index < lines.length; index++) {
+    if (looksLikeEnvAssignment(lines[index]!)) assignments[index] = 1;
+  }
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index]!;
+    const content = assignments[index] === 0;
+    closingDouble[index] = closingDouble[index + 1] !== 0 || (content && lineHasClosingQuote(line, '"')) ? 1 : 0;
+    closingSingle[index] = closingSingle[index + 1] !== 0 || (content && lineHasClosingQuote(line, "'")) ? 1 : 0;
+  }
+  return { assignments, closingDouble, closingSingle };
+}
+
+/** A line that starts its own quoted value (`KEY="...`), rather than closing an open value. */
+function startsQuotedValue(line: string): boolean {
+  const match = /^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*/.exec(line);
+  if (!match) return false;
+  const next = line.charAt(match[0].length);
+  return next === '"' || next === "'";
+}
+
 /**
  * Collect a quoted `.env` value across physical lines in one linear pass. An assignment-looking
  * line inside the value is content (shell scripts do this) when a later non-assignment line
- * closes the quote; otherwise it starts the next entry, so an unterminated value does not
- * swallow later keys (base64 padding lines such as `abc==` are not assignments).
+ * closes the quote; when that line itself closes the quote it is accepted; otherwise it starts
+ * the next entry, so an unterminated value does not swallow later keys (base64 padding lines
+ * such as `abc==` are not assignments).
  */
-function collectEnvQuoted(lines: readonly string[], start: number, first: string, quote: string): { text: string; next: number } {
+function collectEnvQuoted(lines: readonly string[], info: EnvLineInfo, start: number, first: string, quote: string): { text: string; next: number } {
   let escaped = false;
   let closed = false;
   const scan = (text: string, from: number): void => {
@@ -204,20 +236,24 @@ function collectEnvQuoted(lines: readonly string[], start: number, first: string
   scan(first, 1);
   const parts = [first];
   if (closed) return { text: first, next: start };
-  const closingLater = new Array<boolean>(lines.length + 1).fill(false);
-  for (let index = lines.length - 1; index >= start; index--) {
-    const line = lines[index]!;
-    closingLater[index] = closingLater[index + 1]!
-      || (!looksLikeEnvAssignment(line) && lineHasClosingQuote(line, quote));
-  }
+  const closingLater = quote === '"' ? info.closingDouble : info.closingSingle;
   let index = start;
   while (index < lines.length) {
     const line = lines[index]!;
-    if (looksLikeEnvAssignment(line)) {
-      if (!closingLater[index + 1]) break;
+    if (info.assignments[index] !== 0) {
+      const ownClose = !startsQuotedValue(line) && lineHasClosingQuote(line, quote);
+      if (!ownClose) {
+        if (closingLater[index + 1] === 0) break;
+        if (quote === '"' && escaped) escaped = false;
+        parts.push(line);
+        index++;
+        continue;
+      }
       if (quote === '"' && escaped) escaped = false;
+      scan(line, 0);
       parts.push(line);
       index++;
+      if (closed) return { text: parts.join("\n"), next: index };
       continue;
     }
     // A trailing backslash inside double quotes consumes the appended newline.
@@ -393,6 +429,7 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
   }
 
   let lineIndex = 0;
+  let envInfoCache: EnvLineInfo | null = null;
   while (lineIndex < lines.length) {
     const rawLine = lines[lineIndex]!;
     const lineNumber = lineIndex + 1;
@@ -447,8 +484,9 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       }
       let raw = body.slice(valueAt);
       const quote = raw.startsWith('"') ? '"' : raw.startsWith("'") ? "'" : "";
-      if (quote) {
-        const collected = collectEnvQuoted(lines, lineIndex, raw, quote);
+      if (quote && envQuoteClose(raw, quote) < 0) {
+        envInfoCache ??= envLineInfo(lines);
+        const collected = collectEnvQuoted(lines, envInfoCache, lineIndex, raw, quote);
         raw = collected.text;
         lineIndex = collected.next;
       }
@@ -484,32 +522,38 @@ function unclosedEnvQuote(rest: string): string | undefined {
   return envQuoteClose(rest, quote) < 0 ? quote : undefined;
 }
 
+/**
+ * Redact any secret-looking key/value segment in a raw line: the key token before `=`, `:` or
+ * whitespace is checked with `isSecretKey` anywhere in the line (comments and malformed keys
+ * included), and a value that continues an unclosed quote is reported so later lines follow.
+ */
+function redactSecretSegments(safeLine: string): RedactedLine {
+  const pattern = /([A-Za-z0-9_.-]+)([ \t]*[=:][ \t]*|[ \t]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(safeLine)) !== null) {
+    if (!isSecretKey(match[1]!)) continue;
+    const rest = safeLine.slice(pattern.lastIndex);
+    if (rest.trim() === "") return { text: safeLine };
+    const text = `${safeLine.slice(0, pattern.lastIndex)}<redacted>`;
+    const quote = unclosedEnvQuote(rest);
+    return quote ? { text, quote } : { text };
+  }
+  return { text: safeLine };
+}
+
 function redactEnvFallbackLine(line: string): RedactedLine {
-  const safe = maskUrlCredentials(line);
-  const match = /^([ \t]*(?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=)([ \t]*)([\s\S]*)$/.exec(safe);
-  if (match) {
-    const key = match[2]!;
-    if (!isSecretKey(key)) return { text: safe };
-    const text = `${match[1]!}${key}${match[3]!}${match[4]!}<redacted>`;
-    const quote = unclosedEnvQuote(match[5]!);
-    return quote ? { text, quote } : { text };
-  }
-  // Malformed `KEY: value` / `KEY value` lines have no assignment to parse, but a secret key
-  // followed by `:` or whitespace still carries a secret value.
-  const loose = /^([ \t]*(?:export[ \t]+)?)([^\s:=]+)([ \t]*(?::|[ \t])[ \t]*)([\s\S]*)$/.exec(safe);
-  if (loose && isSecretKey(loose[2]!)) {
-    const text = `${loose[1]!}${loose[2]!}${loose[3]!}<redacted>`;
-    const quote = unclosedEnvQuote(loose[4]!);
-    return quote ? { text, quote } : { text };
-  }
-  return { text: safe };
+  return redactSecretSegments(maskUrlCredentials(line));
 }
 
 function redactStructuredFallbackLine(line: string, format: Format): RedactedLine {
   const leading = /^[ \t\f]*/.exec(line)![0];
-  const body = line.slice(leading.length);
-  if (!body || body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) return { text: line };
-  if (body.startsWith("[") && body.trimEnd().endsWith("]")) return { text: line };
+  const safe = maskUrlCredentials(line);
+  const body = safe.slice(leading.length);
+  if (!body) return { text: line };
+  if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) {
+    return { text: redactSecretSegments(safe).text };
+  }
+  if (body.startsWith("[") && body.trimEnd().endsWith("]")) return { text: safe };
   let at = 0;
   while (at < body.length) {
     const char = body.charAt(at);
@@ -517,7 +561,7 @@ function redactStructuredFallbackLine(line: string, format: Format): RedactedLin
     if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
     at++;
   }
-  if (at >= body.length) return { text: line };
+  if (at >= body.length) return { text: safe };
   const separator = body.charAt(at);
   let valueStart: number;
   if (separator === "=" || separator === ":") {
@@ -525,17 +569,21 @@ function redactStructuredFallbackLine(line: string, format: Format): RedactedLin
   } else {
     let next = at;
     while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
-    if (next >= body.length) return { text: line };
+    if (next >= body.length) return { text: safe };
     valueStart = body.charAt(next) === "=" || body.charAt(next) === ":" ? next + 1 : next;
   }
   const keyRaw = body.slice(0, at);
   const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
   const rawValue = body.slice(valueStart);
-  if (!isSecretKey(key) && !hasUrlCredentials(rawValue)) return { text: line };
-  const space = /^[ \t\f]*/.exec(rawValue)![0];
   const continuation = format === "Properties" && trailingBackslashes(body) % 2 === 1;
-  const text = `${leading}${body.slice(0, valueStart)}${space}<redacted>`;
-  return continuation ? { text, continuation: true } : { text };
+  if (isSecretKey(key)) {
+    const space = /^[ \t\f]*/.exec(rawValue)![0];
+    const text = `${leading}${body.slice(0, valueStart)}${space}<redacted>`;
+    return continuation ? { text, continuation: true } : { text };
+  }
+  const generic = redactSecretSegments(safe);
+  if (generic.text !== safe) return continuation ? { text: generic.text, continuation: true } : { text: generic.text };
+  return { text: safe };
 }
 
 /** Raw text for an invalid document, with secret-looking values and quoted continuations redacted. */
