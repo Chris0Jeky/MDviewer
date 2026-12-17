@@ -400,7 +400,7 @@ says when a delegated item closes.
   8. Reply "AI-10 is done" (or report what looked wrong: which file type, what you did, what you saw).
 
 - **AI-8 — Pulseboard Beta bar on the live site.** Delegated 2026-11-13.
-  - **Status:** agent session run on the live site 2026-11-13: steps 1, 2, 3 (payloads) and 5 (GPC) pass; step 4 passes on print CSS only (no print preview inspected). Delegated, not accepted: Pulseboard storage is not verified. Details in `docs/qa/ACCEPTANCE.md`.
+  - **Status:** agent session run on the live site 2026-11-13: steps 1, 2, 3 (payloads) and 5 (GPC) pass (agent-reported, no artifact retained); step 4 is partial on print CSS only (no print preview inspected). Delegated, not accepted: Pulseboard storage is not verified. Details in `docs/qa/ACCEPTANCE.md`.
   - **Not verifiable by an agent:** whether Pulseboard stores the events (a Pulseboard-side change); the SDK is inert under automation, so this needs a real browser session on the live site.
   - **Former owner steps** (charter source; no owner reply is expected any more):
 
@@ -469,7 +469,7 @@ says when a delegated item closes.
      viewport until swiped or focus-scrolled into view.
 
 - **AI-6 — Split workspace in a real browser.** Delegated 2026-11-13.
-  - **Status:** not run by an agent; Chromium and Firefox authoring regressions run in hosted CI (`docs/design/AUTHORING_QUALITY.md`).
+  - **Status:** partly run: automated checks in hosted CI cover steps 1–5 and 9–11 in Chromium and steps 2, 4, 10 in Firefox authoring CI; steps 6–8 and the charter's typing-proxy session were not run, and Safari was not run. Details in `docs/qa/ACCEPTANCE.md`.
   - **Not verifiable by an agent:** how typing *feels* to a person; agents measure the proxies (input-to-paint latency, caret and token alignment) instead. Safari on macOS (no Mac on this host).
   - **Former owner steps** (charter source; no owner reply is expected any more):
 
@@ -525,7 +525,7 @@ says when a delegated item closes.
   Explorer-association checks run only in Windows Sandbox, a virtual machine or a separate Windows
   account, never on the owner's account: the installer registers file associations and can replace
   the owner's installed copy and its app data. Where no such place is available they stay not run.
-  - **Status:** not run. The native Windows smoke in hosted CI covers launch, Unicode paths, second-instance forwarding and saves ([WINDOWS_SMOKE.md](docs/design/WINDOWS_SMOKE.md)).
+  - **Status:** partly run: Box B's second-instance forwarding passed in an agent Session (agent-reported, no artifact retained) and the hosted native Windows smoke covers launch, Unicode paths, second-instance forwarding and saves ([WINDOWS_SMOKE.md](docs/design/WINDOWS_SMOKE.md)); Explorer associations, Box A install/uninstall, Box C keyboard/Narrator in WebView2 and Box D print are not run. Details in `docs/qa/ACCEPTANCE.md`.
   - **Not verifiable by an agent:** a physical printer; the quality of real speech output; first-run behaviour on the owner's own ordinary account (agents never install there; they use Sandbox, a VM or a separate account).
   - The #169 performance boxes were never owner steps: they are agent measurement work tracked in #169 and #202.
 

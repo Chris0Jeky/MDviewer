@@ -83,9 +83,14 @@ waiting does not hold a runtime or blocking-pool thread.
 `open_external` accepts only HTTP(S) URLs without embedded credentials or control
 characters. Call it only for an explicit user link action. Other schemes and
 remote top-level navigation/new windows are denied. There are no generic filesystem, shell, HTTP, updater, or telemetry commands.
-The only window permissions are `core:window:allow-destroy` (guarded close) and
+The only window permissions are `core:window:allow-destroy` (guarded close),
 `core:window:allow-set-always-on-top` (the reader's "Keep on top of other windows"
-command, which only toggles the main window's z-order); `core:window:default` is not granted.
+command, which only toggles the main window's z-order) and
+`core:window:allow-set-background-color` with
+`core:webview:allow-set-webview-background-color` (the reader's screen-theme colours
+painted natively behind the webview, #304); `core:window:default` is not granted.
+At creation the window and webview receive the Windows app-theme background from
+`AppsUseLightTheme` (light `#f6f7f9`, otherwise dark `#181c23`) before the first frame.
 The opener plugin's automatic JavaScript link handler is disabled. Native dialogs
 use `rfd` directly so browser `confirm()` retains its synchronous semantics.
 
@@ -256,10 +261,17 @@ overwritten. `create_new` uses the same no-clobber commit without an original.
 never committed. If an outside file took the name, or the committed file was later
 moved away, the original's bytes are kept as a visible `name (MDviewer recovered
 <id>).ext` sibling rather than deleted; a long stem is shortened so that name fits
-255 UTF-16 units (#229). A `create_new` (Save As) that crashed after its journal
-owned the temporary but before commit keeps that temporary, the only on-disk copy
-of the text, as such a sibling instead of deleting it (#313); a failure the caller
-was told about still removes it, since the editor keeps the text. Otherwise it preserves the existing
+255 UTF-16 units (#229), and a leaf whose extension leaves no room for the marker is
+refused and retained instead of renamed. A `create_new` (Save As) or in-place
+replace that crashed after its journal owned the temporary but before commit keeps
+that temporary as such a sibling instead of deleting it (#313, #328); for a replace
+the original stays in place, is rolled back from the aside, or is preserved as its
+own recovered sibling if an outside claimant took the name, and the temporary holds
+the text being saved. A failure the caller was told about disposes the temporary
+while its handle is still held (Save As) or on the immediate recovery pass (replace),
+since the editor keeps the text; if an external lock blocks that cleanup, a later
+sweep retains the temporary as a recovered sibling rather than deleting under doubt.
+Otherwise it preserves the existing
 destination and cleans only verified transaction artifacts. Repeated recovery is
 harmless, and one stuck journal does not stop the rest of the folder. Modified
 artifacts, malformed journals or locked files are refused and retained. Once the

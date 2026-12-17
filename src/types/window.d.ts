@@ -14,6 +14,12 @@ declare global {
       exportPdf(): Promise<void>;
       loadSample(): void;
     };
+    /**
+     * Shell update reload, wired once in `src/desktop/main.ts` (web-shell builds only)
+     * and consumed by `src/desktop/pwa.ts`'s update prompt. Returns false when a mode
+     * switch, save or export is in flight, or the user declines to discard unsaved work.
+     */
+    __mdviewerReloadForUpdate?: () => boolean;
   }
 }
 
