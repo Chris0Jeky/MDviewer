@@ -90,7 +90,8 @@ function mount() {
   const store = new DocStore();
   const app = { store, exportState: { busy: false }, flushRender: vi.fn(async () => {}),
     captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-    focusEditor: vi.fn(), destroy: vi.fn(), onExportStateChange: vi.fn(() => () => {}) };
+    focusEditor: vi.fn(), destroy: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+    onSettingsChange: vi.fn(() => () => {}) };
   boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
   click("reader-workspace");
   return app;
