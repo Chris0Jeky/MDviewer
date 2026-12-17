@@ -174,15 +174,16 @@ impl FileWatch {
                     // Checked after every event too: a constant stream never times out.
                     let due = debounce.take_due(Instant::now());
                     if !due.is_empty() {
-                        let tokens: Vec<Token> = {
-                            let targets = lock(&targets);
-                            due.iter()
-                                .filter_map(|file| targets.files.get(file))
-                                .flatten()
-                                .cloned()
-                                .collect()
-                        };
+                        let targets = lock(&targets);
+                        let tokens: Vec<Token> = due
+                            .iter()
+                            .filter_map(|file| targets.files.get(file))
+                            .flatten()
+                            .cloned()
+                            .collect();
                         if !tokens.is_empty() {
+                            // Keep the targets lock while emitting so `clear` cannot return
+                            // before an already scheduled old-page notification does.
                             sink(tokens);
                         }
                     }
