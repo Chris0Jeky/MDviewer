@@ -67,7 +67,6 @@ function parseTiming(line: string, format: "srt" | "vtt"): TimingResult {
 
 function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
   const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const lines = source.split("\n");
   const cues: Cue[] = [];
   const problems: Problem[] = [];
   let invalidCues = 0;
@@ -75,11 +74,17 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
   let styles = 0;
   let regions = 0;
   let index = 0;
+  if (source.trim() === "") return { cues, problems, invalidCues, notes, styles, regions };
+  const lines = source.split("\n");
 
   if (format === "vtt") {
     if (lines[0] !== undefined && /^WEBVTT(?:[ \t].*)?$/.test(lines[0])) {
       index = 1;
-      while (index < lines.length && lines[index]!.trim() !== "") index++;
+      // Header metadata is skipped until the blank line, but a cue timing line is never swallowed.
+      while (index < lines.length && lines[index]!.trim() !== "" && !lines[index]!.includes("-->")) index++;
+      if (index < lines.length && lines[index]!.trim() !== "" && lines[index]!.includes("-->")) {
+        problems.push({ message: "Missing blank line after the WEBVTT header.", line: index + 1, column: 1 });
+      }
     } else {
       problems.push({ message: "Missing WEBVTT header.", line: 1, column: 1 });
     }
@@ -92,12 +97,38 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
     while (index < lines.length && lines[index]!.trim() !== "") index++;
     const block = lines.slice(blockStart, index);
     const first = block[0]!;
-    if (format === "vtt") {
-      if (/^NOTE(?:[ \t]|$)/.test(first)) { notes++; continue; }
-      if (first.trim() === "STYLE") { styles++; continue; }
-      if (first.trim() === "REGION") { regions++; continue; }
-    }
     const timingIndex = block.findIndex(line => line.includes("-->"));
+    if (format === "vtt") {
+      const keyword = /^NOTE(?:[ \t]|$)/.test(first) ? "NOTE"
+        : first.trim() === "STYLE" ? "STYLE"
+          : first.trim() === "REGION" ? "REGION" : "";
+      if (keyword) {
+        if (timingIndex < 0) {
+          if (keyword === "NOTE") notes++; else if (keyword === "STYLE") styles++; else regions++;
+          continue;
+        }
+        // A NOTE/STYLE/REGION block without its blank separator must not swallow the cue.
+        problems.push({
+          message: `A ${keyword} block is not separated from the following cue by a blank line.`,
+          line: blockStart + timingIndex + 1,
+          column: 1,
+        });
+        const parsed = parseTiming(block[timingIndex]!, format);
+        if ("error" in parsed) {
+          problems.push({ message: parsed.error, line: blockStart + timingIndex + 1, column: parsed.column });
+          invalidCues++;
+          continue;
+        }
+        cues.push({
+          label: undefined,
+          start: parsed.timing.start,
+          end: parsed.timing.end,
+          settings: parsed.timing.settings,
+          text: block.slice(timingIndex + 1).join("\n"),
+        });
+        continue;
+      }
+    }
     if (timingIndex < 0) {
       problems.push({ message: "Cue has no timing line.", line: blockStart + 1, column: 1 });
       invalidCues++;
@@ -189,7 +220,7 @@ export function subtitleView(text: string, size: string, lens: Lens, options: Re
   }
   if (lens.truncated) {
     lens.line();
-    lens.line(`Showing ${shown.toLocaleString("en-US")} of ${totalCues.toLocaleString("en-US")} cues.`);
+    lens.line(`Showing ${shown.toLocaleString("en-US")} of ${cues.length.toLocaleString("en-US")} cues.`);
   }
   if (problems.length) {
     lens.line();

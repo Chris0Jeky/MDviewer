@@ -152,6 +152,11 @@ describe("XML readable view (D7)", () => {
       ["  text <a/>", "Text before the root element.", 1, 3],
       ["<a/><b/>", "Only one root element is allowed.", 1, 5],
       ["<a><!-- open", "Unterminated comment.", 1, 4],
+      ['<a b="1><c d=" ></a>', 'Attribute "b" value contains an unescaped "<"', 1, 9],
+      ['<?XML version="1.0"?><r/>', "reserved", 1, 1],
+      ["<!DOCTYPE a><!DOCTYPE b><r/>", "Only one DOCTYPE", 1, 13],
+      ["<!-- a -- b --><r/>", "comments cannot contain", 1, 1],
+      ["\u00a0<a/>", "Text before the root element.", 1, 1],
       ["", "This file has no root element.", 1, 1],
     ];
     for (const [source, message, line, column] of cases) {
@@ -192,6 +197,26 @@ describe("XML readable view (D7)", () => {
     expect(zero.markdown).not.toContain("<one>");
   });
 
+  it("accepts a DOCTYPE internal subset holding comments and PIs, and keeps non-ASCII spaces as content", () => {
+    const source = [
+      "<!DOCTYPE r [",
+      "  <!-- it's fine: a ] inside a comment -->",
+      "  <?pi ignore ] and ' quote ?>",
+      ']><r a="x&#160;y">&#160;</r>',
+    ].join("\n");
+    const view = toReadable(source, "xml", { fileName: "dtd.xml" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("1 element · 1 attribute · 1 DOCTYPE");
+    expect(view.markdown).toContain("x&#160;y");
+    expect(view.markdown).toContain("— &#160;");
+    const root = rendered(view.markdown);
+    clean(root);
+    const text = textOf(root);
+    expect(text).toContain('a="x\u00a0y"');
+    expect(text).toContain("— \u00a0");
+    expect([...root.querySelectorAll("li")].every(li => !(li.textContent ?? "").includes("DOCTYPE"))).toBe(true);
+  });
+
   it("shows a deep subtree as one fenced XML block instead of nesting past renderer limits", () => {
     const depth = 32;
     const source = `${"<n>".repeat(depth)}bottom${"</n>".repeat(depth)}`;
@@ -205,11 +230,19 @@ describe("XML readable view (D7)", () => {
     expect(root.querySelector("pre")?.textContent ?? "").toContain("bottom");
   });
 
-  it("stays linear on hostile input: deep unclosed tags and huge attribute names", () => {
+  it("stays linear on hostile input: deep unclosed and valid trees; huge attribute names", () => {
     const started = performance.now();
     const deep = toReadable("<a>".repeat(120_000), "xml", { fileName: "deep.xml" });
     expect(deep.problems).toHaveLength(1);
     expect(deep.problems[0]!.message).toContain("is not closed");
+    const valid = toReadable(`${"<n>".repeat(5_000)}bottom${"</n>".repeat(5_000)}`, "xml", {
+      fileName: "deep-valid.xml",
+      maxValues: 20_000,
+    });
+    expect(valid.problems).toEqual([]);
+    expect(valid.truncated).toBe(false);
+    expect(findFenceLanguages(valid.markdown)).toContain("xml");
+    expect(valid.markdown).toContain("5,000 elements");
     expect(performance.now() - started).toBeLessThan(5_000);
     const attrStarted = performance.now();
     const attr = toReadable(`<a ${"x".repeat(200_000)} `, "xml", { fileName: "attr.xml" });
@@ -365,9 +398,37 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(empty.problems).toEqual([]);
     expect(empty.truncated).toBe(false);
     expect(empty.markdown).toBe("# empty\\.srt\nSRT · 0 B · 0 cues\n");
+    const emptyVtt = toReadable("", "subtitle", { fileName: "empty.vtt" });
+    expect(emptyVtt.problems).toEqual([]);
+    expect(emptyVtt.markdown).toBe("# empty\\.vtt\nWebVTT · 0 B · 0 cues\n");
     const headerOnly = toReadable("WEBVTT\n", "subtitle", { fileName: "empty.vtt" });
     expect(headerOnly.problems).toEqual([]);
     expect(headerOnly.markdown).toBe("# empty\\.vtt\nWebVTT · 7 B · 0 cues\n");
+  });
+
+  it("never swallows a cue timing line in the WebVTT header or in a NOTE/STYLE/REGION block", () => {
+    const tight = toReadable("WEBVTT\n00:01.000 --> 00:02.000\nText\n", "subtitle", { fileName: "tight.vtt" });
+    expect(tight.problems).toEqual([{ message: "Missing blank line after the WEBVTT header.", line: 2, column: 1 }]);
+    expect(tight.markdown).toContain("1 cue · span 00:01");
+    expect(tight.markdown).toContain("- **1** · 00:01 → 00:02 — Text");
+    expect(tight.markdown).toContain("## Problems");
+    expect(tight.markdown).toContain("Line 2, column 1: Missing blank line after the WEBVTT header");
+
+    const note = toReadable("WEBVTT\n\nNOTE\nhello\n00:01.000 --> 00:02.000\nText\n", "subtitle", { fileName: "note.vtt" });
+    expect(note.problems).toEqual([{
+      message: "A NOTE block is not separated from the following cue by a blank line.",
+      line: 5,
+      column: 1,
+    }]);
+    expect(note.markdown).toContain("WebVTT · ");
+    expect(note.markdown).toContain("1 cue · span 00:01");
+    expect(note.markdown).toContain("- **1** · 00:01 → 00:02 — Text");
+    expect(note.markdown).not.toContain("a note");
+    expect(note.markdown).toContain("Line 5, column 1: A NOTE block is not separated");
+
+    const style = toReadable("WEBVTT\n\nSTYLE\n::cue { color: red }\n00:03.000 --> 00:04.000\nStyled\n", "subtitle", { fileName: "style.vtt" });
+    expect(style.problems[0]!.message).toContain("STYLE block is not separated");
+    expect(style.markdown).toContain("- **1** · 00:03 → 00:04 — Styled");
   });
 
   it("bounds cues with maxRecords and maxValues, reporting the whole count", () => {
@@ -384,6 +445,17 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(oneValue.markdown).not.toContain("Second line");
     const all = toReadable(SRT, "subtitle", { fileName: "movie.srt" });
     expect(all.markdown).not.toContain("Showing");
+    // Invalid blocks are listed under Problems; the truncation count names the valid cues only.
+    const mixed = [
+      "1", "00:00:01,000 --> 00:00:02,000", "Good", "",
+      "2", "00:00:03,000 --> 00:00:04,000", "Second", "",
+      "bad", "not a timing",
+    ].join("\n");
+    const cut = toReadable(mixed, "subtitle", { fileName: "mixed.srt", maxRecords: 1 });
+    expect(cut.markdown).toContain("SRT · ");
+    expect(cut.markdown).toContain("3 cues, 1 not valid");
+    expect(cut.markdown).toContain("Showing 1 of 2 cues.");
+    expect(cut.markdown).toContain("Cue has no timing line");
   });
 
   it("never lets subtitle text create Markdown or HTML structure", () => {
@@ -405,5 +477,27 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(text).toContain("# not a heading");
     expect(text).toContain("**bold** [link](https://example.test) <img src=x onerror=alert(1)>");
     expect(text).toContain("<script>alert(1)</script>");
+  });
+
+  it("escapes identifiers, cue settings and problem messages", () => {
+    const srt = [
+      "**label** <img src=x>",
+      "00:00:01,000 --> 00:00:02,000 <script>align:start</script>",
+      "Body",
+      "",
+      "2",
+      '00:00:bad <b> --> 00:00:03,000',
+      "Bad",
+    ].join("\n");
+    const view = toReadable(srt, "subtitle", { fileName: "escape.srt" });
+    expect(view.problems).toHaveLength(1);
+    const root = rendered(view.markdown);
+    clean(root);
+    expect(root.querySelectorAll("b, i, a:not(.header-anchor), v")).toHaveLength(0);
+    expect([...root.querySelectorAll("strong")].map(node => node.textContent)).toEqual(["**label** <img src=x>"]);
+    const text = textOf(root);
+    expect(text).toContain("<script>align:start</script>");
+    expect(text).toContain('Invalid start time "00:00:bad <b>".');
+    expect(text).toContain("— Body");
   });
 });
