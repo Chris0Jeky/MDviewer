@@ -377,6 +377,11 @@ test("document-authored input IDs cannot intercept the workspace file picker", a
   await readyReader(page, "Authored input ID");
   await openPdf(page);
   await readyWorkspace(page, markdown);
+  // The authored element really is in the paged output. On the fallback lane Open still
+  // reaches the real input only as `body > input#file-input` (src/app/App.ts), so this
+  // authored div cannot be clicked instead; on the browser host Open goes through
+  // showOpenFilePicker and never queries #file-input at all — the same outcome either way.
+  await expect(page.locator('#paged-output [id="file-input"]')).toHaveText("This is document content.");
   await openFiles(page, [{ name: "next.md", text: "# Next document" }], () => page.getByRole("button", { name: "Open Markdown", exact: true }).click());
   await readyWorkspace(page, "# Next document");
   await expect(page.getByRole("combobox", { name: "Active document" }).locator("option")).toHaveText(["input-id.md", "next.md"]);

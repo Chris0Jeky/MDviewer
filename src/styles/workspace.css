@@ -147,9 +147,12 @@
 @media print { .document-recovery { display: none !important; } }
 
 /* With Save and Save As (a file host: Windows, or the browser host) the session strip stays one
-   line in a small window: the shortcut hint truncates instead of wrapping over the editor. */
+   line in a small window: the shortcut hint truncates instead of wrapping over the editor. The
+   session status stays visible (truncating the same way): it carries Save Markdown failures
+   ("Download failed…") for the role=status line, so hiding it would swallow those in a short
+   window on Windows too, not only on the web. */
 @media screen and (max-width: 760px), screen and (max-height: 600px) {
   .workspace-session:has(> [data-desktop-command]) { flex-wrap: nowrap; }
   .workspace-session:has(> [data-desktop-command]) .workspace-privacy { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .workspace-session:has(> [data-desktop-command]) .workspace-session-status { display: none; }
+  .workspace-session:has(> [data-desktop-command]) .workspace-session-status { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
