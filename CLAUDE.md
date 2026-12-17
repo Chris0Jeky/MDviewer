@@ -53,7 +53,7 @@ verified current-state snapshot. Mechanical acceptance checks (trying a build on
 live-site passes, install, print, keyboard and Narrator) are **agent QA work** by owner decision
 2026-11-13: they sit under "Delegated to agent QA" with charters in `docs/qa/ACCEPTANCE.md`. Rules:
 
-1. **Read it at session start.**
+1. **Read the top status block at session start**; read the OPEN and Delegated sections on demand. Keep the snapshot complete and accurate.
 2. **Flag every OPEN / BLOCKED item** near the top of any status report, summary, or handoff, and list the delegated items with their status ("delegated, not accepted" until their charters pass). Never let an open item go unmentioned.
 3. **Clear an OPEN item only on explicit user confirmation.** Move it to the Completed log with date + one-line result.
 4. **Keep the current-state snapshot accurate** when verified truth changes.
