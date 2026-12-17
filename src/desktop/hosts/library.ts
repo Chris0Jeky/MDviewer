@@ -187,10 +187,14 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
     return initial;
   }
 
-  /** Latest state for reads: serialized with mutations and refreshed from the store when possible. */
+  /**
+   * Latest state for reads: serialized with mutations and refreshed from the store when possible.
+   * The task is queued before awaiting initialization, so an epoch read cannot be overtaken by a
+   * Clear issued after it while the first store read is still pending.
+   */
   async function snapshot(): Promise<StoredState> {
-    await loadInitial();
     return serial(async () => {
+      await loadInitial();
       if (store.persistent && writable && !dirty) {
         try {
           const fresh = await store.read();

@@ -712,6 +712,41 @@ describe("browser library: session restore and permission (W5)", () => {
     expect((await hostB.library.list()).recent).toEqual([]);
   });
 
+  it("queues an epoch capture before a same-tab Clear while the first store read is pending", async () => {
+    const base = new MemoryStore();
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { reached = resolve; });
+    let first = true;
+    const delayed: LibraryStore = {
+      persistent: true,
+      read: async () => {
+        if (first) { first = false; reached(); await gate; }
+        return base.read();
+      },
+      write: (expected, state) => base.write(expected, state),
+    };
+    const host = makeHost(delayed);
+    const a = fileA("# A\n");
+    // Open starts and captures its epoch; Clear is issued before the delayed initial read returns.
+    const epochPromise = host.library.epoch();
+    await started;
+    const clearPromise = host.library.clear();
+    release();
+    const [startedEpoch] = await Promise.all([epochPromise, clearPromise]);
+    expect(startedEpoch).toBe(0);
+    expect(base.state.clearEpoch).toBe(1);
+    expect(base.state.recent).toEqual([]);
+
+    // The open that began before Clear must not repopulate Recent afterwards.
+    const writes = base.writes;
+    await host.library.recordOpened([{ handle: a as unknown as FileSystemFileHandle }], startedEpoch, false);
+    expect(base.writes).toBe(writes);
+    expect(base.state.recent).toEqual([]);
+    expect((await host.library.list()).recent).toEqual([]);
+  });
+
   it("keeps a scanned project file's id when opened unpinned and seeds the same id after reload", async () => {
     const store = new MemoryStore();
     const root = new FakeDirHandle("proj");
