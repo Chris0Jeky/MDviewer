@@ -166,6 +166,38 @@ function trailingBackslashes(text: string): number {
   return count;
 }
 
+/**
+ * Collect a quoted `.env` value across physical lines in one linear pass. A continuation line
+ * that starts a new assignment ends the value instead of being swallowed; base64 padding lines
+ * (`abc=`, `abc==`) are not assignments.
+ */
+function collectEnvQuoted(lines: readonly string[], start: number, first: string, quote: string): { text: string; next: number } {
+  let escaped = false;
+  let closed = false;
+  const scan = (text: string, from: number): void => {
+    for (let index = from; index < text.length; index++) {
+      const char = text.charAt(index);
+      if (quote === '"') {
+        if (escaped) { escaped = false; continue; }
+        if (char === "\\") { escaped = true; continue; }
+      }
+      if (char === quote) { closed = true; return; }
+    }
+  };
+  scan(first, 1);
+  const parts = [first];
+  let index = start;
+  while (!closed && index < lines.length && !looksLikeEnvAssignment(lines[index]!)) {
+    const line = lines[index]!;
+    index++;
+    // A trailing backslash inside double quotes consumes the appended newline.
+    if (quote === '"' && escaped) escaped = false;
+    scan(line, 0);
+    parts.push(line);
+  }
+  return { text: parts.join("\n"), next: index };
+}
+
 interface Unescaped { text: string; error?: string; errorOffset?: number }
 
 /** Java `.properties` escapes: `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\x` for any other char. */
@@ -383,10 +415,9 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       let raw = body.slice(valueAt);
       const quote = raw.startsWith('"') ? '"' : raw.startsWith("'") ? "'" : "";
       if (quote) {
-        while (envQuoteClose(raw, quote) < 0 && lineIndex < lines.length && !looksLikeEnvAssignment(lines[lineIndex]!)) {
-          raw += "\n" + lines[lineIndex]!;
-          lineIndex++;
-        }
+        const collected = collectEnvQuoted(lines, lineIndex, raw, quote);
+        raw = collected.text;
+        lineIndex = collected.next;
       }
       const value = parseEnvValue(raw.trimEnd(), offset + valueAt + 1, spaced);
       if ("error" in value) {

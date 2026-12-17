@@ -279,6 +279,12 @@ describe("config file readable view (D7)", () => {
     ]);
     expect(envView.markdown).toContain("| C | ok |");
 
+    const unterminated = `PEM="\n${Array.from({ length: 20_000 }, (_, index) => `line${index}==`).join("\n")}\n`;
+    const started = performance.now();
+    const unterminatedView = toReadable(unterminated, "config", { fileName: "pem.env" });
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(unterminatedView.problems[0]!.message).toContain("Unterminated quoted value");
+
     const properties = "ok = fine\nbad = \\u12zz\n";
     const propsView = toReadable(properties, "config", { fileName: "x.properties" });
     expect(propsView.problems).toEqual([{ message: "Invalid \\u escape.", line: 2, column: 7 }]);
