@@ -112,14 +112,38 @@ function plainText(value: JsonValue | undefined): string {
   return value?.kind === "string" ? value.value.replace(/\r\n|\r|\n/g, " ") : "";
 }
 
-/** Compact JSON representation of an arbitrary `application/json` output value. */
+/** Compact JSON representation of an arbitrary `application/json` output value (iterative, linear). */
 function jsonOutput(value: JsonValue): string {
-  switch (value.kind) {
-    case "object": return `{${value.entries.map(entry => `${JSON.stringify(entry.key)}: ${jsonOutput(entry.value)}`).join(", ")}}`;
-    case "array": return `[${value.items.map(jsonOutput).join(", ")}]`;
-    case "string": return JSON.stringify(value.value);
-    default: return value.raw;
+  const out: string[] = [];
+  const stack: Array<JsonValue | string> = [value];
+  while (stack.length) {
+    const item = stack.pop()!;
+    if (typeof item === "string") {
+      out.push(item);
+      continue;
+    }
+    if (item.kind === "object") {
+      out.push("{");
+      stack.push("}");
+      for (let index = item.entries.length - 1; index >= 0; index--) {
+        const entry = item.entries[index]!;
+        stack.push(entry.value);
+        stack.push(`${index === 0 ? "" : ", "}${JSON.stringify(entry.key)}: `);
+      }
+    } else if (item.kind === "array") {
+      out.push("[");
+      stack.push("]");
+      for (let index = item.items.length - 1; index >= 0; index--) {
+        stack.push(item.items[index]!);
+        if (index > 0) stack.push(", ");
+      }
+    } else if (item.kind === "string") {
+      out.push(JSON.stringify(item.value));
+    } else {
+      out.push(item.raw);
+    }
   }
+  return out.join("");
 }
 
 function errorText(value: JsonValue | undefined): string {
@@ -127,14 +151,103 @@ function errorText(value: JsonValue | undefined): string {
   return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL)}…` : text;
 }
 
-// CSI escape sequences (colour codes and the like) built without a control-character literal.
-const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+// Terminal escape removal: CSI (including colon SGR and C1 CSI), OSC/DCS/APC/PM/SOS control
+// strings, character-set and other two-byte ESC sequences. Linear in the text length.
+const ESC = 0x1b;
+function skipCsi(text: string, index: number): number {
+  let at = index;
+  while (at < text.length) {
+    const code = text.charCodeAt(at);
+    if (code >= 0x40 && code <= 0x7e) return at + 1;
+    if (!((code >= 0x30 && code <= 0x3f) || (code >= 0x20 && code <= 0x2f))) return at;
+    at++;
+  }
+  return at;
+}
+function skipControlString(text: string, index: number): number {
+  let at = index;
+  while (at < text.length) {
+    const code = text.charCodeAt(at);
+    if (code === 0x07 || code === 0x9c) return at + 1;
+    if (code === ESC && text.charCodeAt(at + 1) === 0x5c) return at + 2;
+    at++;
+  }
+  return at;
+}
+function skipEscape(text: string, index: number): number {
+  if (index >= text.length) return index;
+  const next = text.charCodeAt(index);
+  if (next === 0x5b) return skipCsi(text, index + 1); // ESC [ CSI
+  if (next === 0x5d || next === 0x50 || next === 0x58 || next === 0x5e || next === 0x5f) {
+    return skipControlString(text, index + 1); // OSC, DCS, SOS, PM, APC
+  }
+  let at = index;
+  while (at < text.length) {
+    const code = text.charCodeAt(at);
+    if (code >= 0x20 && code <= 0x2f) { at++; continue; } // intermediate bytes, e.g. ESC ( B
+    if (code >= 0x30 && code <= 0x7e) return at + 1; // final byte of a two-byte/character-set escape
+    return at;
+  }
+  return at;
+}
+function stripTerminalEscapes(text: string): string {
+  let out = "";
+  let start = 0;
+  let index = 0;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    let next = -1;
+    if (code === ESC) next = skipEscape(text, index + 1);
+    else if (code === 0x9b) next = skipCsi(text, index + 1);
+    else if (code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) next = skipControlString(text, index + 1);
+    else if (code === 0x9c) next = index + 1;
+    if (next < 0) {
+      index++;
+      continue;
+    }
+    if (index > start) out += text.slice(start, index);
+    index = Math.max(next, index + 1);
+    start = index;
+  }
+  if (start < text.length) out += text.slice(start);
+  return out;
+}
 
-/** Valid, bounded base64 or a reason it will not be embedded. */
-function imagePayload(raw: string): { base64: string } | { omitted: string } {
+/** Raster content check on the decoded base64 prefix, so a wrong MIME or text payload is not embedded. */
+function hasRasterSignature(mime: string, base64: string): boolean {
+  let head: Uint8Array;
+  try {
+    const prefix = base64.slice(0, Math.min(base64.length, 24));
+    const binary = atob(prefix);
+    head = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) head[index] = binary.charCodeAt(index);
+  } catch {
+    return false;
+  }
+  const at = (offset: number, bytes: readonly number[]): boolean =>
+    head.length >= offset + bytes.length && bytes.every((value, index) => head[offset + index] === value);
+  const text = (offset: number, value: string): boolean =>
+    at(offset, Array.from(value, char => char.charCodeAt(0)));
+  switch (mime) {
+    case "image/png":
+      return at(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/jpeg":
+      return at(0, [0xff, 0xd8, 0xff]);
+    case "image/gif":
+      return text(0, "GIF87a") || text(0, "GIF89a");
+    case "image/webp":
+      return text(0, "RIFF") && text(8, "WEBP");
+    default:
+      return false;
+  }
+}
+
+/** Valid, bounded base64 raster content or a reason it will not be embedded. */
+function imagePayload(mime: string, raw: string): { base64: string } | { omitted: string } {
   const base64 = raw.replace(/\s+/g, "");
   if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length % 4 !== 0) return { omitted: "invalid image data" };
   if (base64.length > MAX_IMAGE_BASE64) return { omitted: "larger than 2 MB" };
+  if (!hasRasterSignature(mime, base64)) return { omitted: "invalid image data" };
   return { base64 };
 }
 
@@ -174,31 +287,38 @@ function outputFromData(
   path: string,
   counters: Counters,
 ): Output | null {
+  const omittedImages: Array<{ mime: string; omitted: string }> = [];
   for (const [mime] of RASTER_IMAGES) {
     const raw = stringValue(outputMember(node, data, mime));
     if (raw === undefined) continue;
-    const payload = imagePayload(raw);
+    const payload = imagePayload(mime, raw);
     if ("base64" in payload) {
       return { kind: "image", label, alt: "Cell output image", mime, base64: payload.base64, path };
     }
     counters.omittedImages += 1;
-    const fallback = stringValue(outputMember(node, data, "text/plain"));
-    if (fallback !== undefined) {
-      return { kind: "text", label, text: normalizeNewlines(fallback), language: "", path };
-    }
-    return { kind: "note", text: `*[Image output (${mime}) not shown: ${payload.omitted}.]*`, path };
+    omittedImages.push({ mime, omitted: payload.omitted });
   }
+  const textOutput = (text: string, language: string): Output =>
+    ({ kind: "text", label, text: stripTerminalEscapes(normalizeNewlines(text)), language, path });
   const textPlain = stringValue(outputMember(node, data, "text/plain"));
-  if (textPlain !== undefined) return { kind: "text", label, text: normalizeNewlines(textPlain), language: "", path };
+  if (textPlain !== undefined) return textOutput(textPlain, "");
   const html = stringValue(outputMember(node, data, "text/html"));
-  if (html !== undefined) return { kind: "text", label, text: normalizeNewlines(html), language: "html", path };
+  if (html !== undefined) return textOutput(html, "html");
   const jsonValue = outputMember(node, data, "application/json");
   if (jsonValue !== undefined) {
     const json = jsonValue.kind === "string" ? jsonValue.value : jsonOutput(jsonValue);
-    return { kind: "text", label, text: normalizeNewlines(json), language: "json", path };
+    return textOutput(json, "json");
   }
   const markdown = stringValue(outputMember(node, data, "text/markdown"));
-  if (markdown !== undefined) return { kind: "text", label, text: normalizeNewlines(markdown), language: "markdown", path };
+  if (markdown !== undefined) return textOutput(markdown, "markdown");
+  if (omittedImages.length === 1) {
+    const image = omittedImages[0]!;
+    return { kind: "note", text: `*[Image output (${image.mime}) not shown: ${image.omitted}.]*`, path };
+  }
+  if (omittedImages.length > 1) {
+    const details = omittedImages.map(image => `${image.mime}: ${image.omitted}`).join(", ");
+    return { kind: "note", text: `*[Image outputs not shown (${details}).]*`, path };
+  }
   counters.omittedOutputs += 1;
   const names = data?.kind === "object"
     ? data.entries.map(entry => entry.key)
@@ -247,8 +367,9 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
       rawCells = [];
       for (const sheet of worksheets.items) {
         const sheetCells = member(sheet, "cells");
-        if (sheetCells?.kind === "array") rawCells.push(...sheetCells.items);
-        else rawCells.push(sheet);
+        if (sheetCells?.kind === "array") {
+          for (const cell of sheetCells.items) rawCells.push(cell);
+        } else rawCells.push(sheet);
       }
     }
   }
@@ -339,7 +460,7 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
         if (kind === "stream") {
           const rawName = (plainText(member(outNode, "name")) || plainText(member(outNode, "stream"))).trim();
           const name = rawName === "stdout" ? "stdout" : rawName === "stderr" ? "stderr" : rawName ? rawName.slice(0, MAX_LABEL) : "output";
-          const streamText = normalizeNewlines(stringValue(member(outNode, "text")) ?? "").replace(/\n+$/, "");
+          const streamText = stripTerminalEscapes(normalizeNewlines(stringValue(member(outNode, "text")) ?? "")).replace(/\n+$/, "");
           outputs.push({ kind: "text", label: `**${cellText(name)}**`, text: streamText, language: "", path: outPath });
         } else if (kind === "execute_result" || kind === "display_data" || kind === "pyout") {
           const countValue = kind === "execute_result" || kind === "pyout"
@@ -355,7 +476,7 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
           const trace = traceValue?.kind === "array"
             ? traceValue.items.map(item => item.kind === "string" ? item.value : "").join("\n")
             : stringValue(traceValue) ?? "";
-          const cleaned = normalizeNewlines(trace).replace(ANSI, "").replace(/\n+$/, "");
+          const cleaned = stripTerminalEscapes(normalizeNewlines(trace)).replace(/\n+$/, "");
           const head = `**Error**${ename ? ` · ${cellText(ename)}` : ""}${evalue ? `: ${cellText(evalue)}` : ""}`;
           outputs.push({ kind: "text", label: head, text: cleaned, language: "", path: outPath });
         } else {

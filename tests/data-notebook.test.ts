@@ -159,6 +159,46 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(textOf(root)).toContain("Image output (image/png) not shown: larger than 2 MB.");
   });
 
+  it("skips invalid raster representations for valid ones or text fallbacks and rejects non-raster magic", () => {
+    const JPEG = "/9j/4AAQSkZJRgAB";
+    const source = JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [{ cell_type: "code", execution_count: 1, source: "x", outputs: [
+        { output_type: "display_data", data: { "image/png": "AAAA", "image/jpeg": JPEG } },
+        { output_type: "display_data", data: { "image/png": "AAAA", "text/html": "<b>html fallback</b>" } },
+        { output_type: "display_data", data: { "image/png": "AAAA" } },
+      ] }],
+    });
+    const view = toReadable(source, "notebook", { fileName: "fallback.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain(`![Cell output image](data:image/jpeg;base64,${JPEG})`);
+    expect(view.markdown).toContain("```html\n<b>html fallback</b>\n```");
+    expect(view.markdown).toContain("Image output (image/png) not shown: invalid image data.");
+    expect(view.markdown).not.toContain("data:image/png");
+    expect(view.markdown).toContain("3 images not shown");
+    const root = rendered(view.markdown);
+    expect(root.querySelectorAll("img")).toHaveLength(1);
+    expect(root.querySelector("img")?.getAttribute("src")).toBe(`data:image/jpeg;base64,${JPEG}`);
+    expect(root.querySelectorAll("b")).toHaveLength(0);
+  });
+
+  it("strips broad terminal escapes from output text", () => {
+    const source = JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [{ cell_type: "code", execution_count: 1, source: "x", outputs: [
+        { output_type: "stream", name: "stdout",
+          text: "red \u001b[38:2::255:0:0mtext\u001b[0m \u001b]8;;https://example.test\u0007link\u001b]8;;\u0007 \u001b(0Ok\n" },
+        { output_type: "error", ename: "E", evalue: "", traceback: ["\u001b[31m\u009b1mC1\u009b0m\u001b[0m"] },
+      ] }],
+    });
+    const view = toReadable(source, "notebook", { fileName: "ansi.ipynb" });
+    for (const forbidden of ["\u001b", "\u0007", "\u009b", "38:2", "]8;;", "(0"]) {
+      expect(view.markdown, JSON.stringify(forbidden)).not.toContain(forbidden);
+    }
+    expect(view.markdown).toContain("red text link Ok");
+    expect(view.markdown).toContain("C1");
+  });
+
   it("fences application/json and text/html outputs literally, whatever the JSON value shape", () => {
     const source = JSON.stringify({
       nbformat: 4, metadata: {},
@@ -227,6 +267,32 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual(["Problems"]);
     expect(textOf(root)).toContain("Cell 1 is missing a valid cell type.");
     expect(root.querySelectorAll("script, img")).toHaveLength(0);
+  });
+
+  it("serializes a deeply nested application/json output linearly", () => {
+    let nested: unknown = "x".repeat(1_000_000);
+    for (let level = 0; level < 500; level++) nested = [nested, level];
+    const source = JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [{ cell_type: "code", execution_count: 1, source: "", outputs: [
+        { output_type: "display_data", data: { "application/json": nested } },
+      ] }],
+    });
+    const started = performance.now();
+    const view = toReadable(source, "notebook", { fileName: "nested.ipynb" });
+    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain(`"${"x".repeat(1_000_000)}"`);
+  });
+
+  it("reads a v3 worksheet with many cells without hitting argument limits", () => {
+    const count = 130_000;
+    const cells = new Array(count).fill('{"cell_type":"markdown","source":""}').join(",");
+    const source = `{"nbformat":3,"worksheets":[{"cells":[${cells}]}]}`;
+    const view = toReadable(source, "notebook", { fileName: "many.ipynb" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("130,000 cells");
+    expect(view.markdown).toContain("Showing 500 of 130,000 cells.");
   });
 
   it("reads a v3 notebook: worksheets, heading, input, prompt_number, stream, pyout and pyerr", () => {
