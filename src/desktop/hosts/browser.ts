@@ -90,7 +90,7 @@ async function readHandles(handles: readonly Handle[]): Promise<OpenBatch> {
         continue;
       }
       if (!documentExtension(handle.name)) {
-        throw new Error("Only Markdown, JSON, JSON Lines, YAML, TOML, CSV, TSV and plain text (.txt, .log) files are supported.");
+        throw new Error("Only Markdown, JSON, JSON Lines, YAML, TOML, CSV, TSV, HTML and plain text (.txt, .log) files are supported.");
       }
       if (!await permitted(handle, "read")) throw new Error("Could not read this file. Check that you have access.");
       const read = await snapshot(handle);
