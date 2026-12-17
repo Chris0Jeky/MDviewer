@@ -1,16 +1,25 @@
 import type { LibraryEntry, OpenBatch, ProjectFile, ProjectScan } from "../native";
 import { decodeText } from "./codec";
 import {
-  MAX_IMAGE_BYTES, MAX_TEMPLATE_BYTES, SCAN_DEPTH, SCAN_FILES, imageType, isAgentData, isAgentFile, isMarkdownName,
+  MAX_IMAGE_BYTES, MAX_TEMPLATE_BYTES, SCAN_DEPTH, SCAN_DIRS, SCAN_FILES, SCAN_TIME_MS, imageType, isAgentData, isAgentFile, isMarkdownName,
   isScanned, isSkippedFolder, isTemplate, resolveReference, withMarkdownExtension,
 } from "./paths";
 
 /**
  * Granted folders on the browser host (web parity W4). The user grants a folder with
  * `showDirectoryPicker`; it becomes a project. Relative links, `@imports`, `[[name]]` links,
- * local images and templates resolve inside a granted folder only (`paths.ts`), never above it,
- * and a document opened on its own is located inside a granted folder with `resolve()`. Nothing
- * here is persisted yet: the handle store arrives with W5.
+ * local images and templates resolve lexically inside a granted folder only (`paths.ts`) and
+ * never climb above that granted root, and a document opened on its own is located inside a
+ * granted folder with `resolve()`. When grants overlap, the outermost containing project (the
+ * longest resolved segment list) owns the document so relative references follow the outer
+ * folder's tree. Nothing here is persisted yet: the handle store arrives with W5.
+ *
+ * Known confinement limit: the File System Access API exposes no lstat/reparse-point query and
+ * Chromium may follow a symlinked or junctioned directory entry inside a granted folder. A
+ * symlink/junction inside the folder cannot be detected or refused here; the native host rejects
+ * redirecting reparse points (`assets::without_new_links`, `library.rs` scan/read_template).
+ * Confinement is lexical relative to the granted handles, not physical filesystem confinement;
+ * see `docs/design/WEB_HOST.md` (human acceptance note).
  */
 type Permission = "granted" | "denied" | "prompt";
 interface Permissioned {
@@ -18,8 +27,9 @@ interface Permissioned {
   requestPermission?(options: { mode: "read" | "readwrite" }): Promise<Permission>;
 }
 export interface DirHandle extends FileSystemDirectoryHandle, Permissioned {}
-interface Project { id: string; handle: DirHandle; at: number }
+interface Project { id: string; handle: DirHandle; at: number; /** Stable per-project file ids, keyed by the JSON segments. */ ids: Map<string, string> }
 interface Scanned { project: Project; segments: string[]; handle: FileSystemFileHandle }
+interface ScannedFound { id: string; segments: string[]; handle: FileSystemFileHandle }
 
 /** A link from a document no granted folder holds: the shell offers to grant one. */
 export class NeedsFolder extends Error {
@@ -35,15 +45,30 @@ export interface FolderDeps {
   handleOf(token: string): FileSystemFileHandle | undefined;
   /** Ask the user for a folder; rejects with AbortError on cancel. */
   pick(): Promise<DirHandle>;
+  /** Clock for the scan deadline (tests inject); defaults to `Date.now`. */
+  now?: () => number;
 }
+
+const errorName = (error: unknown): string =>
+  typeof error === "object" && error !== null && "name" in error ? String((error as { name?: unknown }).name) : "";
+const isAbort = (error: unknown): boolean => errorName(error) === "AbortError";
+const isNotFound = (error: unknown): boolean => errorName(error) === "NotFoundError";
 
 const newId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, "0")).join("");
 
 async function readable(handle: Permissioned): Promise<boolean> {
   if (!handle.queryPermission) return true;
-  if (await handle.queryPermission({ mode: "read" }) === "granted") return true;
+  try {
+    if (await handle.queryPermission({ mode: "read" }) === "granted") return true;
+  } catch {
+    return false;
+  }
   // Asked, never assumed: the browser shows its own prompt (it needs a click to be allowed to).
-  return await handle.requestPermission?.({ mode: "read" }).catch(() => "denied") === "granted";
+  try {
+    return await handle.requestPermission?.({ mode: "read" }) === "granted";
+  } catch {
+    return false;
+  }
 }
 
 async function fileAt(root: DirHandle, segments: readonly string[]): Promise<FileSystemFileHandle> {
@@ -54,27 +79,95 @@ async function fileAt(root: DirHandle, segments: readonly string[]): Promise<Fil
 
 export function createFolders(deps: FolderDeps) {
   let projects: Project[] = [];
-  let scanned = new Map<string, Scanned>();
+  /** Scanned files by stable id; updated in place per scan and pruned for files no longer seen. */
+  const scanned = new Map<string, Scanned>();
+  /** In-flight scans by project id, coalesced so concurrent callers never interleave map updates. */
+  const scans = new Map<string, Promise<ProjectScan>>();
+  /** Ids are opaque and never reused after Clear, as native `library::Ids`. */
+  let nextScanId = 0;
+  const clock = deps.now ?? Date.now;
 
   const entry = (project: Project): LibraryEntry => ({ id: project.id, name: project.handle.name, dir: "", path: project.handle.name, at: project.at });
 
-  /** The granted folder holding a bound document, and the document's place in it. */
+  /** The granted folder holding a bound document, and the document's place in it. Overlapping grants resolve to the outermost project. */
   async function locate(token: string): Promise<{ project: Project; segments: string[] } | null> {
     const handle = deps.handleOf(token);
     if (!handle) return null;
+    let best: { project: Project; segments: string[] } | null = null;
     for (const project of projects) {
       const segments = await project.handle.resolve(handle).catch(() => null);
-      if (segments?.length) return { project, segments };
+      if (segments?.length && (!best || segments.length > best.segments.length)) best = { project, segments };
     }
-    return null;
+    return best;
   }
 
   async function located(token: string, what: string): Promise<{ project: Project; segments: string[] }> {
     if (!deps.handleOf(token)) throw new Error("This document is no longer linked to its file.");
     const place = await locate(token);
-    if (!place) throw new NeedsFolder(`${what} resolve inside a folder you choose. Choose the folder that holds this document to follow them.`);
+    if (!place || !projects.includes(place.project)) throw new NeedsFolder(`${what} resolve inside a folder you choose. Choose the folder that holds this document to follow them.`);
     if (!await readable(place.project.handle)) throw new Error(`MDviewer no longer has access to ${place.project.handle.name}. Choose it again.`);
+    if (!projects.includes(place.project)) throw new NeedsFolder(`${what} resolve inside a folder you choose. Choose the folder that holds this document to follow them.`);
     return place;
+  }
+
+  /** The bounded walk of `library.rs` `scan`: depth 8, 5,000 files, 10,000 directories, 5 s, the same skips and listings. */
+  async function runScan(project: Project): Promise<ProjectScan> {
+    if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+    if (!await readable(project.handle)) {
+      if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+      throw new Error(`MDviewer no longer has access to ${project.handle.name}. Choose it again.`);
+    }
+    if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+    const deadline = clock() + SCAN_TIME_MS;
+    const files: ProjectFile[] = [];
+    const found: ScannedFound[] = [];
+    let truncated = false;
+    let dirs = 0;
+    const stack: Array<{ dir: DirHandle; segments: string[] }> = [{ dir: project.handle, segments: [] }];
+    walk: while (stack.length) {
+      if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+      if (dirs >= SCAN_DIRS || clock() >= deadline) { truncated = true; break; }
+      const { dir, segments } = stack.pop()!;
+      dirs += 1;
+      try {
+        for await (const [name, child] of dir.entries()) {
+          // A huge flat folder must not outlast the deadline either (`library.rs`).
+          if (clock() >= deadline) { truncated = true; break walk; }
+          const path = [...segments, name];
+          if (child.kind === "directory") {
+            if (isSkippedFolder(path)) continue;
+            if (path.length >= SCAN_DEPTH) { truncated = true; continue; }
+            stack.push({ dir: child as DirHandle, segments: path });
+          } else if (isScanned(path)) {
+            if (files.length >= SCAN_FILES) { truncated = true; break walk; }
+            const handle = child as FileSystemFileHandle;
+            const modified = await handle.getFile().then(file => file.lastModified, () => 0);
+            const key = JSON.stringify(path);
+            let id = project.ids.get(key);
+            if (!id) { id = `s${++nextScanId}`; project.ids.set(key, id); }
+            const relative = path.join("/");
+            files.push({ id, name, relative, path: `${project.handle.name}/${relative}`, modified,
+              agent: isAgentFile(path) || isAgentData(path), unseen: false });
+            found.push({ id, segments: path, handle });
+          }
+        }
+      } catch { continue; } // an unreadable folder is skipped, as natively
+    }
+    if (!projects.includes(project)) throw new Error("This project is no longer in the library.");
+    const seen = new Set<string>();
+    for (const item of found) {
+      seen.add(item.id);
+      const existing = scanned.get(item.id);
+      if (existing && existing.project === project) {
+        existing.segments = item.segments;
+        existing.handle = item.handle;
+      } else {
+        scanned.set(item.id, { project, segments: item.segments, handle: item.handle });
+      }
+    }
+    for (const [id, value] of scanned) if (value.project === project && !seen.has(id)) scanned.delete(id);
+    files.sort((a, b) => b.modified - a.modified);
+    return { files, truncated };
   }
 
   return {
@@ -85,63 +178,44 @@ export function createFolders(deps: FolderDeps) {
     async add(): Promise<string | null> {
       let handle: DirHandle;
       try { handle = await deps.pick(); }
-      catch (error) { if (error instanceof DOMException && error.name === "AbortError") return null; throw error; }
+      catch (error) { if (isAbort(error)) return null; throw error; }
       for (const project of projects) if (await project.handle.isSameEntry(handle)) return project.id;
       if (projects.length >= MAX_PROJECTS) throw new Error(`The library holds at most ${MAX_PROJECTS} projects. Remove one first.`);
-      const project = { id: newId(), handle, at: Date.now() };
+      const project: Project = { id: newId(), handle, at: Date.now(), ids: new Map() };
       projects = [...projects, project];
       return project.id;
     },
 
-    remove(id: string): void { projects = projects.filter(project => project.id !== id); },
-    clear(): void { projects = []; scanned = new Map(); },
+    remove(id: string): void {
+      projects = projects.filter(project => project.id !== id);
+      for (const [key, file] of scanned) if (file.project.id === id) scanned.delete(key);
+    },
+    clear(): void { projects = []; scanned.clear(); scans.clear(); },
 
-    /** The bounded walk of `library.rs` `scan`: depth 8, 5,000 files, the same skips and listings. */
-    async scan(id: string): Promise<ProjectScan> {
+    /** The bounded walk of `library.rs` `scan`: depth 8, 5,000 files, 10,000 directories, 5 s, the same skips and listings. */
+    scan(id: string): Promise<ProjectScan> {
       const project = projects.find(item => item.id === id);
-      if (!project) throw new Error("This project is no longer in the library.");
-      if (!await readable(project.handle)) throw new Error(`MDviewer no longer has access to ${project.handle.name}. Choose it again.`);
-      for (const [key, value] of scanned) if (value.project === project) scanned.delete(key);
-      const files: ProjectFile[] = [];
-      let truncated = false;
-      const stack: Array<{ dir: DirHandle; segments: string[] }> = [{ dir: project.handle, segments: [] }];
-      walk: while (stack.length) {
-        const { dir, segments } = stack.pop()!;
-        try {
-          for await (const [name, child] of dir.entries()) {
-            const path = [...segments, name];
-            if (child.kind === "directory") {
-              if (isSkippedFolder(path)) continue;
-              if (path.length >= SCAN_DEPTH) { truncated = true; continue; }
-              stack.push({ dir: child as DirHandle, segments: path });
-            } else if (isScanned(path)) {
-              if (files.length >= SCAN_FILES) { truncated = true; break walk; }
-              const handle = child as FileSystemFileHandle;
-              const modified = await handle.getFile().then(file => file.lastModified, () => 0);
-              const id = newId();
-              scanned.set(id, { project, segments: path, handle });
-              const relative = path.join("/");
-              files.push({ id, name, relative, path: `${project.handle.name}/${relative}`, modified,
-                agent: isAgentFile(path) || isAgentData(path), unseen: false });
-            }
-          }
-        } catch { continue; } // an unreadable folder is skipped, as natively
-      }
-      files.sort((a, b) => b.modified - a.modified);
-      return { files, truncated };
+      if (!project) return Promise.reject(new Error("This project is no longer in the library."));
+      const existing = scans.get(id);
+      if (existing) return existing;
+      const tracked = runScan(project).finally(() => { if (scans.get(id) === tracked) scans.delete(id); });
+      scans.set(id, tracked);
+      return tracked;
     },
 
-    /** Open a scanned file as a bound document; false when the id is not a scanned file. */
+    /** Open a scanned file as a bound document; null when the id is not a scanned file of a granted project. */
     async open(id: string): Promise<OpenBatch | null> {
       const file = scanned.get(id);
-      if (!file) return null;
+      if (!file || !projects.includes(file.project)) return null;
       return deps.open([file.handle]);
     },
 
     /** A template's text, read-only (`read_template`): directly in `templates/`, Markdown, at most 1 MB. */
     async readTemplate(id: string): Promise<{ name: string; text: string }> {
       const file = scanned.get(id);
-      if (!file || !isTemplate(file.segments)) throw new Error("This is not a template of a pinned project.");
+      if (!file || !projects.includes(file.project) || !isTemplate(file.segments)) throw new Error("This is not a template of a pinned project.");
+      if (!await readable(file.project.handle)) throw new Error(`MDviewer no longer has access to ${file.project.handle.name}. Choose it again.`);
+      if (!projects.includes(file.project)) throw new Error("This is not a template of a pinned project.");
       const blob = await file.handle.getFile().catch(() => { throw new Error("This template could not be read."); });
       if (blob.size > MAX_TEMPLATE_BYTES) throw new Error("This template is larger than 1 MB.");
       return { name: blob.name, text: decodeText(new Uint8Array(await blob.arrayBuffer())).text };
@@ -156,7 +230,10 @@ export function createFolders(deps: FolderDeps) {
       if (!isMarkdownName(segments.at(-1)!)) throw new Error("Links open Markdown documents only. Open other files with Open.");
       let handle: FileSystemFileHandle;
       try { handle = await fileAt(place.project.handle, segments); }
-      catch { return { documents: [], errors: [{ name: segments.at(-1)!, message: "This linked file does not exist." }], canceled: false }; }
+      catch (error) {
+        if (isNotFound(error)) return { documents: [], errors: [{ name: segments.at(-1)!, message: "This linked file does not exist." }], canceled: false };
+        throw new Error("This linked file could not be read. Check that you have access.", { cause: error });
+      }
       return deps.open([handle]);
     },
 

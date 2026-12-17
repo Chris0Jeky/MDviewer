@@ -1,6 +1,6 @@
 # The browser host (web parity)
 
-Status: **W0, W1, W2a and W3 implemented; W2b, W4 and W5 open.** Contract: Track W in
+Status: **W0, W1, W2a, W3 and W4 implemented; W2b and W5 open.** Contract: Track W in
 [`2026-11-13-complete-push.md`](2026-11-13-complete-push.md). This note records how the browser host
 meets the native file rules in [`FILE_LIFECYCLE.md`](FILE_LIFECYCLE.md) and where it cannot.
 
@@ -93,20 +93,96 @@ PDF via Open is available on the browser host since `readPdf` landed (P1b, on ma
 branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
 cases open through the picker on both hosts rather than by drop.
 
-Not yet on the web shell: the Library, session restore, relative links, local images and templates
-(W4, W5). Until they land the browser host returns an empty
-library, no session and an "is not available in this browser yet" error for linked files, images
-and templates; the shell still shows the Library tab, so the default flip (W2b) must state or hide
-what is not built yet.
+Not yet on the web shell (W5): the persisted Library and session restore. The browser host's
+granted folders, project scan, relative links, local images and templates are in-page only (W4
+below), so after a reload the Library is empty, Recent and Pinned stay empty, and session restore
+returns no documents. The shell still shows the Library tab, so the default flip (W2b) must state
+or hide what is not built yet.
+
+## Granted folders, links, images and templates (W4)
+
+- **Grant model and permissions.** A project is a folder the user picks with
+  `showDirectoryPicker({ id: "mdviewer-project", mode: "read" })`; the same folder picked twice is
+  one project (`isSameEntry`), up to 64 projects. Grants and scanned files live in page memory
+  until W5, and the picker handle can be lost on reload, which is why the browser reports a lost or
+  denied grant as "Choose it again." Reading a folder or template first queries `queryPermission`
+  for `read`, then asks only through `requestPermission`; a denial, rejection or missing grant is
+  reported as the same access error from `scan()`, `openRelative()`, `readAsset()` and
+  `readTemplate()`, never assumed. Project removal (`remove()`) drops that project's scanned
+  entries immediately; `clear()` drops every project, scanned entry and queued scan, so old file
+  ids and handles stop working (`open()`/`readTemplate()` also verify the project is still
+  granted). Picked handles and grant state are never persisted.
+- **Confinement, and its known limit.** References are resolved as segment lists relative to the
+  document's folder inside the granted root (`paths.ts` `resolveReference`, mirroring
+  `assets::resolve`): a leading `@` import marker, `/` and `\` separators, `./`/`../`, a dropped
+  `#fragment`/`?query`, percent-encoding decoded exactly like `percent_encoding::percent_decode_str`
+  (valid `%XX` bytes decode and must be strict UTF-8; invalid escapes such as `notes%ZZ.md`
+  and literal percent signs such as `100% done.md` stay literal; invalid UTF-8 bytes such as
+  `%FF` are refused), while URLs, rooted/absolute forms,
+  any colon (including alternate data streams), control characters (C0, DEL and C1 U+0080-U+009F),
+  Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0-9`, `LPT0-9`,
+  superscript forms, extensions and trailing spaces/dots) and any climb above the granted root are
+  refused. **Known limit:** the File System Access API exposes no lstat or reparse-point query, and
+  Chromium may follow a symlinked or junctioned directory entry inside a granted folder. A symlink
+  or junction already present inside the granted folder cannot be detected or refused by this
+  host; only the native host rejects redirecting reparse points (`assets::without_new_links`,
+  `library.rs` scan and `read_template`). "Never above the folder" is therefore lexical
+  confinement relative to the granted handles, not physical filesystem confinement. This is a
+  human acceptance note for W4: grant folders without untrusted symlinks/junctions inside them,
+  and do not describe the browser host as rejecting folder shortcuts.
+- **Folder scan.** `scan()` mirrors `library.rs`: depth 8, 5,000 files, 10,000 directories and a
+  5-second deadline (checked before each directory and inside each folder's entry loop); any bound
+  stops the walk and sets `truncated`. It skips `node_modules`, `.git`, `target`, `dist`, `build`,
+  `.venv` and `.claude/worktrees` (including case variants), keeps dot-folders such as `.claude`,
+  skips unreadable folders, lists Markdown plus agent data files (data extensions under
+  `.claude`/`.codex`/`.agent-harness` or root `.mcp.json`, never credential stores), and marks
+  agent files/templates as natively. File ids are opaque, stable per project + path across scans,
+  distinct across projects and never reused after Clear (matching native `library::Ids`); the
+  scanned map is updated in place per scan and entries no longer seen are pruned only after the
+  walk commits. Concurrent scans of one project are coalesced so map updates never interleave; a
+  scan whose project is removed/cleared mid-walk rejects without committing entries.
+- **Links, images and templates.** Relative links and `@imports` open Markdown documents only
+  (extensionless wiki names get `.md`); only `NotFoundError` becomes the missing-file batch error,
+  while permission or type failures surface as access/unreadable errors. Local images support
+  `png`, `jpg`/`jpeg`, `gif`, `webp` and `svg` only, cap at 20 MB, and resolve from the same
+  document binding; failures surface as `not-local`, `unsupported-type`, `unreadable` or
+  `too-large`. Templates are read-only, must be Markdown directly inside a granted project's
+  `templates/` folder, cap at 1 MB, and go through the same permission query/request flow. Nothing
+  in this path needs or makes a network request.
+- **Overlapping grants.** When a document's handle is contained by more than one granted project,
+  `locate()` picks the outermost project (the longest resolved segment list), so granting both
+  `proj` and `proj/docs` resolves `../README.md` from `proj/docs/note.md` against `proj` rather
+  than depending on grant order.
+- **Offering a grant for a link.** A relative link without a covering grant raises `NeedsFolder`;
+  the shell offers "Choose folder…" in place. The offer captures the source document's binding
+  token, id and name; after the picker the link is resolved against that captured source (and
+  skipped with a report if the source closed meanwhile), never against a tab that became active
+  later. Cancel, failure, a wrong folder, dismiss/timeout or a library clear/removal clears the
+  offer state so the user can retry by following the link again; one live offer is shown per
+  source link/attempt so repeated clicks do not stack notices. Granting a project from the palette
+  or Library panel announces `mdviewer:library-changed`, which retries failed local images in the
+  active reader document and clears stale folder-offer state.
 
 ## Proof
 
-`tests/browser-host.test.ts` runs the host on in-memory handles. `tests/webhost-e2e/save.spec.ts`
-runs the built shell in Chromium on origin private file system handles. The OS pickers cannot be
-driven headless, so a test-only override returns those handles; the app reads, compares and writes
-them through the same calls a picked file gets. It checks byte-for-byte round trips for UTF-8,
-UTF-8 with BOM, UTF-16 LE and BE, and CRLF, LF and CR, the outside-change refusal, and Save As. In
-Firefox it proves the fallback: open through the file input, Ctrl+S downloads a copy.
+`tests/browser-host.test.ts` runs the host on in-memory handles. W4's proof lives in
+`src/desktop/hosts/folders.ts` (handle grants, permissions, scan, stable ids, relative opens,
+templates and images) and `src/desktop/hosts/paths.ts` (pure path/scan rules), covered by
+`tests/browser-paths.test.ts` (Rust mirror cases including literal `%`,
+device names and C1 controls), `tests/browser-folders.test.ts` (in-memory folder handles:
+permissions, `NeedsFolder`, scan depth/file/directory/time bounds, skips, stable ids/rescan/
+concurrent scans, remove/clear cleanup, template and image limits, error mapping and overlapping
+grants), `tests/desktop-links.test.ts` (source capture and folder-offer retry) and
+`tests/webhost-e2e/folders.spec.ts` (links, imports, images, scan, Library and templates in
+Chromium). `tests/webhost-e2e/save.spec.ts` runs the built shell in Chromium on origin private file
+system handles. The OS pickers cannot be driven headless, so a test-only override returns those
+handles; the app reads, compares and writes them through the same calls a picked file gets. It
+checks byte-for-byte round trips for UTF-8, UTF-8 with BOM, UTF-16 LE and BE, and CRLF, LF and CR,
+the outside-change refusal, and Save As. In Firefox it proves the fallback: open through the file
+input, Ctrl+S downloads a copy.
 
 Not covered by automation: the real OS pickers, permission prompts, a file on a network or removable
-drive, and the installed PWA's `launchQueue`. These are human acceptance (AI-11, added with W2).
+drive, the installed PWA's `launchQueue`, and symlinks/junctions planted inside a granted folder
+(the browser host cannot detect them; the native host refuses reparse points). These are human
+acceptance (AI-11, added with W2; W4's folder acceptance must note the lexical-only confinement
+limit).

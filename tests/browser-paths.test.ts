@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  imageType, isAgentData, isAgentFile, isMarkdownName, isScanned, isSkippedFolder, isTemplate, resolveReference, withMarkdownExtension,
+  SCAN_DIRS, SCAN_FILES, SCAN_TIME, SCAN_TIME_MS, imageType, isAgentData, isAgentFile, isDeviceName, isMarkdownName, isScanned,
+  isSkippedFolder, isTemplate, resolveReference, withMarkdownExtension,
 } from "../src/desktop/hosts/paths";
 
 /** The browser host's folder rules (web parity W4), mirroring `assets.rs` and `library.rs`. */
@@ -25,9 +26,33 @@ describe("resolveReference: assets::resolve inside the granted folder", () => {
 
   it("refuses URLs, drive and rooted forms, control characters, bad encoding and empty references", () => {
     for (const bad of ["https://example.com/x.md", "C:\\x.md", "c:x.md", "/etc/passwd", "\\\\server\\share\\x.md", "%2Fetc%2Fpasswd",
-      "%5C%5Cserver%5Cx.md", "a%3Ab.md", "x%00.md", "%E0%A4%A", "", "   ", "#only", "@", "?q"]) {
+      "%5C%5Cserver%5Cx.md", "a%3Ab.md", "x%00.md", "%E0%A4%A", "bad%FF.md", "bad%C2%85.md", "bad\u0085.md", "", "   ", "#only", "@", "?q"]) {
       expect(resolveReference(doc, bad), bad).toBeNull();
     }
+  });
+
+  it("decodes valid percent escapes strictly like percent_decode_str and keeps literal percent signs", () => {
+    expect(resolveReference(doc, "100% done.md")).toEqual(["docs", "guide", "100% done.md"]);
+    expect(resolveReference(doc, "notes%ZZ.md")).toEqual(["docs", "guide", "notes%ZZ.md"]);
+    expect(resolveReference(doc, "100%25.md")).toEqual(["docs", "guide", "100%.md"]);
+    expect(resolveReference(doc, "caf%C3%A9.md")).toEqual(["docs", "guide", "café.md"]);
+    expect(resolveReference(doc, "%2e%2e/%2e%2e/%2e%2e/x.md")).toBeNull();
+    expect(resolveReference(doc, "%2e%2e/other.md")).toEqual(["docs", "other.md"]);
+  });
+
+  it("refuses the native Windows device, ADS and C1-control cases", () => {
+    for (const bad of ["CON.md", "NUL.png", "NUL .png", "img/COM1 .png", "LPT³.md", "COM¹.png", "conout$.json", "a.md:evil.json", "a.md:x.md"]) {
+      expect(resolveReference(doc, bad), bad).toBeNull();
+    }
+    for (const name of [
+      "NUL", "nul.md", "NUL .png", "COM1.md", "com9", "COM0.txt", "LPT³.md", "COM¹.png", "CONIN$", "conout$.json", "AUX . md",
+    ]) {
+      expect(isDeviceName(name), name).toBe(true);
+    }
+    for (const name of ["NULL.md", "COM10.md", "COM.md", "LPT⁴.md", "notes.md", "CONSOLE.md", "a NUL.md"]) {
+      expect(isDeviceName(name), name).toBe(false);
+    }
+    expect([SCAN_DIRS, SCAN_FILES, SCAN_TIME_MS, SCAN_TIME]).toEqual([10_000, 5_000, 5_000, 5_000]);
   });
 });
 

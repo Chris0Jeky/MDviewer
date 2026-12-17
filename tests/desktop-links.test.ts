@@ -6,11 +6,12 @@ import { activeTab, tabTexts } from "./helpers/desktopTabs";
 
 // The real desktop entry; the host and the layout-dependent render are stubbed.
 const boundary = vi.hoisted(() => ({
-  open: vi.fn(), pending: vi.fn(), render: vi.fn(), openRelative: vi.fn(), readAsset: vi.fn(), external: vi.fn(),
+  open: vi.fn(), pending: vi.fn(), render: vi.fn(), openRelative: vi.fn(), readAsset: vi.fn(), external: vi.fn(), addProject: vi.fn(),
 }));
 vi.mock("../src/desktop/native", () => ({ native: {
   available: true, open: boundary.open, takePending: boundary.pending, external: boundary.external,
   openRelative: boundary.openRelative, readAsset: boundary.readAsset, releaseDocument: vi.fn(async () => {}),
+  library: { addProject: boundary.addProject },
   onPending: vi.fn(async () => () => {}), onClose: vi.fn(async () => () => {}), onFilesChanged: vi.fn(async () => () => {}),
 } }));
 vi.mock("../src/desktop/workspace", () => ({ startWorkspace: vi.fn() }));
@@ -160,6 +161,93 @@ describe("desktop relative links, images and history", () => {
     alt("ArrowRight");
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(shown()).toBe("Doc C");
+  });
+
+  it("a folder offer follows the captured source document after a tab switch and keeps Back on that source", async () => {
+    await openGuide();
+    const needsFolder = Object.assign(new Error("Local links resolve inside a folder you choose. Choose the folder that holds this document to follow them."), { name: "NeedsFolder" });
+    boundary.openRelative.mockRejectedValueOnce(needsFolder);
+    document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!.click();
+    const offer = document.querySelector<HTMLElement>(".am-notice")!;
+    await vi.waitFor(() => expect(offer.hidden).toBe(false));
+    expect(offer.textContent).toContain("Choose the folder that holds this document");
+    expect(boundary.openRelative).toHaveBeenCalledWith("a".repeat(32), "../docs/next.md#part");
+
+    boundary.open.mockResolvedValueOnce(batch("other.md", "Other page", "f".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(shown()).toBe("Other page"));
+
+    boundary.addProject.mockResolvedValueOnce("p1");
+    boundary.openRelative.mockResolvedValueOnce(batch("next.md", "Next page", "b".repeat(32)));
+    offer.querySelector<HTMLButtonElement>(".am-notice-action")!.click();
+    await vi.waitFor(() => expect(shown()).toBe("Next page"));
+    expect(boundary.addProject).toHaveBeenCalledOnce();
+    expect(boundary.openRelative).toHaveBeenCalledTimes(2);
+    expect(boundary.openRelative.mock.calls[1]).toEqual(["a".repeat(32), "../docs/next.md#part"]);
+    alt("ArrowLeft");
+    await vi.waitFor(() => expect(shown()).toContain("Guide"));
+  });
+
+  it("a folder offer can be dismissed, canceled, retried after a wrong folder or a library clear, and skips a closed source", async () => {
+    await openGuide();
+    const needsFolder = Object.assign(new Error("Local links resolve inside a folder you choose. Choose the folder that holds this document to follow them."), { name: "NeedsFolder" });
+    boundary.openRelative.mockRejectedValue(needsFolder);
+    const offer = () => document.querySelector<HTMLElement>(".am-notice")!;
+    const link = () => document.querySelector<HTMLAnchorElement>('.doc a[href^="../"]')!;
+    const clickLinkAndWait = async (): Promise<void> => {
+      link().click();
+      await vi.waitFor(() => expect(offer().hidden).toBe(false));
+      expect(offer().textContent).toContain("Choose the folder that holds this document");
+    };
+
+    // Dismiss, then the next click offers again.
+    await clickLinkAndWait();
+    offer().querySelector<HTMLButtonElement>(".am-notice-close")!.click();
+    await vi.waitFor(() => expect(offer().hidden).toBe(true));
+    await clickLinkAndWait();
+
+    // Canceling the picker also leaves the offer retryable.
+    boundary.addProject.mockResolvedValueOnce(null);
+    offer().querySelector<HTMLButtonElement>(".am-notice-action")!.click();
+    await vi.waitFor(() => expect(offer().hidden).toBe(true));
+    await clickLinkAndWait();
+
+    // A wrong folder reports NeedsFolder once and leaves the next click free to offer again.
+    const beforeWrong = boundary.openRelative.mock.calls.length;
+    boundary.addProject.mockResolvedValueOnce("p1");
+    offer().querySelector<HTMLButtonElement>(".am-notice-action")!.click();
+    await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("Choose the folder that holds this document"));
+    expect(boundary.openRelative.mock.calls.length).toBe(beforeWrong + 1);
+    await clickLinkAndWait();
+
+    // Clearing/changing the library clears a live offer.
+    window.dispatchEvent(new Event("mdviewer:library-changed"));
+    await vi.waitFor(() => expect(offer().hidden).toBe(true));
+    await clickLinkAndWait();
+
+    // Closing the source document closes the link's offer state; a pending grant reports the skip.
+    const callsBeforeClose = boundary.openRelative.mock.calls.length;
+    let releasePick!: (id: string | null) => void;
+    boundary.addProject.mockReturnValueOnce(new Promise(resolve => { releasePick = resolve; }));
+    offer().querySelector<HTMLButtonElement>(".am-notice-action")!.click();
+    await vi.waitFor(() => expect(boundary.addProject).toHaveBeenCalled());
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close guide.md"]')!.click();
+    releasePick("p2");
+    await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("no longer open"));
+    expect(boundary.openRelative.mock.calls.length).toBe(callsBeforeClose); // only the click's failed attempt; no second resolution
+  });
+
+  it("a failed local image retries when the library changes (folder grant from the panel or palette)", async () => {
+    boundary.readAsset.mockRejectedValueOnce(new Error("not-local"));
+    boundary.open.mockResolvedValueOnce(batch("pic.md", "Pic ![](img/pic.png)", "c".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".doc img")?.getAttribute("alt")).toBe("img/pic.png could not be loaded"));
+    expect(boundary.readAsset).toHaveBeenCalledTimes(1);
+    boundary.readAsset.mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]).buffer);
+    window.dispatchEvent(new Event("mdviewer:library-changed"));
+    await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>(".doc img")?.getAttribute("src")).toBe("blob:local-image"));
+    expect(boundary.readAsset).toHaveBeenCalledTimes(2);
+    expect(boundary.readAsset).toHaveBeenLastCalledWith("c".repeat(32), "img/pic.png");
   });
 
   it("a relative link in a document with no file binding explains itself and asks the host nothing", async () => {

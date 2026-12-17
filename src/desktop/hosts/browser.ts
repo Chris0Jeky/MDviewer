@@ -190,6 +190,8 @@ function encodeFor(binding: Pick<Binding, "encoding" | "eol">, text: string, acc
 }
 
 // Granted folders (W4): relative links, imports, local images, templates and the project scan.
+// Confinement is lexical relative to the granted handles; symlinks/junctions inside a granted
+// folder cannot be detected through the File System Access API (see folders.ts / WEB_HOST.md).
 const folders = createFolders({
   open: handles => readHandles(handles as Handle[]),
   handleOf: token => bindings.get(token)?.handle,
