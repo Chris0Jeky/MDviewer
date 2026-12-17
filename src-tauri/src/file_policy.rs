@@ -10,11 +10,64 @@ pub const MAX_FILE_BYTES: u64 = 25_000_000;
 
 /// Markdown documents. With [`DATA_EXTENSIONS`], every extension MDviewer opens and saves.
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
-/// Data and plain-text documents (docs/design/READABLE_DATA.md, phases 1 and 2): read and saved as
-/// raw text under the same path, size and encoding rules; the webview derives their view.
+/// Data, text, HTML, source-code and diff documents (docs/design/READABLE_DATA.md): read and
+/// saved as raw text under the same path, size and encoding rules; the webview derives their view.
 pub const DATA_EXTENSIONS: &[&str] = &[
-    "json", "jsonc", "jsonl", "ndjson", "txt", "log", "yaml", "yml", "toml", "csv", "tsv", "html",
+    "json",
+    "jsonc",
+    "jsonl",
+    "ndjson",
+    "txt",
+    "log",
+    "yaml",
+    "yml",
+    "toml",
+    "csv",
+    "tsv",
+    "html",
     "htm",
+    "ts",
+    "tsx",
+    "js",
+    "jsx",
+    "mjs",
+    "cjs",
+    "py",
+    "rs",
+    "go",
+    "java",
+    "c",
+    "h",
+    "cc",
+    "cpp",
+    "hpp",
+    "cs",
+    "php",
+    "rb",
+    "kt",
+    "kts",
+    "swift",
+    "scala",
+    "sh",
+    "bash",
+    "zsh",
+    "ps1",
+    "sql",
+    "css",
+    "vue",
+    "svelte",
+    "graphql",
+    "gql",
+    "r",
+    "tex",
+    "latex",
+    "mk",
+    "tf",
+    "hcl",
+    "nginx",
+    "dockerfile",
+    "diff",
+    "patch",
 ];
 /// Append-only data kinds (#329): live reload may follow a matching prefix and read only the tail.
 pub const APPEND_ONLY_EXTENSIONS: &[&str] = &["log", "jsonl", "ndjson"];
@@ -459,7 +512,7 @@ pub fn read_markdown(
     if !supported {
         return Err(error_for(
             path,
-            "Only Markdown, PDF, JSON, JSON Lines, YAML, TOML, CSV, TSV and plain text (.txt, .log) files are supported.",
+            "Only Markdown, PDF, data, text, HTML, source code and diff (.diff, .patch) files are supported.",
         ));
     }
     let metadata = fs::metadata(path).map_err(|_| {
@@ -910,8 +963,26 @@ mod tests {
     fn opens_data_and_text_documents_under_the_same_rules() {
         let dir = TestDirectory::new();
         for name in [
-            "a.json", "b.JSONC", "c.jsonl", "d.ndjson", "e.txt", "f.LOG", "g.yaml", "h.YML",
-            "p.html", "q.HTM", "i.toml", "j.csv", "k.TSV",
+            "a.json",
+            "b.JSONC",
+            "c.jsonl",
+            "d.ndjson",
+            "e.txt",
+            "f.LOG",
+            "g.yaml",
+            "h.YML",
+            "p.html",
+            "q.HTM",
+            "i.toml",
+            "j.csv",
+            "k.TSV",
+            "r.ts",
+            "s.PY",
+            "t.patch",
+            "u.DIFF",
+            "v.cpp",
+            "w.nginx",
+            "x.dockerfile",
         ] {
             let path = dir.write(name, b"{\"k\": 1}\r\n");
             let document = read_markdown(&path, 25_000_000).unwrap();
@@ -922,6 +993,8 @@ mod tests {
         assert!(read_markdown(&dir.write("big.txt", b"12345"), 4).is_err());
         assert_eq!(document_extension("x.Json").as_deref(), Some("json"));
         assert_eq!(document_extension("x.YML").as_deref(), Some("yml"));
+        assert_eq!(document_extension("x.TS").as_deref(), Some("ts"));
+        assert_eq!(document_extension("x.patch").as_deref(), Some("patch"));
         assert_eq!(document_extension("x.xml"), None);
     }
 

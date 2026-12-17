@@ -56,8 +56,8 @@ Export click → capture document id/name/text and settings NOW
 | Templates: New from template, placeholder form (A4, #286, wired to the native read in #295) | `src/desktop/reader/template.ts` (pure: `templateFields`, `templateTitle`, `fillTemplate`), `src/desktop/shell/templates.ts` (`chooseTemplate`, `isTemplatePath`), `document.newFromTemplate` in `src/desktop/main.ts` (More menu and palette), `native.library.readTemplate` in `src/desktop/native.ts` | `tests/template.test.ts`, `tests/desktop-templates.test.ts` |
 | Templates: native read-only template read (A4, #285; boundary change) | `src-tauri/src/library.rs` (`read_template`, `MAX_TEMPLATE_BYTES`), `src-tauri/src/commands/library.rs` (`library_read_template`), registered in `src-tauri/src/main.rs` | Rust unit tests in `library.rs` and `commands/library.rs`; `src-tauri/README.md` |
 | Readable data: render-text seam for data documents (D3 webview, D4 webview #288) | `src/app/renderText.ts` (`renderTextOf`, `dataDocumentKind`, `dataLabelOf`, `prepareRenderText`), `src/data/`, callers in `src/desktop/main.ts` and `src/app/App.ts` | `tests/render-text.test.ts`, `tests/desktop-data-prepare.test.ts`, `tests/desktop-e2e/data.spec.ts`, `tests/e2e/data.spec.ts`, spec §14 |
-| Readable data: pure conversion of JSON, JSON Lines, YAML, TOML, CSV/TSV and plain text to derived Markdown (D1, D2, D4, D6 layout) | `src/data/{index,types,json,lens,conversation,yaml,toml,csv,escape}.ts` | `tests/data{,-conversation,-escaping,-formats}.test.ts`, `tests/fixtures/data/` (`*.readable.md` goldens); `docs/design/READABLE_DATA.md` |
-| Readable data: native open/save boundary for data and text files (D3 native, #272; D4 extensions #284 merged) | `src-tauri/src/file_policy.rs` (`DATA_EXTENSIONS`, `document_extension`), `export_policy.rs` (`ExportKind::Data`), `commands/save.rs` (`save_as_choice`), `assets.rs` (`is_markdown_target`) | Rust unit tests in those modules, `scripts/desktop-smoke.ps1` data step; `src-tauri/README.md` |
+| Readable data: pure conversion of JSON, JSON Lines, YAML, TOML, CSV/TSV, plain text, HTML, source code and diffs to derived Markdown (D1, D2, D4, D6 layout, D7) | `src/data/{index,types,json,lens,conversation,yaml,toml,csv,escape,html,code,diff,lines}.ts` | `tests/data{,-conversation,-escaping,-formats,-html,-code-diff}.test.ts`, `tests/fixtures/data/` (`*.readable.md` goldens); `docs/design/READABLE_DATA.md` |
+| Readable data: native open/save boundary for data, text, HTML, source-code and diff files (D3 native, #272; D4 extensions #284 merged; D7) | `src-tauri/src/file_policy.rs` (`DATA_EXTENSIONS`, `document_extension`), `export_policy.rs` (`ExportKind::Data`), `commands/save.rs` (`save_as_choice`), `assets.rs` (`is_markdown_target`) | Rust unit tests in those modules, `scripts/desktop-smoke.ps1` data step; `src-tauri/README.md` |
 | Library lists agent data files; the scan skips `.claude/worktrees` (D5 scan, #290; boundary change) | `src-tauri/src/library.rs` (`is_agent_data`, `AGENT_FOLDERS`, `is_nested_checkouts`, scan sets `agent`) | Rust unit tests in `library.rs` (`scan_lists_agent_data_files_and_never_walks_nested_worktrees`) |
 | Reader performance (S9 part 1, #294): tab switch reuses the rendered reader DOM; one batched sanitizer pass for code upgrades | `src/desktop/main.ts` (`keepRendered`, `reuseRendered`, `renderedState`), `src/desktop/render.ts` (`upgradeCode`, one `sanitizeRenderedHtml` pass over all blocks) | `tests/desktop-tab-reuse.test.ts` |
 | Start-up first frame (S9 part 2, #297) and native window background (#304): the window's first paint uses the theme colour from a bundled stylesheet, native creation reads `AppsUseLightTheme`, and `Host.setBackgroundColor` syncs theme/workspace changes; `desktop.html` carries no inline style or script (Tauri hashes inline styles into the CSP, voiding `'unsafe-inline'` for Paged.js) | `src/desktop/first-frame.css`, `desktop.html`, `src-tauri/src/main.rs` (`startup_background`), `src/desktop/hosts/tauri.ts` (`setBackgroundColor`), `src/desktop/main.ts` (`syncNativeBackground`), `src-tauri/capabilities/main.json` | `tests/desktop-csp.test.ts`, `tests/desktop-e2e/startup.spec.ts`, Rust unit tests in `main.rs` |
@@ -226,7 +226,7 @@ See spec §12, `tests/editor-edit-safety.test.ts`,
 `docs/design/2026-11-05-editor-edit-ownership.md`.
 
 
-## Readable data (`src/data/`, D1 to D4 and D6)
+## Readable data (`src/data/`, D1 to D4, D6 and D7)
 
 Pure and DOM-free: a data document's raw text becomes derived Markdown that the existing reader,
 Edit preview and PDF workspace render unchanged. Contract: `docs/design/READABLE_DATA.md`.
@@ -235,7 +235,7 @@ The document keeps its raw text; Edit shows it and Save writes it byte for byte.
 ```typescript
 // src/data/index.ts (re-exports DataKind, Problem, Readable, ReadableOptions from types.ts)
 prepare(kind: DataKind): Promise<void>;                 // loads the lazy YAML reader; await before toReadable(…, "yaml")
-dataKindOf(fileName: string): DataKind | null;          // by extension: json/jsonc, jsonl/ndjson, yaml/yml, toml, csv/tsv, txt/log
+dataKindOf(fileName: string): DataKind | null;          // by extension: json/jsonc, jsonl/ndjson, yaml/yml, toml, csv/tsv, txt/log, html/htm, code (source extensions), diff/patch
 toReadable(text: string, kind: DataKind, options?: ReadableOptions): Readable; // { markdown, problems, truncated, map }
 
 // src/data/json.ts: source-preserving parser, numbers stay lexemes
@@ -261,7 +261,13 @@ parseToml(text: string): ParseResult;
 parseCsv(text: string, delimiter?: string, keep?: number): CsvResult; // RFC 4180; cells kept for `keep` rows, `rows` counts all; TSV passes "\t"
 
 // src/data/escape.ts: keep data from becoming Markdown or HTML
-escapeText(text: string): string; cellText(text: string): string; fence(text: string): string;
+escapeText(text: string): string; cellText(text: string): string; fence(text: string, language?: string): string;
+
+// src/data/{code,diff,lines}.ts (D7): source code by extension and unified/git diffs
+splitLines(text: string): string[];                      // CRLF/LF/CR; a final break ends the last line; empty text: []
+CODE_EXTENSIONS: readonly string[]; CODE_LANGUAGES: Readonly<Record<string, { language: string; format: string }>>;
+codeView(text, size, lens, options): Readable;           // one fenced block in the bundled Shiki language, maxLines cut
+diffView(text, size, lens, options): Readable;           // per-file sections, stats, fenced ```diff blocks, maxLines cut
 
 // src/app/renderText.ts: the one seam the reader, Edit preview and PDF workspace share
 renderTextOf(name: string, text: string): RenderText;   // { text, data: DataView | null }; Markdown passes through
@@ -270,11 +276,11 @@ dataLabelOf(fileName: string): string | null;           // status-line format na
 showMoreOf(name: string): void; showAllOf(name: string): void;       // per-document budget scale, memory only
 ```
 
-`OPENABLE` in `renderText.ts` is `json`, `jsonl`, `text`, `yaml`, `toml` and `csv` (TSV is the `csv` kind): every
+`OPENABLE` in `renderText.ts` is `json`, `jsonl`, `text`, `yaml`, `toml`, `csv`, `html`, `code` and `diff` (TSV is the `csv` kind): every
 format `src/data/` reads opens as a readable view. `prepareRenderText(name)` awaits `prepare(kind)` before a
 render path derives a view, so the lazy YAML parser is loaded first (D4 webview, #288). Relative links
 open Markdown only (#283): `assets.rs` `is_markdown_target`. Native side: `file_policy.rs`
-`DATA_EXTENSIONS` (`json`, `jsonc`, `jsonl`, `ndjson`, `txt`, `log`, `yaml`, `yml`, `toml`, `csv`, `tsv`) and
+`DATA_EXTENSIONS` (`json`, `jsonc`, `jsonl`, `ndjson`, `txt`, `log`, `yaml`, `yml`, `toml`, `csv`, `tsv`, `html`, `htm`, the source-code extensions and `diff`, `patch`) and
 `document_extension(name)` are the one list the open checks, the Open dialog filter (`commands/open.rs`),
 Save Copy (`commands/export.rs`) and Save As read;
 `export_policy.rs` `ExportKind::Data` admits those names under the Markdown text rules (UTF-8, no NUL, 128 MiB cap);

@@ -8,6 +8,7 @@ describe("local source download", () => {
     ["notes.md", "notes.md"], ["C:\\notes\\Research.markdown", "Research.markdown"],
     ["../ideas", "ideas.md"], ["", "Untitled.md"], ["bad?name.md", "bad_name.md"],
     ["service.json", "service.json"], ["events.jsonl", "events.jsonl"], ["notes.txt", "notes.txt"], ["sheet.csv", "sheet.csv"], ["config.yml", "config.yml"], ["feed.xml", "feed.xml.md"],
+    ["app.ts", "app.ts"], ["fix.patch", "fix.patch"], ["page.html", "page.html"],
   ])("uses a portable Markdown filename for %s", (name, expected) => {
     expect(markdownFilename(name)).toBe(expected);
   });

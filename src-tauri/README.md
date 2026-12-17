@@ -48,10 +48,11 @@ directory, and never splits a path on spaces. Native drag/drop is disabled so th
 reader's regular browser `File` drop handling can be used.
 
 The native reader accepts Markdown (`.md`, `.markdown`) and, for Readable data
-(docs/design/READABLE_DATA.md; owner-requested boundary change 2026-11-12), data and
-plain text (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`,
-`.txt`, `.log`; `.yaml` to `.tsv` were added for D4, a further boundary change), all case-insensitive
-and read as raw text under the same rules (`file_policy::DATA_EXTENSIONS`): UTF-8 with or
+(docs/design/READABLE_DATA.md; owner-requested boundary change 2026-11-12), data, plain text,
+HTML, common source-code files and diffs (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`,
+`.toml`, `.csv`, `.tsv`, `.txt`, `.log`, `.html`, `.htm`, the source-code extensions in
+`src/data/code.ts`, `.diff`, `.patch`; D4 and D7 added further boundary changes), all
+case-insensitive and read as raw text under the same rules (`file_policy::DATA_EXTENSIONS`): UTF-8 with or
 without a BOM, and UTF-16 LE/BE with a BOM. Invalid encodings are rejected rather
 than silently replaced. Metadata and the actual read are both bounded. Each file
 and each batch is limited to 25,000,000 disk/decoded bytes, and one batch/launch
@@ -146,8 +147,8 @@ library. Opens and Save As record recents. Commands take opaque per-process ids 
 `library_scan`, `library_open`, `library_pin` by token or id, `library_unpin`, `library_forget`,
 `library_mark_seen`, `library_mark_seen_many` (ids; one write; the webview still marks one file per call until #292 wires it), `library_add_project` via the native folder picker, `library_clear`); the
 webview never supplies a path. `library_scan` walks a pinned project for `.md`/`.markdown` files
-and agent data files (Readable data D5: a data-extension file inside `.claude/`, `.codex/` or
-`.agent-harness/`, or the root `.mcp.json`, listed with `agent: true`; other data files stay out, and credential stores
+and readable agent files (Readable data D5/D7: a readable data, code, diff, HTML or plain-text file inside `.claude/`, `.codex/` or
+`.agent-harness/`, or the root `.mcp.json`, listed with `agent: true`; other non-readable files stay out, and credential stores
 named `auth.json`, `.credentials.json` or `credentials.json` are never listed)
 (depth 8, 5,000 files, 10,000 directories, 5 s; `truncated` reports any bound), skips `node_modules`, `.git`, `target`, `dist`, `build`, `.venv` and the
 checkouts under `.claude/worktrees/`,

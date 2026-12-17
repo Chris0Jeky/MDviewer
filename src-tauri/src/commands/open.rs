@@ -183,13 +183,10 @@ pub(crate) async fn open_files(
             .collect();
         let mut picker = rfd::FileDialog::new()
             .set_title("Open")
-            .add_filter("Markdown, PDF, data and text", &every)
+            .add_filter("Supported documents", &every)
             .add_filter("Markdown documents", MARKDOWN_EXTENSIONS)
             .add_filter("PDF documents", PDF_EXTENSIONS)
-            .add_filter(
-                "Data and text (JSON, YAML, TOML, CSV, text)",
-                DATA_EXTENSIONS,
-            );
+            .add_filter("Data, text, HTML, source code and diff", DATA_EXTENSIONS);
         if let Some(window) = dialog_app.get_webview_window("main") {
             picker = picker.set_parent(&window);
         }

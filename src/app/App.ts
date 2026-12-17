@@ -55,7 +55,7 @@ import { loadSettings, migrateSettings, saveSettings } from "./settings";
 import type { Settings } from "./settings";
 import { syncThemeColor } from "./themeColor";
 import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
-import { prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
+import { dataDocumentKind, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
 import { installInputHandlers, SIZE_HARD_BYTES, SIZE_SOFT_BYTES } from "./input";
 import { installReloadGuard, type ReloadGuard } from "./reloadGuard";
 import { SAMPLE_MARKDOWN } from "./sampleDoc";
@@ -496,7 +496,9 @@ export class App {
         signal.throwIfAborted();
         const snapshot = this.renderedSnapshot;
         if (!snapshot) throw new Error("No paginated document to export.");
-        const base = snapshot.name.replace(/\.(md|markdown|json|jsonc|jsonl|ndjson|txt|log|yaml|yml|toml|csv|tsv|html|htm)$/i, "") || "document";
+        const base = (dataDocumentKind(snapshot.name) || /\.(md|markdown)$/i.test(snapshot.name)
+          ? snapshot.name.replace(/\.[^.]+$/, "")
+          : snapshot.name) || "document";
         this.canvas.setBusy(true, "Preparing PDF…");
         let pages = 0;
         try {

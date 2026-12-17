@@ -92,8 +92,8 @@ edits are not kept between runs; save before closing.
 The library remembers recent files and lets you pin files and project folders. A pinned
 project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
 SKILL.md, agent definitions, memory files, ACTION_ITEMS.md and similar) and marks files that
-changed since you last opened them. Data files (JSON, YAML, TOML, CSV and the like) inside a `.claude`,
-`.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files;
+changed since you last opened them. Readable files (data such as JSON, YAML, TOML and CSV, HTML, source code and diffs)
+inside a `.claude`, `.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files;
 credential files such as `auth.json` are never listed, and checkouts under `.claude/worktrees` are not scanned.
 It stores only paths and times in `library.json` in the
 app's local data folder, never file contents; **Clear library** forgets everything.
@@ -187,7 +187,11 @@ after WebView2 is installed. Clicking a normal HTTP(S) link opens your default
 browser; other link schemes and automatic remote resource loads are blocked.
 
 The host accepts local Markdown (`.md`, `.markdown`), data (`.json`, `.jsonc`, `.jsonl`, `.ndjson`,
-`.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`) and plain text (`.txt`, `.log`) files, including names containing spaces
+`.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`), plain text (`.txt`, `.log`), HTML (`.html`, `.htm`),
+common source-code files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.c`, `.h`,
+`.cc`, `.cpp`, `.hpp`, `.cs`, `.php`, `.rb`, `.kt`, `.kts`, `.swift`, `.scala`, `.sh`, `.bash`, `.zsh`, `.ps1`,
+`.sql`, `.css`, `.vue`, `.svelte`, `.graphql`, `.gql`, `.r`, `.tex`, `.latex`, `.mk`, `.tf`, `.hcl`, `.nginx`,
+`.dockerfile`) and diffs (`.diff`, `.patch`) files, including names containing spaces
 or Unicode. It reads UTF-8, UTF-8 with a BOM, and UTF-16 LE/BE with a BOM. Malformed
 text is rejected. Explicit UNC and device paths are not accepted. File batches and
 open documents, including new notes, are bounded to 32 documents and 25,000,000

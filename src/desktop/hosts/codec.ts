@@ -84,7 +84,12 @@ export function encodeText(text: string, encoding: Encoding, eol: Eol, acceptLf:
 }
 
 /** The lower-case extension when it is one MDviewer opens (`document_extension`), else null. */
-export const DOCUMENT_EXTENSIONS = ["md", "markdown", "json", "jsonc", "jsonl", "ndjson", "txt", "log", "yaml", "yml", "toml", "csv", "tsv", "html", "htm"] as const;
+export const DOCUMENT_EXTENSIONS = [
+  "md", "markdown", "json", "jsonc", "jsonl", "ndjson", "txt", "log", "yaml", "yml", "toml", "csv", "tsv", "html", "htm",
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rs", "go", "java", "c", "h", "cc", "cpp", "hpp", "cs", "php", "rb", "kt", "kts",
+  "swift", "scala", "sh", "bash", "zsh", "ps1", "sql", "css", "vue", "svelte", "graphql", "gql", "r", "tex", "latex", "mk",
+  "tf", "hcl", "nginx", "dockerfile", "diff", "patch",
+] as const;
 export function documentExtension(name: string): string | null {
   const dot = name.lastIndexOf(".");
   if (dot < 0) return null;

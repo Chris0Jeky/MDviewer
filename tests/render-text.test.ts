@@ -34,10 +34,22 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(renderTextOf("big.jsonl", more).data?.readable.truncated).toBe(false);
   });
 
-  it("opens every format src/data reads", () => {
+  it("opens every format src/data reads", async () => {
     expect(["a.json", "a.jsonc", "a.jsonl", "a.ndjson", "a.txt", "a.log"].map(dataDocumentKind)).toEqual(["json", "json", "jsonl", "jsonl", "text", "text"]);
     expect(["a.yaml", "a.yml", "a.toml", "a.csv", "a.tsv"].map(dataDocumentKind)).toEqual(["yaml", "yaml", "toml", "csv", "csv"]);
+    expect(["a.html", "a.htm", "a.ts", "a.py", "a.diff", "a.patch"].map(dataDocumentKind))
+      .toEqual(["html", "html", "code", "code", "diff", "diff"]);
     expect(["a.md", "a.xml", "a"].map(dataDocumentKind)).toEqual([null, null, null]);
+    const code = renderTextOf("app.ts", "export const answer = 42;\n");
+    expect(code.data?.kind).toBe("code");
+    expect(code.data?.label).toBe("Source code");
+    expect(code.text).toContain("```typescript\nexport const answer = 42;\n```");
+    const diff = renderTextOf("fix.patch", "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n");
+    expect(diff.data?.kind).toBe("diff");
+    expect(diff.data?.label).toBe("Diff");
+    expect(diff.text).toContain("1 file");
+    await expect(prepareRenderText("app.ts")).resolves.toBeUndefined();
+    await expect(prepareRenderText("fix.patch")).resolves.toBeUndefined();
     expect(isMarkdownFile("data.json", "application/json")).toBe(true);
     expect(isMarkdownFile("notes.txt", "text/plain")).toBe(true);
     expect(isMarkdownFile("sheet.csv", "text/csv")).toBe(true);

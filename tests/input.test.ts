@@ -51,6 +51,9 @@ describe("input: isMarkdownFile", () => {
     expect(isMarkdownFile("data.json", "application/json")).toBe(true);
     expect(isMarkdownFile("log.jsonl", "")).toBe(true);
     expect(isMarkdownFile("notes.txt", "text/plain")).toBe(true);
+    expect(isMarkdownFile("app.ts", "text/plain")).toBe(true);
+    expect(isMarkdownFile("fix.patch", "")).toBe(true);
+    expect(isMarkdownFile("page.html", "text/html")).toBe(true);
   });
 
   it("rejects non-markdown extensions with non-markdown MIME", () => {

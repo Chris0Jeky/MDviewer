@@ -107,6 +107,21 @@ describe("copy on a data document", () => {
     expect(dataCopy("value", { name: "notes.txt", text: "one\ntwo\n" }, root)).toEqual({ problem: expect.stringContaining("needs a JSON") });
     expect(dataCopy("value", { name: "a.md", text: "# a" }, root)).toEqual({ problem: expect.stringContaining("needs a JSON") });
   });
+
+  it("has no structured values for source code or diffs, while Save readable view still works", async () => {
+    const code = "export const answer = 42;\n";
+    const patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+    await open("app.ts", code);
+    expect(dataCopy("value", { name: "app.ts", text: code }, root)).toEqual({ problem: expect.stringContaining("needs a JSON") });
+    expect(dataReference({ name: "app.ts", text: code }, root)).toBe("");
+    expect(readableCopy({ name: "app.ts", text: code })?.name).toBe("app.readable.md");
+    await open("fix.patch", patch);
+    expect(dataCopy("jsonPath", { name: "fix.patch", text: patch }, root)).toEqual({ problem: expect.stringContaining("needs a JSON") });
+    expect(dataReference({ name: "fix.patch", text: patch }, root)).toBe("");
+    const copy = readableCopy({ name: "fix.patch", text: patch })!;
+    expect(copy.name).toBe("fix.readable.md");
+    expect(copy.text).toBe(renderTextOf("fix.patch", patch).text);
+  });
 });
 
 describe("copy by format", () => {
