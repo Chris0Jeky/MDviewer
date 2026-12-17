@@ -93,11 +93,14 @@ test("projects show agent files, changes since you looked and activity across pr
   await expect(projects.getByRole("button", { name: "board", exact: true })).toHaveAttribute("aria-expanded", "true");
   await expect(projects.getByRole("heading", { name: "Agent files" })).toBeVisible();
 
-  // Mark all as seen clears the changed marks here and in Activity.
+  // Mark all as seen clears the changed marks here and in Activity with one batched store write.
   await projects.getByRole("button", { name: "Mark all as seen" }).click();
   await expect(projects.getByRole("heading", { name: "Changed since you looked" })).toHaveCount(0);
   await expect(projects.getByRole("img", { name: "Changed on disk since you last viewed it" })).toHaveCount(0);
   await expect(panel(page).getByRole("status")).toHaveText("Marked 2 files in board as seen.");
+  const marks = await page.evaluate(() => window.__fake.calls.filter(([cmd]) => cmd.startsWith("library_mark_seen")));
+  expect(marks.map(([cmd]) => cmd)).toEqual(["library_mark_seen_many"]);
+  expect(marks[0]![1].ids).toEqual(["f1", "f2"]);
   await expect(activity.getByRole("button")).toHaveCount(1); // only the section toggle: no changed file remains
   await expect(activity.getByText("1 project could not be read.")).toBeVisible();
 
@@ -116,6 +119,32 @@ test("projects show agent files, changes since you looked and activity across pr
   expect([await scans(), await lists()]).toEqual([before, listed]);
   await page.getByRole("tab", { name: "Library" }).click();
   await expect.poll(lists).toBeGreaterThan(listed);
+});
+
+test("a large agent group is bounded and Mark all as seen batches only the listed rows", async ({ page }) => {
+  const agents = Array.from({ length: 60 }, (_, i) => ({
+    id: `a${i + 1}`, name: `agent-${String(i + 1).padStart(2, "0")}.md`, relative: `.claude/agents/agent-${i + 1}.md`,
+    path: `C:\\work\\board\\.claude\\agents\\agent-${i + 1}.md`, modified: 100 - i, agent: true,
+  }));
+  await installFakeHost(page, {
+    projects: [{ ...fakeEntry("p1", "board", "C:\\work"), path: "C:\\work\\board" }],
+    scans: { p1: [...agents, { id: "c1", name: "changed.md", relative: "changed.md", path: "C:\\work\\board\\changed.md", modified: 1, agent: false }] },
+  });
+  await openLibrary(page);
+  const projects = panel(page).locator("section", { has: page.getByRole("heading", { name: "Projects" }) });
+  await projects.getByRole("button", { name: "board", exact: true }).click();
+  const agentList = projects.locator(".shell-library-files ul").first();
+  await expect(agentList.locator(".shell-library-name")).toHaveCount(50);
+  await expect(projects.getByText("Only the first 50 of 60 agent files are listed.")).toBeVisible();
+  await projects.getByRole("button", { name: "Mark all as seen" }).click();
+  await expect(panel(page).getByRole("status")).toHaveText("Marked 51 files in board as seen.");
+  const marks = await page.evaluate(() => window.__fake.calls.filter(([cmd]) => cmd.startsWith("library_mark_seen")));
+  expect(marks.map(([cmd]) => cmd)).toEqual(["library_mark_seen_many"]);
+  const ids = marks[0]![1].ids as string[];
+  expect(ids).toHaveLength(51);
+  expect(ids).toContain("a50");
+  expect(ids).toContain("c1");
+  expect(ids).not.toContain("a51");
 });
 
 test("Clear library asks first and empties every section", async ({ page }) => {

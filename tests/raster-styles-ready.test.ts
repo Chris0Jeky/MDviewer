@@ -14,6 +14,15 @@ import { exportPaginatedToPdf } from "../src/export/download";
 beforeEach(() => { capture.mockReset(); addImage.mockClear(); save.mockClear(); });
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); });
 
+/**
+ * jsdom 31.3 schedules its own rendering frame (a 1000/60 ms timeout) after a DOM removal.
+ * Flush that frame so the timer count still proves no capture deadline survived.
+ */
+async function expectNoCaptureTimers(message?: string): Promise<void> {
+  await vi.advanceTimersByTimeAsync(20);
+  expect(vi.getTimerCount(), message).toBe(0);
+}
+
 function sourcePages() {
   const host = document.createElement("div");
   host.innerHTML = '<div class="pagedjs_page">The source survives a failed capture.</div>';
@@ -162,7 +171,7 @@ it("rejects a stylesheet timeout at the existing mount deadline without starting
   await vi.advanceTimersByTimeAsync(10_000);
   queued.enterCallback();
   await failure;
-  expect(vi.getTimerCount()).toBe(0);
+  await expectNoCaptureTimers();
   expect(queued.clone.options.iframeContainer?.isConnected).toBe(false);
   expect(save).not.toHaveBeenCalled();
 });
@@ -186,7 +195,7 @@ it("starts the font deadline after CSS and reveal, then releases a timed-out cap
   await vi.advanceTimersByTimeAsync(1);
   await failure;
   expect(queued.clone.options.iframeContainer?.isConnected).toBe(false);
-  expect(vi.getTimerCount()).toBe(0);
+  await expectNoCaptureTimers();
   expect(addImage).not.toHaveBeenCalled();
 });
 
@@ -220,7 +229,7 @@ it.each([false, true])("cleans all owned state when capture fails outside onclon
   expect(owned?.isConnected).toBe(false);
   expect(unrelated.isConnected).toBe(true);
   expect(document.querySelectorAll("iframe.html2canvas-container")).toHaveLength(1);
-  expect(vi.getTimerCount()).toBe(0);
+  await expectNoCaptureTimers();
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -242,4 +251,42 @@ it("requires onclone to have completed before using a returned canvas", async ()
   capture.mockResolvedValueOnce(rasterCanvas);
   await expect(exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS)).rejects.toThrow("capture lifecycle");
   expect(save).not.toHaveBeenCalled();
+});
+
+it("stops a stalled clone stylesheet wait on cancel, disposes its timers and listeners, and permits a retry (#201)", async () => {
+  vi.useFakeTimers();
+  const host = sourcePages();
+  const unrelated = document.createElement("iframe");
+  unrelated.className = "html2canvas-container";
+  document.body.append(unrelated);
+  const controller = new AbortController();
+  const queued = queuedClone();
+  const result = exportPaginatedToPdf(host, DEFAULT_SETTINGS, { signal: controller.signal });
+  const outcome = expect(result).rejects.toThrow("stopped by the user");
+  const { link, frame } = queued.clone;
+  const remove = vi.spyOn(link, "removeEventListener");
+  queued.enterCallback();
+  await flushCallback();
+  // The link never loads or errors: only the abort can end this wait, well inside its deadline.
+  controller.abort(new Error("stopped by the user"));
+  await vi.advanceTimersByTimeAsync(0);
+  await outcome;
+  expect(remove).toHaveBeenCalledWith("load", expect.any(Function));
+  expect(remove).toHaveBeenCalledWith("error", expect.any(Function));
+  await expectNoCaptureTimers("no stylesheet deadline survives the capture");
+  expect(document.querySelectorAll("div[data-html2canvas-ignore]")).toHaveLength(0);
+  expect(frame.isConnected).toBe(false);
+  expect(document.body.contains(unrelated)).toBe(true);
+  expect(addImage).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+
+  capture.mockImplementationOnce(async (page, options) => {
+    const mounted = mountRasterClone(page, options);
+    await Promise.resolve();
+    await mounted.options.onclone(mounted.copy, mounted.sheet);
+    mounted.frame.remove();
+    return rasterCanvas;
+  });
+  await expect(exportPaginatedToPdf(host, DEFAULT_SETTINGS)).resolves.toBe("download-requested");
+  expect(addImage).toHaveBeenCalledTimes(1);
 });

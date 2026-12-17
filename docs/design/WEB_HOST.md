@@ -74,15 +74,20 @@ The web build serves the companion shell as a second entry, `/desktop.html`, on 
 `/` stays the existing app until the default flip (W2b, with its human acceptance item AI-11). The
 whole Windows shell suite (`tests/desktop-e2e/`) also runs on the browser host: project
 `webhost-desktop` in `playwright.webhost.config.ts`, against the CSP'd `--mode webhost` build.
-There the shared fixture opens real OPFS handles (one folder per pick), so documents are bound and
+There the shared fixture opens real OPFS handles (one folder per file), so documents are bound and
 Ctrl+S saves in place; assertions that are about the fallback (a downloaded copy, "In memory", the
 file input) reach the same behaviour through its explicit command or a dropped copy, and say so.
 Specs that fake the Tauri IPC (`fakeHost.ts`) keep running the Tauri host there.
 
 Running the suite on a file host surfaced, and this slice fixes, two things that were also true
 on Windows but never exercised: the workspace's session strip with Save and Save As wrapped over
-the editor in a small window (it now stays one line), and a dropped item with no file handle failed
-the drop (it now opens as a copy).
+the editor in a small window (it now stays one line, with the session-status line truncating
+rather than hiding — it carries Save Markdown failures), and a dropped item with no file handle
+failed the drop (it now opens as a copy).
+
+PDF via Open is available on the browser host since `readPdf` landed (P1b, on main after this
+branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
+cases open through the picker on both hosts rather than by drop.
 
 Not yet on the web shell: the Library, session restore, relative links, local images and templates
 (W4, W5). Until they land the browser host returns an empty

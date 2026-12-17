@@ -126,6 +126,56 @@ describe("markdown: callouts", () => {
     const title = frag(html).querySelector(".callout-warning .callout-title");
     expect(title?.textContent).toContain("Heads up");
   });
+
+  it("renders GitHub alerts as callouts with the marker removed and inline body kept", () => {
+    const cases = [
+      ["NOTE", "note"],
+      ["TIP", "tip"],
+      ["IMPORTANT", "important"],
+      ["WARNING", "warning"],
+      ["CAUTION", "caution"],
+    ] as const;
+    for (const [marker, kind] of cases) {
+      const { html } = render(`> [!${marker}]\n> Body **bold** text`);
+      const root = frag(html);
+      const box = root.querySelector(`.callout.callout-${kind}`);
+      expect(box, marker).not.toBeNull();
+      expect(box?.getAttribute("data-alert")).toBe(marker.toLowerCase());
+      expect(box?.textContent).not.toContain(`[!${marker}]`);
+      expect(box?.querySelector(".callout-title")).not.toBeNull();
+      expect(box?.querySelector("p:not(.callout-title)")?.textContent).toContain("Body");
+      expect(box?.querySelector("strong")?.textContent).toBe("bold");
+      expect(root.querySelector("blockquote"), marker).toBeNull();
+    }
+  });
+
+  it("renders a same-line GitHub alert body and a lowercase marker", () => {
+    const { html } = render("> [!tip] Saved **locally**.");
+    const root = frag(html);
+    const box = root.querySelector(".callout.callout-tip");
+    expect(box).not.toBeNull();
+    expect(box?.textContent).not.toContain("[!tip]");
+    expect(box?.querySelector("strong")?.textContent).toBe("locally");
+  });
+
+  it("keeps later paragraphs of a GitHub alert and drops a marker-only first paragraph", () => {
+    const root = frag(render("> [!WARNING]\n>\n> First\n>\n> Second").html);
+    const box = root.querySelector(".callout.callout-warning");
+    expect(box).not.toBeNull();
+    expect(box?.querySelectorAll("p:not(.callout-title)").length).toBe(2);
+    expect(box?.textContent).toContain("First");
+    expect(box?.textContent).toContain("Second");
+  });
+
+  it("leaves ordinary blockquotes, unknown markers and non-leading markers unchanged", () => {
+    for (const src of ["> Ordinary **quote**", "> [!UNKNOWN]\n> Body", "> Lead-in\n> [!NOTE]\n> Body"]) {
+      const root = frag(render(src).html);
+      expect(root.querySelector(".callout"), src).toBeNull();
+      expect(root.querySelector("blockquote"), src).not.toBeNull();
+    }
+    const root = frag(render("> Ordinary **quote**").html);
+    expect(root.querySelector("blockquote strong")?.textContent).toBe("quote");
+  });
 });
 
 describe("markdown: footnotes", () => {

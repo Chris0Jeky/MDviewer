@@ -21,7 +21,7 @@ param(
     # Internal out-of-process UIA worker. It uses Windows PowerShell's framework UIA.
     [switch]$Probe,
     [long]$WindowHandle,
-    [ValidateSet('heading', 'button', 'toggle', 'save-dialog', 'screenshot')][string]$ProbeAction = 'heading',
+    [ValidateSet('heading', 'button', 'toggle', 'locate', 'save-dialog', 'screenshot')][string]$ProbeAction = 'heading',
     [string]$ButtonName,
     [string]$SavePath,
     [string]$DialogTitle = 'Save export',
@@ -144,6 +144,20 @@ public static class SmokeWindow {
             Write-ProbePhase 'getting-window-element'
             $window = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$WindowHandle)
             Write-ProbePhase 'window-element-ready'
+            if ($ProbeAction -eq 'locate') {
+                # Where a named element is on screen, and whether it lies inside the window (#334, #335).
+                Write-ProbePhase 'locating'
+                $located = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $ButtonName))
+                if ($null -eq $located) { throw 'The requested element is not there yet.' }
+                $box = $located.Current.BoundingRectangle
+                $windowBox = $window.Current.BoundingRectangle
+                $result.top = $box.Y
+                $result.inWindow = ($box.Top -ge $windowBox.Top) -and ($box.Bottom -le $windowBox.Bottom)
+                $result.found = $true
+                Write-ProbeResult
+                exit 0
+            }
             if ($ProbeAction -eq 'button') {
                 Write-ProbePhase 'finding-button'
                 $button = Find-Button $window $ButtonName
@@ -184,6 +198,18 @@ public static class SmokeWindow {
                 Write-ProbePhase 'getting-toggle-pattern'
                 $pattern = $checkbox.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
                 $result.found = $true
+                # #334: the checkbox sits mid-document; a write-back must not move the view. Bring it
+                # into view, note where it is on screen, and compare after the re-render below.
+                $scrollItem = $null
+                if ($checkbox.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) {
+                    $scrollItem.ScrollIntoView()
+                    Start-Sleep -Milliseconds 500
+                }
+                $result.checkboxTopBefore = $checkbox.Current.BoundingRectangle.Y
+                # A neighbour that does not change measures the view; the toggled box redraws itself.
+                $reference = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Keep this one (Done)'))
+                if ($null -ne $reference) { $result.referenceTopBefore = $reference.Current.BoundingRectangle.Y }
                 Write-ProbeResult
                 Write-ProbePhase 'toggling-checkbox'
                 $pattern.Toggle()
@@ -239,13 +265,23 @@ public static class SmokeWindow {
                 Write-ProbePhase 'save-button-invoked'
                 exit 0
             }
-            $containerCondition = [System.Windows.Automation.OrCondition]::new(
+            # 'pdf:<name>' looks for a PDF page region (role=region, "Page N") anywhere in the window:
+            # the view creates pages only after the engine's wasm loaded and opened the file (P1-4).
+            # The PDF host div itself is not exposed to UI Automation, so the window is the container.
+            $pdfText = $ExpectedHeading.StartsWith('pdf:')
+            if ($pdfText) { $ExpectedHeading = $ExpectedHeading.Substring(4) }
+            $containerCondition = if ($pdfText) {
                 [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::NameProperty, 'Markdown document'),
-                [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'reader-document'))
+                    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $OwnerProcessId)
+            } else {
+                [System.Windows.Automation.OrCondition]::new(
+                    [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::NameProperty, 'Markdown document'),
+                    [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'reader-document'))
+            }
             Write-ProbePhase 'finding-reader-document'
-            $document = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $containerCondition)
+            $document = if ($pdfText) { $window } else { $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $containerCondition) }
             if ($null -eq $document) {
                 $result.reason = 'The reader document is not present in the accessibility tree.'
             } else {
@@ -633,7 +669,7 @@ function Invoke-SmokeAction([string]$Action, [string]$Name = '', [string]$Destin
         if ($null -ne $evidence.result) {
             $result = $evidence.result
             if (-not $result.runtimeReady) { throw "Native UI '$Action' worker bootstrap failed: $($result.reason)" }
-            if ($result.found) { return }
+            if ($result.found) { $script:lastProbeResult = $result; return }
             $lastReason = $result.reason
         } else {
             throw "The UI Automation worker exited with code $($evidence.exitCode) before returning a probe. See its captured stdout/stderr."
@@ -781,7 +817,9 @@ try {
     $tasksHeading = 'MDviewer native tasks'
     $tasksName = 'tasks.md'
     $tasksPath = Join-Path $fixtureDirectory $tasksName
-    $tasksText = "# $tasksHeading`r`n`r`n- [ ] Ship the smoke`r`n- [x] Keep this one`r`n"
+    # Long enough to scroll, with the task in the middle (#334: a write-back keeps the view still).
+    $tasksFiller = (1..40 | ForEach-Object { "Paragraph $_ of the native task smoke, invented text.`r`n`r`n" }) -join ''
+    $tasksText = "# $tasksHeading`r`n`r`n$tasksFiller- [ ] Ship the smoke`r`n- [x] Keep this one`r`n`r`n$tasksFiller"
     $tasksBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($tasksText)
     $toggledBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($tasksText.Replace('- [ ] Ship', '- [x] Ship'))
     [System.IO.File]::WriteAllBytes($tasksPath, $tasksBytes)
@@ -791,10 +829,24 @@ try {
     }
     [void](Wait-ForHeading $tasksHeading 'tasks-document.png')
     Invoke-SmokeAction 'toggle' 'Ship the smoke (To do)'
+    $script:lastToggleResult = $script:lastProbeResult
+    $topBefore = $script:lastProbeResult.checkboxTopBefore
     $toggledEvidence = Wait-ExportFile $tasksPath {
         param([byte[]]$bytes)
         [Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String($toggledBytes)
     }
+    # #334: the toggled item is where it was on screen; #335: Undo is inside the window.
+    Start-Sleep -Milliseconds 700
+    $referenceBefore = $script:lastToggleResult.referenceTopBefore
+    Invoke-SmokeAction 'locate' 'Ship the smoke (Done)'
+    $taskAfter = $script:lastProbeResult.top
+    Invoke-SmokeAction 'locate' 'Keep this one (Done)'
+    $referenceAfter = $script:lastProbeResult.top
+    if ($null -eq $referenceBefore -or [Math]::Abs($referenceAfter - $referenceBefore) -gt 2) {
+        throw "The view moved after the write-back: the next item was at $referenceBefore and is at $referenceAfter (the task: $topBefore, then $taskAfter)."
+    }
+    Invoke-SmokeAction 'locate' 'Undo'
+    if (-not $script:lastProbeResult.inWindow) { throw 'The Undo control is outside the window after a write-back.' }
     Invoke-SmokeAction 'button' 'Undo'
     $undoneEvidence = Wait-ExportFile $tasksPath {
         param([byte[]]$bytes)
@@ -846,6 +898,34 @@ try {
         param([byte[]]$bytes)
         [Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String($csvBytes)
     }
+    # P1b / P1-4: a forwarded PDF opens in a PDF tab under the production CSP: the engine's wasm
+    # loads and draws, and its text layer is in the accessibility tree. The file is hand-assembled.
+    $pdfName = 'smoke.pdf'
+    $pdfPath = Join-Path $fixtureDirectory $pdfName
+    $pdfObjects = @(
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        "<< /Length 47 >>`nstream`nBT /F1 24 Tf 72 700 Td (Native PDF smoke) Tj ET`nendstream"
+    )
+    $pdfSource = "%PDF-1.7`n"
+    $pdfOffsets = @()
+    for ($i = 0; $i -lt $pdfObjects.Count; $i++) {
+        $pdfOffsets += $pdfSource.Length
+        $pdfSource += "$($i + 1) 0 obj`n$($pdfObjects[$i])`nendobj`n"
+    }
+    $pdfXref = $pdfSource.Length
+    $pdfSource += "xref`n0 $($pdfObjects.Count + 1)`n0000000000 65535 f `n"
+    foreach ($offset in $pdfOffsets) { $pdfSource += ("{0:D10} 00000 n `n" -f $offset) }
+    $pdfSource += "trailer`n<< /Size $($pdfObjects.Count + 1) /Root 1 0 R >>`nstartxref`n$pdfXref`n%%EOF`n"
+    [System.IO.File]::WriteAllBytes($pdfPath, [System.Text.Encoding]::ASCII.GetBytes($pdfSource))
+    $sixth = Start-OwnedProcess $exe @($pdfName) $fixtureDirectory
+    if (-not $sixth.WaitForExit([Math]::Min(15000, $TimeoutSeconds * 1000))) {
+        throw 'The PDF launch stayed alive instead of forwarding to the existing instance.'
+    }
+    [void](Wait-ForHeading 'pdf:Page 1' 'pdf-document.png')
+    $metrics.pdf = [ordered]@{ forwardedPdfPageRegionVerified = $true }
     $metrics.data = [ordered]@{
         csvHeadingVerified = $true; csvSaveAsExactRawBytes = $true; csvSaveAs = $csvSaveAsEvidence
         readableHeadingVerified = $true

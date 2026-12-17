@@ -52,6 +52,7 @@ export const tauriHost: Host = {
     unpin: (id: string): Promise<void> => invoke("library_unpin", { id }),
     forget: (id: string): Promise<void> => invoke("library_forget", { id }),
     markSeen: (id: string): Promise<void> => invoke("library_mark_seen", { id }),
+    markSeenMany: (ids: string[]): Promise<void> => invoke("library_mark_seen_many", { ids }),
     /** Opens the native folder picker; resolves to the new project's id or null on cancel. */
     addProject: (): Promise<string | null> => invoke("library_add_project"),
     clear: (): Promise<void> => invoke("library_clear"),
@@ -62,6 +63,8 @@ export const tauriHost: Host = {
   openRelative: (token: string, href: string): Promise<OpenBatch> => invoke("open_relative", { token, href }),
   /** Bytes of a local image referenced by the bound document `token` (typed, 20 MB cap). */
   readAsset: (token: string, src: string): Promise<ArrayBuffer> => invoke("read_asset", { token, src }),
+  readPdf: async (token: string): Promise<Uint8Array> => new Uint8Array(await invoke<ArrayBuffer>("read_pdf", { token })),
+  releasePdf: (token: string): Promise<void> => invoke("release_pdf", { token }),
   /** The last session (S7): paths stay native; the webview sends tokens. */
   session: {
     record: (tokens: string[]): Promise<void> => invoke("session_record", { tokens }),

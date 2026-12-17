@@ -79,15 +79,40 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 **Completeness outranks keep-whole (2026-11-11).** Keep-whole is the rule only for a block that fits one page. The tiers, all applied in the Paged.js `afterParsed` hook (`src/paginate/shrinkToFit.ts`) before layout:
 
 - **Measure in context.** Every outermost `[data-mdv-atomic-id]` block is measured inside shallow clones of its real ancestors (up to `.doc`) at the printable width, in one batched layout, and recorded as `data-mdv-source-height`. A block that stays whole must match its laid-out height within 2 px (layout px; on-screen rects are zoomed).
-- **Tier 3** shrink (≤ 1.15× page) applies to code and diagrams only, as before, but the fit now counts a keep-with-next heading directly above the block (a block that fits a page alone but not under its heading is shrunk too), and the scale is applied with CSS `zoom`, not a transform. A transformed block kept its unscaled content height in layout; the overflow fragmented into the next page column, so "shrunk to fit" blocks were silently split. `zoom` scales the layout box itself (and html2canvas-pro honours it for the raster export).
-- **Tier 4.** A code block, table, blockquote or callout still taller than the page, counting a keep-with-next heading directly above it, is marked `data-mdv-splittable`; `print.css` turns that into `break-inside: auto`, so the browser fragmenter and Paged.js agree it may break at line, row or paragraph boundaries with the cloned decoration. Only the marked block (and a code figure's own `<pre>`) is relaxed: a short fence nested in a split quote or callout stays whole. Images and Mermaid SVG cannot split and are capped to the page height by `buildStylesheet`.
+- **Tier 3** shrink (≤ 1.15× page) applies to code and diagrams only, as before, but the fit now counts the keep-with-next headings directly above the block, every stacked heading, not only the nearest (a block that fits a page alone but not under its headings is shrunk too), and the scale is applied with CSS `zoom`, not a transform. A transformed block kept its unscaled content height in layout; the overflow fragmented into the next page column, so "shrunk to fit" blocks were silently split. `zoom` scales the layout box itself (and html2canvas-pro honours it for the raster export).
+- **Tier 4.** A code block, table, blockquote or callout still taller than the page, counting the keep-with-next headings directly above it, is marked `data-mdv-splittable`; `print.css` turns that into `break-inside: auto`, so the browser fragmenter and Paged.js agree it may break at line, row or paragraph boundaries with the cloned decoration. Only the marked block (and a code figure's own `<pre>`) is relaxed. A short fence nested in a split quote or callout stays whole. A fence nested there that is itself taller than a page cannot: its `break-inside: avoid` is unsatisfiable, so Chromium splits it at a line boundary and nothing is lost (80-line fences in a quote and a callout, `pagination-completeness.spec.ts`). The `figure.code-figure[data-mdv-splittable] > pre` rule is live for a raw-HTML code figure (the Markdown renderer never emits one): without it the fence stays `avoid`, jumps whole past the caption and leaves a page holding only the caption. Images and Mermaid SVG cannot split and are capped to the page height by `buildStylesheet`.
 - **Paged.js 0.4.3 undisplayed bug.** Its UndisplayedFilter marks every inline-styled element `data-undisplayed`, so a heading's `break-after: avoid` skipped its Shiki `<pre>` and landed on the next heading; when that heading overflowed on a page that began inside the code block, Paged.js backed up to the block's start and stopped with "Layout repeated". `restoreDisplayedElements` (handler `filter` hook) clears the bogus mark before break propagation.
 - **Layout runs at zoom 1.** Paged.js 0.4.3 finds the next page column at `bounds.right + column-gap`, adding an unscaled gap to a scaled rect, so under a preview zoom below 1 blocks overflowing into the next column were never cut and stayed hidden. `paginate` sets `--preview-zoom: 1` on the host for layout and audit, then restores the canvas zoom without easing.
-- **Audit and recovery.** Paged.js resolves even after it gives up, so `paginate` audits every run (`auditPagination`): each text-bearing source element rendered, no empty page, nothing laid out twice, nothing below a page or in a hidden overflow column. A failed audit re-runs from a pristine copy with the offending block splittable, then with every splittable keep-whole block, and returns `recoveredSplits` for a reader-facing warning. If that still fails, the pages are torn down and `PaginationIncompleteError` puts the App in its fatal state with export ineligible. A truncated document is never presented.
+- **Audit and recovery.** Paged.js resolves even after it gives up, so `paginate` audits every run (`auditPagination`): each text-bearing source element rendered in full (its own text, whitespace aside, must appear across its fragments, so a tail lost inside one text node is caught), no empty page (a page whose body is empty but whose footnote area holds notes is a complete notes-only page), nothing laid out twice, nothing below a page or in a hidden overflow column. A failed audit re-runs from a pristine copy with the offending block splittable, then with every splittable keep-whole block, and returns `recoveredSplits` for a reader-facing warning. If that still fails, the pages are torn down and `PaginationIncompleteError` puts the App in its fatal state with export ineligible. A truncated document is never presented.
+
+**Paged.js 0.4.3 internals to recheck before any upgrade (#242).** `pagedjs` is pinned to the exact release (`tests/pagedjs-pin.test.ts`). Pagination relies on:
+
+- `modules/filters/undisplayed.js` `removable()` marking every inline-styled element `data-undisplayed`; `restoreDisplayedElements` undoes it and depends on the handler's `filter` hook running after `UndisplayedFilter`. The marks are read by `displayedElementAfter` / `displayedElementBefore` (`utils/dom.js`).
+- The column-gap math in `chunker/layout.js` (an unscaled `column-gap` added to scaled rects), which is why `paginate` lays out at `--preview-zoom: 1`.
+- `layout.js` reading the computed `break-inside`, which Tier 4's `data-mdv-splittable` relies on.
+- `chunker.js` returning "Layout repeated" while `preview()` still resolves, which is why every run is audited.
+- The class names `pagedjs_page_content`, `pagedjs_blank_page`, `pagedjs_footnote_area` and the `data-ref` attribute, which the audit reads.
+
+**Findings recorded for #242 (no code change).**
+
+- *Two stacked headings.* Measured on current main: a sweep of 9 body kinds (short and 15-line fences, a 70-line Tier 4 fence, a long paragraph, a list, a table, a callout, a quote, an image) after `## A` / `### B`, each at 27 spacer offsets across the page boundary, found no page ending on a heading. The group always moved to the next page together. What did fail was the keep-with-next lead of a fence under two headings, fixed above (`pagination-completeness.spec.ts`, "stacked headings").
+- *A superseded render still lays out up to three times.* The issue's remedy, passing `stale()` into `paginate`, would be inert: `createRenderScheduler` chains runs, so `renderToken` only advances when a run starts and `stale()` is never true while another run is in flight. The real signal is scheduler-level (a request waiting out its debounce, or a newer queued run). Acting on it needs three pieces together, all outside `src/paginate`: the scheduler hands each run a `superseded()`; `paginate` stops after the layout in flight, before the audit; and the App discards that unaudited flow while keeping the paginating overlay up, because the pages on screen were never audited and may be truncated. Deferred as one scheduler/App slice.
+- *Splittable ids are not remembered between renders, deliberately.* `data-mdv-atomic-id` is positional (`atomic-N`), so an id remembered from the previous text can name a different block after an edit, and pre-marking a block that would have fit relaxes keep-whole for nothing. Keying on block text would still relax a block whose stall depended on its old position. A document that needs recovery therefore pays for the extra layouts on each render, bounded at three.
+- *Render off-screen and swap (addendum).* Replacing the hide-and-reveal needs more than a second host: Paged.js injects one global `style[data-pagedjs-inserted-styles]` that styles old and new pages alike (a paper-size change would restyle the old pages mid-layout), the handler's `renderHost`, the audit, TOC page numbers, `restorePosition`, the page chip and both export paths all address `#paged-output`, and duplicate heading ids would coexist during the swap. It belongs with the canvas/App work, not in `src/paginate`.
 
 Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-prose-fences.md`, plus forced-stall and fatal cases.
 
 An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h1, or starts the document when no h1 exists.
+
+**Heading ID and fragment contract (#204).** One `SLUGIFY` (`src/render/markdown.ts`) feeds `markdown-it-anchor`, `markdown-it-toc-done-right` and the synthesized TOC, so a heading id, its permalink and every TOC entry are the same string.
+
+- **ID.** The heading text trimmed, lowercased, NFC-normalised, whitespace runs joined with `-`, then reduced to Unicode letters, marks, numbers, `_` and `-`. Punctuation, emoji and invisible bidi controls drop out; precomposed and decomposed spellings of one heading share an id. An id that does not start with a letter or `_` (digit, combining mark, hyphen, or empty) gets a `sec-` prefix so it stays a plain selector start. Duplicates take `-1`, `-2` ... in document order (`café`, `café-1`). ASCII headings slug exactly as before; the only compatibility change is a heading with non-ASCII letters, whose id now keeps them (`Café` was `caf`, now `café`; `日本語` was `sec-`, now `日本語`), so an external link to the old lossy id no longer resolves.
+- **Stored decoded.** An id never contains `%`. A TOC or permalink `href` carries the raw id (`#日本語`) because Paged.js `target-counter(attr(href url), page)` looks the fragment up literally; the browser percent-encodes it when it resolves the link (the reader outline writes `#${encodeURIComponent(id)}`). Every resolver compares `decodeURIComponent(fragment)` to the id: the reader's native fragment navigation, `fillTocPageNumbers`, and Chromium's print path, whose PDF destination names are the percent-encoded UTF-8 fragment.
+- **Authored ids and links.** An explicit `{#id}` is used verbatim (not normalised) and still takes part in de-duplication. An authored `[x](#Café)` is encoded by markdown-it and must equal the generated id after decoding, so it is case-sensitive as before.
+- **Authored TOC vs. h4.** Anchor ids cover h1–h4 while an authored TOC lists h1–h3, and each plugin de-duplicates among its own levels, so an h4 sharing text with a later h1–h3 takes the base slug and the TOC entry would point at the h4. `retargetTocLinks` (`src/render/buildSource.ts`) re-points each authored TOC entry to the h1–h3 heading with its text, in document order and each heading used once (unmatched entries keep their href), in the paginated source and the desktop reader.
+- **Footnotes.** Unchanged: `transformFootnotesToInline` renames the note (`-footnote-N`), never a heading.
+
+Cover: `tests/heading-ids.test.ts` (slug matrix, duplicates, TOC and permalink agreement, `fillTocPageNumbers`), `tests/e2e/unicode-headings.spec.ts` (Paged.js page numbers and the Print PDF's link destinations via `tests/helpers/pdfLinks.ts`), `tests/desktop-e2e/unicode-headings.spec.ts` (reader TOC and outline navigation). The raster Download PDF carries no link annotations (unchanged; clickable links there stay out of scope).
 
 `transformFootnotesToInline` allocates one retained float per note. It preserves the original ID unless occupied outside the removed endnote section, then allocates a collision-free `-footnote-N` suffix. Every citation, including repeats, is rewritten before the single-float guard. Never rename a heading to make room for a note.
 
@@ -98,7 +123,7 @@ Paged.js replaces a floated note's ID and retains its source identity in `data-i
 Raster progress and outcomes live in the direct `#app > #export-status` shell row,
 outside the hidden preview and scrolling toolbar. `ExportState.pdf` exposes
 Preparing, completed-page Rendering, native Saving, browser Downloading and
-Saved/Download requested/Canceled/Failed outcomes. The mounted polite atomic
+Canceling/Saved/Download requested/Canceled/Export canceled/Failed outcomes. The mounted polite atomic
 `#export-status-live` announces the first page and quarter milestones (at most five
 progress messages); the visible count updates for every completed capture. A native
 save is successful only after its destination settles; jsPDF browser handoff says
@@ -106,9 +131,12 @@ save is successful only after its destination settles; jsPDF browser handoff say
 reason is text-only and capped at 180 characters; the existing fatal card keeps its
 full detail. Status updates do not change focus, source selection/scroll or page
 identity. The strip is excluded from print/capture, and selectors are scoped to the
-shell so an authored `#export-status` heading remains printable. No Cancel control
-or overall capture timeout is introduced. See `EXPORT_STATUS.md` and
-`tests/e2e/export-status.spec.ts`; #201 remains separate.
+shell so an authored `#export-status` heading remains printable. A Cancel control
+(`App.cancelPdfExport`) is offered only while Preparing or Rendering; it keeps the lease until the
+renderer settles (`cancel-requested`), then reports `export-canceled`, never a failure. A per-page
+progress budget (`PDF_PAGE_STALL_MS`) stops a stalled capture and points to Print. See
+`RASTER_OFFLINE_CAPTURE.md` "Bounded cancellation", `EXPORT_STATUS.md`,
+`tests/e2e/export-status.spec.ts` and `tests/e2e/export-cancel.spec.ts`.
 
 Vector `exportViaPrint` remains primary. Raster `exportPaginatedToPdf` remains a best-effort fallback, one canvas per existing page. Keep print sheets dark-on-white, html2canvas logging disabled, and task checkbox pseudo-elements off form controls. Foundation section 5's rendering constraints still apply.
 
@@ -173,6 +201,9 @@ export function repairFootnoteLinks(host: ParentNode): void;
 export type PdfExportResult = "saved" | "download-requested";
 // FallbackPdfOptions additionally accepts onSaving?(destination: "native" | "browser"): void;
 // exportPaginatedToPdf now returns Promise<PdfExportResult>; native cancellation rejects SaveCanceled.
+// FallbackPdfOptions additionally accepts signal?: AbortSignal (#201): checked before each page, before
+// assembly and before the save handoff; it rejects with signal.reason, only after the renderer settles.
+// src/export/destination.ts: ExportCanceled is the user-cancel abort reason (distinct from SaveCanceled).
 
 // src/export/markdown.ts
 export function markdownFilename(name: string): string;
@@ -485,7 +516,8 @@ native host is present; the browser build of the desktop entry keeps today's key
 `release_document`; mode transitions never do. Save Markdown remains the copy.
 
 Links and images (S6 native half): `src/render/sanitize.ts` keeps a relative image `src` as an
-inert `data-local-src` (web output unchanged otherwise, still counted as blocked). The desktop
+inert `data-local-src` without counting it as blocked, so a kept local image raises no security
+warning; only scheme or leading-slash image references are removed and counted. The desktop
 reader fills those through `native.readAsset` as blob URLs (revoked on the next render).
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
@@ -846,6 +878,25 @@ class PdfDocument { pageCount; pageSize(i); render(i, scale); textRuns(i); pageT
 // src/pdf/index.ts (lazy chunk)
 mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>; // { pageCount, zoomBy, focusFind, showOutline, destroy }
 ```
+
+Native open (P1b): `file_policy.rs` admits `.pdf` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES` 200 MB, `%PDF-`
+signature) outside the 25 MB text budget; `OpenBatch` documents carry `kind: "pdf"` with empty text.
+Their tokens live in a separate registry in `commands/pdf.rs`, so `save_document`, `patch_document`
+and `read_document` cannot resolve them, and PDFs are not followed by the watcher. The webview reads
+bytes through `Host.readPdf(token)` (`read_pdf`, digest-checked against the open: `changed` when the
+file differs) and calls `Host.releasePdf(token)` (`release_pdf`) when the tab closes. `commitBatch`
+splits `kind: "pdf"` documents off to `openNativePdfs`; only the newest open takes the view.
+
+Pages (P2): `PdfDocument` gains `movePages`, `rotatePage`, `deletePages`, `duplicatePages`,
+`insertPdf`, `insertBlank`, `insertImage` (PNG/JPEG signature checked here; the view decodes the image
+with `createImageBitmap` first, because PDFium traps on some malformed images), `extract` and
+`save("incremental" | "full")`. `src/pdf/journal.ts`: `PdfEdit` (plain data), `Journal.record`
+(applies, then records; a failure records nothing), `undo`/`redo` (reopen the original bytes, replay),
+`removes` (a delete in the applied edits); caps 500 entries and 400 MB of inserted files. The view
+rebuilds after each edit (zoom, page, thumbnails and selection survive in a `Session`). Save a copy:
+unchanged → the original bytes; a removal → full rewrite; otherwise incremental (the original stays
+a byte prefix). The shell saves through the download destination (Windows dialog) or a download, opens
+Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them.
 
 Coordinates are CSS pixels at zoom 1 in the displayed orientation. Bitmaps are capped at 16,384 px
 per side and 32 M pixels; at most 12 pages hold a bitmap. Links: `page` and http(s) `uri` act,

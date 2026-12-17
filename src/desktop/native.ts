@@ -8,6 +8,8 @@ export interface OpenBatch {
     token?: string | null; path?: string; dir?: string;
     encoding?: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be";
     eol?: "lf" | "crlf" | "cr" | "mixed" | "none";
+    /** `"pdf"`: `text` is empty, the token is a PDF token and the bytes come from `readPdf`. */
+    kind?: "pdf";
   }>;
   errors: Array<{ name: string; message: string }>;
   canceled: boolean;
@@ -38,7 +40,11 @@ export interface LibraryView { recent: LibraryEntry[]; pinned: LibraryEntry[]; p
 export interface ProjectFile {
   id: string; name: string; relative: string; path: string;
   /** Last modified, Unix ms. */ modified: number;
-  /** CLAUDE.md, AGENTS.md, SKILL.md, .claude/agents/*.md, MEMORY.md, memory/*.md, HUMAN_TODO.md, ACTION_ITEMS.md, ORCHESTRATOR.md. */
+  /**
+   * Agent instruction/memory Markdown (CLAUDE.md, AGENTS.md, SKILL.md, .claude/agents/*.md,
+   * MEMORY.md, memory/*.md, HUMAN_TODO.md, ACTION_ITEMS.md, ORCHESTRATOR.md) or an agent data file
+   * (a data extension inside .claude, .codex or .agent-harness, or root .mcp.json).
+   */
   agent: boolean;
   /** Changed since it was last opened from the library or marked seen. */ unseen: boolean;
 }
@@ -92,6 +98,8 @@ export interface Host {
     unpin(id: string): Promise<void>;
     forget(id: string): Promise<void>;
     markSeen(id: string): Promise<void>;
+    /** Mark many entries seen in one store write (persists once instead of once per id). */
+    markSeenMany(ids: string[]): Promise<void>;
     /** Opens a folder picker; resolves to the new project's id or null on cancel. */
     addProject(): Promise<string | null>;
     clear(): Promise<void>;
@@ -102,6 +110,13 @@ export interface Host {
   openRelative(token: string, href: string): Promise<OpenBatch>;
   /** Bytes of a local image referenced by the bound document `token` (typed, 20 MB cap). */
   readAsset(token: string, src: string): Promise<ArrayBuffer>;
+  /**
+   * The bytes of a PDF the host opened (`kind: "pdf"`; 200 MB cap; PDF_WORKBENCH.md, P1b). Rejects
+   * with "changed" when the file is no longer the one that was opened, "revoked" for an unknown token.
+   */
+  readPdf(token: string): Promise<Uint8Array>;
+  /** Forget a PDF token when its tab closes. */
+  releasePdf(token: string): Promise<void>;
   /** The last session (S7): the webview sends tokens. */
   session: {
     record(tokens: string[]): Promise<void>;

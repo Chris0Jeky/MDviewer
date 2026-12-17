@@ -29,8 +29,9 @@ When sources conflict, follow the higher source and report the conflict.
 
 ## First 5 Minutes
 
-`ACTION_ITEMS.md` → `AGENTS.md` → `ORCHESTRATOR.md` → `docs/Project_Roadmap.md` →
-`docs/design/IMPLEMENTATION_SPEC.md` → `autodoc/AGENT_INDEX.md`. Then pick the smallest
+The top status block of `ACTION_ITEMS.md` → `AGENTS.md` → the CURRENT CHECKPOINT block of
+`ORCHESTRATOR.md` → `docs/Project_Roadmap.md` → `docs/design/IMPLEMENTATION_SPEC.md` →
+`autodoc/AGENT_INDEX.md`. The rest of `ACTION_ITEMS.md` and `ORCHESTRATOR.md` is history: read it on demand. Then pick the smallest
 safe, reviewable slice and state blockers, assumptions, verification target, and docs-sync
 target before editing.
 
@@ -66,6 +67,10 @@ autodoc/        AGENT_INDEX.md code map
 - `npm run test` — Vitest unit suite. `npm run test:e2e` — Playwright (real Chromium).
 - `npm run agent:check` — typecheck + lint + unit tests in one shot.
 - `npm run agent:hooks:smoke` / `npm run agent:skills:validate` — validate agentic tooling before handoff.
+- Desktop (`.github/workflows/desktop.yml`): `npm run desktop:build:web`, `npm run desktop:test` (Playwright, desktop config).
+  Native, from `src-tauri/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --release --locked`.
+  The workflow also runs the Save-button and probe-json scripts, `npm run desktop:build`, clippy/tests and the native smoke, and pins Rust 1.99.1.
+- `npm run test:authoring` — production authoring and accessibility regressions (run by `.github/workflows/ci.yml`).
 
 ## The Load-Bearing Render Order (never reorder)
 
@@ -84,7 +89,7 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 - Narrow diffs; preserve behavior unless asked.
 - Local-first: no document network calls or automatic/app-managed document or session persistence.
   Explicit user-selected Markdown, data or text copies and PDF saves/exports are supported. Persisted app-managed
-  user state is limited to `Settings` and the approved SDK keys below. The content-free Pulseboard SDK is reached
+  user state is limited to `Settings`, the approved SDK keys below and, on Windows, `library.json` (paths and timestamps only). The content-free Pulseboard SDK is reached
   only through `src/app/pulse.ts` (closed enums, size buckets, counts; never document content or names;
   `tests/pulse.test.ts`). No other telemetry.
 - Don't mix render / pagination / export / UI concerns in one slice unless the seam requires it.
@@ -96,17 +101,27 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 - Git: branch off `main`; `merge` not `rebase`; no force-push or history rewrite on protected
   branches; explain destructive ops first; no `Co-Authored-By` trailer. See `docs/agentic/GIT_WORKFLOW.md`.
 - Publication is standing-authorized: keep commits small and logical, push scoped branches, and open
-  draft PRs after relevant local checks. A PR is aged once an independent adversarial review has
+  ready-for-review PRs after relevant local checks (draft only while the work is still being written; never merged from draft). A PR is aged once an independent adversarial review has
   examined its latest head, exact-head CI has completed green, every comment is triaged, and the
   head has aged at least three minutes (global law 2f). The repository is T2 with push and merge free
   (`.agent-harness/tier.json`, owner decision 2026-10-15); merging is not deploying (AI-9). Actionable findings require finding → commit
   evidence, while informational/bot notices require an explicit non-finding triage. Any head change
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
+- Deploy: `.github/workflows/deploy.yml` is `workflow_dispatch` only, and merging is not deploying. Never launch the
+  native app without backing up its `library.json` and checking that no `mdviewer` process is running (the app is
+  single-instance; a running one is the owner's), and restore those exact bytes afterwards; open only invented files. See `docs/WINDOWS_DESKTOP.md`, "Protect the owner's state".
 - Questions: ask only true blockers, batched; otherwise proceed with a recorded assumption. See `docs/agentic/QUESTION_PROTOCOL.md`.
 - Failures: never skip a finding as "non-blocking"; fix now or seed a tracked follow-up. See `docs/agentic/FAILURE_LEDGER.md`.
 - Review/merge gates: correctness (no-slice holds), CI/tests green, a post-merge agent QA acceptance
   check for UI/pagination/export on the next green build (`docs/qa/ACCEPTANCE.md`; mechanical acceptance is agent work by owner
   decision 2026-11-13, never an owner task), zero tech debt, docs sync. Detail in `CLAUDE.md` › Review & Merge Gates.
+
+## Work classes
+
+- **Hard:** `src-tauri` (file policy, export policy, commands, capabilities) and the render-order and pagination core.
+  These take the session driver (the owner's main agent) plus a second review lens before merge.
+- **Mechanical:** docs sync, fixtures, autodoc, QA charters. These suit quick mechanical changes.
+- Models and effort: follow the owner's global model-routing guidance.
 
 ## Security / Privacy Guardrails
 
@@ -125,8 +140,10 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   compiled to WASM (`@embedpdf/pdfium`, lazy chunk, wasm fetched from the app's own origin; nothing
   from `src/pdf` loads before a PDF is opened). A PDF never goes through the Markdown pipeline. PDF
   JavaScript, OpenAction, Launch, SubmitForm and every action other than an internal page jump or an
-  http(s) link are shown, never run; web links go through the shell's one `openWebLink` path. A PDF
-  password stays in memory for that tab only. Only `src/pdf/engine.ts` calls PDFium.
+  http(s) link are never run (a blocked link shows "Not followed" on hover); web links go through the shell's one `openWebLink` path. A PDF
+  password stays in memory for that tab only. Only `src/pdf/engine.ts` calls PDFium. On Windows the
+  host reads a PDF's bytes (200 MB cap) only for a file the user opened, by an opaque token from a
+  registry separate from text documents (`commands/pdf.rs`); the webview never sends a path.
 - `markdown-it` runs with `html: true`, so every rendered fragment is sanitized with DOMPurify
   before DOM insertion. Automatic remote-resource references are stripped; only embedded raster
   image data URLs are allowed. A relative image `src` is kept only as an inert `data-local-src`;

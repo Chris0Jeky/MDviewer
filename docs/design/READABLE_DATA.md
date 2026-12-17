@@ -104,6 +104,12 @@ The same generic layout applies inside YAML multi-document and conversation view
   Durations and byte sizes gain a human form when the key names the unit.
 - **Empty values** (`{}`, `[]`, `""`, `null`) are shown as what they are.
 
+## Wide tables (#301)
+
+- **Reader.** Every table sits in a `.reader-table` box (`wrapTables` in `src/desktop/render.ts`, carrying the table's source range like a code block's wrapper). A table of six or more columns keeps each cell on a natural line (capped at 22em) and scrolls sideways inside that box; the card and the page never scroll sideways. Fewer columns reflow to the card. Headers are never broken inside a word.
+- **PDF.** A table always reflows to the page width and is never zoomed or clipped. Seven or more columns also get a smaller type size (`print.css`: 7, 10 and 14 columns). Past about 16 columns of long values the columns still break words; that is the cost of the no-clip guarantee in portrait.
+- **Collapsed content.** A closed `<details>` (tool calls, metadata) stays closed in the PDF, so its content is not printed; the pagination audit ignores blocks inside it.
+
 ## Fidelity
 
 1. Keys are shown verbatim. Within an object's table and among its sections the order is the file's order; the table comes before the sections.
@@ -144,8 +150,10 @@ content (the common chat-message shape), or agent transcript records that wrap s
   (initially 20,000 values, or 500 records of a JSON Lines file), then offers the next part and
   "Show all". The overview always describes the whole file. Budgets are set by measurement.
   Memory is bounded before the budget applies: a YAML stream composes at most 10,000 documents
-  (the rest are counted, not read or checked), and CSV and TSV keep cells only for the rows the
-  values budget can hold, while still counting every row and column.
+  (the rest are counted, not read or checked, and the overview says so; once only those unread
+  documents remain the view is not cut short and no Show more/Show all offer is shown), and CSV
+  and TSV keep cells only for the rows the values budget can hold, while still counting every row
+  and column.
 - **Large view.** The large-document confirmation (`SIZE_SOFT_BYTES`, about 250 KB, "Pagination
   may briefly freeze the page") today measures the file's bytes at open. For a data document it
   also counts the readable view, which can be larger than the file (listed under Boundaries).
@@ -219,6 +227,7 @@ not make. No real file ever becomes a fixture.
 | D4 | YAML, TOML, CSV and TSV | D1, D3 |
 | D5 | Copy value, path and subtree; agent data files in the Library; save the readable view as Markdown (done: #289, #290, #299) | D3 |
 | D6 | Readability pass: one table per object, row-sized values inline, record tables with shallow nesting and for JSON Lines, typed strings quoted, literal blocks | D1 to D4 |
+| D7 | More text-shaped kinds ([complete push](2026-11-13-complete-push.md), Track D). **HTML (`.html`, `.htm`):** the body is shown as HTML through the reader's own pipeline, so the one sanitizer decides what survives (no scripts, styles, frames, forms, autoloading or remote resources; relative images load as for Markdown; authored inputs stay inert). The view is a title, an overview line naming the title, links and images, a line naming what was not run or loaded, and the body as one HTML block (blank lines become empty comments so the block cannot end early, also inside `<pre>`). Edit shows the source, which Save writes unchanged; no copy menu (no values). | D3 |
 
 ## Later, not in version 1
 

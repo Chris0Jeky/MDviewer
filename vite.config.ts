@@ -20,8 +20,9 @@ export default defineConfig({
       // and an unattended reload would discard the user's unsaved Markdown. The user decides
       // when to take the update (src/main.ts renders the prompt).
       registerType: "prompt",
-      // src/main.ts registers the worker itself via virtual:pwa-register, so the plugin must
-      // not also inject a registration snippet.
+      // The entries register the worker themselves via virtual:pwa-register (src/main.ts
+      // for `/`, src/desktop/pwa.ts for `/desktop.html`), so the plugin must not also
+      // inject a registration snippet.
       injectRegister: null,
       // Default (disabled in dev) on purpose: `npm run dev` behaviour is unchanged, and no
       // service worker can shadow a hot module update.
@@ -61,14 +62,18 @@ export default defineConfig({
         // the shell. Paged.js, Mermaid, jsPDF/html2canvas-pro, the curated Shiki grammars and
         // the KaTeX web fonts are all lazily imported on user action, so precaching only the
         // entry chunk would produce an app that looks fine offline until the moment somebody
-        // presses Print or writes some math. Everything the build emits in these formats is
-        // precached; .woff/.ttf are deliberately excluded because the es2022 build target
-        // implies universal woff2 support and they would double the payload for nothing.
-        globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
+        // presses Print or writes some math. The PDFium engine is the same case: src/pdf/
+        // engine.ts fetches the emitted `assets/pdfium-*.wasm` (~4.4 MiB) by URL the first
+        // time a PDF opens, so `.wasm` is precached too or opening a PDF offline fails.
+        // Everything the build emits in these formats is precached; .woff/.ttf are
+        // deliberately excluded because the es2022 build target implies universal woff2
+        // support and they would double the payload for nothing.
+        globPatterns: ["**/*.{js,css,html,svg,png,woff2,wasm}"],
         // The entry chunk is ~1.6 MB and some Mermaid/Shiki chunks are large; Workbox's 2 MiB
         // default would silently drop whichever file crosses it and quietly break offline for
-        // that feature. 4 MiB keeps real headroom over the largest emitted asset.
-        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        // that feature. 8 MiB keeps real headroom over the largest emitted assets — the
+        // ~4.4 MiB PDFium wasm and the entry/Mermaid chunks.
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         // A single-page app: any offline navigation resolves to the shell.
         navigateFallback: "index.html",
         // Required for the update prompt to work, not a nicety. In "prompt" mode the reload is
@@ -90,7 +95,13 @@ export default defineConfig({
   ],
   // The companion shell (desktop.html) is a second entry on the web, on the browser host
   // (src/desktop/native.ts; web parity W2a). index.html stays the default until W2b.
-  define: { "import.meta.env.VITE_MDV_BROWSER_HOST": JSON.stringify("1") },
+  // REGISTER_SW is this build only: src/desktop/pwa.ts (loaded by desktop.html) registers
+  // the worker from the shell entry, while vite.desktop.config.ts defines it "0" and
+  // stubs virtual:pwa-register, so the Windows/webhost bundles register nothing.
+  define: {
+    "import.meta.env.VITE_MDV_BROWSER_HOST": JSON.stringify("1"),
+    "import.meta.env.VITE_MDV_REGISTER_SW": JSON.stringify("1"),
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

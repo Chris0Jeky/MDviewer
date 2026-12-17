@@ -45,6 +45,13 @@
 #app > #export-status .export-status-content[hidden], #app > #export-status progress[hidden] { display: none; }
 #app > #export-status .export-status-text { min-width: 0; overflow-wrap: anywhere; }
 #app > #export-status progress { flex: 0 1 120px; min-width: 48px; height: 6px; margin-left: auto; accent-color: var(--accent); }
+#app > #export-status .export-status-cancel {
+  flex: none; min-height: 24px; padding: 0 10px; font: inherit; font-weight: 600; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg);
+}
+#app > #export-status .export-status-cancel:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+#app > #export-status .export-status-cancel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+#app > #export-status .export-status-cancel[hidden] { display: none; }
 /* Pulseboard Beta pill slot (Toolbar.ts). `display: contents` makes the SDK's pill and
    privacy-choices panel items of the session strip itself: the pill sits beside "Local
    session" and adds no gap while the slot is empty (SDK inert); the panel wraps onto its own
@@ -140,9 +147,12 @@
 @media print { .document-recovery { display: none !important; } }
 
 /* With Save and Save As (a file host: Windows, or the browser host) the session strip stays one
-   line in a small window: the shortcut hint truncates instead of wrapping over the editor. */
+   line in a small window: the shortcut hint truncates instead of wrapping over the editor. The
+   session status stays visible (truncating the same way): it carries Save Markdown failures
+   ("Download failed…") for the role=status line, so hiding it would swallow those in a short
+   window on Windows too, not only on the web. */
 @media screen and (max-width: 760px), screen and (max-height: 600px) {
   .workspace-session:has(> [data-desktop-command]) { flex-wrap: nowrap; }
   .workspace-session:has(> [data-desktop-command]) .workspace-privacy { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .workspace-session:has(> [data-desktop-command]) .workspace-session-status { display: none; }
+  .workspace-session:has(> [data-desktop-command]) .workspace-session-status { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }

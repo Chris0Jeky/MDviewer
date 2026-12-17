@@ -4,7 +4,8 @@ import { parseJson, type ParseResult } from "./json";
 import { budget, count, Lens, shape, type TableRow } from "./lens";
 import { parseCsv } from "./csv";
 import { parseToml } from "./toml";
-import { parseYaml, prepareYaml } from "./yaml";
+import { MAX_YAML_DOCUMENTS, parseYaml, prepareYaml } from "./yaml";
+import { htmlView } from "./html";
 import type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export { valueAt, copyValue, subtreeJson, pathForms } from "./copy";
@@ -23,6 +24,7 @@ export function dataKindOf(fileName: string): DataKind | null {
     case "toml": return "toml";
     case "csv": case "tsv": return "csv";
     case "txt": case "log": return "text";
+    case "html": case "htm": return "html";
     default: return null;
   }
 }
@@ -42,6 +44,7 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
   const problems: Problem[] = [];
   lens.line(`# ${cellText(options.fileName ?? "Data")}`, "$");
   if (kind === "text") return plainText(text, options, lens);
+  if (kind === "html") return htmlView(text, size(text), lens);
   if (kind !== "json" && kind !== "jsonl") {
     return structured(text, kind, options, lens);
   }
@@ -188,7 +191,10 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
     invalid = result.invalid;
     const values = result.values;
     const documents = values.length + result.unread;
-    lens.line(`${format} · ${size(text)} · ${invalid ? "invalid document" : documents > 1 ? count(documents, "document") : cellText(shape(values[0]!))}`); lens.line();
+    const unchecked = result.unread
+      ? `, documents after ${MAX_YAML_DOCUMENTS.toLocaleString("en-US")} are not checked`
+      : "";
+    lens.line(`${format} · ${size(text)} · ${invalid ? "invalid document" : documents > 1 ? count(documents, "document") : cellText(shape(values[0]!))}${unchecked}`); lens.line();
     if (invalid) {
       for (const line of problemLines(problems)) { lens.line(line); lens.line(); }
       lens.line(fence(text));
@@ -210,7 +216,9 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
           }
         }
         if (shown < documents) {
-          lens.truncated = true;
+          // Documents past the YAML composer cap were never read: widening the budget cannot
+          // reveal them, so only unshown composed documents count as a cut-short view.
+          if (shown < values.length) lens.truncated = true;
           lens.line(`Showing ${shown.toLocaleString("en-US")} of ${documents.toLocaleString("en-US")} documents.`); lens.line();
         }
       }

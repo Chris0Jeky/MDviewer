@@ -6,15 +6,9 @@ const pdfAsset = /\/assets\/(?:pdf-[^/]+\.(?:js|css)|pdfium-[^/]+\.(?:js|wasm))$
 
 async function openPdfFile(page: Page, name: string, bytes: Uint8Array): Promise<void> {
   if (onBrowserHost()) {
-    // The browser host's Open offers documents only until the host can read PDFs (readPdf, P1b);
-    // a dropped PDF opens as a copy, through the same reader.
-    const transfer = await page.evaluateHandle(({ name, base64 }) => {
-      const data = new DataTransfer();
-      data.items.add(new File([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], name, { type: "application/pdf" }));
-      return data;
-    }, { name, base64: Buffer.from(bytes).toString("base64") });
-    await page.locator("#reader-shell").dispatchEvent("drop", { dataTransfer: transfer });
-    await transfer.dispose();
+    // PDF via Open works on the browser host too since readPdf landed (P1b, on main):
+    // the picker offers PDFs and the shell reads them by handle, as on Windows.
+    await openFiles(page, [{ name, bytes: Buffer.from(bytes) }]);
     return;
   }
   const chooser = page.waitForEvent("filechooser");

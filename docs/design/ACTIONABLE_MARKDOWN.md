@@ -36,7 +36,8 @@ clickable and, for a saved file, the click is written to disk.
 Each control lives on one source line and has one editable span. A line counts only where the
 CommonMark parse puts it: never inside a fenced or indented code block, a code span or an HTML
 block. `LIST` below means a list marker (`-`, `*`, `+`, or digits followed by `.` or `)`) with its
-indentation, optionally inside blockquote prefixes.
+indentation, optionally inside blockquote prefixes, and optionally nested on the same line by
+further list or blockquote markers before it (for example `- - [ ] x` or `- > - [ ] x`).
 
 ### 1. Marks
 

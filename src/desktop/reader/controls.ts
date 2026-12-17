@@ -19,6 +19,11 @@ export const desktopControlHandler: ControlHandler = (control, action) => handle
 
 const MARK_CHECKED: Record<Mark, "true" | "false" | "mixed"> = { " ": "false", x: "true", "/": "mixed", "-": "false", "!": "false", "?": "false" };
 
+/** The `data-am-key` a rendered control carries, so focus can return to it after a re-render. */
+export function controlKey(control: Control): string {
+  return `${control.kind}-${control.line}`;
+}
+
 function itemLabel(li: HTMLElement): string {
   const copy = li.cloneNode(true) as HTMLElement;
   copy.querySelectorAll("ul, ol, button, .am-box, .am-radio, input").forEach(node => node.remove());
@@ -106,7 +111,7 @@ export function decorateControls(root: HTMLElement, actionable: ActionableDocume
     if (!glyph) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.dataset.amKey = `${control.kind}-${control.line}`;
+    button.dataset.amKey = controlKey(control);
     const name = itemLabel(li);
     if (control.kind === "mark") {
       button.className = "am-mark";
@@ -175,7 +180,7 @@ export function decorateControls(root: HTMLElement, actionable: ActionableDocume
     const value = field.querySelector<HTMLElement>(".am-field-value");
     if (!control || control.kind !== "field" || !value) continue;
     value.tabIndex = 0;
-    value.dataset.amKey = `field-${control.line}`;
+    value.dataset.amKey = controlKey(control);
     value.setAttribute("role", "button");
     value.setAttribute("aria-label", `Edit ${control.key}: ${control.value || "empty"}`);
     value.title = "Click or press Enter to edit";
@@ -216,7 +221,7 @@ export function decorateControls(root: HTMLElement, actionable: ActionableDocume
     if (!control || control.kind !== "chip") continue;
     const next = nextOption(control.value, control.options);
     chip.tabIndex = 0;
-    chip.dataset.amKey = `chip-${control.line}`;
+    chip.dataset.amKey = controlKey(control);
     chip.setAttribute("role", "button");
     chip.setAttribute("aria-label", `${control.key}: ${control.value || "none"}. Click for ${next}; right-click for all options`);
     chip.classList.add("am-live");

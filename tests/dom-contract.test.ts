@@ -48,6 +48,7 @@ const JS_ONLY_IDS = new Set<string>([
 
 const JS_ONLY_CLASSES = new Set<string>([
   CLASSES.landscape, // applied dynamically to wide blocks; print-only behavior
+  CLASSES.tocGenerated, // marker on the [[toc]] plugin's list; buildSource reads it, no styling
 ]);
 
 describe("dom-contract: stylesheets exist", () => {
