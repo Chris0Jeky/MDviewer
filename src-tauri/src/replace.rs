@@ -730,18 +730,15 @@ mod win {
                 disposition(&journal, true).map_err(|e| err(e, Stage::Cleanup))
             })()
             .is_ok();
-        if committed.is_err() && original.is_none() {
-            // A reported Save As failure: the caller still holds the text, so
-            // the rollback below must not keep this temp as a recovered sibling.
-            let _ = disposition(&temp, true);
-        }
         drop(original);
         drop(temp);
         drop(journal);
         if !cleaned {
             // Best effort immediate rollback; an external claimant in the name
             // gap is NEVER overwritten. Ambiguous records remain for recovery.
-            let _ = recover_one(&journal_path);
+            // A failure reported to the caller disposes its temp, since the
+            // editor still holds the text.
+            let _ = recover_one(&journal_path, false);
         }
         committed.map(|()| ReplaceOutcome::Replaced(new))
     }
@@ -759,7 +756,7 @@ mod win {
     fn matches(file: &mut File, snap: &Snapshot) -> io::Result<()> {
         verify(file, snap).map_err(as_io)
     }
-    fn recover_one(journal_path: &Path) -> io::Result<Vec<PathBuf>> {
+    fn recover_one(journal_path: &Path, keep_temp: bool) -> io::Result<Vec<PathBuf>> {
         let mut journal = open(journal_path)?;
         regular(&journal).map_err(as_io)?;
         let (_, bytes) = read_handle(&mut journal, 1024)?;
@@ -817,9 +814,12 @@ mod win {
             // Otherwise the save committed and its file was moved away later:
             // nothing remains to reconcile but the journal itself.
         }
-        // A Save As (no original) that never committed: the verified temp is the
-        // only on-disk copy of the text, so keep it as a visible sibling (#313).
-        if old.is_none() {
+        // A save that crashed before commit leaves the verified temp holding the
+        // text the user was saving: keep it as a visible sibling instead of
+        // deleting it (#313 Save As; #328 in-place replace, whose original stays
+        // in place or was rolled back above). A failure reported to the caller
+        // disposes its temp instead, because the editor still holds the text.
+        if keep_temp {
             if let Some(f) = temp.take() {
                 let kept = recovered_name(&dest);
                 rename(&f, &kept)?;
@@ -879,7 +879,7 @@ mod win {
             let name = path.file_name().unwrap().to_string_lossy();
             if name.starts_with(".mdv-replace-") && name.ends_with(".journal") {
                 // One stuck journal must not block the others in this folder.
-                match recover_one(&path) {
+                match recover_one(&path, true) {
                     Ok(paths) => touched.extend(paths),
                     Err(e) => {
                         first_error.get_or_insert(e);
@@ -1134,6 +1134,7 @@ mod win {
             );
             let ReplaceOutcome::Replaced(new) = replace_if_unchanged(&path, &snap, NEW).unwrap();
             assert_eq!(fs::read(&path).unwrap(), NEW);
+            assert!(recovered(path.parent().unwrap()).is_empty());
             assert_ne!(snap.file_id, new.file_id);
             assert_eq!(snapshot_read(&path, 8).unwrap().0, new);
             assert!(matches!(
@@ -1340,6 +1341,7 @@ mod win {
                     assert_eq!(batch.documents[0].text.as_bytes(), OLD);
                 }
                 assert_eq!(fs::read(&path).unwrap(), OLD);
+                assert_eq!(recovered(path.parent().unwrap()), vec![NEW.to_vec()]);
                 assert_clean(path.parent().unwrap());
             }
         }
@@ -1370,6 +1372,7 @@ mod win {
                     fs::read(&path).unwrap(),
                     if stage == Stage::Cleanup { NEW } else { OLD }
                 );
+                assert!(recovered(path.parent().unwrap()).is_empty(), "{stage:?}");
                 assert_clean(path.parent().unwrap());
 
                 let (dir, path) = fixture();
@@ -1400,6 +1403,12 @@ mod win {
                 assert_eq!(
                     fs::read(&path).unwrap(),
                     if stage == Stage::Cleanup { NEW } else { OLD }
+                );
+                let durable = matches!(stage, Stage::RenameAside | Stage::RenameIntoPlace);
+                assert_eq!(
+                    recovered(path.parent().unwrap()),
+                    if durable { vec![NEW.to_vec()] } else { vec![] },
+                    "{stage:?}"
                 );
                 assert_clean(path.parent().unwrap());
                 eprintln!("FAULT {stage:?}: injected=1 crash=1 recovered=2");
@@ -1752,8 +1761,45 @@ mod win {
             fs::write(&path, EXTERNAL).unwrap();
             recover_journal(path.parent().unwrap()).unwrap();
             assert_eq!(fs::read(&path).unwrap(), EXTERNAL);
-            assert_eq!(recovered(path.parent().unwrap()), vec![OLD.to_vec()]);
+            let mut kept = recovered(path.parent().unwrap());
+            let mut expected = vec![OLD.to_vec(), NEW.to_vec()];
+            kept.sort();
+            expected.sort();
+            assert_eq!(kept, expected);
             assert_clean(path.parent().unwrap());
+        }
+        #[test]
+        fn crashed_replace_before_commit_keeps_the_temp_as_a_recovered_sibling() {
+            // #328: the original stays in place (or is rolled back from the
+            // aside) and the uncommitted text is kept as a visible sibling.
+            for stage in [Stage::RenameAside, Stage::RenameIntoPlace] {
+                let (dir, path) = crash_fixture(stage);
+                if stage == Stage::RenameAside {
+                    assert_eq!(fs::read(&path).unwrap(), OLD);
+                } else {
+                    assert!(!path.exists(), "the original was left aside");
+                }
+                recover_journal(path.parent().unwrap()).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), OLD, "{stage:?}");
+                assert_eq!(
+                    recovered(path.parent().unwrap()),
+                    vec![NEW.to_vec()],
+                    "{stage:?}"
+                );
+                let names: Vec<_> = fs::read_dir(path.parent().unwrap())
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.contains("(MDviewer recovered "))
+                    .collect();
+                assert_eq!(names.len(), 1, "{stage:?}: {names:?}");
+                assert!(names[0].starts_with("résumé (MDviewer recovered "));
+                assert!(names[0].ends_with(").md"));
+                assert_clean(path.parent().unwrap());
+                assert!(recover_journal(path.parent().unwrap()).unwrap().is_empty());
+                assert_eq!(recovered(path.parent().unwrap()), vec![NEW.to_vec()]);
+                drop(dir);
+            }
         }
         fn artifact(path: &Path, extension: &str) -> PathBuf {
             fs::read_dir(path.parent().unwrap())
@@ -1772,7 +1818,7 @@ mod win {
                 assert_eq!(fs::read(&path).unwrap(), EXTERNAL);
                 assert!(recover_journal(path.parent().unwrap()).unwrap().is_empty());
                 assert_clean(path.parent().unwrap());
-                let recovered: Vec<_> = fs::read_dir(path.parent().unwrap())
+                let mut recovered: Vec<_> = fs::read_dir(path.parent().unwrap())
                     .unwrap()
                     .filter_map(Result::ok)
                     .filter(|e| {
@@ -1782,9 +1828,13 @@ mod win {
                     })
                     .map(|e| fs::read(e.path()).unwrap())
                     .collect();
+                recovered.sort();
                 if stage == Stage::RenameIntoPlace {
-                    // An outside file took the name in the gap: the original survives beside it.
-                    assert_eq!(recovered, vec![OLD.to_vec()]);
+                    // An outside file took the name in the gap: the original and
+                    // the uncommitted replacement temp both survive beside it.
+                    let mut expected = vec![OLD.to_vec(), NEW.to_vec()];
+                    expected.sort();
+                    assert_eq!(recovered, expected);
                 } else {
                     // Our committed file was edited after the crash: the commit stands.
                     assert!(recovered.is_empty());
