@@ -157,6 +157,12 @@ describe("XML readable view (D7)", () => {
       ["<!DOCTYPE a><!DOCTYPE b><r/>", "Only one DOCTYPE", 1, 13],
       ["<!-- a -- b --><r/>", "comments cannot contain", 1, 1],
       ["\u00a0<a/>", "Text before the root element.", 1, 1],
+      ["<a>\u0000</a>", "Invalid XML character U+0000", 1, 4],
+      ['<a b="\u0001"/>', "Invalid XML character U+0001", 1, 7],
+      ["<a><!-- \uFFFF --></a>", "Invalid XML character U+FFFF", 1, 9],
+      ["<a><![CDATA[\u0000]]></a>", "Invalid XML character U+0000", 1, 13],
+      ["<a>]]></a>", 'cannot contain "]]>"', 1, 4],
+      ['<a b="1" b="2"/>', 'Attribute "b" appears more than once', 1, 10],
       ["", "This file has no root element.", 1, 1],
     ];
     for (const [source, message, line, column] of cases) {
@@ -215,6 +221,19 @@ describe("XML readable view (D7)", () => {
     expect(text).toContain('a="x\u00a0y"');
     expect(text).toContain("— \u00a0");
     expect([...root.querySelectorAll("li")].every(li => !(li.textContent ?? "").includes("DOCTYPE"))).toBe(true);
+  });
+
+  it("keeps Unicode line/paragraph separators and BOM as XML content", () => {
+    const source = `<r a="x\u2028y\uFEFF">p\u2029q\u2028</r>`;
+    const view = toReadable(source, "xml", { fileName: "separators.xml" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain('a="x&#8232;y&#65279;"');
+    expect(view.markdown).toContain("— p&#8233;q&#8232;");
+    const root = rendered(view.markdown);
+    clean(root);
+    const text = textOf(root);
+    expect(text).toContain('a="x\u2028y\uFEFF"');
+    expect(text).toContain("p\u2029q\u2028");
   });
 
   it("shows a deep subtree as one fenced XML block instead of nesting past renderer limits", () => {
@@ -461,6 +480,18 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(cut.markdown).toContain("3 cues, 1 not valid");
     expect(cut.markdown).toContain("Showing 1 of 2 cues.");
     expect(cut.markdown).toContain("Cue has no timing line");
+  });
+
+  it("bounds stored subtitle problems while counting every invalid block", () => {
+    const good = "1\n00:00:01,000 --> 00:00:02,000\nGood\n\n";
+    const many = toReadable(good + "x\n\n".repeat(5_000), "subtitle", { fileName: "many.srt" });
+    expect(many.problems).toHaveLength(100);
+    expect(many.markdown).toContain("5,001 cues, 5000 not valid");
+    expect(many.markdown).toContain("And 4,900 more problems.");
+    const invalid = toReadable("x\n\n".repeat(5_000), "subtitle", { fileName: "invalid.srt" });
+    expect(invalid.problems).toHaveLength(100);
+    expect(invalid.markdown).toContain("invalid document");
+    expect(invalid.markdown).toContain("Line 1, column 1: Cue has no timing line");
   });
 
   it("never lets subtitle text create Markdown or HTML structure", () => {

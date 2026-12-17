@@ -86,9 +86,10 @@ function parseName(source: string, start: number, limit: number): number {
 
 const PREDEFINED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
-// XML allows Unicode spaces (NBSP, em space, ideographic space) as content, but Markdown,
-// HTML and the output's trailing trim would collapse or drop them; keep them as entities.
-const UNICODE_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+// XML allows Unicode spaces (NBSP, em space, ideographic space) and JS treats line/paragraph
+// separators and the BOM as trim/line-break whitespace; Markdown, HTML and the output's
+// trailing trim would collapse or drop them, so keep them as entities.
+const UNICODE_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2028\u2029\ufeff]/g;
 function xmlCell(text: string): string {
   return cellText(text).replace(UNICODE_SPACE, char => `&#${char.codePointAt(0)};`);
 }
@@ -160,6 +161,16 @@ function parseXml(source: string): Parsed {
   const after: XmlMisc[] = [];
   const stack: XElement[] = [];
 
+  // XML 1.0 Char: raw control characters, unpaired surrogates and U+FFFE/U+FFFF are not
+  // well-formed anywhere in the document, including text, attributes, comments and CDATA.
+  for (let at = 0; at < n;) {
+    const code = source.codePointAt(at)!;
+    if (!validXmlChar(code)) {
+      throw new ParseError(`Invalid XML character U+${code.toString(16).toUpperCase().padStart(4, "0")}.`, at);
+    }
+    at += code > 0xffff ? 2 : 1;
+  }
+
   const appendText = (decoded: string): void => {
     const parent = stack[stack.length - 1];
     if (!parent) return;
@@ -180,6 +191,10 @@ function parseXml(source: string): Parsed {
           throw new ParseError("Text before the root element.", i + m.index);
         }
       } else {
+        const literalEnd = raw.indexOf("]]>");
+        if (literalEnd >= 0) {
+          throw new ParseError("Character data cannot contain \"]]>\"; write &gt; instead.", i + literalEnd);
+        }
         appendText(decodeReferences(raw, i, false));
       }
       i = next;
@@ -311,6 +326,7 @@ function parseXml(source: string): Parsed {
       }
       if (!char) throw new ParseError(`Start tag <${name}> is not closed.`, j);
       if (!spaced) throw new ParseError(`Attributes in <${name}> must be separated by whitespace.`, j);
+      const attrStart = j;
       const attrEnd = parseName(source, j, n);
       if (attrEnd < 0) throw new ParseError(`Invalid attribute name in <${name}>.`, j);
       const attrName = source.slice(j, attrEnd);
@@ -329,7 +345,7 @@ function parseXml(source: string): Parsed {
       if (unescaped >= 0) {
         throw new ParseError(`Attribute "${attrName}" value contains an unescaped "<"; write &lt; instead.`, valueStart + unescaped);
       }
-      if (seen.has(attrName)) throw new ParseError(`Attribute "${attrName}" appears more than once on <${name}>.`, j);
+      if (seen.has(attrName)) throw new ParseError(`Attribute "${attrName}" appears more than once on <${name}>.`, attrStart);
       seen.add(attrName);
       const value = decodeReferences(rawValue, valueStart, true);
       attrs.push({ name: attrName, value });
