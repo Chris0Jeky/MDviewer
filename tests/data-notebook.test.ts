@@ -557,4 +557,77 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect([...root.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["print('next')"]);
     expect(strongTexts(root)).toEqual(["In [5]"]);
   });
+
+  it("isolates reference labels, footnotes, lists and unclosed HTML per cell", () => {
+    const notebook = (cells: object[]) => JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } }, cells,
+    });
+    const markdown = (source: string) => ({ cell_type: "markdown", source });
+    const code = (source: string, count = 1) => ({ cell_type: "code", execution_count: count, source, outputs: [] });
+
+    // A closed fence whose text is the probe sentinel must not get a false closer.
+    const probe = toReadable(notebook([
+      markdown("```\nmdviewer-cell-boundary-probe-9f3c2\n```"),
+      markdown("after probe"),
+    ]), "notebook", { fileName: "probe.ipynb" });
+    expect(probe.markdown).not.toContain("```\n```");
+    expect(textOf(rendered(probe.markdown))).toContain("after probe");
+
+    // Unclosed raw HTML elements close at the cell boundary.
+    const html = toReadable(notebook([
+      markdown("<details>\n<summary>More</summary>\nInside"),
+      code("print('outside')", 2),
+    ]), "notebook", { fileName: "html.ipynb" });
+    const htmlRoot = rendered(html.markdown);
+    expect(htmlRoot.querySelector("details")?.textContent).toContain("Inside");
+    expect(htmlRoot.querySelector("details")?.textContent).not.toContain("outside");
+    expect(textOf(htmlRoot)).toContain("print('outside')");
+
+    // Reference definitions and shortcut/collapsed references stay local to their cell.
+    const refs = toReadable(notebook([
+      markdown("[r]: https://one.example\n[one]: https://one.example\n\nUse [r] and [one]."),
+      markdown("[r]: https://two.example\n\nUse [text][r], [r][] and [r], not `[r]` or [gone][one]."),
+    ]), "notebook", { fileName: "refs.ipynb" });
+    const refsRoot = rendered(refs.markdown);
+    const links = [...refsRoot.querySelectorAll("a")]
+      .filter(node => node.getAttribute("href")?.startsWith("https://"))
+      .map(node => [node.textContent, node.getAttribute("href")]);
+    expect(links).toEqual([
+      ["r", "https://one.example"],
+      ["one", "https://one.example"],
+      ["text", "https://two.example"],
+      ["r", "https://two.example"],
+      ["r", "https://two.example"],
+    ]);
+    expect([...refsRoot.querySelectorAll("code")].map(node => node.textContent)).toEqual(["[r]"]);
+    expect(textOf(refsRoot)).toContain("[gone][one]");
+
+    // A footnote definition does not absorb an indented next cell.
+    const footnotes = toReadable(notebook([
+      markdown("Note[^1]\n\n[^1]: first"),
+      markdown("    indented second cell"),
+    ]), "notebook", { fileName: "foot.ipynb" });
+    const footRoot = rendered(footnotes.markdown);
+    expect(footRoot.querySelector(".footnotes")?.textContent).toContain("first");
+    expect(footRoot.querySelector(".footnotes")?.textContent).not.toContain("indented second cell");
+    expect([...footRoot.querySelectorAll("pre")].map(node => node.textContent ?? "").join("")).toContain("indented second cell");
+
+    // An indented next cell does not continue a previous list or its unclosed nested fence.
+    const list = toReadable(notebook([
+      markdown("- item"),
+      markdown("  continued?"),
+    ]), "notebook", { fileName: "list.ipynb" });
+    const listRoot = rendered(list.markdown);
+    expect(listRoot.querySelector("li")?.textContent).toContain("item");
+    expect(listRoot.querySelector("li")?.textContent).not.toContain("continued");
+
+    const nestedFence = toReadable(notebook([
+      markdown("- item\n  ```js\n  const x = 1"),
+      markdown("  after fence"),
+    ]), "notebook", { fileName: "nested-fence.ipynb" });
+    const nestedRoot = rendered(nestedFence.markdown);
+    expect(nestedRoot.querySelector("li")?.textContent).not.toContain("after fence");
+    expect([...nestedRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").trim())).toEqual(["const x = 1"]);
+    expect(textOf(nestedRoot)).toContain("after fence");
+  });
 });
