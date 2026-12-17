@@ -74,8 +74,12 @@ export default defineConfig({
         // that feature. 8 MiB keeps real headroom over the largest emitted assets — the
         // ~4.4 MiB PDFium wasm and the entry/Mermaid chunks.
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-        // A single-page app: any offline navigation resolves to the shell.
+        // A single-page app: any offline navigation resolves to the shell, except the
+        // companion shell entry /desktop.html, which is its own precached HTML entry.
+        // Without the denylist the navigation route serves index.html for /desktop.html
+        // even after the worker is active (Codex P1 on #357).
         navigateFallback: "index.html",
+        navigateFallbackDenylist: [/\/desktop\.html$/],
         // Required for the update prompt to work, not a nicety. In "prompt" mode the reload is
         // driven by a `controlling` event, which only fires for a page the worker controls.
         // Without clientsClaim the very first (uncontrolled) page load can show the prompt but

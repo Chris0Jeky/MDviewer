@@ -1,0 +1,5 @@
+{"ts":"2026-11-12T09:00:00.120Z","level":"info","msg":"server started","port":8080}
+{"ts":"2026-11-12T09:00:01.004Z","level":"warn","msg":"slow query","ctx":{"ms":812,"table":"notes"}}
+{"ts":"2026-11-12T09:00:02.500Z","level":"error","msg":"upload failed","ctx":{"code":"E_SIZE","limit":25000000},"stack":"Error: too large\n    at upload (server.js:41:9)\n    at handle (server.js:12:3)"}
+not json at all
+{"ts":"2026-11-12T09:00:03.000Z","level":"info","msg":"server stopped"}

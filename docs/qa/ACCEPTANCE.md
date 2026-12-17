@@ -3,16 +3,19 @@
 Owner decision 2026-11-13: mechanical acceptance checks are agent QA work, not owner tasks (see
 `ACTION_ITEMS.md`, "Delegated to agent QA"). This file maps every former human step to the strongest
 check that replaces it and records the latest result. **Delegated is not accepted:** a row passes
-only with evidence; a row no agent can check says "not verified (no agent can check it; owner
-decision 2026-11-13 not to be asked)" and never counts as a pass.
+only with evidence: a hosted CI check, a committed artifact under `evidence/`, or an explicit
+**agent-reported, no artifact retained** observation. A row no agent can check says "not verified
+(no agent can check it; owner decision 2026-11-13 not to be asked)" and never counts as a pass.
 
 Check kinds, strongest first: **CI** an automated test in hosted CI (web Chromium, Firefox
 authoring, desktop Chromium, native Windows smoke); **Script** a scripted local run (UI Automation
-under `run-all.ps1`, a real installer in an isolated place); **Session** a time-boxed exploratory
-session with a written charter and evidence. A step about feel or perception names its measurable
-proxy and what the proxy does not cover.
+under `scripts/qa/run-all.ps1`, a real installer in an isolated place); **Session** a time-boxed
+exploratory session with a written charter and recorded observations (an artifact is linked when
+one was retained; otherwise the row says **agent-reported, no artifact retained**). A step about
+feel or perception names its measurable proxy and what the proxy does not cover.
 
-Status values: *pass* (evidence linked), *fail* (issue linked), *not run*, *not verified* (as above).
+Status values: *pass* (CI or a recorded observation, with a linked artifact or marked **agent-reported,
+no artifact retained**), *fail* (issue linked), *not run*, *not verified* (as above).
 
 ## How a QA session runs
 
@@ -22,7 +25,7 @@ Status values: *pass* (evidence linked), *fail* (issue linked), *not run*, *not 
   checklist, front matter, nested and numbered task lists, tables, callouts, code, a Unicode path,
   chat and agent JSONL transcripts, JSON, YAML with two documents, TOML, CSV, TSV, a log, an empty
   file) plus a rich file with local images, Mermaid and math above task lists
-  ([make_corpus.py](make_corpus.py), [make_rich.py](evidence/2026-11-13/make_rich.py)). Never read, copy or screenshot the owner's documents.
+  ([make_corpus.py](make_corpus.py), [make_rich.py](make_rich.py)). Never read, copy or screenshot the owner's documents.
 - **Owner state (Windows):** before a launch, stop if any `mdviewer` process runs (it is the
   owner's). `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json` also holds the owner's remembered
   session, which the app reopens at start-up, so a copy alone is not enough: **move** it aside so the
@@ -43,7 +46,10 @@ Status values: *pass* (evidence linked), *fail* (issue linked), *not run*, *not 
 invented corpus. Live site `51b9758` (deployment `bf04155f`), read-only, in a visible real Chromium
 session (`navigator.webdriver` false) and two throwaway Firefox profiles (GPC on and off).
 Findings: #334 reproduced (failing test attached), #335 observed, new #341, #342, #343 (all `qa`).
-Evidence: [`evidence/2026-11-13/`](evidence/2026-11-13/).
+Retained artifacts: [`evidence/2026-11-13/`](evidence/2026-11-13/) (screenshots for #334, #335 and
+#341). Other raw captures from this pass (request bodies, Firefox HTTP logs, UI Automation logs)
+stayed outside the repository and are not committed; rows based on them are marked
+**agent-reported, no artifact retained**.
 
 CI shorthand: **VERIFY** `Typecheck · Lint · Unit · Build` (Vitest), **E2E** `E2E (Playwright ·
 Chromium · production build)`, **FF** `Authoring (Firefox · production builds)`, **DREAD** `Desktop
@@ -59,15 +65,15 @@ Ctrl+S; change the file on disk while open; open every data kind; compare bytes 
 
 | # | Step | Strongest check | Coverage | Latest result |
 | --- | --- | --- | --- | --- |
-| 1 | Get the build, run it | DWIN builds and smoke-launches the portable exe | partial: installer never run (#169 A) | pass, portable `df946bc` |
-| 2 | Tick a box in a bound file | DWIN `scripts/desktop-smoke.ps1` (UIA toggle); `tests/actionable-writeback.test.ts` | partial: no scroll assertion | **fail #334**: view jumps when images or diagrams sit above the box |
-| 3 | Only that box changed on disk, endings kept | DWIN smoke exact CRLF bytes; Rust `only_the_patched_line_changes_in_every_encoding_and_ending_mix` | full | pass: one byte on LF, CRLF, CRLF+BOM (Script `run-all.ps1` and Session) |
-| 4 | Second tick, Undo within 10 s, bytes restored | DWIN smoke `undoneExactBytes` | partial: discoverability and focus | pass on bytes; **#335** hard to find, **#342** focus lost after Undo |
-| 5 | Edit, change a line, Ctrl+S in place | `tests/desktop-owned-save.test.ts`; Rust round trip | partial: no native edit + Ctrl+S | pass (Session: only the edit and the earlier tick differ) |
-| 6 | `.json` readable; Edit shows raw; save unchanged | d-e2e/data.spec (two tests); DWIN smoke | full | pass (Script: JSON, YAML, TOML, CSV, JSONL, text) |
-| 7 | Transcript reads as turns | d-e2e/data.spec "a transcript-shaped JSON Lines file reads as a conversation" | full for structure | pass; thinking blocks collapsed by design |
-| — | Live reload while open | d-e2e reload tests | partial | pass (Session: an external append appeared in Edit) |
-| — | Agent-written Markdown renders well | none | none | **#343** GitHub alerts render as text; **#341** false "Blocked N" banner for local images |
+| 1 | Get the build, run it | DWIN builds and smoke-launches the portable exe | partial: installer never run (#169 A) | pass, portable `df946bc` (agent-reported, no artifact retained) |
+| 2 | Tick a box in a bound file | DWIN `scripts/desktop-smoke.ps1` (UIA toggle); `tests/actionable-writeback.test.ts` | partial: no scroll assertion | **fail #334**: view jumps when images or diagrams sit above the box ([before](evidence/2026-11-13/334-1-before-tick.png), [after](evidence/2026-11-13/334-2-after-tick.png), [undo](evidence/2026-11-13/334-3-after-undo.png)) |
+| 3 | Only that box changed on disk, endings kept | DWIN smoke exact CRLF bytes; Rust `only_the_patched_line_changes_in_every_encoding_and_ending_mix` | full | pass: one byte on LF, CRLF, CRLF+BOM (Script `scripts/qa/run-all.ps1` and Session; agent-reported, no artifact retained) |
+| 4 | Second tick, Undo within 10 s, bytes restored | DWIN smoke `undoneExactBytes` | partial: discoverability and focus | pass on bytes (agent-reported, no artifact retained); **#335** hard to find ([screenshot](evidence/2026-11-13/335-undo-notice.png)), **#342** focus lost after Undo |
+| 5 | Edit, change a line, Ctrl+S in place | `tests/desktop-owned-save.test.ts`; Rust round trip | partial: no native edit + Ctrl+S | pass (Session: only the edit and the earlier tick differ; agent-reported, no artifact retained) |
+| 6 | `.json` readable; Edit shows raw; save unchanged | d-e2e/data.spec (two tests); DWIN smoke | full | pass (Script: JSON, YAML, TOML, CSV, JSONL, text; agent-reported, no artifact retained) |
+| 7 | Transcript reads as turns | d-e2e/data.spec "a transcript-shaped JSON Lines file reads as a conversation" | full for structure | pass; thinking blocks collapsed by design (agent-reported, no artifact retained) |
+| — | Live reload while open | `tests/desktop-live-reload.test.ts` "a clean document follows its file and keeps the reading position" and "a clean workspace document reloads into the editor, not only the store" | partial (Vitest with a stubbed host watcher; no native launch) | pass (Session: an external append appeared in Edit; agent-reported, no artifact retained) |
+| — | Agent-written Markdown renders well | none | none | **#343** GitHub alerts render as text (agent-reported, no artifact retained); **#341** false "Blocked N" banner for local images ([screenshot](evidence/2026-11-13/local-images-false-blocked-banner.png)) |
 
 Not verified (no agent can check it; owner decision 2026-11-13 not to be asked): how the build
 feels on the owner's own documents, which stay private.
@@ -79,11 +85,11 @@ other origins and while the page is hidden); a fresh profile for the GPC pair. N
 
 | # | Step | Strongest check | Coverage | Latest result |
 | --- | --- | --- | --- | --- |
-| 1 | Bar at top, toolbar below, no scroll | e2e/pulseboard-bar.spec; `tests/pulse.test.ts` | partial (SDK simulated) | pass (Chromium: bar shown, `scrollHeight` equals the viewport; Firefox control profile: bar shown) |
-| 2 | Choose, OK, Beta button, Escape | e2e/pulseboard-bar.spec (simulated) | partial | pass (three switches; OK collapses to "Beta" beside "Local session"; the button reopens the switches; Escape closes them and returns focus) |
-| 3 | Payloads only closed enums, no content | `tests/pulse.test.ts`, `tests/pulse-egress.test.ts` (SDK stubbed) | partial | pass: 7 captured request bodies after sample, view, theme, Print and Download PDF hold only `doc.opened {source: sample, sizeBucket: 1-10k}`, `view.mode`, `theme.changed`, `page.view`, `export.print_requested`, `export.pdf_completed {pages: 4}` and counts with device, scheme, visit, referrer and campaign enums; no text, file name or heading; nothing sent before consent |
-| 4 | No bar or Beta button in print | e2e/pulseboard-bar.spec (emulated print) | partial | pass on CSS: the live `@media print` rule hides `[data-pulseboard-bar]` and `#toolbar` (which holds the button); a real print preview was not inspected |
-| 5 | GPC on: no bar, no request | `tests/pulse-egress.test.ts` privacy cases | full at SDK level | pass: fresh Firefox profile with GPC (`Sec-GPC: 1` sent), 384 site requests and 0 to the collector, no top bar; control profile without GPC: bar shown and 3 collector requests |
+| 1 | Bar at top, toolbar below, no scroll | e2e/pulseboard-bar.spec; `tests/pulse.test.ts` | partial (SDK simulated) | pass (Chromium: bar shown, `scrollHeight` equals the viewport; Firefox control profile: bar shown; agent-reported, no artifact retained) |
+| 2 | Choose, OK, Beta button, Escape | e2e/pulseboard-bar.spec (layout simulated; real SDK panel/Escape) | partial (browser harness, not the live site) | pass (three switches; OK collapses to "Beta" beside "Local session"; the button reopens the switches; Escape closes them and returns focus; live observation agent-reported, no artifact retained) |
+| 3 | Payloads only closed enums, no content | `tests/pulse.test.ts`, `tests/pulse-egress.test.ts` (SDK stubbed) | partial | pass: 7 captured request bodies after sample, view, theme, Print and Download PDF hold only `doc.opened {source: sample, sizeBucket: 1-10k}`, `view.mode`, `theme.changed`, `page.view`, `export.print_requested`, `export.pdf_completed {pages: 4}` and counts with device, scheme, visit, referrer and campaign enums; no text, file name or heading; nothing sent before consent (agent-reported, no artifact retained; raw request bodies not committed) |
+| 4 | No bar or Beta button in print | e2e/pulseboard-bar.spec (emulated print) | partial | partial on CSS: the live `@media print` rule hides `[data-pulseboard-bar]` and `#toolbar` (which holds the button); a real print preview was not inspected (agent-reported, no artifact retained) |
+| 5 | GPC on: no bar, no request | `tests/pulse-egress.test.ts` privacy cases | full at SDK level | pass: fresh Firefox profile with GPC (`Sec-GPC: 1` sent), 384 site requests and 0 to the collector, no top bar; control profile without GPC: bar shown and 3 collector requests (agent-reported, no artifact retained) |
 
 With GPC on, the small "Beta" privacy-choices button still shows in the toolbar; it sends nothing.
 Filed upstream-bound as #353 (the button comes from the Pulseboard SDK).
@@ -101,20 +107,20 @@ site; a live Session repeats the partial rows.
 | 4a | Zoom 50/100/Fit, `aria-pressed` | e2e/canvas-chrome.spec (three tests) | full | CI |
 | 4b | Page chip tracks scrolling | e2e/canvas-chrome.spec; e2e/golden-path.spec | full | CI |
 | 4c | `.txt` drop shows "skipped" | e2e/empty-error.spec; `tests/skippedFileWarnings.test.ts` | partial (no literal `.txt` drop) | not run live |
-| 4d | Download PDF progress, both buttons disabled | e2e/export.spec; e2e/export-status.spec | partial (`.export-primary` not asserted) | Download PDF pass live (valid 4-page `%PDF-1.3` file); button states not observed live |
+| 4d | Download PDF progress, both buttons disabled | e2e/export.spec; e2e/export-status.spec | partial (`.export-primary` not asserted) | Download PDF pass live (valid 4-page `%PDF-1.3` file; Session, agent-reported, no artifact retained); button states not observed live |
 | 4e | Settings change keeps scroll | e2e/canvas-chrome.spec | full | CI |
 | 4f | Footnotes at the page foot | e2e/footnotes.spec; e2e/footnote-targets.spec | full | CI |
 | 4g | TOC after H1, leaders to right-aligned numbers | e2e/toc.spec | partial (no pixel check) | not run live |
 | 4h | Task checks visible | e2e/tasklist.spec | full | CI |
 | 4i | Empty `.md` notice | e2e/empty-error.spec; d-e2e/notices.spec | full | CI |
-| 5a | PWA install, icon and name | `tests/head-contract.test.ts` | partial (no real install) | pass on installability: manifest `MDviewer`, `standalone`, start `/`, 192, 512 and maskable icons all 200, service worker active and controlling; the browser's install dialog was not run |
-| 5b | Offline reload, print still makes sheets | e2e/offline.spec; e2e/export-offline.spec (bundle) | full on the bundle | pass on readiness: all 85 same-origin resources the live page used are in the Workbox precache (183 entries); a true network-off reload was not achieved live (the Firefox dead-proxy attempt did not prove isolation, so it is not counted) |
+| 5a | PWA install, icon and name | `tests/head-contract.test.ts` | partial (no real install) | pass on installability: manifest `MDviewer`, `standalone`, start `/`, 192, 512 and maskable icons all 200, service worker active and controlling; the browser's install dialog was not run (Session, agent-reported, no artifact retained) |
+| 5b | Offline reload, print still makes sheets | e2e/offline.spec; e2e/export-offline.spec (bundle) | full on the bundle | pass on readiness: all 85 same-origin resources the live page used are in the Workbox precache (183 entries); a true network-off reload was not achieved live (the Firefox dead-proxy attempt did not prove isolation, so it is not counted) (Session, agent-reported, no artifact retained) |
 | 5c | Update toast, Reload applies | `tests/update-prompt.test.ts` (jsdom) | partial | not run: needs two live deployments (waits on AI-9) |
 | 6 | Dark theme keeps print code light, also in Download PDF | e2e/theme-paper.spec | partial (no PDF assertion) | not run |
 | 7 | Title page off shows header and number | e2e/running-header.spec | full | CI |
 
 Print: `export.print_requested` fired with 4 page sheets present at the print call; the print
-dialog's output was not inspected.
+dialog's output was not inspected (Session, agent-reported, no artifact retained).
 
 ## AI-6 — Split workspace
 
@@ -127,7 +133,7 @@ metrics of both layers, and the repagination delay after typing stops.
 | # | Step | Strongest check | Coverage | Latest result |
 | --- | --- | --- | --- | --- |
 | 1 | Opens in Split | e2e/editor.spec | full | CI |
-| 2 | Continuous typing, caret exact | e2e/editor.spec (live typing, Shiki fence, backdrop aligned) | partial (no latency, no typed `:::note`) | not run (session interrupted) |
+| 2 | Continuous typing, caret exact | e2e/editor.spec (live typing, Shiki fence, backdrop aligned) | partial (no latency, no typed `:::note`) | CI for automated typing/caret checks (E2E and FF); charter proxy session not run (session interrupted) |
 | 3 | Dropped file editable, preview follows | e2e/editor.spec | full | CI (E2E and FF) |
 | 4 | Long paste, colours stay locked | e2e/editor.spec; e2e/editor-search.spec | full | CI (E2E and FF) |
 | 5 | Markdown, Preview, Split panes | e2e/editor.spec (two tests) | full | CI (E2E and FF) |
@@ -137,7 +143,7 @@ metrics of both layers, and the repagination delay after typing stops.
 | 9 | Print from Markdown mode not blank | e2e/editor.spec | full | CI |
 | 10 | Tab then Ctrl+Z | e2e/editor-edit-safety.spec | full | CI (E2E and FF) |
 | 11 | Dark theme, source colours follow | e2e/theme-paper.spec | full (Chromium) | CI |
-| 12 | Steps 2, 4, 10 in a second engine | FF job | full for Firefox | CI; Safari not run |
+| 12 | Steps 2, 4, 10 in a second engine | FF job (e2e/editor.spec, e2e/editor-edit-safety.spec) | partial: automated step 2/4/10 checks in Firefox CI; the step-2 latency proxy session was not run | CI; Safari not run |
 
 Not verified (no agent can check it; owner decision 2026-11-13 not to be asked): how typing feels
 to a person; Safari on macOS (no Mac on this host).
@@ -149,10 +155,10 @@ A box is ticked in #169 only when every one of its rows passed.
 | Box | Strongest check | Coverage | Latest result |
 | --- | --- | --- | --- |
 | A Install and uninstall (per-user NSIS) | Script in Windows Sandbox or a VM: installer and uninstaller; record Windows and WebView2 versions, install path, SmartScreen with Mark-of-the-Web, user files kept after uninstall | none in CI | not run (needs an isolated place) |
-| B Explorer Open, Open with, default for `.md` and `.markdown`, spaces and Unicode, second instance | DWIN smoke (Unicode launch, UTF-16 forward, one host); Rust argument tests | partial (associations none) | associations not run (needs an isolated place); second-instance forward pass (Session) |
+| B Explorer Open, Open with, default for `.md` and `.markdown`, spaces and Unicode, second instance | DWIN smoke (Unicode launch, UTF-16 forward, one host); Rust argument tests | partial (associations none) | associations not run (needs an isolated place); second-instance forward pass (Session; agent-reported, no artifact retained) |
 | C Keyboard: Ctrl+N, Ctrl+F/H, Escape, Undo/Redo, switching, Ctrl+S | d-e2e/shell.spec, d-e2e/authoring-accessibility.spec, d-e2e/new-document.spec, e2e/editor-search.spec, e2e/document-shortcuts.spec (also FF) | partial (browsers, not WebView2; native Ctrl+S key) | not run in WebView2 |
 | C Narrator | Session: UI Automation names, roles and focus order in reading and editing, plus an `accessibility-auditor` pass | partial (no speech) | not run |
-| D Print vs Download PDF: code, equations, diagrams, tables, footnotes | e2e/nocutoff.spec, e2e/pagination-completeness.spec, e2e/raster-visual.spec, e2e/raster-footnotes.spec, d-e2e/reader.spec, DWIN PDF save | partial (equations in Download PDF; a Windows print driver) | not run; Session: Microsoft Print to PDF output compared page by page with Download PDF |
+| D Print vs Download PDF: code, equations, diagrams, tables, footnotes | e2e/nocutoff.spec, e2e/pagination-completeness.spec, e2e/raster-visual.spec, e2e/raster-footnotes.spec, d-e2e/reader.spec, DWIN PDF save | partial (equations in Download PDF; a Windows print driver) | box not run; Session compared Microsoft Print to PDF output page by page with Download PDF (agent-reported, no artifact retained) |
 
 Not verified (no agent can check it; owner decision 2026-11-13 not to be asked): a physical
 printer; the quality of real Narrator speech.

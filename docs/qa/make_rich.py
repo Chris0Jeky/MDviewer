@@ -1,5 +1,6 @@
-import os, struct, zlib
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'run1')
+"""Invented rich QA document with local images, Mermaid and math. Usage: python -I make_rich.py [out dir]"""
+import os, struct, sys, tempfile, zlib
+out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), 'mdviewer-qa-rich')
 def png(path, w, h, rgb):
     raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))
     def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
@@ -13,6 +14,6 @@ for s in range(1, 9):
           '![figure %d](img/fig%d.png)' % (s, s % 3), '',
           '```mermaid', 'graph TD', '  A%d[Start] --> B%d[Check]' % (s, s), '  B%d --> C%d[Done]' % (s, s), '```', '',
           '```python', 'def step_%d(x):' % s, '    return x * %d' % s, '```', '',
-          '$$', '\sum_{i=1}^{%d} i = %d' % (s, s * (s + 1) // 2), '$$', '']
+          '$$', r'\sum_{i=1}^{%d} i = %d' % (s, s * (s + 1) // 2), '$$', '']
     L += ['- [ ] task %d.%d' % (s, t) for t in range(1, 7)] + ['']
 open(os.path.join(out, 'rich-plan.md'), 'w', newline='\r\n').write('\n'.join(L))
