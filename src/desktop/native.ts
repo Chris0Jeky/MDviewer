@@ -40,7 +40,11 @@ export interface LibraryView { recent: LibraryEntry[]; pinned: LibraryEntry[]; p
 export interface ProjectFile {
   id: string; name: string; relative: string; path: string;
   /** Last modified, Unix ms. */ modified: number;
-  /** CLAUDE.md, AGENTS.md, SKILL.md, .claude/agents/*.md, MEMORY.md, memory/*.md, HUMAN_TODO.md, ACTION_ITEMS.md, ORCHESTRATOR.md. */
+  /**
+   * Agent instruction/memory Markdown (CLAUDE.md, AGENTS.md, SKILL.md, .claude/agents/*.md,
+   * MEMORY.md, memory/*.md, HUMAN_TODO.md, ACTION_ITEMS.md, ORCHESTRATOR.md) or an agent data file
+   * (a data extension inside .claude, .codex or .agent-harness, or root .mcp.json).
+   */
   agent: boolean;
   /** Changed since it was last opened from the library or marked seen. */ unseen: boolean;
 }
@@ -96,6 +100,8 @@ export interface Host {
     unpin(id: string): Promise<void>;
     forget(id: string): Promise<void>;
     markSeen(id: string): Promise<void>;
+    /** Mark many entries seen in one store write (persists once instead of once per id). */
+    markSeenMany(ids: string[]): Promise<void>;
     /** Opens a folder picker; resolves to the new project's id or null on cancel. */
     addProject(): Promise<string | null>;
     clear(): Promise<void>;

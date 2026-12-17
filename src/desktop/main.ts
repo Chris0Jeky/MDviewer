@@ -11,7 +11,7 @@ import { native, type OpenBatch, type ReadResult, type SaveResult } from "./nati
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
 import { PdfTabs, isPdfFile, MAX_PDF_BYTES } from "./pdfs";
-import type { PdfView } from "../pdf";
+import type { PdfSession, PdfView } from "../pdf";
 import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
 import { mountTabs } from "./shell/tabs";
@@ -27,7 +27,7 @@ import { mountSelectionCopy } from "./reader/copy";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
 import { setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
-import { SaveCanceled, setDownloadDestination } from "../export/destination";
+import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
 import { downloadMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
 
@@ -61,6 +61,8 @@ const settings = loadSettings();
 const docs = new DesktopDocuments();
 // PDF tabs (PDF_WORKBENCH.md, P1). The view loads lazily; at most one is mounted at a time.
 const pdfs = new PdfTabs();
+/** Edit sessions (open document, journal, view state) kept per PDF tab until the tab closes. */
+const pdfSessions = new Map<string, PdfSession>();
 let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController } | null = null;
 /** A PDF is shown when one is active and no reader document is. */
 const pdfShown = (): boolean => !app && !!pdfs.active && !docs.reader.activeId;
@@ -118,6 +120,14 @@ function showActionNotice(notice: Notice | null): void {
     action.type = "button";
     action.className = "am-notice-action";
     action.textContent = notice.action.label;
+    if (notice.action.keys) {
+      const keys = document.createElement("kbd");
+      keys.className = "am-notice-keys";
+      keys.textContent = notice.action.keys;
+      action.append(" ", keys);
+      action.setAttribute("aria-keyshortcuts", notice.action.keys.replace("Ctrl", "Control"));
+      action.setAttribute("aria-label", notice.action.label); // the name stays "Undo"; the shortcut is its own property
+    }
     action.addEventListener("click", () => notice.action!.run());
     actionNotice.append(action);
   }
@@ -145,10 +155,20 @@ const writeback = createWriteback({
     return docs.applyReload(target, { outcome: "changed", text, generation, encoding: doc.binding.encoding, eol: doc.binding.eol });
   },
   setText: (doc, text) => { doc.text = text; doc.dirty = true; ++generation; syncDocuments(); },
-  // A write re-renders the document: return focus to the same control so keyboard users keep their place.
+  // A write patches only the changed block (as Edit typing does): a full render would reset and restore the
+  // offset across the code and diagram upgrades above it, and the view would jump (#334). Focus returns
+  // to the same control so keyboard users keep their place.
   rerender: () => {
     const key = (document.activeElement as HTMLElement | null)?.dataset?.amKey;
-    void render().then(() => {
+    // If the render cannot patch (the shown document is not the one recorded as rendered) it falls back
+    // to a full render, which restores the saved position: save this document's position first. A render
+    // already in flight has emptied the reader (busy): its own saved position is the real one, not 0.
+    const shown = docs.reader.active;
+    if (shown && content.getAttribute("aria-busy") !== "true") {
+      docs.reader.positions.set(shown.id, { ...docs.reader.positions.get(shown.id), reader: { scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft } });
+    }
+    syncEditor(); // a patch render leaves Edit's text alone; the write changed the source it shows
+    void render([], true).then(() => {
       if (key && !document.querySelector(".am-menu")) content.querySelector<HTMLElement>(`[data-am-key="${key}"]`)?.focus({ preventScroll: true });
     });
   },
@@ -156,6 +176,15 @@ const writeback = createWriteback({
   report,
 });
 setControlHandler((control, action) => { void writeback.change(control, action); });
+// Ctrl+Z in the reader undoes the last saved change (#335). Text fields keep their own undo, and Edit
+// and the workspace own Ctrl+Z there; a shortcut with nothing to undo is left to the browser.
+window.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.repeat || app || editing || modalOpen() || document.querySelector(".am-menu")) return;
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+  if (writeback.undoLast()) event.preventDefault();
+});
 
 // Screen theme: a fixed choice, or follow Windows (light or dark) when the setting says so.
 const systemDark = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -304,7 +333,7 @@ function followIfClean(target = docs.saveTarget()): void {
 function syncDocuments(): void {
   const { docs: open, active } = docs.list();
   const labels = documentLabels(open);
-  const pdfItems = app ? [] : pdfs.tabs.map(tab => ({ id: tab.id, label: tab.name, dirty: false }));
+  const pdfItems = app ? [] : pdfs.tabs.map(tab => ({ id: tab.id, label: tab.name, dirty: !!tab.dirty }));
   tabs.render([...open.map(doc => ({ id: doc.id, label: labels.get(doc.id)!, dirty: doc.dirty })), ...pdfItems],
     pdfShown() ? pdfs.activeId : active?.id ?? null, changingMode);
   const target = docs.saveTarget();
@@ -484,13 +513,18 @@ function showPdf(): void {
   scroll.hidden = true;
   pdfHost.hidden = false;
   if (pdfView?.id === tab.id) { void pdfView.view.then(view => view.showOutline(), () => undefined); return; }
-  closePdfView();
+  closePdfView(true);
   outline.replaceChildren();
   status.textContent = `Opening ${tab.name}…`;
   saveState.textContent = "";
   const abort = new AbortController();
+  const kept = pdfSessions.get(tab.id);
   const view = import("../pdf").then(module => module.mountPdf(pdfHost, {
     name: tab.name, bytes: tab.bytes, outline, openExternal: openWebLink, signal: abort.signal,
+    saveCopy: savePdfCopy, openPdf: openPdfBytes,
+    ...(kept ? { session: kept } : {}),
+    onSession: session => { pdfSessions.set(tab.id, session); },
+    onDirty: dirty => { tab.dirty = dirty; syncDocuments(); },
     status: text => { if (pdfView?.id === tab.id && pdfShown()) status.textContent = text; },
   }));
   const current = { id: tab.id, view, abort };
@@ -502,11 +536,39 @@ function showPdf(): void {
   });
 }
 
-function closePdfView(): void {
+/** Save PDF bytes as a copy: the host's save dialog on Windows, a download on the web. */
+async function savePdfCopy(bytes: Uint8Array, filename: string): Promise<void> {
+  const blob = new Blob([bytes.slice().buffer], { type: "application/pdf" });
+  const destination = getDownloadDestination();
+  if (destination) return destination(blob, filename);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  try { link.click(); } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+/** Open bytes made in the PDF view (Extract) as a new, unsaved PDF tab and show it. */
+function openPdfBytes(name: string, bytes: Uint8Array): void {
+  const problem = pdfs.add(name, bytes);
+  if (problem) { report(`${name}: ${problem}`); return; }
+  pdfs.activeId = pdfs.lastAdded;
+  pdfs.active!.dirty = true;
+  ++generation;
+  focusPdf();
+  void render();
+}
+
+/** Destroy the mounted PDF view; `keepDocument` keeps its tab's session alive for a later switch back. */
+function closePdfView(keepDocument = false): void {
   const current = pdfView;
   pdfView = null;
   current?.abort.abort();
-  void current?.view.then(view => view.destroy(), () => undefined);
+  void current?.view.then(view => view.destroy(keepDocument), () => undefined);
 }
 
 /** Fetch natively opened PDFs' bytes and add them as tabs; the last one shows unless Markdown came too. */
@@ -943,8 +1005,12 @@ function closeDocument(): void {
 function closeDocumentById(id: string): void {
   if (isPdfTab(id)) {
     if (changingMode) return;
+    const tab = pdfs.tabs.find(candidate => candidate.id === id);
+    if (tab?.dirty && !window.confirm(`Discard unsaved changes to ${tab.name}?`)) return;
     const wasShown = pdfShown() && pdfs.activeId === id;
-    if (pdfView?.id === id) closePdfView();
+    if (pdfView?.id === id) closePdfView(true);
+    pdfSessions.get(id)?.dispose();
+    pdfSessions.delete(id);
     const token = pdfs.tabs.find(tab => tab.id === id)?.token;
     if (token) void native.releasePdf(token).catch(() => undefined);
     pdfs.close(id);
@@ -1138,6 +1204,11 @@ async function followChange(token: string): Promise<void> {
   try { result = await native.readDocument(token, !target.dirty, sent); }
   catch { return; } // A failed re-read changes nothing; the next notification retries.
   if (changingMode) { pendingFollow.add(token); return; }
+  // A write-back of ours may still be in flight: its watcher echo can return the written text with
+  // the new generation before the patch reply reaches us. Let the write adopt its text and patch the
+  // reader first; the generation check below then asks the host again instead of full-rendering (#345).
+  await writeback.settled();
+  if (changingMode) { pendingFollow.add(token); return; }
   const current = docs.byToken(token);
   if (!current) return;
   // The owner changed (#257) or a Save or Reload moved the binding (#248) while this read ran, so
@@ -1164,7 +1235,11 @@ async function followChange(token: string): Promise<void> {
     syncDocuments();
     return;
   }
+  // Our own write echoing back (the reply to a write can arrive after its watcher event): the text
+  // is what is shown already, so only the binding moves; a full re-render would reset the view (#345).
+  const same = result.text === current.text;
   if (!docs.applyReload(current, { ...result, text: result.text })) return;
+  if (same) { refollowed.delete(token); syncDocuments(); return; }
   refollowed.delete(token);
   if (current.owner === "reader") {
     const doc = docs.reader.documents.find(open => open.id === current.id);
@@ -1585,7 +1660,7 @@ async function loadLocalImages(root: HTMLElement, token: string, current: number
 }
 
 function hasUnsavedWork(): boolean {
-  return docs.hasUnsavedWork();
+  return docs.hasUnsavedWork() || pdfs.tabs.some(tab => tab.dirty);
 }
 window.addEventListener("beforeunload", event => {
   if (!changingMode && !nativeSaveBusy && !app?.exportState.busy && !hasUnsavedWork()) return;

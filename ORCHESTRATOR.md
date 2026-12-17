@@ -5,7 +5,7 @@
 
 > **CURRENT CHECKPOINT — 2026-11-13 (complete push PAUSED: the owner paused the push).** Read from GitHub and git on
 > 2026-11-13. Contract: [2026-11-13-complete-push.md](docs/design/2026-11-13-complete-push.md). Lane briefs and the four
-> handoff files are in `C:/Users/jekyt/source/mdv-coordinator/` (`finish.md`, `web.md`, `pdf.md`, `qa.md`, `handoff-*.md`).
+> handoff files are in the coordinator's `mdv-coordinator` checkout (`finish.md`, `web.md`, `pdf.md`, `qa.md`, `handoff-*.md`).
 > Coordinator-to-lane messages were **not delivered** during this push: put briefs in files or the starting prompt.
 >
 > **Main** [`382938b`](https://github.com/Chris0Jeky/MDviewer/commit/382938b) (merge of #349): CI
