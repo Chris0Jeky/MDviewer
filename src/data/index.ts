@@ -6,6 +6,8 @@ import { parseCsv } from "./csv";
 import { parseToml } from "./toml";
 import { MAX_YAML_DOCUMENTS, parseYaml, prepareYaml } from "./yaml";
 import { htmlView } from "./html";
+import { CODE_LANGUAGES, codeView } from "./code";
+import { diffView } from "./diff";
 import type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export { valueAt, copyValue, subtreeJson, pathForms } from "./copy";
@@ -25,7 +27,8 @@ export function dataKindOf(fileName: string): DataKind | null {
     case "csv": case "tsv": return "csv";
     case "txt": case "log": return "text";
     case "html": case "htm": return "html";
-    default: return null;
+    case "diff": case "patch": return "diff";
+    default: return Object.hasOwn(CODE_LANGUAGES, extension ?? "") ? "code" : null;
   }
 }
 
@@ -45,6 +48,8 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
   lens.line(`# ${cellText(options.fileName ?? "Data")}`, "$");
   if (kind === "text") return plainText(text, options, lens);
   if (kind === "html") return htmlView(text, size(text), lens);
+  if (kind === "code") return codeView(text, size(text), lens, options);
+  if (kind === "diff") return diffView(text, size(text), lens, options);
   if (kind !== "json" && kind !== "jsonl") {
     return structured(text, kind, options, lens);
   }

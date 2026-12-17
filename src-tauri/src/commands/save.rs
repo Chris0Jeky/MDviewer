@@ -936,6 +936,8 @@ mod tests {
             assert_eq!((kind, extensions[0]), (ExportKind::Data, "tsv"));
             let (kind, _, extensions) = save_as_choice("run.log".into());
             assert_eq!((kind, extensions[0]), (ExportKind::Data, "log"));
+            let (kind, _, extensions) = save_as_choice("fix.PATCH".into());
+            assert_eq!((kind, extensions[0]), (ExportKind::Data, "patch"));
             let (kind, name, extensions) = save_as_choice("plan.md".into());
             assert_eq!(
                 (kind, name.as_str(), extensions[0]),

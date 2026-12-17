@@ -23,8 +23,9 @@ export function trackDataTarget(root: HTMLElement): void {
 /** The tracked selection, unless the reader has since replaced the DOM it sat in. */
 const target = (root: Element): Node | null => (anchor && root.contains(anchor) ? anchor : null);
 
-/** Plain text has no parsed values to point at; every other data kind does. */
-export const hasValues = (view: DataView | null | undefined): view is DataView => !!view && view.kind !== "text" && view.kind !== "html";
+/** Text-shaped kinds (plain text, HTML, source code, diffs) have no parsed values to point at. */
+export const hasValues = (view: DataView | null | undefined): view is DataView =>
+  !!view && view.kind !== "text" && view.kind !== "html" && view.kind !== "code" && view.kind !== "diff";
 
 /**
  * The value path of the readable-view block a node sits on: the first line of its stamped range

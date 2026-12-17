@@ -17,9 +17,9 @@ export function cellText(text: string): string {
   return escapeText(text).replace(/\r\n|\r|\n/g, "<br>");
 }
 
-export function fence(text: string): string {
+export function fence(text: string, language = ""): string {
   let longest = 2;
   for (const run of text.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
   const marker = "`".repeat(longest + 1);
-  return `${marker}\n${text}\n${marker}`;
+  return `${marker}${language}\n${text}\n${marker}`;
 }

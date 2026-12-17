@@ -1,0 +1,437 @@
+import { cellText, fence } from "./escape";
+import { budget, count, type Lens } from "./lens";
+import { splitLines } from "./lines";
+import type { Readable, ReadableOptions } from "./types";
+
+/**
+ * A unified diff or git patch as a readable document (READABLE_DATA.md, D7). Pure and linear:
+ * one pass parses `diff --git` sections and plain `---`/`+++` sections, counts additions,
+ * removals and binary files, and keeps each file's raw patch lines for one fenced ```diff
+ * block. Overview stats and per-file counts describe the whole file; the display budget
+ * (`maxLines`, default 20,000) bounds the raw patch lines shown across sections and closes
+ * any fence it cuts, with an explicit count. Malformed input is shown, never dropped or
+ * allowed to escape the fence; headings and paths pass through the same cell escaping as
+ * every other data value.
+ */
+
+interface Hunk {
+  oldLeft: number;
+  newLeft: number;
+  unknown: boolean;
+}
+
+interface FileSection {
+  lines: string[];
+  git: boolean;
+  headerPhase: boolean;
+  binaryPatch: boolean;
+  hasHunk: boolean;
+  hunk: Hunk | null;
+  added: number;
+  removed: number;
+  binary: boolean;
+  newFile: boolean;
+  deleted: boolean;
+  oldIsNull: boolean;
+  newIsNull: boolean;
+  unrecognized: boolean;
+  gitOld?: string;
+  gitNew?: string;
+  headerOld?: string;
+  headerNew?: string;
+  renameFrom?: string;
+  renameTo?: string;
+  copyFrom?: string;
+  copyTo?: string;
+}
+
+function newSection(git: boolean, unrecognized = false): FileSection {
+  return {
+    lines: [], git, headerPhase: git, binaryPatch: false, hasHunk: false, hunk: null,
+    added: 0, removed: 0, binary: false, newFile: false, deleted: false,
+    oldIsNull: false, newIsNull: false, unrecognized,
+  };
+}
+
+/** Git's C-style quoted path prefix, e.g. `"a/odd\tname"`; null if the quote is unterminated. */
+function parseQuotedPrefix(text: string): { value: string; end: number } | null {
+  if (text[0] !== '"') return null;
+  let value = "";
+  for (let i = 1; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') return { value, end: i + 1 };
+    if (c !== "\\") { value += c; continue; }
+    i += 1;
+    if (i >= text.length) return null;
+    const escaped = text[i]!;
+    if (escaped >= "0" && escaped <= "7") {
+      let octal = escaped;
+      for (let k = 0; k < 2 && i + 1 < text.length && text[i + 1]! >= "0" && text[i + 1]! <= "7"; k++) {
+        i += 1;
+        octal += text[i]!;
+      }
+      value += String.fromCharCode(parseInt(octal, 8));
+      continue;
+    }
+    switch (escaped) {
+      case "n": value += "\n"; break;
+      case "t": value += "\t"; break;
+      case "r": value += "\r"; break;
+      case "a": value += "\x07"; break;
+      case "b": value += "\b"; break;
+      case "f": value += "\f"; break;
+      case "v": value += "\v"; break;
+      case "\\": value += "\\"; break;
+      case '"': value += '"'; break;
+      default: value += escaped;
+    }
+  }
+  return null;
+}
+
+function cleanPath(raw: string): string {
+  if (raw.startsWith('"')) {
+    const quoted = parseQuotedPrefix(raw);
+    if (quoted) return quoted.value;
+  }
+  return raw;
+}
+
+/** `--- path\t2026-...` / `+++ path`: strip an optional timestamp tab and unquote. */
+function headerPath(rest: string): { path?: string; isNull: boolean } {
+  let value: string;
+  if (rest.startsWith('"')) value = cleanPath(rest);
+  else {
+    const tab = rest.indexOf("\t");
+    value = tab >= 0 ? rest.slice(0, tab) : rest;
+  }
+  if (value === "/dev/null") return { isNull: true };
+  return { path: value, isNull: false };
+}
+
+function setHeader(section: FileSection, line: string, side: "old" | "new", git: boolean): void {
+  const parsed = headerPath(line.slice(4));
+  if (side === "old") {
+    if (parsed.isNull) { section.oldIsNull = true; section.headerOld = undefined; return; }
+    let path = parsed.path ?? "";
+    if (git && path.startsWith("a/")) path = path.slice(2);
+    section.headerOld = path;
+  } else {
+    if (parsed.isNull) { section.newIsNull = true; section.headerNew = undefined; return; }
+    let path = parsed.path ?? "";
+    if (git && path.startsWith("b/")) path = path.slice(2);
+    section.headerNew = path;
+  }
+}
+
+/** Split the two paths after `diff --git `, honouring Git's quoted forms. */
+function splitGitPaths(rest: string): [string | undefined, string | undefined] {
+  if (!rest) return [undefined, undefined];
+  if (rest.startsWith('"')) {
+    const first = parseQuotedPrefix(rest);
+    if (first) {
+      let at = first.end;
+      while (rest[at] === " ") at += 1;
+      if (at >= rest.length) return [first.value, undefined];
+      if (rest[at] === '"') {
+        const second = parseQuotedPrefix(rest.slice(at));
+        if (second) return [first.value, second.value];
+      }
+      return [first.value, rest.slice(at)];
+    }
+  }
+  const marker = rest.indexOf(" b/");
+  if (marker >= 0) return [rest.slice(0, marker), rest.slice(marker + 1)];
+  const space = rest.indexOf(" ");
+  if (space > 0) return [rest.slice(0, space), rest.slice(space + 1)];
+  return [rest, undefined];
+}
+
+function setGitPaths(section: FileSection, line: string): void {
+  const [oldRaw, newRaw] = splitGitPaths(line.slice("diff --git ".length));
+  if (oldRaw) {
+    const old = cleanPath(oldRaw);
+    section.gitOld = old.startsWith("a/") ? old.slice(2) : old;
+  }
+  if (newRaw) {
+    const next = cleanPath(newRaw);
+    section.gitNew = next.startsWith("b/") ? next.slice(2) : next;
+  }
+}
+
+function parseBinaryLine(section: FileSection, line: string): void {
+  section.binary = true;
+  section.headerPhase = false;
+  const rest = line.slice("Binary files ".length);
+  if (!rest.endsWith(" differ")) return;
+  const body = rest.slice(0, -" differ".length);
+  const at = body.lastIndexOf(" and ");
+  if (at < 0) return;
+  const oldPath = cleanPath(body.slice(0, at));
+  const newPath = cleanPath(body.slice(at + 5));
+  if (oldPath === "/dev/null") section.oldIsNull = true;
+  else if (!section.headerOld) section.headerOld = oldPath.startsWith("a/") ? oldPath.slice(2) : oldPath;
+  if (newPath === "/dev/null") section.newIsNull = true;
+  else if (!section.headerNew) section.headerNew = newPath.startsWith("b/") ? newPath.slice(2) : newPath;
+}
+
+function startHunk(section: FileSection, line: string): void {
+  section.hasHunk = true;
+  section.headerPhase = false;
+  const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+  if (!match) {
+    section.hunk = { oldLeft: 0, newLeft: 0, unknown: true };
+    return;
+  }
+  const oldCount = match[2] === undefined ? 1 : Number(match[2]);
+  const newCount = match[4] === undefined ? 1 : Number(match[4]);
+  section.hunk = {
+    oldLeft: Number.isFinite(oldCount) ? oldCount : Number.MAX_SAFE_INTEGER,
+    newLeft: Number.isFinite(newCount) ? newCount : Number.MAX_SAFE_INTEGER,
+    unknown: false,
+  };
+  if (section.hunk.oldLeft <= 0 && section.hunk.newLeft <= 0) section.hunk = null;
+}
+
+/** Consume one line of an active hunk; "unexpected" closes the hunk so the line is handled again. */
+function updateHunk(section: FileSection, line: string): "consumed" | "unexpected" {
+  const hunk = section.hunk;
+  if (!hunk) return "unexpected";
+  if (hunk.unknown) {
+    if (!line.startsWith("\\")) {
+      if (line[0] === "+") section.added += 1;
+      else if (line[0] === "-") section.removed += 1;
+    }
+    return "consumed";
+  }
+  if (line.startsWith("\\")) return "consumed";
+  const marker = line[0];
+  if (line === "" || marker === " " || marker === "+" || marker === "-") {
+    if (marker === "+") {
+      section.added += 1;
+      hunk.newLeft = Math.max(0, hunk.newLeft - 1);
+    } else if (marker === "-") {
+      section.removed += 1;
+      hunk.oldLeft = Math.max(0, hunk.oldLeft - 1);
+    } else {
+      hunk.oldLeft = Math.max(0, hunk.oldLeft - 1);
+      hunk.newLeft = Math.max(0, hunk.newLeft - 1);
+    }
+    if (hunk.oldLeft <= 0 && hunk.newLeft <= 0) section.hunk = null;
+    return "consumed";
+  }
+  section.hunk = null;
+  return "unexpected";
+}
+
+function parseGitSpan(lines: readonly string[], start: number, end: number, out: FileSection[]): void {
+  const section = newSection(true);
+  out.push(section);
+  section.lines.push(lines[start]!);
+  setGitPaths(section, lines[start]!);
+  let i = start + 1;
+  while (i < end) {
+    const line = lines[i]!;
+    if (section.binaryPatch) {
+      section.lines.push(line);
+      i += 1;
+      continue;
+    }
+    if (section.headerPhase) {
+      section.lines.push(line);
+      if (line.startsWith("@@")) startHunk(section, line);
+      else if (line.startsWith("--- ")) setHeader(section, line, "old", true);
+      else if (line.startsWith("+++ ")) setHeader(section, line, "new", true);
+      else if (line.startsWith("new file mode ")) section.newFile = true;
+      else if (line.startsWith("deleted file mode ")) section.deleted = true;
+      else if (line.startsWith("rename from ")) section.renameFrom = cleanPath(line.slice("rename from ".length));
+      else if (line.startsWith("rename to ")) section.renameTo = cleanPath(line.slice("rename to ".length));
+      else if (line.startsWith("copy from ")) section.copyFrom = cleanPath(line.slice("copy from ".length));
+      else if (line.startsWith("copy to ")) section.copyTo = cleanPath(line.slice("copy to ".length));
+      else if (line.startsWith("Binary files ")) parseBinaryLine(section, line);
+      else if (line.startsWith("GIT binary patch")) {
+        section.binary = true;
+        section.binaryPatch = true;
+        section.headerPhase = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      section.lines.push(line);
+      startHunk(section, line);
+      i += 1;
+      continue;
+    }
+    if (section.hunk) {
+      if (updateHunk(section, line) === "consumed") {
+        section.lines.push(line);
+        i += 1;
+        continue;
+      }
+      // The hunk ended on an unexpected line; reprocess it outside the hunk without duplicating it.
+      continue;
+    }
+    section.lines.push(line);
+    if (line.startsWith("Binary files ")) parseBinaryLine(section, line);
+    else if (line.startsWith("GIT binary patch")) {
+      section.binary = true;
+      section.binaryPatch = true;
+    }
+    i += 1;
+  }
+}
+
+function parsePlainRange(lines: readonly string[], start: number, end: number, out: FileSection[]): void {
+  let current: FileSection | null = null;
+  let i = start;
+  while (i < end) {
+    const line = lines[i]!;
+    if ((!current || !current.hunk) && line.startsWith("--- ")) {
+      const section = newSection(false, true);
+      section.unrecognized = false;
+      setHeader(section, line, "old", false);
+      section.lines.push(line);
+      i += 1;
+      if (i < end && lines[i]!.startsWith("+++ ")) {
+        setHeader(section, lines[i]!, "new", false);
+        section.lines.push(lines[i]!);
+        i += 1;
+      }
+      out.push(section);
+      current = section;
+      continue;
+    }
+    if (!current) {
+      current = newSection(false, true);
+      out.push(current);
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      current.lines.push(line);
+      startHunk(current, line);
+      i += 1;
+      continue;
+    }
+    if (current.hunk) {
+      // Recover a file boundary from a truncated or miscounted hunk: a ---/+++ pair directly
+      // followed by a hunk header, another file header or EOF is a new file unless consuming
+      // it would have finished the hunk exactly (a legitimate pair of header-like hunk lines
+      // can only be the last old and new line of that hunk in a well-formed diff).
+      if (line.startsWith("--- ") && i + 1 < end && lines[i + 1]!.startsWith("+++ ")) {
+        const hunk = current.hunk;
+        const exactEnd = !hunk.unknown && hunk.oldLeft === 1 && hunk.newLeft === 1;
+        const after = i + 2 < end ? lines[i + 2]! : "";
+        const headerNext = i + 2 >= end || after.startsWith("@@") || after.startsWith("diff --git ")
+          || after.startsWith("--- ") || after.startsWith("GIT binary patch") || after.startsWith("Binary files ");
+        if (hunk.unknown || (headerNext && !exactEnd)) {
+          current.hunk = null;
+          continue;
+        }
+      }
+      if (updateHunk(current, line) === "consumed") {
+        current.lines.push(line);
+        i += 1;
+        continue;
+      }
+      continue;
+    }
+    current.lines.push(line);
+    if (line.startsWith("Binary files ")) parseBinaryLine(current, line);
+    i += 1;
+  }
+}
+
+function parseSections(lines: readonly string[]): FileSection[] {
+  const out: FileSection[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const git = lines[i]!.startsWith("diff --git ");
+    let end = i + 1;
+    while (end < lines.length && lines[end]!.startsWith("diff --git ") === false) end += 1;
+    if (git) parseGitSpan(lines, i, end, out);
+    else parsePlainRange(lines, i, end, out);
+    i = end;
+  }
+  return out.filter(section => !(section.unrecognized && section.lines.every(line => line.trim() === "")));
+}
+
+/** Display path: the destination for renames/copies, the surviving name for add/delete. */
+function displayPath(section: FileSection): string {
+  if (section.unrecognized) return "Unrecognised content";
+  let oldPath = section.headerOld;
+  let newPath = section.headerNew;
+  if (!section.git) {
+    if (oldPath?.startsWith("a/") && newPath?.startsWith("b/")) {
+      oldPath = oldPath.slice(2);
+      newPath = newPath.slice(2);
+    } else if (section.oldIsNull && newPath?.startsWith("b/")) {
+      newPath = newPath.slice(2);
+    } else if (section.newIsNull && oldPath?.startsWith("a/")) {
+      oldPath = oldPath.slice(2);
+    }
+  }
+  const pick = (...candidates: Array<string | undefined>): string | undefined =>
+    candidates.find(candidate => candidate !== undefined && candidate.length > 0);
+  if (section.newFile || section.oldIsNull) {
+    return pick(newPath, section.renameTo, section.copyTo, section.gitNew, oldPath, section.gitOld) ?? "New file";
+  }
+  if (section.deleted || section.newIsNull) {
+    return pick(oldPath, section.renameFrom, section.copyFrom, section.gitOld, section.gitNew) ?? "Deleted file";
+  }
+  if (section.renameTo || section.renameFrom) {
+    return pick(newPath, section.renameTo, section.gitNew, oldPath, section.renameFrom, section.gitOld) ?? "Renamed file";
+  }
+  if (section.copyTo || section.copyFrom) {
+    return pick(newPath, section.copyTo, section.gitNew, oldPath, section.copyFrom, section.gitOld) ?? "Copied file";
+  }
+  return pick(newPath, oldPath, section.gitNew, section.gitOld) ?? "Unknown file";
+}
+
+function sectionMeta(section: FileSection): string {
+  const facts = [`+${section.added} −${section.removed} lines`];
+  if (section.unrecognized) {
+    facts.push("unrecognised content");
+    return facts.join(" · ");
+  }
+  if (section.newFile || section.oldIsNull) facts.push("new file");
+  else if (section.deleted || section.newIsNull) facts.push("deleted file");
+  else if (section.renameTo || section.renameFrom) {
+    const from = section.renameFrom || section.headerOld || section.gitOld;
+    facts.push(from && from !== displayPath(section) ? `renamed from ${cellText(from)}` : "renamed");
+  } else if (section.copyTo || section.copyFrom) {
+    const from = section.copyFrom || section.headerOld || section.gitOld;
+    facts.push(from && from !== displayPath(section) ? `copied from ${cellText(from)}` : "copied");
+  }
+  if (section.binary) facts.push("binary");
+  return facts.join(" · ");
+}
+
+export function diffView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
+  const sections = parseSections(splitLines(text));
+  const totalLines = sections.reduce((total, section) => total + section.lines.length, 0);
+  const fileSections = sections.filter(section => !section.unrecognized);
+  const binaryFiles = fileSections.filter(section => section.binary).length;
+  const added = sections.reduce((total, section) => total + section.added, 0);
+  const removed = sections.reduce((total, section) => total + section.removed, 0);
+  const overview = ["Diff", size, count(fileSections.length, "file"), `+${added} −${removed} lines`];
+  if (binaryFiles) overview.push(count(binaryFiles, "binary file"));
+  lens.line(overview.join(" · ")); lens.line();
+
+  const max = budget(options.maxLines, 20000);
+  let shown = 0;
+  for (const section of sections) {
+    if (shown >= max) break;
+    const take = Math.min(section.lines.length, max - shown);
+    if (take <= 0) break;
+    lens.line(`## ${cellText(displayPath(section))}`); lens.line();
+    lens.line(sectionMeta(section)); lens.line();
+    lens.line(fence(section.lines.slice(0, take).join("\n"), "diff")); lens.line();
+    shown += take;
+  }
+  const truncated = shown < totalLines;
+  if (truncated) {
+    lens.line(`Showing ${shown.toLocaleString("en-US")} of ${totalLines.toLocaleString("en-US")} lines.`);
+  }
+  return { markdown: lens.finish(), problems: [], truncated, map: lens.map };
+}
