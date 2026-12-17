@@ -191,16 +191,20 @@ interface EnvLineInfo {
 /** Per-file assignment and suffix quote flags, built once so multiline values stay linear. */
 function envLineInfo(lines: readonly string[]): EnvLineInfo {
   const assignments = new Uint8Array(lines.length);
+  const ownQuoted = new Uint8Array(lines.length);
   const closingDouble = new Uint8Array(lines.length + 1);
   const closingSingle = new Uint8Array(lines.length + 1);
   for (let index = 0; index < lines.length; index++) {
-    if (looksLikeEnvAssignment(lines[index]!)) assignments[index] = 1;
+    const line = lines[index]!;
+    if (looksLikeEnvAssignment(line)) assignments[index] = 1;
+    if (startsQuotedValue(line)) ownQuoted[index] = 1;
   }
   for (let index = lines.length - 1; index >= 0; index--) {
     const line = lines[index]!;
-    const content = assignments[index] === 0;
-    closingDouble[index] = closingDouble[index + 1] !== 0 || (content && lineHasClosingQuote(line, '"')) ? 1 : 0;
-    closingSingle[index] = closingSingle[index + 1] !== 0 || (content && lineHasClosingQuote(line, "'")) ? 1 : 0;
+    // A line that starts its own quoted assignment is not a closing line for an earlier value.
+    const canClose = ownQuoted[index] === 0;
+    closingDouble[index] = closingDouble[index + 1] !== 0 || (canClose && lineHasClosingQuote(line, '"')) ? 1 : 0;
+    closingSingle[index] = closingSingle[index + 1] !== 0 || (canClose && lineHasClosingQuote(line, "'")) ? 1 : 0;
   }
   return { assignments, closingDouble, closingSingle };
 }
@@ -528,7 +532,10 @@ function unclosedEnvQuote(rest: string): string | undefined {
  * included), and a value that continues an unclosed quote is reported so later lines follow.
  */
 function redactSecretSegments(safeLine: string): RedactedLine {
-  const pattern = /([A-Za-z0-9_.-]+)([ \t]*[=:][ \t]*|[ \t]+)/g;
+  // Take the whole non-space key token before `=`, `:` or whitespace so quoted, parenthesised
+  // or punctuated malformed keys (`"PASSWORD"=`, `(PASSWORD)=`, `PASSWORD! =`) still match;
+  // isSecretKey normalises the token by splitting on punctuation.
+  const pattern = /([^\s:=]+)([ \t]*[=:][ \t]*|[ \t]+)/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(safeLine)) !== null) {
     if (!isSecretKey(match[1]!)) continue;
@@ -553,7 +560,9 @@ function redactStructuredFallbackLine(line: string, format: Format): RedactedLin
   if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) {
     return { text: redactSecretSegments(safe).text };
   }
-  if (body.startsWith("[") && body.trimEnd().endsWith("]")) return { text: safe };
+  if (body.startsWith("[") && body.trimEnd().endsWith("]")) {
+    return { text: redactSecretSegments(safe).text };
+  }
   let at = 0;
   while (at < body.length) {
     const char = body.charAt(at);

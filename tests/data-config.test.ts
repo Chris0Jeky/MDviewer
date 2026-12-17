@@ -357,6 +357,14 @@ describe("config file readable view (D7)", () => {
     expect(scriptCloseRows.map(row => row.key)).toEqual(["SCRIPT", "NAME"]);
     expect(scriptCloseRows[0]!.value).toContain("X=1");
 
+    const scriptCloseAfterAssignment = 'SCRIPT="echo start\nY=2\nX=1"\nNAME=ok\n';
+    const scriptCloseAfterView = toReadable(scriptCloseAfterAssignment, "config", { fileName: ".env" });
+    expect(scriptCloseAfterView.problems).toEqual([]);
+    const scriptCloseAfterRows = tableRows(rendered(scriptCloseAfterView.markdown))[0]!;
+    expect(scriptCloseAfterRows.map(row => row.key)).toEqual(["SCRIPT", "NAME"]);
+    expect(scriptCloseAfterRows[0]!.value).toContain("Y=2");
+    expect(scriptCloseAfterRows[0]!.value).toContain("X=1");
+
     const manyQuoted = Array.from({ length: 16_000 }, (_, index) => `K${index}="start\nend"`).join("\n");
     const quotedStarted = performance.now();
     const manyQuotedView = toReadable(manyQuoted, "config", { fileName: "many.env" });
@@ -369,10 +377,14 @@ describe("config file readable view (D7)", () => {
       "1PASSWORD=second-secret",
       "note PASSWORD=third-secret",
       "# PASSWORD=fourth-secret",
+      '"PASSWORD"=fifth-secret',
+      "PASSWORD! = sixth-secret",
+      "PASSWORD$=seventh-secret",
+      "(PASSWORD)=eighth-secret",
       "broken",
     ].join("\n");
     const envLeakView = toReadable(envLeak, "config", { fileName: ".env" });
-    expect(envLeakView.markdown).not.toMatch(/super-secret|second-secret|third-secret|fourth-secret/);
+    expect(envLeakView.markdown).not.toMatch(/super-secret|second-secret|third-secret|fourth-secret|fifth-secret|sixth-secret|seventh-secret|eighth-secret/);
     expect(envLeakView.markdown).toContain("<redacted>");
 
     const iniLeak = "# PASSWORD=ini-secret\n# DATABASE_URL=postgres://user:pw@host/db\nbroken\n";
@@ -380,6 +392,12 @@ describe("config file readable view (D7)", () => {
     expect(iniLeakView.markdown).not.toContain("ini-secret");
     expect(iniLeakView.markdown).not.toContain("user:pw");
     expect(iniLeakView.markdown).toContain("<redacted>");
+
+    for (const header of ["[PASSWORD=secret-section]", "[PASSWORD: section-secret]"]) {
+      const sectionView = toReadable(`${header}\nbroken\n`, "config", { fileName: "section.ini" });
+      expect(sectionView.markdown).not.toMatch(/secret-section|section-secret/);
+      expect(sectionView.markdown).toContain("<redacted>");
+    }
 
     const propertiesLeak = "# PASSWORD=prop-secret\n=badkey\n";
     const propertiesLeakView = toReadable(propertiesLeak, "config", { fileName: "app.properties" });
