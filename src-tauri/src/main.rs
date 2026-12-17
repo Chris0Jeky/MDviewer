@@ -270,6 +270,7 @@ mod tests {
             len: doc.bytes,
             encoding: doc.encoding,
             eol: doc.eol,
+            eol_state: doc.eol_state,
             generation: 0,
         };
         let state = DesktopState::default();
