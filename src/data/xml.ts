@@ -56,8 +56,18 @@ class ParseError extends Error {
 
 const XML_SPACE = (code: number): boolean => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
 // XML whitespace is only space, tab, CR and LF; other Unicode spaces (NBSP, em space) are content.
-const XML_ONLY_SPACE = /^[ \t\r]*$/;
-const trimXml = (value: string): string => value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+const XML_ONLY_SPACE = (value: string): boolean => {
+  for (let index = 0; index < value.length; index++) if (!XML_SPACE(value.charCodeAt(index))) return false;
+  return true;
+};
+// Index-based so a long internal whitespace run never retries a trailing anchored regex at every position.
+function trimXml(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && XML_SPACE(value.charCodeAt(start))) start++;
+  while (end > start && XML_SPACE(value.charCodeAt(end - 1))) end--;
+  return value.slice(start, end);
+}
 const collapseXml = (value: string): string => value.replace(/[ \t\r\n]+/g, " ");
 // Names are kept as written (namespaces use colons): ASCII letters, `_`, `:` or any non-ASCII
 // start; letters, digits, `-`, `.`, `_`, `:` or non-ASCII after that. Lenient on Unicode.
@@ -364,13 +374,13 @@ function cleanText(raw: string): string {
   const lines = raw.split("\n");
   let start = 0;
   let end = lines.length;
-  while (start < end && XML_ONLY_SPACE.test(lines[start]!)) start++;
-  while (end > start && XML_ONLY_SPACE.test(lines[end - 1]!)) end--;
+  while (start < end && XML_ONLY_SPACE(lines[start]!)) start++;
+  while (end > start && XML_ONLY_SPACE(lines[end - 1]!)) end--;
   if (start >= end) return "";
   let prefix: string | null = null;
   for (let k = start; k < end; k++) {
     const line = lines[k]!;
-    if (XML_ONLY_SPACE.test(line)) continue;
+    if (XML_ONLY_SPACE(line)) continue;
     const lead = /^[ \t]*/.exec(line)![0];
     if (prefix === null) {
       prefix = lead;
@@ -385,7 +395,7 @@ function cleanText(raw: string): string {
   const out: string[] = [];
   for (let k = start; k < end; k++) {
     const line = lines[k]!;
-    out.push(XML_ONLY_SPACE.test(line) ? "" : line.startsWith(cut) ? line.slice(cut.length) : line.replace(/^[ \t]*/, ""));
+    out.push(XML_ONLY_SPACE(line) ? "" : line.startsWith(cut) ? line.slice(cut.length) : line.replace(/^[ \t]*/, ""));
   }
   return trimXml(out.join("\n"));
 }

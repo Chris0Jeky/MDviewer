@@ -243,6 +243,11 @@ describe("XML readable view (D7)", () => {
     expect(valid.truncated).toBe(false);
     expect(findFenceLanguages(valid.markdown)).toContain("xml");
     expect(valid.markdown).toContain("5,000 elements");
+    const spacesStarted = performance.now();
+    const spaced = toReadable(`<a>${" ".repeat(100_000)}x${" ".repeat(100_000)}</a>`, "xml", { fileName: "spaces.xml" });
+    expect(spaced.problems).toEqual([]);
+    expect(spaced.markdown).toContain("x");
+    expect(performance.now() - spacesStarted).toBeLessThan(2_000);
     expect(performance.now() - started).toBeLessThan(5_000);
     const attrStarted = performance.now();
     const attr = toReadable(`<a ${"x".repeat(200_000)} `, "xml", { fileName: "attr.xml" });
