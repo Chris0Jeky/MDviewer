@@ -176,6 +176,31 @@ describe("actionable review fixes: fields and ids (#254)", () => {
     expect(doc.textContent).toContain("owner::: not a field");
   });
 
+  it("keeps source-line identity when a decoded entity looks like a field", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "owner&#58;&#58; fake\nowner:: real\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["2", "owner", "real"]]);
+    expect(doc.textContent).toContain("owner:: fake");
+  });
+
+  it("labels a field in a footnote whose tokens are rendered out of source order", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "[^n]: Note\n    owner:: Ada\n\nText[^n].\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["2", "owner", "Ada"]]);
+  });
+
   it("treats a chip key and a mark, choice or field id as one namespace", () => {
     const text = "---\nstatus: draft\nstatus.options: [draft, done]\n---\n\n- [ ] Task <!-- id: status -->\n";
     const document = parseActionable(text);

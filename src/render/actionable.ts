@@ -136,12 +136,24 @@ function blockParser(): InstanceType<typeof MarkdownItCtor> {
   return parser;
 }
 
+export interface CodeSpan {
+  /** The backtick run that opened the span. */
+  markup: string;
+  /** The content as markdown-it's `code_inline` token holds it (line feeds as spaces, one space trimmed). */
+  text: string;
+  /** Source line feeds inside the span (the last line of a multi-line span is not a line start). */
+  newlines: number;
+  /** 0-based content line of the opener and of the closer. */
+  firstLine: number;
+  lastLine: number;
+}
+
 /**
- * The paragraph lines (0-based within its content) that begin inside a multi-line code span:
- * a backtick run opens a span closed by the next run of the same length (CommonMark).
+ * The code spans of inline content in source order: a backtick run opens a span closed by the
+ * next run of the same length (CommonMark); an escaped backtick opens nothing (#254).
  */
-function linesInCodeSpans(content: string): Set<number> {
-  const inside = new Set<number>();
+export function codeSpans(content: string): CodeSpan[] {
+  const spans: CodeSpan[] = [];
   const runs = [...content.matchAll(/`+/g)];
   let line = 0;
   let scanned = 0;
@@ -151,14 +163,31 @@ function linesInCodeSpans(content: string): Set<number> {
   };
   for (let open = 0; open < runs.length; open++) {
     const opener = runs[open]!;
-    if (content[opener.index - 1] === "\\") continue; // an escaped backtick opens nothing
+    let before = opener.index - 1;
+    while (before >= 0 && content[before] === "\\") before--;
+    if ((opener.index - 1 - before) % 2 === 1) continue; // an escaped backtick opens nothing
     let close = open + 1;
     while (close < runs.length && runs[close]![0].length !== opener[0].length) close++;
     if (close === runs.length) continue;
-    const first = lineAt(opener.index);
-    const last = lineAt(runs[close]!.index);
-    for (let at = first + 1; at <= last; at++) inside.add(at);
+    const closer = runs[close]!;
+    const mark = opener[0];
+    const raw = content.slice(opener.index + mark.length, closer.index);
+    let text = raw.replace(/\n/g, " ");
+    if (text.startsWith(" ") && text.endsWith(" ") && /[^ ]/.test(text)) text = text.slice(1, -1);
+    spans.push({
+      markup: mark, text, newlines: (raw.match(/\n/g) ?? []).length,
+      firstLine: lineAt(opener.index), lastLine: lineAt(closer.index),
+    });
     open = close;
+  }
+  return spans;
+}
+
+/** The paragraph lines (0-based within its content) that begin inside a multi-line code span. */
+function linesInCodeSpans(content: string): Set<number> {
+  const inside = new Set<number>();
+  for (const span of codeSpans(content)) {
+    for (let at = span.firstLine + 1; at <= span.lastLine; at++) inside.add(at);
   }
   return inside;
 }
