@@ -1,0 +1,14 @@
+{
+  "name": "docs-sweep",
+  "enabled": true,
+  "createdAt": 1794450249174,
+  "bigId": 1234567890123456789,
+  "ratio": 1.0,
+  "tags": ["docs", "nightly"],
+  "steps": [
+    { "id": "collect", "status": "done", "ms": 420 },
+    { "id": "draft", "status": "running", "ms": 0 }
+  ],
+  "prompt": "Summarise the merged PRs.\n\n- Keep it short\n- Link each PR",
+  "tricky": "a | b `c` <b>bold</b> # not a heading - [ ] not a task"
+}

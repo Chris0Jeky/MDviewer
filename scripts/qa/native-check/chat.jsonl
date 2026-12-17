@@ -1,0 +1,4 @@
+{"type":"user","timestamp":"2026-11-12T09:00:00Z","message":{"role":"user","content":"Please list the open items."}}
+{"type":"assistant","timestamp":"2026-11-12T09:00:05Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Check the tracker first."},{"type":"text","text":"Here are the **two** open items:\n\n1. Fix the footer\n2. Update the changelog"},{"type":"tool_use","id":"t1","name":"ReadFile","input":{"path":"TODO.md"}}],"usage":{"input_tokens":120,"output_tokens":45}}}
+{"type":"user","timestamp":"2026-11-12T09:00:07Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"- footer\n- changelog"}]}}
+{"type":"assistant","timestamp":"2026-11-12T09:00:09Z","message":{"role":"assistant","content":[{"type":"text","text":"Both are confirmed in the file."}],"usage":{"input_tokens":160,"output_tokens":12}}}

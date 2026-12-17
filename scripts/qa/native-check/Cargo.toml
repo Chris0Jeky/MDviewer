@@ -1,0 +1,25 @@
+[package]
+name = "notes"
+version = "0.3.0"
+edition = "2021"
+description = """
+Local notes.
+Fast and small."""
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "macros"], optional = true }
+anyhow = "1"
+
+[[bin]]
+name = "notes"
+path = "src/main.rs"
+
+[[bin]]
+name = "notes-sync"
+path = "src/sync.rs"
+
+[profile.release]
+lto = true
+opt-level = 3
+released = 2026-11-12T09:00:00Z
