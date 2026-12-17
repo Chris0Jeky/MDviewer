@@ -53,14 +53,30 @@ function newSection(git: boolean, unrecognized = false): FileSection {
   };
 }
 
-/** Git's C-style quoted path prefix, e.g. `"a/odd\tname"`; null if the quote is unterminated. */
+const PATH_ESCAPE_BYTES: Record<string, number> = {
+  n: 0x0a, t: 0x09, r: 0x0d, a: 0x07, b: 0x08, f: 0x0c, v: 0x0b, "\\": 0x5c, '"': 0x22,
+};
+
+/**
+ * Git's C-style quoted path prefix, e.g. `"a/odd\tname"`; null if the quote is unterminated.
+ * Octal escapes are raw bytes, decoded together with the literal bytes as UTF-8, so Git's
+ * `"b/caf\303\251.txt"` becomes `b/café.txt`.
+ */
 function parseQuotedPrefix(text: string): { value: string; end: number } | null {
   if (text[0] !== '"') return null;
-  let value = "";
+  const encoder = new TextEncoder();
+  const bytes: number[] = [];
+  let literalStart = 1;
+  const append = (chunk: string): void => { for (const byte of encoder.encode(chunk)) bytes.push(byte); };
+  const flush = (upTo: number): void => { if (upTo > literalStart) append(text.slice(literalStart, upTo)); };
   for (let i = 1; i < text.length; i++) {
     const c = text[i]!;
-    if (c === '"') return { value, end: i + 1 };
-    if (c !== "\\") { value += c; continue; }
+    if (c === '"') {
+      flush(i);
+      return { value: new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(bytes)), end: i + 1 };
+    }
+    if (c !== "\\") continue;
+    flush(i);
     i += 1;
     if (i >= text.length) return null;
     const escaped = text[i]!;
@@ -70,21 +86,13 @@ function parseQuotedPrefix(text: string): { value: string; end: number } | null 
         i += 1;
         octal += text[i]!;
       }
-      value += String.fromCharCode(parseInt(octal, 8));
-      continue;
+      bytes.push(parseInt(octal, 8) & 0xff);
+    } else {
+      const known = PATH_ESCAPE_BYTES[escaped];
+      if (known !== undefined) bytes.push(known);
+      else append(escaped);
     }
-    switch (escaped) {
-      case "n": value += "\n"; break;
-      case "t": value += "\t"; break;
-      case "r": value += "\r"; break;
-      case "a": value += "\x07"; break;
-      case "b": value += "\b"; break;
-      case "f": value += "\f"; break;
-      case "v": value += "\v"; break;
-      case "\\": value += "\\"; break;
-      case '"': value += '"'; break;
-      default: value += escaped;
-    }
+    literalStart = i + 1;
   }
   return null;
 }
@@ -301,6 +309,21 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
       out.push(section);
       current = section;
       continue;
+    }
+    // Plain unified diffs report binary changes as a standalone `Binary files old and new differ`
+    // record without ---/+++ headers: each is its own recognised binary file section.
+    if (line.startsWith("Binary files ") && !current?.hunk) {
+      const headersOnly = !!current && !current.unrecognized
+        && current.lines.length <= 2 && current.lines.every(entry => entry.startsWith("--- ") || entry.startsWith("+++ "));
+      if (!headersOnly) {
+        const section = newSection(false, false);
+        section.lines.push(line);
+        parseBinaryLine(section, line);
+        out.push(section);
+        current = section;
+        i += 1;
+        continue;
+      }
     }
     if (!current) {
       current = newSection(false, true);

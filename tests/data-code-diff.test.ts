@@ -230,6 +230,43 @@ describe("diff readable view (D7)", () => {
     expect(renderedView.querySelectorAll("pre")).toHaveLength(4);
   });
 
+  it("decodes quoted Git path octal bytes as UTF-8", () => {
+    const patch = [
+      'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"',
+      "similarity index 100%",
+      'rename from "caf\\303\\251 old.txt"',
+      'rename to "caf\\303\\251 new.txt"',
+      "",
+    ].join("\n");
+    const view = toReadable(patch, "diff", { fileName: "quoted.diff" });
+    expect(view.markdown).toContain("## café new\\.txt");
+    expect(view.markdown).toContain("renamed from café old\\.txt");
+    const plain = [
+      '--- "a/caf\\303\\251.txt"',
+      '+++ "b/caf\\303\\251.txt"',
+      "@@ -1 +1 @@",
+      "-x",
+      "+y",
+      "",
+    ].join("\n");
+    const plainView = toReadable(plain, "diff", { fileName: "quoted-plain.diff" });
+    expect(plainView.markdown).toContain("## café\\.txt\n\n+1 −1 lines");
+  });
+
+  it("gives each standalone plain binary record its own recognised file section", () => {
+    const patch = [
+      "Binary files old/image.png and new/image.png differ",
+      "Binary files /dev/null and b/added.png differ",
+      "",
+    ].join("\n");
+    const view = toReadable(patch, "diff", { fileName: "plain-binary.diff" });
+    expect(view.markdown).toContain("2 files · +0 −0 lines · 2 binary files");
+    expect(view.markdown).toContain("## new\\/image\\.png\n\n+0 −0 lines · binary");
+    expect(view.markdown).toContain("## added\\.png\n\n+0 −0 lines · new file · binary");
+    expect(view.markdown).not.toContain("Unrecognised content");
+    expect(view.markdown.match(/^```diff$/gm)).toHaveLength(2);
+  });
+
   it("reads plain ---/+++ multi-file patches with CRLF, timestamps, multiple hunks and header-like hunk lines", () => {
     const patch = [
       "--- a/one.txt\t2026-01-01 00:00:00 +0000",
