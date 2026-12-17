@@ -32,15 +32,24 @@ const staleMs = (Number.isFinite(staleMinutes) && staleMinutes > 0 ? staleMinute
 const waitMs = 1_000;
 const lockDir = lockDirPath();
 const ownerPath = join(lockDir, "owner.json");
+// Every transition of lockDir (create, stale reclaim, release) runs under this tiny guard
+// directory, so a delayed waiter cannot delete a lock another waiter just acquired (#390 review).
+const guardDir = `${lockDir}.guard`;
+const guardOwnerPath = join(guardDir, "owner.json");
 const token = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function ownerInfo() {
+function readOwner(path) {
   try {
-    const parsed = JSON.parse(readFileSync(ownerPath, "utf8"));
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
     return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
   }
+}
+
+function ownerInfo(dir = lockDir) {
+  return readOwner(dir === guardDir ? guardOwnerPath : ownerPath);
 }
 
 function pidAlive(pid) {
@@ -53,34 +62,72 @@ function pidAlive(pid) {
   }
 }
 
-function lockIsStale() {
-  const owner = ownerInfo();
+function dirIsStale(dir, owner, stale) {
   if (owner) {
     if (!pidAlive(owner.pid)) return true;
     const started = Number(owner.startedAt);
-    return Number.isFinite(started) && Date.now() - started > staleMs;
+    return Number.isFinite(started) && Date.now() - started > stale;
   }
   try {
-    return Date.now() - statSync(lockDir).mtimeMs > 10_000;
+    return Date.now() - statSync(dir).mtimeMs > 10_000;
   } catch {
     return false;
+  }
+}
+
+const lockIsStale = () => dirIsStale(lockDir, ownerInfo(), staleMs);
+const guardIsStale = () => dirIsStale(guardDir, readOwner(guardOwnerPath), 30_000);
+
+/** Take the micro guard; reclaim it only when its owner is gone or clearly hung. */
+function tryGuard() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync(guardDir);
+      writeFileSync(guardOwnerPath, JSON.stringify({ token, pid: process.pid, startedAt: Date.now() }));
+      return true;
+    } catch (error) {
+      if (error?.code !== "EEXIST") return false;
+    }
+    if (!guardIsStale()) return false;
+    try {
+      rmSync(guardDir, { recursive: true, force: true });
+    } catch { /* raced with another reclamer */ }
+  }
+  return false;
+}
+
+function releaseGuard() {
+  const owner = readOwner(guardOwnerPath);
+  if (owner && owner.token === token) {
+    try {
+      rmSync(guardDir, { recursive: true, force: true });
+    } catch { /* already gone */ }
   }
 }
 
 async function acquire() {
   let announced = false;
   for (;;) {
-    try {
-      mkdirSync(lockDir);
-      writeFileSync(ownerPath, JSON.stringify({ token, pid: process.pid, startedAt: Date.now(), cwd: process.cwd(), args }));
-      return;
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-    }
-    if (lockIsStale()) {
+    if (tryGuard()) {
+      let acquired = false;
       try {
-        rmSync(lockDir, { recursive: true, force: true });
-      } catch { /* another waiter reclaimed it first */ }
+        if (existsSync(lockDir) && lockIsStale()) rmSync(lockDir, { recursive: true, force: true });
+        if (!existsSync(lockDir)) {
+          try {
+            mkdirSync(lockDir);
+            writeFileSync(ownerPath, JSON.stringify({ token, pid: process.pid, startedAt: Date.now(), cwd: process.cwd(), args }));
+            acquired = true;
+          } catch (error) {
+            if (error?.code !== "EEXIST") throw error;
+          }
+        }
+      } finally {
+        releaseGuard();
+      }
+      if (acquired) return;
+    } else {
+      // Another waiter is in its micro guard section or reclaiming; retry promptly.
+      await sleep(25);
       continue;
     }
     if (!announced) {
@@ -91,16 +138,18 @@ async function acquire() {
       console.log(`Waiting for another local MDviewer Playwright run to finish (${who}; lock ${lockDir})...`);
       announced = true;
     }
-    await new Promise(resolve => setTimeout(resolve, waitMs));
+    await sleep(waitMs);
   }
 }
 
 function release() {
-  const owner = ownerInfo();
-  if (!owner || owner.token !== token) return;
+  if (!tryGuard()) return; // next run reclaims the dead owner's lock at once
   try {
-    rmSync(lockDir, { recursive: true, force: true });
-  } catch { /* already gone */ }
+    const owner = ownerInfo();
+    if (owner && owner.token === token) rmSync(lockDir, { recursive: true, force: true });
+  } catch { /* already gone */ } finally {
+    releaseGuard();
+  }
 }
 
 let released = false;
