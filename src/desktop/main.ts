@@ -10,7 +10,7 @@ import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
-import { PdfTabs, isPdfFile, MAX_PDF_BYTES } from "./pdfs";
+import { PdfTabs, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
 import type { PdfView } from "../pdf";
 import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
@@ -487,6 +487,11 @@ async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolea
   let opened = false;
   for (const doc of documents) {
     if (!doc.token) { problems.push(`${doc.name}: this PDF is not linked to its file.`); continue; }
+    if (pdfs.tabs.length >= MAX_PDF_TABS) {
+      problems.push(`${doc.name}: Close a PDF first — at most ${MAX_PDF_TABS} PDFs can be open.`);
+      void native.releasePdf(doc.token).catch(() => undefined);
+      continue;
+    }
     try {
       const problem = pdfs.add(doc.name, await native.readPdf(doc.token), doc.token);
       if (problem) { problems.push(`${doc.name}: ${problem}`); void native.releasePdf(doc.token); } else opened = true;

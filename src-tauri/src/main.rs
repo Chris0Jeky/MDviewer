@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Emitter, Manager, WebviewWindowBuilder};
 
 use commands::external::is_app_navigation;
@@ -47,6 +47,17 @@ impl DesktopState {
     fn unfollow(&self, token: &registry::Token) {
         if let Some(watch) = self.watch.get() {
             watch.remove(token);
+        }
+    }
+
+    /// A webview reload or crash loses every open document and its tokens.
+    fn clear_documents(&self) {
+        self.registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        if let Some(watch) = self.watch.get() {
+            watch.clear();
         }
     }
 }
@@ -133,8 +144,17 @@ fn main() {
                 .windows
                 .first()
                 .ok_or("missing main window configuration")?;
+            let page_handle = app.handle().clone();
             WebviewWindowBuilder::from_config(app, config)?
                 .on_navigation(is_app_navigation)
+                // A (re)loaded page holds no old tokens: release both registries before its
+                // scripts run, so reloads and crash recoveries cannot leak capabilities.
+                .on_page_load(move |_window, payload| {
+                    if payload.event() == PageLoadEvent::Started {
+                        commands::pdf::clear();
+                        page_handle.state::<DesktopState>().clear_documents();
+                    }
+                })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 // Explicit exports use the async save_export command. Never open
                 // modal UI from WebView2's synchronous download callback.

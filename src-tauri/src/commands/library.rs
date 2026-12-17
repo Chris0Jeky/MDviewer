@@ -10,7 +10,6 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::open::OpenBatch;
-use crate::file_policy::read_batch;
 use crate::library::{self, Ids, Store};
 use crate::registry::{capture_revision, Token};
 use crate::DesktopState;
@@ -257,9 +256,15 @@ pub(crate) async fn library_open(
     let path = with_library(&app, |library| library.ids.path(&id).map(Path::to_path_buf))
         .ok_or("This library entry is no longer available.")?;
     let read = path.clone();
-    let batch = tauri::async_runtime::spawn_blocking(move || read_batch([read], capture_revision))
-        .await
-        .map_err(|_| "The file could not be read. Try opening it again.".to_string())?;
+    let batch = tauri::async_runtime::spawn_blocking(move || {
+        crate::file_policy::read_batch_with_pdf_limit(
+            [read],
+            capture_revision,
+            crate::commands::pdf::free_slots(),
+        )
+    })
+    .await
+    .map_err(|_| "The file could not be read. Try opening it again.".to_string())?;
     let opened = !batch.documents.is_empty();
     let batch = OpenBatch::from_read_batch(
         batch,
@@ -513,9 +518,15 @@ pub(crate) async fn session_restore(
         .map_err(|_| "The last session could not be read.".to_string())?
     };
     let attempted = restore.clone();
-    let batch = tauri::async_runtime::spawn_blocking(move || read_batch(restore, capture_revision))
-        .await
-        .map_err(|_| "The last session could not be reopened.".to_string())?;
+    let batch = tauri::async_runtime::spawn_blocking(move || {
+        crate::file_policy::read_batch_with_pdf_limit(
+            restore,
+            capture_revision,
+            crate::commands::pdf::free_slots(),
+        )
+    })
+    .await
+    .map_err(|_| "The last session could not be reopened.".to_string())?;
     let reopened: Vec<PathBuf> = batch.documents.iter().map(|doc| doc.path.clone()).collect();
     with_library(&app, |library| {
         library.store.settle_restore(&attempted, &reopened, is_gone)

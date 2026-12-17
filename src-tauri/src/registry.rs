@@ -42,14 +42,27 @@ pub enum RegisterError {
     RandomnessUnavailable,
 }
 
-#[derive(Default)]
 pub struct Registry {
     bindings: HashMap<Token, Binding>,
+    capacity: usize,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self::with_capacity(MAX_BATCH_FILES)
+    }
 }
 
 impl Registry {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            bindings: HashMap::new(),
+            capacity,
+        }
+    }
+
     pub fn register(&mut self, binding: Binding) -> Result<Token, RegisterError> {
-        if self.bindings.len() >= MAX_BATCH_FILES {
+        if self.bindings.len() >= self.capacity {
             return Err(RegisterError::Capacity);
         }
         loop {
@@ -82,6 +95,11 @@ impl Registry {
 
     pub fn revoke(&mut self, token: &Token) {
         self.bindings.remove(token);
+    }
+
+    /// Drop every binding (a webview reload or crash loses every token it held).
+    pub fn clear(&mut self) {
+        self.bindings.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -190,6 +208,22 @@ mod tests {
         assert_eq!(registry.len(), MAX_BATCH_FILES - 1);
         assert!(registry.register(binding(PathBuf::from("new.md"))).is_ok());
         assert_eq!(registry.len(), MAX_BATCH_FILES);
+    }
+
+    #[test]
+    fn clear_and_custom_capacity_release_every_binding() {
+        let mut registry = Registry::with_capacity(2);
+        let first = registry.register(binding(PathBuf::from("one.md"))).unwrap();
+        let second = registry.register(binding(PathBuf::from("two.md"))).unwrap();
+        assert_eq!(
+            registry.register(binding(PathBuf::from("three.md"))),
+            Err(RegisterError::Capacity)
+        );
+        registry.clear();
+        assert_eq!(registry.len(), 0);
+        assert!(registry.get(&first).is_none());
+        assert!(registry.get(&second).is_none());
+        assert!(registry.register(binding(PathBuf::from("new.md"))).is_ok());
     }
 
     #[test]

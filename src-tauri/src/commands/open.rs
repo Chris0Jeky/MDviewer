@@ -4,8 +4,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::file_policy::{
-    is_pdf_name, read_batch, skipped_files_error, ReadBatch, DATA_EXTENSIONS, MARKDOWN_EXTENSIONS,
-    PDF_EXTENSIONS,
+    is_pdf_name, read_batch_with_pdf_limit, skipped_files_error, ReadBatch, DATA_EXTENSIONS,
+    MARKDOWN_EXTENSIONS, PDF_EXTENSIONS,
 };
 use crate::registry::{capture_revision, Binding, Registry, Token};
 use crate::DesktopState;
@@ -151,9 +151,13 @@ pub(crate) async fn open_files(
         if let Some(window) = dialog_app.get_webview_window("main") {
             picker = picker.set_parent(&window);
         }
-        picker
-            .pick_files()
-            .map(|selected| read_batch(selected, capture_revision))
+        picker.pick_files().map(|selected| {
+            read_batch_with_pdf_limit(
+                selected,
+                capture_revision,
+                crate::commands::pdf::free_slots(),
+            )
+        })
     })
     .await;
     state.picker_open.store(false, Ordering::Release);
@@ -190,7 +194,11 @@ pub(crate) async fn take_pending_files(
         std::mem::take(&mut *queue)
     };
     let batch = tauri::async_runtime::spawn_blocking(move || {
-        let mut batch = read_batch(pending.paths, capture_revision);
+        let mut batch = read_batch_with_pdf_limit(
+            pending.paths,
+            capture_revision,
+            crate::commands::pdf::free_slots(),
+        );
         if pending.skipped > 0 {
             batch.errors.push(skipped_files_error(pending.skipped));
         }
@@ -212,7 +220,7 @@ pub(crate) async fn take_pending_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_policy::MAX_BATCH_FILES;
+    use crate::file_policy::{read_batch, MAX_BATCH_FILES};
 
     #[test]
     fn a_pdf_gets_a_pdf_token_no_text_command_can_resolve_and_kind_pdf_on_the_wire() {

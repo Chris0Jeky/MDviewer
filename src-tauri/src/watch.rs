@@ -256,6 +256,15 @@ impl FileWatch {
         }
     }
 
+    /// Stop following every token (a webview reload or crash drops all document bindings).
+    pub fn clear(&self) {
+        let mut running = lock(&self.running);
+        let mut targets = lock(&self.targets);
+        targets.dirs.clear();
+        targets.files.clear();
+        *running = None;
+    }
+
     #[cfg(test)]
     fn watched_dirs(&self) -> usize {
         lock(&self.targets).dirs.len()
@@ -334,6 +343,23 @@ mod tests {
         assert_eq!(seen.len(), 1, "one coalesced notification: {seen:?}");
         let tokens: HashSet<_> = seen[0].iter().cloned().collect();
         assert_eq!(tokens, HashSet::from([token(1), token(2)]));
+    }
+
+    #[test]
+    fn clear_releases_every_target_and_stops_watching_until_added_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        std::fs::write(&path, b"one").unwrap();
+        let (watch, _) = collect();
+        watch.add(&token(5), &path);
+        assert!(watch.started());
+        assert_eq!(watch.watched_dirs(), 1);
+        watch.clear();
+        assert!(!watch.started());
+        assert_eq!(watch.watched_dirs(), 0);
+        watch.add(&token(6), &path);
+        assert!(watch.started());
+        assert_eq!(watch.watched_dirs(), 1);
     }
 
     #[test]

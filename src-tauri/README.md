@@ -67,7 +67,15 @@ SHA-256 of the raw bytes, byte length, encoding, original line-ending style and
 generation. Duplicate opens receive distinct tokens; at capacity (or if secure
 randomness is unavailable), files still open with `token: null` and no existing
 binding is evicted. `release_document(token)` revokes a closed document's binding.
-Opened documents stay in memory. UNC and device paths are rejected.
+A webview page (re)load or crash recovery clears the text registry and the file
+watcher before the new page's scripts run. Opened documents stay in memory. UNC and
+device paths are rejected.
+
+PDFs use a separate capability registry capped at 16 (the `PdfTabs` limit) and are
+cleared on webview reload/crash too. `.pdf` names are checked for `%PDF-` within the
+first 1 KiB before the full file is read or hashed, and PDFs beyond the tab cap are
+refused before reading. `read_pdf(token)` re-checks the open policy and digest, keeps
+the 200 MB cap and allows at most two concurrent reads (a third waits for a slot).
 
 `open_external` accepts only HTTP(S) URLs without embedded credentials or control
 characters. Call it only for an explicit user link action. Other schemes and
