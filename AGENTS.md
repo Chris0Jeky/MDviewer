@@ -69,6 +69,7 @@ autodoc/        AGENT_INDEX.md code map
 - `npm run agent:hooks:smoke` / `npm run agent:skills:validate` — validate agentic tooling before handoff.
 - Desktop (`.github/workflows/desktop.yml`): `npm run desktop:build:web`, `npm run desktop:test` (Playwright, desktop config).
   Native, from `src-tauri/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --release --locked`.
+  The workflow also runs the Save-button and probe-json scripts, `npm run desktop:build`, clippy/tests and the native smoke, and pins Rust 1.99.1.
 - `npm run test:authoring` — production authoring and accessibility regressions (run by `.github/workflows/ci.yml`).
 
 ## The Load-Bearing Render Order (never reorder)
@@ -88,7 +89,7 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 - Narrow diffs; preserve behavior unless asked.
 - Local-first: no document network calls or automatic/app-managed document or session persistence.
   Explicit user-selected Markdown, data or text copies and PDF saves/exports are supported. Persisted app-managed
-  user state is limited to `Settings` and the approved SDK keys below. The content-free Pulseboard SDK is reached
+  user state is limited to `Settings`, the approved SDK keys below and, on Windows, `library.json` (paths and timestamps only). The content-free Pulseboard SDK is reached
   only through `src/app/pulse.ts` (closed enums, size buckets, counts; never document content or names;
   `tests/pulse.test.ts`). No other telemetry.
 - Don't mix render / pagination / export / UI concerns in one slice unless the seam requires it.
@@ -108,7 +109,7 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
 - Deploy: `.github/workflows/deploy.yml` is `workflow_dispatch` only, and merging is not deploying. Never launch the
   native app without backing up its `library.json` and checking that no `mdviewer` process is running (the app is
-  single-instance; a running one is the owner's); open only invented files. See `docs/WINDOWS_DESKTOP.md`, "Protect the owner's state".
+  single-instance; a running one is the owner's), and restore those exact bytes afterwards; open only invented files. See `docs/WINDOWS_DESKTOP.md`, "Protect the owner's state".
 - Questions: ask only true blockers, batched; otherwise proceed with a recorded assumption. See `docs/agentic/QUESTION_PROTOCOL.md`.
 - Failures: never skip a finding as "non-blocking"; fix now or seed a tracked follow-up. See `docs/agentic/FAILURE_LEDGER.md`.
 - Review/merge gates: correctness (no-slice holds), CI/tests green, a post-merge agent QA acceptance
@@ -118,9 +119,9 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 ## Work classes
 
 - **Hard:** `src-tauri` (file policy, export policy, commands, capabilities) and the render-order and pagination core.
-  These take the session driver plus a second review lens before merge.
-- **Mechanical:** docs sync, fixtures, autodoc, QA charters. These suit the quick-mechanical tier.
-- Models and effort: the `model-effort-routing` skill.
+  These take the session driver (the owner's main agent) plus a second review lens before merge.
+- **Mechanical:** docs sync, fixtures, autodoc, QA charters. These suit quick mechanical changes.
+- Models and effort: follow the owner's global model-routing guidance.
 
 ## Security / Privacy Guardrails
 
