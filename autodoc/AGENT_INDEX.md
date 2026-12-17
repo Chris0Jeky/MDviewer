@@ -358,7 +358,7 @@ encoding, eol, disk, generation}`. Save reads it (`saveTarget`, `completeSave`);
 closing releases it through `onRelease` (never during a mode transition). Live reload:
 `src-tauri/src/watch.rs` + `commands/reload.rs` (`read_document(token, adopt,
 generation, tail)`; `appended` tail for `.log`/`.jsonl`/`.ndjson` after a prefix
-digest check), frontend `byToken`/`byId`/`markDisk`/`applyReload`/`applyAppend` and
+digest check), frontend `byToken`/`byKey`/`markDisk`/`applyReload`/`applyAppend` and
 `main.ts` `followChange`/`reloadFromDisk`; tests `tests/desktop-live-reload.test.ts`
 and `reload.rs` (including the ignored `measure_busy_log_reload`). Links/images: `src-tauri/src/{assets.rs,commands/links.rs}`, `main.ts`
 `followRelativeLink`/`loadLocalImages`/back-forward, sanitizer `data-local-src`; tests

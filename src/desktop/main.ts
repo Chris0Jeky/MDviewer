@@ -1635,7 +1635,8 @@ function step(stack: string[], other: string[]): void {
   }
 }
 
-interface LinkSource { token: string; id: string; name: string }
+/** A captured link source: the stable document key survives mode transitions and Save As. */
+interface LinkSource { key: string; name: string }
 interface FolderOffer extends LinkSource { href: string; phase: "offered" | "picking"; notice?: Notice }
 
 let folderOffer: FolderOffer | null = null;
@@ -1651,8 +1652,8 @@ function clearFolderOffer(): void {
 
 /** Offer the folder grant in place, one live offer per source link until it is answered or dismissed. */
 function offerFolder(source: LinkSource, href: string, message: string): void {
-  if (folderOffer?.phase === "offered" && folderOffer.token === source.token
-    && folderOffer.id === source.id && folderOffer.href === href) return;
+  if (folderOffer?.phase === "offered" && folderOffer.key === source.key
+    && folderOffer.href === href) return;
   const offer: FolderOffer = { ...source, href, phase: "offered" };
   const notice: Notice = {
     text: message,
@@ -1688,7 +1689,7 @@ async function followRelativeLink(href: string): Promise<void> {
   } catch (error) {
     // The browser host resolves links only inside a folder the user granted: offer it in place.
     if (error instanceof Error && error.name === "NeedsFolder") {
-      offerFolder({ token: source.binding.token, id: source.id, name: source.name }, href, errorText(error));
+      offerFolder({ key: source.key, name: source.name }, href, errorText(error));
     } else report(errorText(error));
   }
 }
@@ -1704,8 +1705,9 @@ async function grantAndFollow(offer: FolderOffer): Promise<void> {
   if (!projectId) { clearFolderOffer(); return; }
   window.dispatchEvent(new Event("mdviewer:library-changed"));
   // A tab switch while the picker was open must not redirect the link to another document.
-  // Resolve by document id so a Save As that rebound the same document still follows its link.
-  const live = docs.byId(offer.id);
+  // Resolve by the stable logical key: it survives mode switches and a Save As that rebinds the
+  // same document, while a closed document's old mode-local id is never matched to a new one.
+  const live = docs.byKey(offer.key);
   if (!live) {
     clearFolderOffer();
     report(`${offer.name} is no longer open, so the link was not followed.`);

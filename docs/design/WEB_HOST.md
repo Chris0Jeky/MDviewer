@@ -161,12 +161,12 @@ or hide what is not built yet.
   `proj` and `proj/docs` resolves `../README.md` from `proj/docs/note.md` against `proj` rather
   than depending on grant order.
 - **Offering a grant for a link.** A relative link without a covering grant raises `NeedsFolder`;
-  the shell offers "Choose folder…" in place. The offer captures the source document's id, name
-  and binding token; after the picker the link is resolved against that still-open document by
-  id using its current binding token (so a Save As that rebound it still follows the link, and a
-  tab switch cannot redirect it), and skipped with a report if the source closed meanwhile. Back
-  history is recorded only when this navigation owns the newest request and actually activated a
-  newly opened document. Cancel, failure, a wrong folder, dismiss/timeout or a library
+  the shell offers "Choose folder…" in place. The offer captures the source document's stable
+  logical key and name (`DesktopDocuments.byKey`); after the picker the link is resolved against
+  that still-open document using its current binding token (so a mode switch that assigns fresh
+  reader ids or a Save As that rebinds it still follows the link, and a tab switch cannot redirect
+  it), and skipped with a report if the source closed meanwhile. Back history is recorded only
+  when this navigation owns the newest request and actually activated a newly opened document. Cancel, failure, a wrong folder, dismiss/timeout or a library
   clear/removal clears the offer state so the user can retry by following the link again; one
   live offer is shown per source link/attempt so repeated clicks do not stack notices. Granting a
   project from the palette or Library panel announces `mdviewer:library-changed`, which retries

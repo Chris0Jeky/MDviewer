@@ -34,6 +34,8 @@ export interface Binding {
 export interface SaveTarget {
   owner: "reader" | "workspace";
   id: string;
+  /** Stable logical-document identity, carried across Read, Edit and PDF (session.ts). */
+  key: string;
   name: string;
   text: string;
   dirty: boolean;
@@ -80,12 +82,13 @@ export class DesktopDocuments {
     if (app) {
       const doc = app.store.active;
       if (!doc) return null;
-      const binding = this.baselines.get(doc.id)?.binding;
-      return { owner: "workspace", id: doc.id, name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(binding ? { binding } : {}) };
+      const baseline = this.baselines.get(doc.id);
+      const binding = baseline?.binding;
+      return { owner: "workspace", id: doc.id, key: baseline?.key ?? "", name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(binding ? { binding } : {}) };
     }
     const doc = this.reader.active;
     if (!doc) return null;
-    return { owner: "reader", id: doc.id, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) };
+    return { owner: "reader", id: doc.id, key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) };
   }
 
   /**
@@ -139,28 +142,29 @@ export class DesktopDocuments {
     const app = this.workspace;
     if (app) {
       for (const doc of app.store.openDocs) {
-        const binding = this.baselines.get(doc.id)?.binding;
-        if (binding?.token === token) {
-          return { owner: "workspace", id: doc.id, name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), binding };
+        const baseline = this.baselines.get(doc.id);
+        if (baseline?.binding?.token === token) {
+          return { owner: "workspace", id: doc.id, key: baseline.key ?? "", name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), binding: baseline.binding };
         }
       }
       return null;
     }
     const doc = this.reader.documents.find(open => open.binding?.token === token);
-    return doc ? { owner: "reader", id: doc.id, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) } : null;
+    return doc ? { owner: "reader", id: doc.id, key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) } : null;
   }
 
-  /** The open document with this id, in whichever mode owns it now. */
-  byId(id: string): SaveTarget | null {
+  /** The open document with this stable logical key, in whichever mode owns it now. */
+  byKey(key: string): SaveTarget | null {
+    if (!key) return null;
     const app = this.workspace;
     if (app) {
-      const doc = app.store.openDocs.find(open => open.id === id);
+      const doc = app.store.openDocs.find(open => this.baselines.get(open.id)?.key === key);
       if (!doc) return null;
-      const binding = this.baselines.get(doc.id)?.binding;
-      return { owner: "workspace", id: doc.id, name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(binding ? { binding } : {}) };
+      const baseline = this.baselines.get(doc.id);
+      return { owner: "workspace", id: doc.id, key, name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(baseline?.binding ? { binding: baseline.binding } : {}) };
     }
-    const doc = this.reader.documents.find(open => open.id === id);
-    return doc ? { owner: "reader", id: doc.id, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) } : null;
+    const doc = this.reader.documents.find(open => open.key === key);
+    return doc ? { owner: "reader", id: doc.id, key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty, ...(doc.binding ? { binding: doc.binding } : {}) } : null;
   }
 
   /** Record what the watcher found on disk for `token` (shown by the shell). */
