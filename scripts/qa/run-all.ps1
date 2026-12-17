@@ -7,12 +7,16 @@ $lib = Join-Path $env:LOCALAPPDATA 'dev.chris0jeky.mdviewer\library.json'
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) 'mdviewer-qa-native'
 New-Item -ItemType Directory -Force $tempRoot | Out-Null
-$hadLib = Test-Path $lib
 $keep = Join-Path $tempRoot 'library.before-run.json'
-if ($hadLib) {
-  Remove-Item $keep -Force -ErrorAction SilentlyContinue
-  Move-Item $lib $keep
+if (Test-Path $keep) {
+  # An earlier run could not restore because the app stayed open (or it was interrupted).
+  # Never overwrite its backup with the QA-generated library: refuse until the owner restores it.
+  'OUTSTANDING_BACKUP'
+  "An earlier run left the owner's library backup at $keep; close the app, move that file back to $lib, then run again."
+  exit 4
 }
+$hadLib = Test-Path $lib
+if ($hadLib) { Move-Item $lib $keep }
 $work = Join-Path $tempRoot 'native-run'
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $S 'native-check') $work -Recurse

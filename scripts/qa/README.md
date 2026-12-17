@@ -20,7 +20,9 @@ Rules these scripts follow, and any new one must:
 - The app is single-instance. If an `mdviewer` process is running, stop: it is the owner's.
 - `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json` is the owner's state. `run-all.ps1`
   moves it aside before the first launch so no restored session is shown, and puts those exact
-  bytes back after the app has closed.
+  bytes back after the app has closed. If an earlier run left that backup behind (the app was
+  still open), the next run refuses with `OUTSTANDING_BACKUP` until it is restored by hand; it
+  never overwrites the backup with a QA-generated library.
 - Launching many files in a row piles up restored tabs; use one launch per check and restore the
   library between launches when adding checks.
 - UI Automation timing is not a paint measurement: Chromium builds its accessibility tree only
