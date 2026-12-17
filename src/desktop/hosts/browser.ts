@@ -138,7 +138,9 @@ async function readHandles(handles: readonly Handle[], options: { startedEpoch?:
   const batch: OpenBatch = { documents: [], errors: [], canceled: false };
   const opened: Handle[] = [];
   const record = options.recordRecent !== false;
-  const startedEpoch = options.startedEpoch ?? (record && handles.length ? await library.epoch() : 0);
+  // Start reading the epoch alongside the files: reading picked handles never waits on the store first,
+  // and the epoch still dates the start of the batch so a Clear before it is respected.
+  const epoch = options.startedEpoch ?? (record && handles.length ? library.epoch() : 0);
   let total = 0;
   for (const handle of handles.slice(0, MAX_BATCH_FILES)) {
     try {
@@ -153,7 +155,13 @@ async function readHandles(handles: readonly Handle[], options: { startedEpoch?:
   if (handles.length > MAX_BATCH_FILES) {
     batch.errors.push({ name: "Extra files", message: `${handles.length - MAX_BATCH_FILES} more files were not opened. Open at most 32 files at once.` });
   }
-  if (record && opened.length) void library.recordOpened(opened.map(handle => ({ handle })), startedEpoch, false).catch(() => undefined);
+  if (record && opened.length) {
+    // Recording the Recent entry is best-effort and never blocks the opened document.
+    void (async () => {
+      const startedEpoch = await epoch;
+      await library.recordOpened(opened.map(handle => ({ handle })), startedEpoch, false);
+    })().catch(() => undefined);
+  }
   return batch;
 }
 
@@ -241,7 +249,7 @@ const library = createBrowserLibrary({
   readHandle: handle => readOne(handle as Handle, "request"),
   restoreHandle: handle => readOne(handle as Handle, "query"),
   openHandles: () => [...bindings.values(), ...pdfBindings.values()].map(binding => binding.handle),
-  tokenHandle: token => bindings.get(token)?.handle ?? null,
+  tokenHandle: token => bindings.get(token)?.handle ?? pdfBindings.get(token)?.handle ?? null,
 });
 
 export const browserHost: Host = {

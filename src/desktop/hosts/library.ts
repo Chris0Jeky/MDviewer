@@ -45,6 +45,8 @@ export interface LibraryFolders {
 
 export interface OpenedInput {
   handle: FileSystemFileHandle;
+  /** Canonical id to keep when no stored entry names this handle yet (a scanned Library open). */
+  id?: string;
   scope?: { projectId: string; relative: string; projectName?: string } | null;
 }
 
@@ -88,10 +90,14 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
 
   let memory: StoredState = emptyState();
   let revision = 0;
-  let loaded = false;
   let writable = true;
   let dirty = false;
+  let initial: Promise<void> | null = null;
+  /** Carried session entries restore could not reopen yet, captured under `carriedEpoch`. */
   let unrestored: StoredFile[] = [];
+  let carriedEpoch = 0;
+  /** Session entries this tab restored or recorded as open; closing one removes it from the session. */
+  let ownedOpen: StoredFile[] = [];
   let queue: Promise<unknown> = Promise.resolve();
 
   function serial<T>(task: () => Promise<T>): Promise<T> {
@@ -107,7 +113,19 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
     memory = state;
     revision = rev;
     if (syncFolders) folders.sync(folderProjects(memory));
-    if (first) unrestored = memory.session.slice();
+    if (first) {
+      unrestored = memory.session.slice();
+      carriedEpoch = memory.clearEpoch;
+      ownedOpen = [];
+    } else if (memory.clearEpoch !== carriedEpoch) {
+      // Another tab cleared the library: carried handles must not be written back on our next record.
+      unrestored = [];
+      carriedEpoch = memory.clearEpoch;
+    }
+    if (memory.restoreOff) {
+      unrestored = [];
+      ownedOpen = [];
+    }
   }
 
   /** Adopt a new in-memory state and keep the folder resolver in step with its projects. */
@@ -116,42 +134,50 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
     folders.sync(folderProjects(next));
   }
 
-  async function loadInitial(): Promise<void> {
-    if (loaded) return;
-    loaded = true;
-    if (!store.persistent) {
-      memory = emptyState();
-      revision = 0;
-      writable = false;
-      folders.sync([]);
-      return;
+  /** One shared load, so concurrent startup reads and mutations never apply stale state. */
+  function loadInitial(): Promise<void> {
+    if (!initial) {
+      initial = (async () => {
+        if (!store.persistent) {
+          memory = emptyState();
+          revision = 0;
+          writable = false;
+          folders.sync([]);
+          return;
+        }
+        try {
+          const snapshot = await store.read();
+          apply(sanitizeState(snapshot.state), snapshot.revision, true);
+          writable = true;
+        } catch {
+          // An unreadable store is a read-only session, as native `library::load`; never overwrite it blindly.
+          memory = emptyState();
+          revision = 0;
+          writable = false;
+          unrestored = [];
+          ownedOpen = [];
+          carriedEpoch = 0;
+          folders.sync([]);
+        }
+      })();
     }
-    try {
-      const snapshot = await store.read();
-      apply(sanitizeState(snapshot.state), snapshot.revision, true);
-      writable = true;
-    } catch {
-      // An unreadable store is a read-only session, as native `library::load`; never overwrite it blindly.
-      memory = emptyState();
-      revision = 0;
-      writable = false;
-      folders.sync([]);
-    }
+    return initial;
   }
 
-  /** Latest state for reads: waits for queued mutations and refreshes from the store when possible. */
+  /** Latest state for reads: serialized with mutations and refreshed from the store when possible. */
   async function snapshot(): Promise<StoredState> {
-    await queue.catch(() => undefined);
     await loadInitial();
-    if (store.persistent && writable && !dirty) {
-      try {
-        const fresh = await store.read();
-        apply(sanitizeState(fresh.state), fresh.revision, false);
-      } catch {
-        // Keep the last known state; reads never fail because storage hiccuped.
+    return serial(async () => {
+      if (store.persistent && writable && !dirty) {
+        try {
+          const fresh = await store.read();
+          apply(sanitizeState(fresh.state), fresh.revision, false, false);
+        } catch {
+          // Keep the last known state; reads never fail because storage hiccuped.
+        }
       }
-    }
-    return memory;
+      return memory;
+    });
   }
 
   async function mutate<T>(
@@ -239,16 +265,18 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
   }
 
   async function scopeFor(input: OpenedInput, state: StoredState): Promise<{ projectId: string; relative: string; projectName: string } | null> {
+    const projectOf = (id: string | undefined): { id: string; name: string } | undefined =>
+      id === undefined ? undefined : state.projects.find(item => item.id === id);
     if (input.scope?.projectId && input.scope.relative) {
-      const project = state.projects.find(item => item.id === input.scope!.projectId);
-      return { projectId: input.scope.projectId, relative: input.scope.relative, projectName: input.scope.projectName ?? project?.name ?? "" };
+      const project = projectOf(input.scope.projectId);
+      if (project) return { projectId: input.scope.projectId, relative: input.scope.relative, projectName: input.scope.projectName ?? project.name };
     }
     const located = await folders.locateHandle(input.handle);
-    if (located) return located;
+    if (located && projectOf(located.projectId)) return located;
     const existing = await findEntry([state.recent, state.pinned, state.session], input.handle);
     if (existing?.projectId && existing.relative) {
-      const project = state.projects.find(item => item.id === existing.projectId);
-      return { projectId: existing.projectId, relative: existing.relative, projectName: project?.name ?? "" };
+      const project = projectOf(existing.projectId);
+      if (project) return { projectId: existing.projectId, relative: existing.relative, projectName: project.name };
     }
     return null;
   }
@@ -288,7 +316,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       for (const input of inputs) {
         const existing = await findEntry([state.recent, state.pinned, state.session], input.handle);
         const scope = await scopeFor(input, state);
-        const entry = fileEntry(input.handle, existing?.id ?? newId(), scope, state, at);
+        const entry = fileEntry(input.handle, existing?.id ?? input.id ?? newId(), scope, state, at);
         keepScope(entry, existing);
         const recent: StoredFile[] = [entry];
         for (const old of state.recent) {
@@ -315,8 +343,9 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       const existingPinned = await findEntry([state.pinned], handle);
       if (state.pinned.length >= MAX_PINS && !existingPinned) return { changed: false, value: false };
       const canonical = await findEntry([state.recent, state.pinned, state.session], handle);
-      const fallbackScope = scope ?? (canonical?.projectId && canonical.relative
-        ? { projectId: canonical.projectId, relative: canonical.relative } : null);
+      const canonicalScope = canonical?.projectId && canonical.relative && state.projects.some(project => project.id === canonical.projectId)
+        ? { projectId: canonical.projectId, relative: canonical.relative } : null;
+      const fallbackScope = scope ?? canonicalScope;
       const id = canonical?.id ?? preferredId ?? idHint ?? newId();
       const entry = fileEntry(handle, id, fallbackScope ? { ...fallbackScope, projectName: state.projects.find(item => item.id === fallbackScope.projectId)?.name } : null, state, at);
       keepScope(entry, canonical);
@@ -382,17 +411,21 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       let scope: OpenedInput["scope"] = null;
       if (stored) {
         handle = stored.handle;
-        if (stored.projectId && stored.relative) {
-          scope = { projectId: stored.projectId, relative: stored.relative, projectName: state.projects.find(item => item.id === stored.projectId)?.name ?? "" };
+        const project = stored.projectId ? state.projects.find(item => item.id === stored.projectId) : undefined;
+        if (project && stored.relative) {
+          scope = { projectId: project.id, relative: stored.relative, projectName: project.name };
         }
       } else if (scanned) {
         handle = scanned.handle;
-        scope = { projectId: scanned.projectId, relative: scanned.relative, projectName: scanned.projectName };
+        if (state.projects.some(project => project.id === scanned.projectId)) {
+          scope = { projectId: scanned.projectId, relative: scanned.relative, projectName: scanned.projectName };
+        }
       }
       if (!handle) throw new Error("This library entry is no longer available.");
       try {
         const document = await deps.readHandle(handle);
-        await recordOpened([{ handle, scope }], startedEpoch, true);
+        // A scanned file keeps the opaque id the scan gave it, so the scan row and Recent agree.
+        await recordOpened([{ handle, scope, id }], startedEpoch, true);
         return { documents: [document], errors: [], canceled: false };
       } catch (error) {
         return { documents: [], errors: [{ name: handle.name, message: errorMessage(error) }], canceled: false };
@@ -422,11 +455,12 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       const state = await snapshot();
       const stored = [...state.recent, ...state.pinned].find(entry => entry.id === id);
       if (stored) {
-        const scope = stored.projectId && stored.relative ? { projectId: stored.projectId, relative: stored.relative } : null;
+        const project = stored.projectId ? state.projects.find(item => item.id === stored.projectId) : undefined;
+        const scope = project && stored.relative ? { projectId: project.id, relative: stored.relative } : null;
         return pinHandle(stored.handle, scope, stored.id);
       }
       const scanned = folders.fileInfo(id);
-      if (scanned) {
+      if (scanned && state.projects.some(project => project.id === scanned.projectId)) {
         return pinHandle(scanned.handle, { projectId: scanned.projectId, relative: scanned.relative, projectName: scanned.projectName }, undefined, id);
       }
       return false;
@@ -437,6 +471,17 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         let changed = false;
         if (state.projects.some(project => project.id === id)) {
           state.projects = state.projects.filter(project => project.id !== id);
+          // Seen stamps are keyed by project id in the browser (no absolute paths): drop them with
+          // the project and remove the dead scope from entries, keeping their display metadata.
+          const prefix = `p:${id}:`;
+          state.seen = state.seen.filter(stamp => !stamp.key.startsWith(prefix));
+          for (const list of [state.recent, state.pinned, state.session]) {
+            for (const entry of list) {
+              if (entry.projectId !== id) continue;
+              delete entry.projectId;
+              delete entry.relative;
+            }
+          }
           changed = true;
         }
         if (state.pinned.some(entry => entry.id === id)) {
@@ -482,6 +527,8 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           state.seen = [];
           state.session = [];
           unrestored = [];
+          ownedOpen = [];
+          carriedEpoch = state.clearEpoch;
           return { changed: true, value: undefined };
         }, { recover: true });
       } catch {
@@ -500,39 +547,55 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           const handle = deps.tokenHandle(token);
           if (handle) inputs.push({ handle });
         }
-        await mutate(async (state, at) => {
-          if (state.restoreOff) return { changed: false, value: undefined };
+        const mentions = async (list: ReadonlyArray<StoredFile>, handle: FileSystemFileHandle): Promise<boolean> => {
+          for (const entry of list) if (entry.id && await sameEntry(entry.handle, handle)) return true;
+          return false;
+        };
+        const result = await mutate(async (state, at) => {
+          const epoch = state.clearEpoch;
+          const epochChanged = epoch !== carriedEpoch;
+          const carried = epochChanged ? [] : unrestored;
+          const priorOwned = epochChanged ? [] : ownedOpen;
+          if (state.restoreOff) {
+            return { changed: false, value: { remaining: [] as StoredFile[], owned: [] as StoredFile[], epoch } };
+          }
           const openEntries: StoredFile[] = [];
           for (const input of inputs) {
             const existing = await findEntry([state.recent, state.pinned, state.session], input.handle);
             const scope = await scopeFor(input, state);
             const entry = fileEntry(input.handle, existing?.id ?? newId(), scope, state, at);
             keepScope(entry, existing);
-            let duplicate = false;
-            for (const previous of openEntries) {
-              if (previous.id === entry.id || await sameEntry(previous.handle, entry.handle)) { duplicate = true; break; }
-            }
-            if (!duplicate) openEntries.push(entry);
+            if (!await mentions(openEntries, entry.handle)) openEntries.push(entry);
           }
           const remaining: StoredFile[] = [];
-          for (const entry of unrestored) {
-            let openNow = false;
-            for (const open of openEntries) {
-              if (open.id === entry.id || await sameEntry(open.handle, entry.handle)) { openNow = true; break; }
-            }
-            if (!openNow) remaining.push(entry);
+          for (const entry of carried) {
+            if (!await mentions(openEntries, entry.handle)) remaining.push(entry);
           }
-          unrestored = remaining;
+          // Files this tab previously had open and just closed leave the session; other tabs'
+          // entries in the shared session and carried unrestored files stay.
+          const closed: StoredFile[] = [];
+          for (const entry of priorOwned) {
+            if (!await mentions(openEntries, entry.handle)) closed.push(entry);
+          }
           const combined: StoredFile[] = [];
-          for (const candidate of [...openEntries, ...remaining]) {
-            let duplicate = false;
-            for (const previous of combined) if (await sameEntry(previous.handle, candidate.handle)) { duplicate = true; break; }
-            if (!duplicate) combined.push(candidate);
-            if (combined.length >= MAX_SESSION) break;
+          const add = async (candidate: StoredFile): Promise<void> => {
+            if (combined.length >= MAX_SESSION) return;
+            if (await mentions(combined, candidate.handle)) return;
+            combined.push(candidate);
+          };
+          for (const candidate of [...openEntries, ...remaining]) await add(candidate);
+          for (const candidate of state.session) {
+            if (await mentions(closed, candidate.handle)) continue;
+            await add(candidate);
           }
           state.session = combined;
-          return { changed: true, value: undefined };
+          return { changed: true, value: { remaining, owned: openEntries, epoch } };
         }, { bestEffort: true });
+        if (result) {
+          unrestored = result.remaining;
+          ownedOpen = result.owned;
+          carriedEpoch = result.epoch;
+        }
       },
 
       async restore(): Promise<OpenBatch> {
@@ -565,6 +628,11 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         if (reopened.length) {
           const done = new Set(reopened.map(entry => entry.id));
           unrestored = unrestored.filter(entry => !done.has(entry.id));
+          // Reopened files are owned by this tab's open set: closing one before the next record
+          // must remove it from the session, not carry it back.
+          for (const entry of reopened) {
+            if (!ownedOpen.some(open => open.id === entry.id)) ownedOpen.push(entry);
+          }
         }
         return batch;
       },
@@ -596,7 +664,9 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             if (!restore) {
               next.session = [];
               unrestored = [];
+              ownedOpen = [];
             }
+            carriedEpoch = next.clearEpoch;
             if (!writable || !store.persistent) {
               remember(next);
               revision = base.revision + 1;

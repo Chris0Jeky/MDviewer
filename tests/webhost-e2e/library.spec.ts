@@ -224,10 +224,10 @@ test.describe("Chromium: persisted library and session (W5)", () => {
     // Reload: reopen stays off so nothing is restored, the cleared library stays empty, and the preference persists.
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+    await expect(page.locator("html")).toHaveAttribute("data-session", "ready");
     await expect(page.locator("#reader-empty")).toBeVisible();
     await expect(documentTabs(page)).toHaveCount(0);
-    await page.waitForTimeout(700); // let a restore that wrongly ran appear
-    await expect(documentTabs(page)).toHaveCount(0);
+    await expect(page.locator("#reader-notice")).toBeHidden();
     await openLibrary(page);
     await expect(panel(page).getByRole("listitem")).toHaveCount(0);
     // The setting stayed off through Clear and reload, so the first toggle turns it back on.

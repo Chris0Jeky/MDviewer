@@ -103,36 +103,54 @@ cases open through the picker on both hosts rather than by drop.
   System Access handles and display metadata: Recent (up to 500), Pinned (up to 64), Projects (up to
   64), seen stamps (up to 5,000), the session list (up to 32) and the reopen-on-launch preference.
   It never holds document text, bytes, digests, sizes, encodings or line endings; `sanitizeState`
-  drops unknown fields and malformed records on every read and write. Clear library does not delete
-  the database: it writes an empty state (keeping the preference) with a bumped `clearEpoch`.
+  drops unknown fields and malformed records on every read and write, caps metadata string
+  lengths, rejects file ids that collide across lists with a different handle or with a project
+  id, strips project scopes and seen stamps whose project no longer exists (or whose relative
+  path climbs), and clamps future seen stamps. Clear library does not delete the database: it
+  writes an empty state (keeping the preference) with a bumped `clearEpoch`.
   `tests/browser-library.test.ts` asserts the stored record carries no content marker or
-  content-derived fields; `tests/webhost-e2e/library.spec.ts` inspects the record in Chromium.
+  content-derived fields and covers the sanitize rules; `tests/handle-store-idb.test.ts` covers
+  the store against a minimal IndexedDB (lazy open, blocked retry, CAS, sanitized writes, aborted
+  transactions); `tests/webhost-e2e/library.spec.ts` inspects the record in Chromium.
 - **Coordinator.** `src/desktop/hosts/library.ts` mirrors the native rules of `library.rs` and
   `commands/library.rs` over the store: `list`, `scan`, `open`, `pinDocument`/`pinEntry`, `unpin`,
   `forget`, `markSeen`/`markSeenMany` (one store write), `addProject`, `clear`, `readTemplate`, and
-  `session.record`/`restore`/`setting`, with `browser.ts` wiring them to the `Host`. Writes are
-  serialized in the page and compare-and-swap on the stored revision, so two tabs' changes merge
-  and a Clear in one tab is not undone by an open that began before it in another. A failed write
-  keeps the change in memory and reports the native errors (`The library file could not be
-  saved...`, `The library could not be cleared...`); `session.setting` returns `persisted: false`
-  when the preference only lasts this run. Without IndexedDB the coordinator degrades to memory
-  for the page. Clear still tries to write after an unreadable load once storage answers, as
-  native Clear does. Opens and saves record Recent best-effort off the open path; a Library open
-  marks a project file seen.
+  `session.record`/`restore`/`setting`, with `browser.ts` wiring them to the `Host`. The store is
+  loaded once through a shared promise, and snapshot reads are serialized with mutations, so a
+  concurrent startup read cannot apply stale state over a write; writes are compare-and-swap on
+  the stored revision, so two tabs' list changes merge and a Clear in one tab is not undone by an
+  open or carried session entry from before it in another tab. A failed write keeps
+  the change in memory and reports the native errors (`The library file could not be saved...`,
+  `The library could not be cleared...`); `session.setting` returns `persisted: false` when the
+  preference only lasts this run. Without IndexedDB the coordinator degrades to memory for the
+  page. Clear still tries to write after an unreadable load once storage answers, as native Clear
+  does. Picker, drop, link and Save recording is best-effort without holding the picker or the
+  opened document (the epoch read starts alongside reading the chosen files; the Recent write is
+  not awaited), and the same tokens cover PDFs and text documents. A Library open records Recent
+  and marks a project file seen before it returns; a scanned file keeps the opaque id the scan
+  gave it, so the scan row and Recent agree.
 - **Display metadata limits.** The browser exposes only a handle's name, not an absolute path, so
   a project's `path` and a file's `dir`/`path` show the granted folder name (`proj`, `proj\docs`,
   `proj/docs/a.md`) rather than a drive path. Seen stamps use `p:<projectId>:<relative lowercase>`
-  (case-folded as native `seen_key`). Stored recent/pinned/session entries keep their project id
-  and relative path so a rescan seeds the same opaque id; scan ids are random per project + path
-  and never reused after Clear or project removal.
-- **Session restore and permission.** `session.record` keeps the open bound tokens followed by
-  files carried from the last session that were not reopened (up to 32), matching native
-  `record_session`. `session.restore` reopens only handles whose permission still `queryPermission`
-  reports `granted`; it never calls `requestPermission`, so startup cannot raise a browser prompt.
-  A blocked or denied file is reported in the batch and stays in the carried list until the user
-  opens it from the Library (a click may request permission) or clears the library. With
+  (case-folded as native `seen_key`); because the browser has no absolute path to key them by,
+  unpinning a project drops its seen stamps and scopes (keeping entry display metadata), and
+  re-pinning the same folder starts its files unseen, unlike native path-keyed marks. Stored
+  recent/pinned/session entries share one canonical id per handle and keep their project id and
+  relative path so a rescan seeds the same opaque id; scan ids are random per project + path and
+  never reused after Clear or project removal.
+- **Session restore and permission.** `session.record` writes this tab's open bound tokens first,
+  then files carried from the last session that were not reopened, then entries another tab
+  recorded (up to 32, deduplicated by handle), so two tabs' sessions merge instead of replacing
+  each other. Files this tab restored or recorded as open are owned by its open set: closing one
+  removes it from the session rather than carrying it back, matching native
+  `record_session`/`settle_restore`; an entry another tab owns stays. `session.restore` reopens
+  only handles whose permission still `queryPermission` reports `granted`; it never calls
+  `requestPermission`, so startup cannot raise a browser prompt. A blocked or denied file is
+  reported in the batch and stays in the carried list until it reopens (a Library click may
+  request permission, and the next session record then owns it) or the library is cleared. With
   reopen-on-launch off, no session is recorded, an existing stored session is emptied and restore
-  returns nothing.
+  returns nothing. `main.ts` sets `data-session="ready"` on `<html>` once startup restore has
+  settled, so tests need no timeout to know it did not run.
 - **Browsers without File System Access (Firefox and Safari today).** `browserHost.available` is
   false; the shell registers no Library tab and no library command, and `takePending`, `session`
   and `library` methods return empty results without touching IndexedDB. The file input and Save

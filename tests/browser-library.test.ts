@@ -363,17 +363,26 @@ describe("browser library: metadata, pins, projects and seen marks (W5)", () => 
   });
 
   it("keeps scans bounded by the seen cap and sanitizes malformed stored data", async () => {
+    const now = Date.now();
+    const future = now + 1_000_000;
     const parsed = sanitizeState({
       version: 99, clearEpoch: -3, restoreOff: true,
       recent: [
         { id: "ok", handle: fileA(), name: "ok.md", dir: "", path: "ok.md", at: 5 },
         { id: "ok", handle: fileA(), name: "dupe.md", dir: "", path: "dupe.md", at: 6 },
         { id: "bad", handle: { kind: "file" }, name: "bad.md", dir: "", path: "bad.md", at: 1 },
+        { id: "bad id", handle: fileA(), name: "space.md", dir: "", path: "space.md", at: 1 },
         null,
       ],
       pinned: "nope",
       projects: [{ id: "p", handle: new FakeDirHandle("p"), name: "p", at: 2 }, { id: "p2", handle: { kind: "directory" }, name: "bad", at: 1 }],
-      seen: [{ key: "p:1:a.md", at: 10 }, { key: "p:1:a.md", at: 11 }, { key: "", at: 1 }],
+      seen: [
+        { key: "p:p:a.md", at: 10 }, { key: "p:p:a.md", at: 11 }, { key: "", at: 1 },
+        { key: "p:gone:a.md", at: 5 },               // no such project
+        { key: "p:p:../escape.md", at: 5 },          // unsafe relative
+        { key: "p:p:UPPER.md", at: 5 },              // not case-folded
+        { key: "p:p:future.md", at: future },        // future stamp would hide changes
+      ],
       session: [],
     });
     expect(parsed.version).toBe(1);
@@ -382,9 +391,44 @@ describe("browser library: metadata, pins, projects and seen marks (W5)", () => 
     expect(parsed.recent.map(entry => entry.id)).toEqual(["ok"]);
     expect(parsed.pinned).toEqual([]);
     expect(parsed.projects.map(project => project.id)).toEqual(["p"]);
-    expect(parsed.seen).toEqual([{ key: "p:1:a.md", at: 10 }]);
-    const many = sanitizeState({ seen: Array.from({ length: MAX_SEEN + 10 }, (_, index) => ({ key: `k${index}`, at: index })) });
+    expect(parsed.seen.map(stamp => stamp.key)).toEqual(["p:p:a.md", "p:p:future.md"]);
+    expect(parsed.seen[0]!.at).toBe(10);
+    expect(parsed.seen[1]!.at).toBeGreaterThanOrEqual(now);
+    expect(parsed.seen[1]!.at).toBeLessThanOrEqual(Date.now());
+    const many = sanitizeState({
+      projects: [{ id: "p", handle: new FakeDirHandle("p"), name: "p", at: 1 }],
+      seen: Array.from({ length: MAX_SEEN + 10 }, (_, index) => ({ key: `p:p:f${index}.md`, at: index })),
+    });
     expect(many.seen).toHaveLength(MAX_SEEN);
+
+    // Cross-list ids: the same handle may share its canonical id, but a conflicting handle or a
+    // project id is dropped; a dead project scope and unsafe relative path are stripped.
+    const a = fileA("# A\n");
+    const b = new FakeFileHandle("b.md", encoder.encode("# B\n"));
+    const scoped = sanitizeState({
+      projects: [{ id: "p", handle: new FakeDirHandle("p"), name: "p", at: 1 }],
+      recent: [
+        { id: "same", handle: a, name: "a.md", dir: "", path: "a.md", at: 1, projectId: "p", relative: "docs/a.md" },
+        { id: "p", handle: a, name: "a.md", dir: "", path: "a.md", at: 1 },
+        { id: "dead", handle: a, name: "a.md", dir: "proj", path: "proj/a.md", at: 1, projectId: "gone", relative: "a.md" },
+        { id: "trav", handle: a, name: "a.md", dir: "", path: "a.md", at: 1, projectId: "p", relative: "../out.md" },
+      ],
+      pinned: [
+        { id: "conflict", handle: a, name: "a.md", dir: "", path: "a.md", at: 1 },
+        { id: "conflict", handle: b, name: "b.md", dir: "", path: "b.md", at: 1 },
+      ],
+      session: [
+        { id: "same", handle: a, name: "a.md", dir: "", path: "a.md", at: 1, projectId: "p", relative: "docs/a.md" },
+      ],
+    });
+    expect(scoped.recent.map(entry => entry.id)).toEqual(["same", "dead", "trav"]);
+    expect(scoped.recent[0]).toMatchObject({ projectId: "p", relative: "docs/a.md" });
+    expect(scoped.recent[1]).not.toHaveProperty("projectId");
+    expect(scoped.recent[1]).toMatchObject({ name: "a.md", path: "proj/a.md" });
+    expect(scoped.recent[2]).not.toHaveProperty("projectId");
+    expect(scoped.pinned.map(entry => entry.id)).toEqual(["conflict"]);
+    expect(scoped.pinned[0]!.name).toBe("a.md");
+    expect(scoped.session.map(entry => entry.id)).toEqual(["same"]);
 
     // Extra content-like fields on a stored record never survive a read/write round trip.
     const store = new MemoryStore();
@@ -603,6 +647,147 @@ describe("browser library: session restore and permission (W5)", () => {
     expect(base.writes).toBe(writes);
     expect(base.state.recent).toEqual([]);
     expect((await hostB.library.list()).recent).toEqual([]);
+  });
+
+  it("keeps a scanned project file's id when opened unpinned and seeds the same id after reload", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    addFileAt(root, "notes/a.md", "# A\n");
+    const host = makeHost(store, { pick: [root], idSeq: { value: 0 }, clock: { value: 1_000 } });
+    const projectId = (await host.library.addProject())!;
+    const scan = await host.library.scan(projectId);
+    const row = scan.files.find(file => file.relative === "notes/a.md")!;
+    const opened = await host.library.open(row.id);
+    expect(opened.documents[0]?.name).toBe("a.md");
+    const recent = (await host.library.list()).recent;
+    expect(recent.map(entry => entry.id)).toEqual([row.id]);
+    expect(recent[0]?.path).toBe("proj/notes/a.md");
+    expect((await host.library.scan(projectId)).files.find(file => file.relative === "notes/a.md")?.id).toBe(row.id);
+
+    const reloaded = makeHost(store, { clock: { value: 1_000 } });
+    expect((await reloaded.library.list()).recent.map(entry => entry.id)).toEqual([row.id]);
+    expect((await reloaded.library.scan(projectId)).files.find(file => file.relative === "notes/a.md")?.id).toBe(row.id);
+  });
+
+  it("unpinning a project drops its seen stamps and dead scopes while keeping display metadata", async () => {
+    const store = new MemoryStore();
+    const root = new FakeDirHandle("proj");
+    const file = addFileAt(root, "docs/a.md", "# A\n", { modified: 100 });
+    const host = makeHost(store, { pick: [root], idSeq: { value: 0 }, clock: { value: 1_000 } });
+    const projectId = (await host.library.addProject())!;
+    const row = (await host.library.scan(projectId)).files[0]!;
+    await host.library.open(row.id);
+    expect(store.state.seen.map(stamp => stamp.key)).toContain(`p:${projectId}:docs/a.md`);
+    await host.library.unpin(projectId);
+    expect(store.state.projects).toEqual([]);
+    expect(host.folders.has(projectId)).toBe(false);
+    expect(store.state.seen).toEqual([]);
+    expect(store.state.recent[0]).not.toHaveProperty("projectId");
+    expect(store.state.recent[0]).toMatchObject({ name: "a.md", path: "proj/docs/a.md" });
+    // Opening the remaining Recent entry still works and writes no dead-project seen stamp.
+    const recent = (await host.library.list()).recent[0]!;
+    const reopened = await host.library.open(recent.id);
+    expect(reopened.documents[0]?.name).toBe("a.md");
+    expect(store.state.seen).toEqual([]);
+    expect(file.name).toBe("a.md");
+  });
+
+  it("merges session records across tabs and removes files closed by their own tab", async () => {
+    const store = new MemoryStore();
+    const x = new FakeFileHandle("x.md", encoder.encode("# X\n"));
+    const a = new FakeFileHandle("a.md", encoder.encode("# A\n"));
+    const c = new FakeFileHandle("c.md", encoder.encode("# C\n"));
+    const seed = makeHost(store, { idSeq: { value: 0 }, clock: { value: 1_000 } });
+    seed.bind("tx", x);
+    await seed.library.session.record(["tx"]);
+    expect(store.state.session.map(entry => entry.name)).toEqual(["x.md"]);
+
+    // Both tabs load session [x.md]; B opens c.md, then A opens a.md: neither open drops the other.
+    const tabA = makeHost(store, { idSeq: { value: 100 }, clock: { value: 1_000 } });
+    const tabB = makeHost(store, { idSeq: { value: 200 }, clock: { value: 1_000 } });
+    await tabA.library.list();
+    await tabB.library.list();
+    tabA.bind("ta", a);
+    tabB.bind("tc", c);
+    await tabB.library.session.record(["tc"]);
+    expect(store.state.session.map(entry => entry.name)).toEqual(["c.md", "x.md"]);
+    await tabA.library.session.record(["ta"]);
+    expect(store.state.session.map(entry => entry.name).sort()).toEqual(["a.md", "c.md", "x.md"]);
+
+    // Closing a.md in tab A removes it from the shared session; c.md and the carried x.md stay.
+    await tabA.library.session.record([]);
+    expect(store.state.session.map(entry => entry.name).sort()).toEqual(["c.md", "x.md"]);
+  });
+
+  it("does not carry a restored file back after it is closed before the next record", async () => {
+    const store = new MemoryStore();
+    const x = new FakeFileHandle("x.md", encoder.encode("# X\n"));
+    const first = makeHost(store, { idSeq: { value: 0 }, clock: { value: 1_000 } });
+    first.bind("tx", x);
+    await first.library.session.record(["tx"]);
+    const second = makeHost(store, { idSeq: { value: 100 }, clock: { value: 1_000 } });
+    const restored = await second.library.session.restore();
+    expect(restored.documents.map(doc => doc.name)).toEqual(["x.md"]);
+    await second.library.session.record([]);
+    expect(store.state.session).toEqual([]);
+  });
+
+  it("serializes snapshot reads with mutations so a stale read never overwrites a write", async () => {
+    const base = new MemoryStore();
+    let reads = 0;
+    let release!: () => void;
+    let stalled!: () => void;
+    const stalledPromise = new Promise<void>(resolve => { stalled = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const store: LibraryStore = {
+      persistent: true,
+      read: async () => {
+        reads += 1;
+        if (reads === 2) {
+          const snapshot = await base.read();
+          stalled();
+          await gate;
+          return snapshot;
+        }
+        return base.read();
+      },
+      write: (expected, state) => base.write(expected, state),
+    };
+    const host = makeHost(store);
+    const listed = host.library.list();
+    await stalledPromise;
+    const opened = host.library.recordOpened([{ handle: fileA() as unknown as FileSystemFileHandle }], 0, false);
+    release();
+    await Promise.all([listed, opened]);
+    expect(((await host.library.list()).recent ?? []).map(entry => entry.name)).toEqual(["a.md"]);
+    expect(base.state.recent.map(entry => entry.name)).toEqual(["a.md"]);
+  });
+
+  it("drops carried session entries when another tab clears the library", async () => {
+    const store = new MemoryStore();
+    const a = fileA("# A\n");
+    const first = makeHost(store, { idSeq: { value: 0 }, clock: { value: 1_000 } });
+    first.bind("ta", a);
+    await first.library.session.record(["ta"]);
+
+    // Tab A reloads while A needs permission: restore carries it without reopening or prompting.
+    a.queryResult = "prompt";
+    a.requestResult = "granted";
+    const tabA = makeHost(store, { idSeq: { value: 0 }, clock: { value: 1_000 } });
+    const blocked = await tabA.library.session.restore();
+    expect(blocked.documents).toEqual([]);
+    expect(blocked.errors.map(error => error.name)).toEqual(["a.md"]);
+    await tabA.library.session.record([]);
+    expect(store.state.session.map(entry => entry.name)).toEqual(["a.md"]);
+
+    // Tab B clears; the carried handle in tab A must not bring the forgotten entry back.
+    const tabB = makeHost(store, { idSeq: { value: 0 }, clock: { value: 1_000 } });
+    await tabB.library.clear();
+    expect(store.state.session).toEqual([]);
+    await tabA.library.session.record([]);
+    expect(store.state.session).toEqual([]);
+    expect(store.state.clearEpoch).toBe(1);
+    expect(a.requestPermission).not.toHaveBeenCalled();
   });
 
   it("lists metadata without touching permissions or writing, and reads templates read-only", async () => {

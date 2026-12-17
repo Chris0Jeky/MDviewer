@@ -693,6 +693,19 @@ describe("browser host: library and session wiring (W5)", () => {
     expect(await host.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
   });
 
+  it("keeps a PDF token in the session and lets it be pinned like a text document", async () => {
+    const pdf = new FakeHandle("paper.pdf", utf8("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"));
+    const doc = await open(pdf);
+    expect(doc.kind).toBe("pdf");
+    expect(await host.library.pinDocument(doc.token!)).toBe(true);
+    expect((await host.library.list()).pinned.map(entry => entry.name)).toEqual(["paper.pdf"]);
+    await host.session.record([doc.token!]);
+    await host.releasePdf(doc.token!);
+    const restored = await host.session.restore();
+    expect(restored.documents.map(item => item.name)).toEqual(["paper.pdf"]);
+    expect(restored.documents[0]?.kind).toBe("pdf");
+  });
+
   it("keeps the Library and session inert without the File System Access API", async () => {
     Object.assign(window, { showOpenFilePicker: undefined, showSaveFilePicker: undefined });
     vi.resetModules();

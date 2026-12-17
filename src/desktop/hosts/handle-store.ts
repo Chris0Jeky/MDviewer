@@ -81,22 +81,47 @@ const isDirHandle = (value: unknown): value is FileSystemDirectoryHandle => {
   return !!handle && typeof handle === "object" && handle.kind === "directory" && typeof handle.name === "string" && typeof handle.entries === "function";
 };
 const finiteAt = (value: unknown): number => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+const MAX_ID = 128;
+const MAX_NAME = 1024;
+const MAX_PATH = 4096;
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-function cleanFile(raw: unknown): StoredFile | null {
+const bounded = (value: unknown, fallback: string, max: number): string => {
+  const text = typeof value === "string" && value ? value : fallback;
+  return text.slice(0, max);
+};
+
+/** A stored relative path is display/seed metadata: plain `/` segments with no climbs or drive syntax. */
+function safeRelative(value: unknown): string | null {
+  if (typeof value !== "string" || !value || value.length > MAX_PATH) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value) || value.includes("\\") || value.startsWith("/") || value.includes(":")) return null;
+  const parts = value.split("/");
+  if (parts.some(part => part === "" || part === "." || part === "..")) return null;
+  return value;
+}
+
+function cleanFile(raw: unknown, projectIds: ReadonlySet<string>): StoredFile | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Partial<StoredFile>;
-  if (!isFileHandle(item.handle) || typeof item.id !== "string" || !item.id) return null;
+  if (!isFileHandle(item.handle) || typeof item.id !== "string" || !ID_PATTERN.test(item.id)) return null;
+  const handleName = item.handle.name.slice(0, MAX_NAME);
   const file: StoredFile = {
     id: item.id,
     handle: item.handle,
-    name: typeof item.name === "string" && item.name ? item.name : item.handle.name,
-    dir: typeof item.dir === "string" ? item.dir : "",
-    path: typeof item.path === "string" && item.path ? item.path : item.handle.name,
+    name: bounded(item.name, handleName, MAX_NAME),
+    dir: bounded(item.dir, "", MAX_PATH),
+    path: bounded(item.path, handleName, MAX_PATH),
     at: finiteAt(item.at),
   };
-  if (typeof item.projectId === "string" && item.projectId && typeof item.relative === "string" && item.relative) {
-    file.projectId = item.projectId;
-    file.relative = item.relative;
+  // A file's project scope is valid only while that project exists; unpinned-project entries keep
+  // their display metadata but no live scope, so opens cannot stamp seen marks for a dead project.
+  if (typeof item.projectId === "string" && projectIds.has(item.projectId)) {
+    const relative = safeRelative(item.relative);
+    if (relative) {
+      file.projectId = item.projectId;
+      file.relative = relative;
+    }
   }
   return file;
 }
@@ -104,15 +129,23 @@ function cleanFile(raw: unknown): StoredFile | null {
 function cleanProject(raw: unknown): StoredProject | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Partial<StoredProject>;
-  if (!isDirHandle(item.handle) || typeof item.id !== "string" || !item.id) return null;
-  return { id: item.id, handle: item.handle, name: typeof item.name === "string" && item.name ? item.name : item.handle.name, at: finiteAt(item.at) };
+  if (!isDirHandle(item.handle) || typeof item.id !== "string" || !ID_PATTERN.test(item.id)) return null;
+  const handleName = item.handle.name.slice(0, MAX_NAME);
+  return { id: item.id, handle: item.handle, name: bounded(item.name, handleName, MAX_NAME), at: finiteAt(item.at) };
 }
 
-function cleanSeen(raw: unknown): StoredSeen | null {
+function cleanSeen(raw: unknown, projectIds: ReadonlySet<string>): StoredSeen | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Partial<StoredSeen>;
-  if (typeof item.key !== "string" || !item.key) return null;
-  return { key: item.key, at: finiteAt(item.at) };
+  if (typeof item.key !== "string" || !item.key.startsWith("p:") || item.key.length > MAX_PATH + MAX_ID + 4) return null;
+  const rest = item.key.slice(2);
+  const colon = rest.indexOf(":");
+  if (colon <= 0) return null;
+  const projectId = rest.slice(0, colon);
+  const relative = rest.slice(colon + 1);
+  if (!projectIds.has(projectId) || !safeRelative(relative) || relative !== relative.toLowerCase()) return null;
+  // A future stamp (corrupt or from a clock that moved back) would hide every later change.
+  return { key: item.key, at: Math.min(finiteAt(item.at), Date.now()) };
 }
 
 function cleanList<T>(raw: unknown, clean: (value: unknown) => T | null, cap: number, key: (value: T) => string): T[] {
@@ -131,18 +164,43 @@ function cleanList<T>(raw: unknown, clean: (value: unknown) => T | null, cap: nu
   return out;
 }
 
-/** Keep only known handle/metadata fields, drop malformed records and re-apply the caps. */
+/**
+ * Keep only known handle/metadata fields, drop malformed records and re-apply the caps. File ids
+ * are canonical across Recent, Pinned and Session (the same handle shares one id), so a cross-list
+ * id collision with a different handle or with a project id is dropped; file scopes must name a
+ * surviving project and a safe relative path; seen keys must belong to a surviving project and
+ * carry a past stamp.
+ */
 export function sanitizeState(raw: unknown): StoredState {
   const state = raw && typeof raw === "object" ? raw as Partial<StoredState> : {};
+  const projects = cleanList(state.projects, cleanProject, MAX_PROJECTS, entry => entry.id);
+  const projectIds = new Set(projects.map(project => project.id));
+  const fileHandles = new Map<string, StoredFile>();
+  const cleanFiles = (rawList: unknown, cap: number): StoredFile[] => {
+    if (!Array.isArray(rawList)) return [];
+    const out: StoredFile[] = [];
+    const ids = new Set<string>();
+    for (const item of rawList) {
+      const cleaned = cleanFile(item, projectIds);
+      if (!cleaned || ids.has(cleaned.id) || projectIds.has(cleaned.id)) continue;
+      const known = fileHandles.get(cleaned.id);
+      if (known && known.handle !== cleaned.handle && known.handle.name !== cleaned.handle.name) continue;
+      ids.add(cleaned.id);
+      if (!known) fileHandles.set(cleaned.id, cleaned);
+      out.push(cleaned);
+      if (out.length >= cap) break;
+    }
+    return out;
+  };
   return {
     version: STORE_VERSION,
     clearEpoch: typeof state.clearEpoch === "number" && Number.isFinite(state.clearEpoch) && state.clearEpoch >= 0
       ? Math.floor(state.clearEpoch) : 0,
-    recent: cleanList(state.recent, cleanFile, MAX_RECENT, entry => entry.id),
-    pinned: cleanList(state.pinned, cleanFile, MAX_PINS, entry => entry.id),
-    projects: cleanList(state.projects, cleanProject, MAX_PROJECTS, entry => entry.id),
-    seen: cleanList(state.seen, cleanSeen, MAX_SEEN, entry => entry.key),
-    session: cleanList(state.session, cleanFile, MAX_SESSION, entry => entry.id),
+    recent: cleanFiles(state.recent, MAX_RECENT),
+    pinned: cleanFiles(state.pinned, MAX_PINS),
+    projects,
+    seen: cleanList(state.seen, item => cleanSeen(item, projectIds), MAX_SEEN, entry => entry.key),
+    session: cleanFiles(state.session, MAX_SESSION),
     restoreOff: state.restoreOff === true,
   };
 }
