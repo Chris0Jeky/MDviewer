@@ -25,6 +25,21 @@
 
 ## Current State (snapshot)
 
+- **2026-12-17 (complete push resumed; W4 merged, D7 code/diff in review)** — main
+  [`99a2910`](https://github.com/Chris0Jeky/MDviewer/commit/99a2910) (merge of #359, web W4 granted folders; CI and
+  Windows Desktop success on it).
+  Since 2026-11-13 the complete push landed D7 `.html` (#347), owner bugs #334/#335 (#345), web shell entry W2a (#355),
+  PDF P2 pages (#356), web W3 following the file (#357), web W4 granted folders (#359), actionable follow-ups #254
+  (#378, #398; closed), native PDF bounds #346 (#392; closed), tail reload #329 (#396), replace recovery #328 (#394),
+  native window background #304 (#391), Library agent files #292 (#389), e2e lock #362 (#390) and other tracked
+  fixes/dependency updates. Open PRs: #400 (D7 source code and diff readable views; three Codex findings fixed in
+  `67da2ee` and `1cf4209`, fresh CI/Codex pending) and the parked #354 (P1c PDF weight draft). Not in the app yet: D7 source/diff and the remaining D7 kinds, D8 containers, W5 web
+  library/session and the W2b default flip, local pages, the context-aware weight table, PDF editing. **OPEN owner
+  items: AI-9 and the parked #169 signing decision.** Delegated, not accepted: AI-6, AI-7, AI-8, AI-10, #169 hands-on
+  boxes (agent results in `docs/qa/ACCEPTANCE.md`). Resume order: `ORCHESTRATOR.md`.
+
+### Earlier snapshots (historical)
+
 - **2026-11-13 (complete push paused by the owner)** — main
   [`382938b`](https://github.com/Chris0Jeky/MDviewer/commit/382938b) (last CI-verified: CI and Windows Desktop success), then
   #348 merged as `13af3de`. 27 PRs merged
@@ -32,8 +47,6 @@
   PDF editing, the web shell, local pages, the weight table, D8, most of D7. Owner bugs #334/#335 are **not fixed yet**: the fix is in open
   #345, which fails the Windows smoke. OPEN owner items: **AI-9** and the parked **#169 signing decision**. Delegated, not
   accepted: AI-6, AI-7, AI-8, AI-10, #169 hands-on boxes (agent results in `docs/qa/ACCEPTANCE.md`, #348). Resume order: `ORCHESTRATOR.md`.
-
-### Earlier snapshots (historical)
 
 - **2026-11-13 (acceptance delegated to agent QA)** — main
   [`59d6c27`](https://github.com/Chris0Jeky/MDviewer/commit/59d6c27). During AI-10 on the CI build from `722cbbd`
