@@ -24,7 +24,7 @@ export interface FakeSeed {
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
   /** Native window background IPC: delay or reject the window/webview colour call. */
-  background?: { delayMs?: number; fail?: boolean | "window" | "webview" };
+  background?: { delayMs?: number; fail?: boolean | "window" | "webview"; failOnce?: boolean };
 }
 export interface FakeState { calls: Array<[string, Record<string, unknown>]> }
 declare global { interface Window { __fake: FakeState } }
@@ -44,9 +44,14 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     let callback = 0;
     let saved = 0;
     const backgroundSeed = seed.background;
+    let backgroundFailed = false;
     const setBackground = async (part: "window" | "webview") => {
       if (backgroundSeed?.delayMs) await new Promise(resolve => setTimeout(resolve, backgroundSeed.delayMs));
-      if (backgroundSeed?.fail === true || backgroundSeed?.fail === part) throw new Error("background unavailable");
+      const failing = backgroundSeed?.fail === true || backgroundSeed?.fail === part;
+      if (failing && (!backgroundSeed?.failOnce || !backgroundFailed)) {
+        backgroundFailed = true;
+        throw new Error("background unavailable");
+      }
       return null;
     };
     const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {

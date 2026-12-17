@@ -167,7 +167,9 @@ let appliedBackground: string | null = null;
 let backgroundQueue: Promise<void> | null = null;
 function syncNativeBackground(theme: ScreenTheme): void {
   const color = BACKGROUND_COLORS[theme] ?? BACKGROUND_COLORS.light;
-  if (color === appliedBackground && requestedBackground === null) return;
+  // A request for the last applied colour still matters while another colour is in flight:
+  // the queue must repaint after that call settles (a revert to light while dark is awaited).
+  if (color === appliedBackground && requestedBackground === null && backgroundQueue === null) return;
   requestedBackground = color;
   backgroundQueue ??= (async () => {
     // Yield once so the queue is installed before a synchronous host failure can settle it.

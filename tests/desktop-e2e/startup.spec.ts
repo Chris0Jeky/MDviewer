@@ -168,3 +168,48 @@ test("a rejected native background IPC is ignored without disrupting the reader"
   await readyReader(page, "Still readable");
   await expect(page.locator("#reader-document h1")).toHaveText("Still readable");
 });
+
+test("a one-shot background IPC failure is repainted by the next theme request", async ({ page }) => {
+  await installFakeHost(page, { background: { fail: "webview", failOnce: true } });
+  await page.addInitScript(() => {
+    localStorage.setItem("mdviewer.settings.v1", JSON.stringify({ schemaVersion: 1, screenTheme: "dark" }));
+  });
+  await page.goto("/desktop.html");
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
+  ]);
+  await page.evaluate(() => { window.__fake.calls.length = 0; });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menu", { name: "More" }).getByText("Sepia theme", { exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "sepia");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.sepia], ["webview", BACKGROUNDS.sepia],
+  ]);
+});
+
+test("reverting to the last applied theme while another colour is in flight repaints it", async ({ page }) => {
+  await installFakeHost(page, { background: { delayMs: 80 } });
+  await page.goto("/desktop.html");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
+  await readyReader(page, "Notes");
+  await openPdf(page);
+  await readyWorkspace(page, "# Notes\n\nBody.\n");
+  await page.evaluate(() => { window.__fake.calls.length = 0; });
+  const screen = page.locator('#app .toolbar-group[aria-label="Screen"]');
+  await screen.locator('.seg-option[data-value="dark"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  // Wait until the dark window call is actually in flight (the first half of the pair).
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).length).toBeGreaterThanOrEqual(1);
+  await screen.locator('.seg-option[data-value="light"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "light");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await page.waitForTimeout(300);
+  const calls = await fakeBackgroundCalls(page);
+  expect(calls.at(-1)).toEqual(["webview", BACKGROUNDS.light]);
+});
