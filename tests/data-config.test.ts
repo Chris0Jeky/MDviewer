@@ -1,0 +1,296 @@
+import { describe, expect, it } from "vitest";
+import { dataKindOf, prepare, toReadable } from "../src/data";
+import { createMarkdown, renderMarkdown } from "../src/render/markdown";
+import { DEFAULT_SETTINGS } from "../src/app/settings";
+
+const md = createMarkdown(null, DEFAULT_SETTINGS);
+function rendered(markdown: string): HTMLElement {
+  const root = document.createElement("div");
+  root.innerHTML = renderMarkdown(md, markdown).html;
+  return root;
+}
+function sizeOf(text: string): string {
+  const bytes = new TextEncoder().encode(text).length;
+  return bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${(bytes / 1000).toFixed(1)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+interface Row { key: string; value: string; masked: boolean; details: HTMLDetailsElement | null; html: string }
+function tableRows(root: Element): Row[][] {
+  return [...root.querySelectorAll("table")].map(table => [...table.querySelectorAll("tbody tr")].map(tr => {
+    const cells = [...tr.querySelectorAll("td")];
+    const cell = cells[1];
+    const details = cell?.querySelector("details") ?? null;
+    return {
+      key: cells[0]?.textContent ?? "",
+      value: cell?.textContent ?? "",
+      masked: details !== null,
+      details,
+      html: cell?.innerHTML ?? "",
+    };
+  }));
+}
+
+describe("config file readable view (D7)", () => {
+  it("opens .env, .ini, .properties and .conf as the config kind, case-insensitively", async () => {
+    expect([".env", "a.env", "A.ENV", "settings.ini", "app.properties", "service.conf"].map(dataKindOf))
+      .toEqual(["config", "config", "config", "config", "config", "config"]);
+    expect(["a.json", "a.yaml", "a.toml", "a.ts", "a.md", "a.svg"].map(dataKindOf))
+      .toEqual(["json", "yaml", "toml", "code", null, null]);
+    await expect(prepare("config")).resolves.toBeUndefined();
+  });
+
+  it("renders .env entries, export, quotes, escapes and comments, keeping secret values closed", () => {
+    const source = [
+      "# local settings",
+      "export PORT=8080 # default",
+      "APP_NAME=\"Demo \\\"App\\\"\\nNext\"",
+      "SINGLE='raw \\n value'",
+      "EMPTY=",
+      "API_KEY=super-secret-value",
+      "PASSWORD=\"hidden # not a comment\"",
+      "DATABASE_URL=postgres://user:pw@db/app",
+      "",
+    ].join("\n");
+    const view = toReadable(source, "config", { fileName: ".env" });
+    expect(view.problems).toEqual([]);
+    expect(view.truncated).toBe(false);
+    expect(view.markdown).toContain(`ENV \u00b7 ${sizeOf(source)} \u00b7 7 entries \u00b7 1 comment`);
+    expect(view.markdown).toContain("| Key | Value |");
+    expect(view.markdown).toContain("| --- | --- |");
+    expect((view.markdown.match(/<details><summary>Show value<\/summary>/g) ?? [])).toHaveLength(2);
+
+    const root = rendered(view.markdown);
+    expect(root.querySelector("h1")?.textContent).toBe(".env");
+    const rows = tableRows(root);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.map(row => row.key)).toEqual(["PORT", "APP_NAME", "SINGLE", "EMPTY", "API_KEY", "PASSWORD", "DATABASE_URL"]);
+    expect(rows[0]!.map(row => row.masked)).toEqual([false, false, false, false, true, true, false]);
+    expect(rows[0]![0]!.value).toBe("8080");
+    expect(rows[0]![1]!.html).toContain("Demo \"App\"<br>Next");
+    expect(rows[0]![2]!.value).toBe("raw \\n value");
+    expect(rows[0]![3]!.value).toBe("(empty)");
+    expect(rows[0]![4]!.value).toBe("Show valuesuper-secret-value");
+    expect(rows[0]![5]!.value).toBe("Show valuehidden # not a comment");
+    expect(rows[0]![6]!.value).toBe("postgres://user:pw@db/app");
+    const details = [...root.querySelectorAll("details")];
+    expect(details.map(node => node.querySelector("summary")?.textContent)).toEqual(["Show value", "Show value"]);
+    expect(details.every(node => !node.hasAttribute("open"))).toBe(true);
+  });
+
+  it("renders INI sections, separators and comments, and counts empty named sections", () => {
+    const source = [
+      "; app settings",
+      "root = yes",
+      "[server]",
+      "host: localhost",
+      "port = 8080",
+      "motd Welcome home",
+      "[client]",
+      "client_secret = s3cr3t",
+      "[empty]",
+      "# trailing",
+    ].join("\n");
+    const view = toReadable(source, "config", { fileName: "app.ini" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain(`INI \u00b7 ${sizeOf(source)} \u00b7 3 sections \u00b7 5 entries \u00b7 2 comments`);
+    const root = rendered(view.markdown);
+    expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual(["server", "client"]);
+    const tables = tableRows(root);
+    expect(tables).toHaveLength(3);
+    expect(tables[0]!.map(row => [row.key, row.value])).toEqual([["root", "yes"]]);
+    expect(tables[1]!.map(row => [row.key, row.value, row.masked])).toEqual([
+      ["host", "localhost", false],
+      ["port", "8080", false],
+      ["motd", "Welcome home", false],
+    ]);
+    expect(tables[2]!.map(row => [row.key, row.value, row.masked])).toEqual([["client_secret", "Show values3cr3t", true]]);
+  });
+
+  it("follows .properties continuations, escapes and ! comments", () => {
+    const source = [
+      "! credentials and names",
+      "greeting = Hello \\",
+      "    World",
+      "unicode = caf\\u00e9",
+      "path = C:\\\\temp\\\\file",
+      "flag:true",
+      "empty",
+      "escaped\\ key = value\\ with\\ spaces",
+    ].join("\n");
+    const view = toReadable(source, "config", { fileName: "app.properties" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain(`Properties \u00b7 ${sizeOf(source)} \u00b7 6 entries \u00b7 1 comment`);
+    const root = rendered(view.markdown);
+    const tables = tableRows(root);
+    expect(tables).toHaveLength(1);
+    expect(tables[0]!.map(row => [row.key, row.value])).toEqual([
+      ["greeting", "Hello World"],
+      ["unicode", "caf\u00e9"],
+      ["path", "C:\\temp\\file"],
+      ["flag", "true"],
+      ["empty", "(empty)"],
+      ["escaped key", "value with spaces"],
+    ]);
+  });
+
+  it("renders .conf with section headings and whitespace separators", () => {
+    const source = "# server defaults\nlisten 8080\nhost = example.test\n[limits]\nmax_body 10m\nbroken\n";
+    const view = toReadable(source, "config", { fileName: "service.conf" });
+    expect(view.markdown).toContain(`Conf \u00b7 ${sizeOf(source)} \u00b7 1 section \u00b7 3 entries \u00b7 1 comment \u00b7 1 not valid`);
+    expect(view.problems).toEqual([{ message: "Expected key = value, key: value or key value.", line: 6, column: 1 }]);
+    expect(view.markdown).toContain("## Problems");
+    const root = rendered(view.markdown);
+    expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual(["limits", "Problems"]);
+    const tables = tableRows(root);
+    expect(tables).toHaveLength(2);
+    expect(tables[0]!.map(row => [row.key, row.value])).toEqual([["listen", "8080"], ["host", "example.test"]]);
+    expect(tables[1]!.map(row => [row.key, row.value])).toEqual([["max_body", "10m"]]);
+  });
+
+  it("masks secret-like keys by token and leaves ordinary keys visible", () => {
+    const maskedKeys = ["password", "dbPassword", "passwd", "pwd", "secret", "clientSecret", "token", "refresh_token",
+      "api_key", "apiKey", "APIKey", "access.key", "privateKey", "auth", "auth_token", "authorization", "cookie",
+      "sessionId", "session_id", "dsn", "key", "bearer", "credential"];
+    const visibleKeys = ["keyboard", "monkey", "author", "passenger", "sort_key", "public_key", "port", "host"];
+    const source = [...maskedKeys, ...visibleKeys].map(key => `${key} = value-${key}`).join("\n");
+    const view = toReadable(source, "config", { fileName: "secrets.ini" });
+    expect(view.problems).toEqual([]);
+    const root = rendered(view.markdown);
+    const rows = tableRows(root)[0]!;
+    expect(rows).toHaveLength(maskedKeys.length + visibleKeys.length);
+    for (const row of rows) {
+      const expectedMasked = maskedKeys.includes(row.key);
+      expect(row.masked, row.key).toBe(expectedMasked);
+      expect(row.value, row.key).toBe(expectedMasked ? `Show valuevalue-${row.key}` : `value-${row.key}`);
+    }
+    expect(root.querySelectorAll("details")).toHaveLength(maskedKeys.length);
+    expect([...root.querySelectorAll("details")].every(node => !node.hasAttribute("open"))).toBe(true);
+  });
+
+  it("escapes hostile keys, values and section names so data cannot create Markdown or HTML", () => {
+    const source = [
+      "[<img src=x onerror=alert(1)>]",
+      "<script>alert(2)</script> = **not bold** <b>raw</b>",
+      "pipe = a | b | `code`",
+      "secret_value = <details open><summary>Fake</summary>bad</details>",
+      "justoneword",
+    ].join("\n");
+    const view = toReadable(source, "config", { fileName: "evil <img>.ini" });
+    expect(view.problems).toEqual([{ message: "Expected key = value, key: value or key value.", line: 5, column: 1 }]);
+    expect(view.markdown).toContain("1 not valid");
+    const root = rendered(view.markdown);
+    expect(root.querySelectorAll("script, img, b, i")).toHaveLength(0);
+    expect(root.querySelector("h1")?.textContent).toBe("evil <img>.ini");
+    expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual([
+      "<img src=x onerror=alert(1)>", "Problems",
+    ]);
+    expect(root.querySelectorAll("strong")).toHaveLength(0);
+    const rows = tableRows(root)[0]!;
+    expect(rows.map(row => row.key)).toEqual([
+      "<script>alert(2)</script>", "pipe", "secret_value",
+    ]);
+    expect(rows[0]!.value).toBe("**not bold** <b>raw</b>");
+    expect(rows[1]!.value).toBe("a | b | `code`");
+    expect(rows[1]!.masked).toBe(false);
+    expect(rows[2]!.masked).toBe(true);
+    expect(rows[2]!.value).toBe("Show value<details open><summary>Fake</summary>bad</details>");
+    const details = [...root.querySelectorAll("details")];
+    expect(details).toHaveLength(1);
+    expect(details[0]!.hasAttribute("open")).toBe(false);
+    expect(details[0]!.textContent).toBe("Show value<details open><summary>Fake</summary>bad</details>");
+  });
+
+  it("reports malformed lines with line and column beside valid entries, capping the list", () => {
+    const source = "GOOD=1\nNO_SEPARATOR\n1BAD=2\nEMPTY_KEY=\n=missing\n";
+    const view = toReadable(source, "config", { fileName: ".env" });
+    expect(view.problems).toEqual([
+      { message: "Expected KEY=VALUE.", line: 2, column: 1 },
+      { message: "Invalid variable name \"1BAD\".", line: 3, column: 1 },
+      { message: "Key name is missing.", line: 5, column: 1 },
+    ]);
+    expect(view.markdown).toContain(`ENV \u00b7 ${sizeOf(source)} \u00b7 2 entries \u00b7 3 not valid`);
+    expect(view.markdown).toContain("## Problems");
+    const root = rendered(view.markdown);
+    const rows = tableRows(root)[0]!;
+    expect(rows.map(row => [row.key, row.value])).toEqual([["GOOD", "1"], ["EMPTY_KEY", "(empty)"]]);
+    const problems = [...root.querySelectorAll("ul li")].map(node => node.textContent);
+    expect(problems).toEqual([
+      "Line 2, column 1: Expected KEY=VALUE.",
+      "Line 3, column 1: Invalid variable name \"1BAD\".",
+      "Line 5, column 1: Key name is missing.",
+    ]);
+
+    const many = ["ok = 1", ...Array.from({ length: 105 }, (_, index) => `broken${index}`)].join("\n");
+    const capped = toReadable(many, "config", { fileName: "broken.ini" });
+    expect(capped.problems).toHaveLength(105);
+    expect((capped.markdown.match(/^- Line /gm) ?? [])).toHaveLength(100);
+    expect(capped.markdown).toContain("Showing the first 100 of 105 problems.");
+  });
+
+  it("reports quoting problems in .env and invalid escapes in .properties", () => {
+    const env = "A=\"unterminated\nB=\"ok\" trailing\nC=ok\n";
+    const envView = toReadable(env, "config", { fileName: ".env" });
+    expect(envView.problems).toEqual([
+      { message: "Unterminated quoted value.", line: 1, column: 3 },
+      { message: "Unexpected text after quoted value.", line: 2, column: 8 },
+    ]);
+    expect(envView.markdown).toContain("| C | ok |");
+
+    const properties = "ok = fine\nbad = \\u12zz\n";
+    const propsView = toReadable(properties, "config", { fileName: "x.properties" });
+    expect(propsView.problems).toEqual([{ message: "Invalid \\u escape.", line: 2, column: 1 }]);
+    expect(propsView.markdown).toContain("| ok | fine |");
+  });
+
+  it("treats a file with no valid entry as an invalid document and shows the raw text", () => {
+    for (const [name, text, message, line, column] of [
+      [".env", "not an assignment\n", "Expected KEY=VALUE.", 1, 1],
+      ["config.ini", "```\n<script>x</script>\n", "Expected key = value, key: value or key value.", 1, 1],
+      ["bad.properties", "=no key\n", "Key name is missing.", 1, 1],
+      ["empty-section.ini", "[]\n", "Section name is empty.", 1, 2],
+    ] as const) {
+      const view = toReadable(text, "config", { fileName: name });
+      expect(view.truncated).toBe(false);
+      expect(view.problems[0]).toEqual({ message, line, column });
+      expect(view.markdown).toContain("invalid document");
+      expect(view.markdown).toContain(`Line ${line}, column ${column}:`);
+      const root = rendered(view.markdown);
+      expect(root.querySelectorAll("script")).toHaveLength(0);
+      expect(root.querySelector("pre")?.textContent).toContain(text.trimEnd());
+    }
+    const empty = toReadable("", "config", { fileName: ".env" });
+    expect(empty.problems).toEqual([]);
+    expect(empty.markdown).toContain("ENV \u00b7 0 B \u00b7 0 entries");
+  });
+
+  it("bounds shown entries with maxRecords and the value budget", () => {
+    const many = Array.from({ length: 5 }, (_, index) => `KEY_${index}=value_${index}`).join("\n");
+    const limited = toReadable(many, "config", { fileName: ".env", maxRecords: 2 });
+    expect(limited.truncated).toBe(true);
+    expect(limited.markdown).toContain("Showing 2 of 5 entries.");
+    const rows = tableRows(rendered(limited.markdown))[0]!;
+    expect(rows.map(row => row.key)).toEqual(["KEY_0", "KEY_1"]);
+    expect(limited.problems).toEqual([]);
+
+    const tight = toReadable(many, "config", { fileName: ".env", maxValues: 4 });
+    expect(tight.truncated).toBe(true);
+    expect(tight.markdown).toContain("Showing 2 of 5 entries.");
+    expect(tight.markdown).not.toContain("## Problems");
+    expect(tableRows(rendered(tight.markdown))[0]).toHaveLength(2);
+
+    const sectioned = toReadable("[a]\nx=1\n[b]\ny=2\n[c]\nz=3\n", "config", { fileName: "a.ini", maxRecords: 2 });
+    expect(sectioned.truncated).toBe(true);
+    expect(sectioned.markdown).toContain("Showing 2 of 3 entries.");
+    const root = rendered(sectioned.markdown);
+    expect([...root.querySelectorAll("h2")].map(node => node.textContent)).toEqual(["a", "b"]);
+  });
+
+  it("handles a long hostile line in linear time", () => {
+    const long = `PORT=${" ".repeat(100_000)}value${" ".repeat(100_000)}`;
+    const started = performance.now();
+    const view = toReadable(long, "config", { fileName: ".env" });
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(view.problems).toEqual([]);
+    const rows = tableRows(rendered(view.markdown))[0]!;
+    expect(rows.map(row => [row.key, row.value])).toEqual([["PORT", "value"]]);
+  });
+});

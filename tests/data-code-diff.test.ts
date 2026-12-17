@@ -95,8 +95,13 @@ describe("source code readable view (D7)", () => {
     expect(dataKindOf("a.vtt")).toBe("subtitle");
     expect(dataKindOf("a.ipynb")).toBe("notebook");
     expect(dataKindOf("a.IPYNB")).toBe("notebook");
+    expect(dataKindOf("a.env")).toBe("config");
+    expect(dataKindOf(".env")).toBe("config");
+    expect(dataKindOf("a.ini")).toBe("config");
+    expect(dataKindOf("a.INI")).toBe("config");
+    expect(dataKindOf("a.properties")).toBe("config");
+    expect(dataKindOf("a.conf")).toBe("config");
     expect(dataKindOf("a.svg")).toBeNull();
-    expect(dataKindOf("a.ini")).toBeNull();
     expect(dataKindOf("a.md")).toBeNull();
   });
 

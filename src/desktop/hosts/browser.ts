@@ -45,7 +45,7 @@ const DOCUMENT_TYPES: PickerType[] = [
     ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".go", ".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
     ".php", ".rb", ".kt", ".kts", ".swift", ".scala", ".sh", ".bash", ".zsh", ".ps1", ".sql", ".css", ".vue", ".svelte",
     ".graphql", ".gql", ".r", ".tex", ".latex", ".mk", ".tf", ".hcl", ".nginx", ".dockerfile", ".diff", ".patch",
-    ".xml", ".srt", ".vtt", ".ipynb",
+    ".xml", ".srt", ".vtt", ".ipynb", ".env", ".ini", ".properties", ".conf",
   ] } },
   { description: "PDF", accept: { "application/pdf": [".pdf"] } },
 ];
@@ -107,7 +107,7 @@ async function readHandles(handles: readonly Handle[]): Promise<OpenBatch> {
         continue;
       }
       if (!documentExtension(handle.name)) {
-        throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle and notebook files are supported.");
+        throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle, notebook and config files are supported.");
       }
       if (!await permitted(handle, "read")) throw new Error("Could not read this file. Check that you have access.");
       const read = await snapshot(handle);

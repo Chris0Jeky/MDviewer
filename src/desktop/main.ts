@@ -650,7 +650,7 @@ async function readFiles(files: File[], retainedErrors: readonly string[] = []):
         openedPdf = true;
         continue;
       }
-      if (!isMarkdownFile(file.name, file.type)) throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle and notebook files are supported.");
+      if (!isMarkdownFile(file.name, file.type)) throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle, notebook and config files are supported.");
       if (file.size > SIZE_HARD_BYTES || total + file.size > SIZE_HARD_BYTES) throw new Error("This batch exceeds the 25 MB limit.");
       if (file.size > SIZE_SOFT_BYTES && !window.confirm(`Open ${file.name}? Large documents can take longer to render.`)) continue;
       const bytes = new Uint8Array(await file.arrayBuffer());

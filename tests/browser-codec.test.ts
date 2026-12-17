@@ -56,8 +56,8 @@ describe("browser host codec (mirrors file_policy.rs)", () => {
   });
 
   it("opens the native document extensions only", () => {
-    expect(["a.md", "B.MARKDOWN", "c.jsonl", "d.TSV", "e.log", "f.html", "g.HTM", "h.ts", "i.PY", "j.diff", "k.PATCH", "l.xml", "m.SRT", "n.vtt", "o.IPYNB"].map(documentExtension))
-      .toEqual(["md", "markdown", "jsonl", "tsv", "log", "html", "htm", "ts", "py", "diff", "patch", "xml", "srt", "vtt", "ipynb"]);
-    expect(["a.exe", "md", "a.md.exe", ".bashrc", "x.ini", "x.svg"].map(documentExtension)).toEqual([null, null, null, null, null, null]);
+    expect(["a.md", "B.MARKDOWN", "c.jsonl", "d.TSV", "e.log", "f.html", "g.HTM", "h.ts", "i.PY", "j.diff", "k.PATCH", "l.xml", "m.SRT", "n.vtt", "o.IPYNB", "p.env", "q.INI", "r.Properties", "s.CONF", ".env"].map(documentExtension))
+      .toEqual(["md", "markdown", "jsonl", "tsv", "log", "html", "htm", "ts", "py", "diff", "patch", "xml", "srt", "vtt", "ipynb", "env", "ini", "properties", "conf", "env"]);
+    expect(["a.exe", "md", "a.md.exe", ".bashrc", "x.svg", "x.bat"].map(documentExtension)).toEqual([null, null, null, null, null, null]);
   });
 });
