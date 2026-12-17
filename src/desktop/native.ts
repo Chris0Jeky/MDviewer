@@ -77,6 +77,8 @@ export interface Host {
    */
   openDropped?(items: DataTransferItemList): Promise<OpenBatch | { copies: File[] }> | null;
   external(url: string): Promise<void>;
+  /** Paint the native window and webview behind the reader to match the active screen theme. */
+  setBackgroundColor?(color: string): Promise<void>;
   /** Save an export (PDF, Markdown copy, data) to a destination the user picks; without it, exports download. */
   save?(blob: Blob, filename: string): Promise<{ canceled: boolean }>;
   /** Apply line patches to the bound document `token` as one conflict-checked change. */

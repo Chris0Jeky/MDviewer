@@ -61,6 +61,7 @@ function prepareWorkspace(viewMode: ViewMode = "split") {
       exportListeners.add(listener); listener(app.exportState);
       return () => { exportListeners.delete(listener); };
     },
+    onSettingsChange: vi.fn(() => () => {}),
   };
   boundary.start.mockImplementationOnce((root: HTMLElement) => {
     root.append(input);
