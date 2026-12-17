@@ -509,8 +509,9 @@ Store notifications continue through App's existing render scheduler and export 
 Owned Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`, plus workspace **Save** / **Save As**
 buttons, `data-desktop-command`) run from reading view and the workspace when the
 native host is present; the browser build of the desktop entry keeps today's keys.
-`DesktopDocuments.saveTarget()` captures the active document's text and binding;
-`completeSave()` applies a `saved` completion only to the same still-open document
+`DesktopDocuments.saveTarget()` captures the active document's text, stable logical `key`
+(survives mode transitions) and binding; `byKey()`/`byToken()` resolve an open document across
+modes and Save As, while `completeSave()` applies a `saved` completion only to the same still-open document
 (baseline = captured text, newer edits stay dirty, Save As renames through
 `DocStore.rename`). Unbound documents go to Save As. Closing a bound document calls
 `release_document`; mode transitions never do. Save Markdown remains the copy.

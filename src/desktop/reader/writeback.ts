@@ -21,6 +21,8 @@ export interface Notice {
    */
   action?: { label: string; keys?: string; run(): void };
   focusKey?: string;
+  /** The notice closed (dismissed, timed out or replaced): drop any state that belonged to it. */
+  onDismiss?(): void;
 }
 
 export interface WritebackDeps {

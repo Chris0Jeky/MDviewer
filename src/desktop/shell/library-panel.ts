@@ -67,11 +67,19 @@ export function mountLibrary(host: HTMLElement): () => void {
   const activity = section("Activity", "Nothing has changed in your projects since you last looked.");
   // A removed row takes its button with it: focus lands on the section heading instead.
   for (const part of [pinned, recent, projects, activity]) part.heading.tabIndex = -1;
+  // Announce changes from this panel too (main.ts retries local images and clears folder offers),
+  // while suppressing only this panel's own refresh listener because the action refreshes itself.
+  let announcing = false;
+  const announceChange = (): void => {
+    announcing = true;
+    try { window.dispatchEvent(new Event("mdviewer:library-changed")); } finally { announcing = false; }
+  };
   const addProject = node("button", "shell-library-action", "Pin a project folder…");
   addProject.type = "button";
   addProject.addEventListener("click", async () => {
-    try { if (await native.library.addProject()) await refresh(); }
-    catch (error) { fail(error); }
+    try {
+      if (await native.library.addProject()) { announceChange(); await refresh(); }
+    } catch (error) { fail(error); }
   });
   projects.heading.after(addProject);
   // Activity scans every project, so it runs only while shown.
@@ -224,6 +232,7 @@ export function mountLibrary(host: HTMLElement): () => void {
       toggle.addEventListener("click", () => { void expand(project, item, toggle); });
       row.append(toggle, mini("Remove", `project ${project.name}`, projects.heading, async () => {
         await native.library.unpin(project.id);
+        announceChange();
         return `Removed the project ${project.name}. No file was deleted.`;
       }));
       item.append(row);
@@ -249,11 +258,12 @@ export function mountLibrary(host: HTMLElement): () => void {
   // Refresh when the window regains focus (files may have changed) unless the user is in the list,
   // and whenever a pin, project or clear happens elsewhere.
   const onFocus = (): void => { if (!host.contains(document.activeElement)) refreshIfShown(); };
+  const onLibraryChanged = (): void => { if (!announcing) refreshIfShown(); };
   window.addEventListener("focus", onFocus);
-  window.addEventListener("mdviewer:library-changed", refreshIfShown);
+  window.addEventListener("mdviewer:library-changed", onLibraryChanged);
   return () => {
     shown.disconnect();
     window.removeEventListener("focus", onFocus);
-    window.removeEventListener("mdviewer:library-changed", refreshIfShown);
+    window.removeEventListener("mdviewer:library-changed", onLibraryChanged);
   };
 }
