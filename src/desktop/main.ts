@@ -2,7 +2,7 @@ import "../styles/document.css";
 import "../styles/shiki.css";
 import "./reader.css";
 import "./shell/shell.css";
-import { loadSettings, saveSettings } from "../app/settings";
+import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import type { App } from "../app/App";
@@ -120,6 +120,14 @@ function showActionNotice(notice: Notice | null): void {
     action.type = "button";
     action.className = "am-notice-action";
     action.textContent = notice.action.label;
+    if (notice.action.keys) {
+      const keys = document.createElement("kbd");
+      keys.className = "am-notice-keys";
+      keys.textContent = notice.action.keys;
+      action.append(" ", keys);
+      action.setAttribute("aria-keyshortcuts", notice.action.keys.replace("Ctrl", "Control"));
+      action.setAttribute("aria-label", notice.action.label); // the name stays "Undo"; the shortcut is its own property
+    }
     action.addEventListener("click", () => notice.action!.run());
     actionNotice.append(action);
   }
@@ -147,10 +155,20 @@ const writeback = createWriteback({
     return docs.applyReload(target, { outcome: "changed", text, generation, encoding: doc.binding.encoding, eol: doc.binding.eol });
   },
   setText: (doc, text) => { doc.text = text; doc.dirty = true; ++generation; syncDocuments(); },
-  // A write re-renders the document: return focus to the same control so keyboard users keep their place.
+  // A write patches only the changed block (as Edit typing does): a full render would reset and restore the
+  // offset across the code and diagram upgrades above it, and the view would jump (#334). Focus returns
+  // to the same control so keyboard users keep their place.
   rerender: () => {
     const key = (document.activeElement as HTMLElement | null)?.dataset?.amKey;
-    void render().then(() => {
+    // If the render cannot patch (the shown document is not the one recorded as rendered) it falls back
+    // to a full render, which restores the saved position: save this document's position first. A render
+    // already in flight has emptied the reader (busy): its own saved position is the real one, not 0.
+    const shown = docs.reader.active;
+    if (shown && content.getAttribute("aria-busy") !== "true") {
+      docs.reader.positions.set(shown.id, { ...docs.reader.positions.get(shown.id), reader: { scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft } });
+    }
+    syncEditor(); // a patch render leaves Edit's text alone; the write changed the source it shows
+    void render([], true).then(() => {
       if (key && !document.querySelector(".am-menu")) content.querySelector<HTMLElement>(`[data-am-key="${key}"]`)?.focus({ preventScroll: true });
     });
   },
@@ -158,10 +176,52 @@ const writeback = createWriteback({
   report,
 });
 setControlHandler((control, action) => { void writeback.change(control, action); });
+// Ctrl+Z in the reader undoes the last saved change (#335). Text fields keep their own undo, and Edit
+// and the workspace own Ctrl+Z there; a shortcut with nothing to undo is left to the browser.
+window.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.repeat || app || editing || modalOpen() || document.querySelector(".am-menu")) return;
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+  if (writeback.undoLast()) event.preventDefault();
+});
 
 // Screen theme: a fixed choice, or follow Windows (light or dark) when the setting says so.
 const systemDark = window.matchMedia?.("(prefers-color-scheme: dark)");
 const systemTheme = (): "light" | "dark" => systemDark?.matches ? "dark" : "light";
+// Mirrors --reader-bg in src/desktop/reader.css; the native host paints behind the webview.
+const BACKGROUND_COLORS: Record<ScreenTheme, string> = { light: "#f6f7f9", dark: "#181c23", sepia: "#eee8db" };
+let requestedBackground: string | null = null;
+let appliedBackground: string | null = null;
+let backgroundQueue: Promise<void> | null = null;
+function syncNativeBackground(theme: ScreenTheme): void {
+  const color = BACKGROUND_COLORS[theme] ?? BACKGROUND_COLORS.light;
+  // A request for the last applied colour still matters while another colour is in flight:
+  // the queue must repaint after that call settles (a revert to light while dark is awaited).
+  if (color === appliedBackground && requestedBackground === null && backgroundQueue === null) return;
+  requestedBackground = color;
+  backgroundQueue ??= (async () => {
+    // Yield once so the queue is installed before a synchronous host failure can settle it.
+    await Promise.resolve();
+    try {
+      while (requestedBackground !== null) {
+        const next = requestedBackground;
+        requestedBackground = null;
+        if (next === appliedBackground) continue;
+        try {
+          await native.setBackgroundColor?.(next);
+          appliedBackground = next;
+        } catch {
+          // The native background is cosmetic; a host rejection must never disrupt reading.
+          // The window half may already have changed, so the next request must repaint.
+          appliedBackground = null;
+        }
+      }
+    } finally {
+      backgroundQueue = null;
+    }
+  })();
+}
 let themeAtEntry = settings.screenTheme;
 function applyTheme(): void {
   if (settings.followSystemTheme && settings.screenTheme !== systemTheme()) {
@@ -170,6 +230,7 @@ function applyTheme(): void {
     saveSettings({ ...loadSettings(), screenTheme: settings.screenTheme, followSystemTheme: true });
   }
   document.documentElement.dataset.appTheme = settings.screenTheme;
+  syncNativeBackground(settings.screenTheme);
 }
 systemDark?.addEventListener?.("change", () => { if (!app) applyTheme(); });
 applyTheme();
@@ -538,14 +599,14 @@ async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolea
   else { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale read adds its tab without taking the active mark
 }
 
-function commitBatch(batch: OpenBatch, request: number): void {
-  if (changingMode) { queuedBatches.push({ batch, request }); return; }
+function commitBatch(batch: OpenBatch, request: number, retainedErrors: readonly string[] = []): string[] {
+  if (changingMode) { queuedBatches.push({ batch, request }); return []; }
   const pdfDocuments = batch.documents.filter(doc => doc.kind === "pdf");
   if (pdfDocuments.length) {
     batch = { ...batch, documents: batch.documents.filter(doc => doc.kind !== "pdf") };
     void openNativePdfs(pdfDocuments, !batch.documents.length && request === generation, request);
   }
-  const errors = batch.errors.map(error => `${error.name}: ${error.message}`);
+  const errors = [...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)];
   const previousActiveId = docs.reader.activeId;
   const keepPdf = pdfShown() && request !== generation;
   errors.push(...docs.addBatch(batch.documents, request === generation));
@@ -554,6 +615,7 @@ function commitBatch(batch: OpenBatch, request: number): void {
   if (errors.length) report(errors.join(" "));
   // Capture the notices for this batch only, after publishing its immediate errors.
   if (!app && batch.documents.length && docs.reader.activeId !== previousActiveId) void render(errors);
+  return errors;
 }
 
 function canRestoreDocument(doc: Readonly<Pick<Doc, "name" | "text">>): boolean {
@@ -563,7 +625,7 @@ function canRestoreDocument(doc: Readonly<Pick<Doc, "name" | "text">>): boolean 
   return errors.length === 0;
 }
 
-async function readFiles(files: File[]): Promise<void> {
+async function readFiles(files: File[], retainedErrors: readonly string[] = []): Promise<void> {
   const request = ++generation;
   const batch: OpenBatch = { documents: [], errors: [], canceled: false };
   let total = 0;
@@ -601,8 +663,8 @@ async function readFiles(files: File[]): Promise<void> {
   // Only the newest import may take the view (a slow PDF read must not override a later choice).
   const showPdfNow = openedPdf && !batch.documents.length && request === generation && !app && !changingMode;
   if (showPdfNow) { pdfs.activeId = pdfs.lastAdded; focusPdf(); }
-  commitBatch(batch, request);
-  if (showPdfNow) void render(batch.errors.map(error => `${error.name}: ${error.message}`));
+  commitBatch(batch, request, retainedErrors);
+  if (showPdfNow) void render([...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)]);
   else if (openedPdf) { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale import adds its tab without taking the active mark
 }
 
@@ -858,7 +920,8 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
       syncDocuments();
     });
     const offExport = app.onExportStateChange(() => syncDocuments());
-    detachWorkspace = () => { mounted.detachShortcuts(); offText(); offChange(); offExport(); };
+    const offTheme = app.onSettingsChange(next => syncNativeBackground(next.screenTheme));
+    detachWorkspace = () => { mounted.detachShortcuts(); offText(); offChange(); offExport(); offTheme(); };
     // The App, selection and dirty baselines now own every transferred source.
     // Keep the old session intact until that handoff succeeds, then release it.
     docs.releaseReader();
@@ -1039,13 +1102,16 @@ window.addEventListener("drop", event => {
   void readFiles(Array.from(event.dataTransfer.files));
 });
 
-async function openBound(dropped: Promise<OpenBatch | { copies: File[] }>): Promise<void> {
+async function openBound(dropped: Promise<OpenBatch | { copies: File[]; opened?: OpenBatch }>): Promise<void> {
   const request = ++generation;
   report("");
   try {
     const batch = await dropped;
-    if ("copies" in batch) await readFiles(batch.copies);
-    else commitBatch(batch, request);
+    if ("copies" in batch) {
+      // Keep the bound portion's errors visible after the copies are read (readFiles reports its own).
+      const openedErrors = batch.opened ? commitBatch(batch.opened, request) : [];
+      if (batch.copies.length) await readFiles(batch.copies, openedErrors);
+    } else commitBatch(batch, request);
   } catch (error) { report(`Could not open files: ${errorText(error)}`); }
 }
 
@@ -1142,6 +1208,11 @@ async function followChange(token: string): Promise<void> {
   try { result = await native.readDocument(token, !target.dirty, sent, true); }
   catch { return; } // A failed re-read changes nothing; the next notification retries.
   if (changingMode) { pendingFollow.add(token); return; }
+  // A write-back of ours may still be in flight: its watcher echo can return the written text with
+  // the new generation before the patch reply reaches us. Let the write adopt its text and patch the
+  // reader first; the generation check below then asks the host again instead of full-rendering (#345).
+  await writeback.settled();
+  if (changingMode) { pendingFollow.add(token); return; }
   const current = docs.byToken(token);
   if (!current) return;
   // The owner changed (#257) or a Save or Reload moved the binding (#248) while this read ran, so
@@ -1187,7 +1258,11 @@ async function followChange(token: string): Promise<void> {
     syncDocuments();
     return;
   }
+  // Our own write echoing back (the reply to a write can arrive after its watcher event): the text
+  // is what is shown already, so only the binding moves; a full re-render would reset the view (#345).
+  const same = result.text === current.text;
   if (!docs.applyReload(current, { ...result, text: result.text })) return;
+  if (same) { refollowed.delete(token); syncDocuments(); return; }
   refollowed.delete(token);
   if (current.owner === "reader") {
     const doc = docs.reader.documents.find(open => open.id === current.id);
@@ -1614,6 +1689,23 @@ async function loadLocalImages(root: HTMLElement, token: string, current: number
 
 function hasUnsavedWork(): boolean {
   return docs.hasUnsavedWork() || pdfs.tabs.some(tab => tab.dirty);
+}
+
+/**
+ * Update reload for the web shell (`src/desktop/pwa.ts`): the same guards as the
+ * beforeunload/close paths — never abandon a mode switch, a save or an export, and
+ * confirm before discarding unsaved work. Web-shell builds only
+ * (`VITE_MDV_BROWSER_HOST=1` folds this out of the Windows bundle); in the desktop
+ * builds the registration module folds away (see src/desktop/pwa.ts).
+ */
+function reloadForUpdate(): boolean {
+  if (changingMode || nativeSaveBusy || app?.exportState.busy) return false;
+  if (hasUnsavedWork() && !window.confirm("Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
+  window.location.reload();
+  return true;
+}
+if (import.meta.env.VITE_MDV_BROWSER_HOST === "1") {
+  window.__mdviewerReloadForUpdate = reloadForUpdate;
 }
 window.addEventListener("beforeunload", event => {
   if (!changingMode && !nativeSaveBusy && !app?.exportState.busy && !hasUnsavedWork()) return;

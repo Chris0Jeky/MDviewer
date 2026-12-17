@@ -56,7 +56,8 @@ async function mountWorkspace(batch: OpenBatch, open: (batch: OpenBatch) => Prom
   await open(batch);
   const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
     flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-    focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}) };
+    focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+    onSettingsChange: vi.fn(() => () => {}) };
   boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
   document.getElementById("reader-workspace")!.click();
   await vi.waitFor(() => expect(app.focusEditor).toHaveBeenCalledOnce());
@@ -201,6 +202,17 @@ describe("desktop live reload", () => {
     expect(option()).toBe("notes.md");
   });
 
+  it("our own write echoing back before its reply moves the binding without re-rendering (#345)", async () => {
+    await openReader(bound("notes.md", "# One"));
+    const renders = boundary.render.mock.calls.length;
+    boundary.read.mockResolvedValueOnce(changed("# One", 1)); // the host is one write ahead; same text
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(boundary.read).toHaveBeenCalledOnce());
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(boundary.render, "no full re-render for text already shown").toHaveBeenCalledTimes(renders);
+    expect(shown()).toBe("# One");
+  });
+
   it("our own save echoing back changes nothing", async () => {
     await openReader(bound("notes.md", "# One"));
     const renders = boundary.render.mock.calls.length;
@@ -317,7 +329,8 @@ describe("desktop live reload", () => {
     await openReader(bound("notes.md", "# One"));
     const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
       flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-      focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}) };
+      focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+    onSettingsChange: vi.fn(() => () => {}) };
     boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
     let finish!: (result: ReadResult) => void;
     boundary.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -354,7 +367,8 @@ describe("desktop live reload", () => {
     await openReader(second);
     const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
       flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-      focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}) };
+      focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+    onSettingsChange: vi.fn(() => () => {}) };
     boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
     document.getElementById("reader-workspace")!.click();
     await vi.waitFor(() => expect(app.focusEditor).toHaveBeenCalledOnce());

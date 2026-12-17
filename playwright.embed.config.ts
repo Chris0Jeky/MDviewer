@@ -7,6 +7,11 @@ if (!Number.isInteger(embedPort) || embedPort < 1 || embedPort > 65_535) {
   throw new Error(`E2E_PORT must be an integer between 1 and 65535; received ${process.env.E2E_PORT}`);
 }
 const origin = `http://127.0.0.1:${embedPort}`;
+// Local runs get a bounded worker count (shared host-wide lock: scripts/e2e-lock.mjs, #362).
+const localWorkers = Number(process.env.PLAYWRIGHT_WORKERS ?? "2");
+if (!Number.isInteger(localWorkers) || localWorkers < 1) {
+  throw new Error(`PLAYWRIGHT_WORKERS must be a positive integer; received ${process.env.PLAYWRIGHT_WORKERS}`);
+}
 
 export default defineConfig({
   testDir: "tests/embed-e2e",
@@ -14,7 +19,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 2 : undefined,
+  workers: process.env.CI ? 2 : localWorkers,
   timeout: 60_000,
   reporter: process.env.CI ? "github" : "list",
   use: { baseURL: origin, trace: "on-first-retry", screenshot: "only-on-failure" },

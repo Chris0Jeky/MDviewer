@@ -7,6 +7,10 @@ import { setSource, sourceOf } from "./copy";
  * Mermaid figure, open details), and only the others are replaced. Kept nodes get their
  * line ranges moved to the new positions. Returns how many blocks were replaced.
  *
+ * Kept nodes stay in the live tree (only changed blocks are inserted/removed): removing the
+ * whole subtree would clamp the reader's scroll offset to 0 and drop focus inside a kept
+ * block (#345, #369).
+ *
  * Call it as the `paint` step of `renderReaderDocument` for the SAME document and settings
  * (live reload, Edit): copy handlers keep their file name, and kept code keeps its theme, so
  * a settings change needs a full render. The upgrade that follows finds placeholders and
@@ -15,7 +19,6 @@ import { setSource, sourceOf } from "./copy";
  * Keys are the first-pass markup without line ranges, not the block's own source, because
  * reference links, heading ids, footnote numbers and the TOC depend on other blocks.
  * Blocks this function did not insert have no key and are always replaced.
- * ponytail: kept nodes are re-inserted, so focus inside them is lost; insert in place if Edit needs it.
  */
 const firstPass = new WeakMap<Element, string>();
 const RANGE = new RegExp(` ${SOURCE_ATTR}="(\\d+)-(\\d+)"`, "g");
@@ -42,8 +45,19 @@ export function patchDocument(live: HTMLElement, next: HTMLElement): number {
     moveRanges(kept, node);
     return kept;
   });
+  // Reconcile in place: matched nodes never leave the document, so the reader keeps its scroll
+  // offset and focus while changed blocks are swapped.
+  let cursor = live.firstChild;
+  for (const node of children) {
+    if (node === cursor) { cursor = cursor.nextSibling; continue; }
+    live.insertBefore(node, cursor);
+  }
+  while (cursor) {
+    const nextNode = cursor.nextSibling;
+    live.removeChild(cursor);
+    cursor = nextNode;
+  }
   const source = sourceOf(next);
-  live.replaceChildren(...children);
   if (source) setSource(live, source);
   return replaced;
 }

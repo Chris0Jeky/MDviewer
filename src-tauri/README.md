@@ -72,9 +72,14 @@ Opened documents stay in memory. UNC and device paths are rejected.
 `open_external` accepts only HTTP(S) URLs without embedded credentials or control
 characters. Call it only for an explicit user link action. Other schemes and
 remote top-level navigation/new windows are denied. There are no generic filesystem, shell, HTTP, updater, or telemetry commands.
-The only window permissions are `core:window:allow-destroy` (guarded close) and
+The only window permissions are `core:window:allow-destroy` (guarded close),
 `core:window:allow-set-always-on-top` (the reader's "Keep on top of other windows"
-command, which only toggles the main window's z-order); `core:window:default` is not granted.
+command, which only toggles the main window's z-order) and
+`core:window:allow-set-background-color` with
+`core:webview:allow-set-webview-background-color` (the reader's screen-theme colours
+painted natively behind the webview, #304); `core:window:default` is not granted.
+At creation the window and webview receive the Windows app-theme background from
+`AppsUseLightTheme` (light `#f6f7f9`, otherwise dark `#181c23`) before the first frame.
 The opener plugin's automatic JavaScript link handler is disabled. Native dialogs
 use `rfd` directly so browser `confirm()` retains its synchronous semantics.
 

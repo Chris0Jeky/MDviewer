@@ -93,10 +93,10 @@ describe("browser host: open and save", () => {
   });
 
   it("refuses unsupported types and over-limit files per file, opening the rest", async () => {
-    pick = [new FakeHandle("a.html", utf8("<p>")), new FakeHandle("b.md", utf8("# B\n")), new FakeHandle("c.md", new Uint8Array([0xc3, 0x28]))];
+    pick = [new FakeHandle("a.exe", utf8("<p>")), new FakeHandle("b.md", utf8("# B\n")), new FakeHandle("c.md", new Uint8Array([0xc3, 0x28])), new FakeHandle("d.html", utf8("<p>Hi</p>"))];
     const batch = await host.open();
-    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md"]);
-    expect(batch.errors.map(error => error.name)).toEqual(["a.html", "c.md"]);
+    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md", "d.html"]);
+    expect(batch.errors.map(error => error.name)).toEqual(["a.exe", "c.md"]);
   });
 
   it("Save writes the editor's LF text back in the file's encoding and endings, byte for byte", async () => {
@@ -201,6 +201,46 @@ describe("browser host: open and save", () => {
     expect(new TextDecoder().decode(saveTo.bytes)).toBe("keep\n");
   });
 
+  it("Save As released while its picker is pending writes the text and binds nothing", async () => {
+    const original = new FakeHandle("notes.md", utf8("# Notes\n"));
+    const doc = await open(original);
+    saveTo = new FakeHandle("copy.md", new Uint8Array());
+    let releasePicker!: () => void;
+    const gate = new Promise<void>(resolve => { releasePicker = resolve; });
+    Object.assign(window, { showSaveFilePicker: vi.fn(async () => { await gate; return saveTo; }) });
+    const savingNow = host.saveDocumentAs(doc.token!, "notes.md", "# Written anyway\n", false);
+    const picker = (window as unknown as { showSaveFilePicker: ReturnType<typeof vi.fn> }).showSaveFilePicker;
+    await vi.waitFor(() => expect(picker).toHaveBeenCalled());
+    await host.releaseDocument(doc.token!); // the document closes while the picker is open
+    releasePicker();
+    expect(await savingNow).toEqual({ outcome: "failed", code: "revoked-after-write" });
+    // The picker was the commit point: the text is on disk...
+    expect(new TextDecoder().decode(saveTo.bytes)).toBe("# Written anyway\n");
+    expect(new TextDecoder().decode(original.bytes)).toBe("# Notes\n");
+    // ...and nothing is bound under either token.
+    expect(await host.saveDocument(doc.token!, 0, "x", false)).toEqual({ outcome: "failed", code: "revoked" });
+  });
+
+  it("a getFile failing after the write does not fail a save that landed", async () => {
+    const handle = new FakeHandle("notes.md", utf8("# Notes\n"));
+    const doc = await open(handle);
+    const getFile = handle.getFile.bind(handle);
+    let calls = 0;
+    handle.getFile = async () => { if (++calls > 1) throw new DOMException("gone", "NotFoundError"); return getFile(); };
+    // Call 1 is WriteIfUnchanged's comparison read; the write lands, then the stat fails.
+    expect(await host.saveDocument(doc.token!, 0, "# Mine\n", false)).toMatchObject({ outcome: "saved", generation: 1 });
+    expect(new TextDecoder().decode(handle.bytes)).toBe("# Mine\n");
+  });
+
+  it("Save As refuses too-large and lone-surrogate text before the picker is called", async () => {
+    const picker = vi.fn(async () => new FakeHandle("copy.md", new Uint8Array()));
+    Object.assign(window, { showSaveFilePicker: picker });
+    expect(await host.saveDocumentAs(null, "big.md", "x".repeat(25_000_001), false)).toEqual({ outcome: "failed", code: "too-large" });
+    // Like the Tauri host's saveBody, an unpaired surrogate is refused by throwing — before any picker.
+    await expect(host.saveDocumentAs(null, "bad.md", "# \ud800\n", false)).rejects.toThrow("invalid Unicode character");
+    expect(picker).not.toHaveBeenCalled();
+  });
+
   it("a touched file with the same bytes is not an outside change", async () => {
     const handle = new FakeHandle("notes.md", utf8("# Notes\n"));
     const doc = await open(handle);
@@ -223,16 +263,32 @@ describe("browser host: open and save", () => {
 
   it("binds dropped files by handle, and opens a drop with no file behind it as copies", async () => {
     const file = (name: string) => new File(["# D\n"], name);
-    const item = (name: string, handle: FakeHandle | null) => ({ kind: "file", getAsFile: () => file(name), getAsFileSystemHandle: async () => handle });
+    // Drop items expire when the event ends: the plain file is readable only synchronously,
+    // so taking getAsFile() after an await (e.g. inside the handles `.then`) yields null here
+    // and this test fails — the host must take it inside the event, as it does.
+    const item = (name: string, handle: FakeHandle | null) => {
+      let live = true;
+      queueMicrotask(() => { live = false; });
+      return { kind: "file", getAsFile: () => live ? file(name) : null, getAsFileSystemHandle: async () => handle };
+    };
     const bound = await host.openDropped!([item("a.md", new FakeHandle("a.md", utf8("# A\n")))] as unknown as DataTransferItemList);
     expect(bound).toMatchObject({ documents: [{ name: "a.md", text: "# A\n" }], errors: [] });
-    const copies = await host.openDropped!([item("a.md", new FakeHandle("a.md", utf8("# A\n"))), item("b.md", null)] as unknown as DataTransferItemList);
-    expect(copies && "copies" in copies ? copies.copies.map(copy => copy.name) : copies).toEqual(["a.md", "b.md"]);
-    // Chromium resolves a synthetic or virtual item to undefined, and a request can reject: both are "no file".
-    for (const odd of [async () => undefined, async () => { throw new DOMException("no", "NotAllowedError"); }]) {
+    // Per item, not per drop: the handled file stays bound, the one without a handle is a copy beside it.
+    const mixed = await host.openDropped!([item("a.md", new FakeHandle("a.md", utf8("# A\n"))), item("b.md", null)] as unknown as DataTransferItemList);
+    expect(mixed && "copies" in mixed ? mixed.copies.map(copy => copy.name) : mixed).toEqual(["b.md"]);
+    expect(mixed && "opened" in mixed ? mixed.opened?.documents.map(doc => doc.name) : mixed).toEqual(["a.md"]);
+    // Chromium resolves a synthetic or virtual item to undefined, and a request can reject or
+    // throw synchronously: each is "no file behind it" for that item, never a failed drop.
+    for (const odd of [async () => undefined, async () => { throw new DOMException("no", "NotAllowedError"); }, () => { throw new DOMException("no", "NotAllowedError"); }]) {
       const dropped = await host.openDropped!([{ ...item("c.md", null), getAsFileSystemHandle: odd }] as unknown as DataTransferItemList);
       expect(dropped && "copies" in dropped ? dropped.copies.map(copy => copy.name) : dropped).toEqual(["c.md"]);
     }
+    // No item yields a handle or a readable file: an error batch, not a silent empty open.
+    const unreadable = await host.openDropped!([
+      { kind: "file", getAsFile: () => null, getAsFileSystemHandle: async () => null },
+      { kind: "file", getAsFile: () => null, getAsFileSystemHandle: async () => { throw new DOMException("no", "NotAllowedError"); } },
+    ] as unknown as DataTransferItemList);
+    expect(unreadable).toEqual({ documents: [], errors: [{ name: "Dropped files", message: "The dropped files could not be read." }], canceled: false });
     // An engine without handles on drop items: the shell reads them itself.
     expect(host.openDropped!([{ kind: "file", getAsFile: () => file("c.md") }] as unknown as DataTransferItemList)).toBeNull();
   });
@@ -311,6 +367,36 @@ describe("browser host: re-read and line patches", () => {
     expect(handle.writes).toBe(0);
   });
 
+  it("validates patches in order and caps line length like linepatch.rs", async () => {
+    const handle = new FakeHandle("tasks.md", utf8("- [ ] One\n- [ ] Two\n"));
+    const doc = await open(handle);
+    // Patch 1 unplaced, patch 2 malformed: natively the first patch decides (Unplaced(0)).
+    expect(await host.patchDocument(doc.token!, [
+      { line: 1, expect: "- [ ] Gone", replace: "- [x] Gone" },
+      { line: 2, expect: "- [ ] Two", replace: "- [x] T\0wo" },
+    ])).toMatchObject({ outcome: "unplaced", index: 0 });
+    // And the mirror: patch 1 malformed decides over patch 2 unplaced.
+    expect(await host.patchDocument(doc.token!, [
+      { line: 1, expect: "- [ ] One", replace: "- [x] O\0ne" },
+      { line: 2, expect: "- [ ] Gone", replace: "- [x] Gone" },
+    ])).toEqual({ outcome: "failed", code: "invalid" });
+    // A bad line number is invalid at its own position, after earlier patches are placed-checked.
+    expect(await host.patchDocument(doc.token!, [
+      { line: 1, expect: "- [ ] One", replace: "- [x] One" },
+      { line: 0, expect: "- [ ] Two", replace: "- [x] Two" },
+    ])).toEqual({ outcome: "failed", code: "invalid" });
+    // The per-line cap (65,536 code points, linepatch.rs MAX_LINE_CHARS) applies to both sides.
+    expect(await host.patchDocument(doc.token!, [{ line: 1, expect: "- [ ] One", replace: "x".repeat(65_537) }]))
+      .toEqual({ outcome: "failed", code: "invalid" });
+    expect(await host.patchDocument(doc.token!, [{ line: 1, expect: "x".repeat(65_537), replace: "y" }]))
+      .toEqual({ outcome: "failed", code: "invalid" });
+    expect(handle.writes).toBe(0);
+    // Exactly at the cap is placed — counted in code points, so an astral character counts once.
+    const emoji = "😀".repeat(65_536);
+    expect(await host.patchDocument(doc.token!, [{ line: 1, expect: "- [ ] One", replace: emoji }]))
+      .toMatchObject({ outcome: "saved", generation: 1 });
+  });
+
   it("a patch on a mixed-ending file keeps it mixed, so a later Save still asks first", async () => {
     const handle = new FakeHandle("tasks.md", utf8("# Tasks\r\n- [ ] One\n"));
     const doc = await open(handle);
@@ -322,15 +408,16 @@ describe("browser host: re-read and line patches", () => {
     expect(await host.saveDocument(doc.token!, 1, "# Tasks\n- [x] One\n", false)).toEqual({ outcome: "mixed-line-endings" });
   });
 
-  it("a reload that adopts an outside change while Save waits never lets the save write over it", async () => {
+  it("a reload during a save reports busy instead of moving the binding under the write, and the save still conflicts", async () => {
     const handle = new FakeHandle("notes.md", utf8("# Notes\n"));
     const doc = await open(handle);
-    // While Save waits for write permission, another program writes and a reload adopts it.
+    // While Save waits for write permission, another program writes and a reload is asked for:
+    // it must not adopt mid-write (that moved the generation and misreported the save).
     Object.assign(handle, {
       queryPermission: async ({ mode }: { mode: string }) => {
         if (mode === "readwrite") {
           handle.outside(utf8("# Theirs\n"));
-          expect(await host.readDocument(doc.token!, true, 0)).toMatchObject({ outcome: "changed", text: "# Theirs\n", generation: 1 });
+          expect(await host.readDocument(doc.token!, true, 0)).toEqual({ outcome: "failed", code: "busy" });
         }
         return "granted";
       },
@@ -338,6 +425,39 @@ describe("browser host: re-read and line patches", () => {
     expect(await host.saveDocument(doc.token!, 0, "# Mine, from the old text\n", false)).toEqual({ outcome: "conflict", reason: "changed" });
     expect(new TextDecoder().decode(handle.bytes)).toBe("# Theirs\n");
     expect(handle.writes).toBe(0);
+    // Once the writer finishes, the same reload adopts as before.
+    expect(await host.readDocument(doc.token!, true, 0)).toEqual({ outcome: "changed", text: "# Theirs\n", generation: 1, encoding: "utf-8", eol: "lf" });
+  });
+
+  it("a patch during a save, and a save during a patch, report busy instead of misreporting the landed write", async () => {
+    const handle = new FakeHandle("tasks.md", utf8("- [ ] One\n"));
+    const doc = await open(handle);
+    // Gate the save at its write-permission ask, then patch: busy, and the save lands cleanly.
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>(resolve => { releaseSave = resolve; });
+    Object.assign(handle, {
+      queryPermission: async ({ mode }: { mode: string }) => { if (mode === "readwrite") await saveGate; return "granted"; },
+    });
+    const savingNow = host.saveDocument(doc.token!, 0, "- [x] One (saved)\n", false);
+    expect(await host.patchDocument(doc.token!, [{ line: 1, expect: "- [ ] One", replace: "- [x] One" }]))
+      .toEqual({ outcome: "failed", code: "busy" });
+    releaseSave();
+    expect(await savingNow).toMatchObject({ outcome: "saved", generation: 1 });
+    expect(new TextDecoder().decode(handle.bytes)).toBe("- [x] One (saved)\n");
+    // And the reverse: gate the patch inside its write, then save: busy, patch lands at generation 2.
+    let releasePatch!: () => void;
+    const patchGate = new Promise<void>(resolve => { releasePatch = resolve; });
+    const createWritable = handle.createWritable.bind(handle);
+    handle.createWritable = async () => { await patchGate; return createWritable(); };
+    const patchingNow = host.patchDocument(doc.token!, [{ line: 1, expect: "- [x] One (saved)", replace: "- [ ] One (patched)" }]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await host.saveDocument(doc.token!, 1, "- [x] One (saved)\n", false)).toEqual({ outcome: "failed", code: "busy" });
+    releasePatch();
+    expect(await patchingNow).toMatchObject({ outcome: "saved", generation: 2 });
+    expect(new TextDecoder().decode(handle.bytes)).toBe("- [ ] One (patched)\n");
+    // The binding stayed consistent throughout: a save at the patch's generation is no conflict.
+    handle.createWritable = createWritable;
+    expect(await host.saveDocument(doc.token!, 2, "- [x] One (final)\n", false)).toMatchObject({ outcome: "saved", generation: 3 });
   });
 
   it("a released token can no longer save or re-read", async () => {

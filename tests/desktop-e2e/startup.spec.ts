@@ -1,7 +1,11 @@
 import { test, expect, openFiles, readyReader, readyWorkspace, selectDocument, openPdf } from "./helpers";
+import { installFakeHost, fakeBackgroundCalls } from "./fakeHost";
 
 const grammarAsset = /\/assets\/(?:wasm|github-light|github-dark|typescript|csharp)-[^/]+\.js$/;
 const commonGrammarAsset = /\/assets\/(?:typescript|javascript|python|bash|shellscript|json|markdown|html|css|rust|go|java|c|cpp|sql|yaml|diff)-[^/]+\.js$/;
+const BACKGROUNDS = { light: "#f6f7f9", dark: "#181c23", sepia: "#eee8db" } as const;
+const settingsWithTheme = (theme: string, followSystemTheme = false): string =>
+  JSON.stringify({ schemaVersion: 1, screenTheme: theme, followSystemTheme });
 
 test("reader loads only its grammar before the editing workspace prepares the remaining languages", async ({ page, audit }) => {
   await openFiles(page, [{ name: "notes.md", text: "# Plain notes\n\nA **local** note with $x^2$." }]);
@@ -50,4 +54,162 @@ test("the first frame is the reader's background in the system theme, before any
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(colour);
     await page.unroute(/\.js$/);
   }
+});
+
+test("the native window background follows saved explicit themes and skips repeated colours", async ({ page }) => {
+  await installFakeHost(page);
+  await page.goto("/desktop.html");
+  for (const theme of ["light", "dark", "sepia"] as const) {
+    await page.evaluate(value => localStorage.setItem("mdviewer.settings.v1", value), settingsWithTheme(theme));
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-app-theme", theme);
+    await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+      ["window", BACKGROUNDS[theme]], ["webview", BACKGROUNDS[theme]],
+    ]);
+  }
+  // Re-applying the current theme sends no new native background IPC.
+  await page.evaluate(() => { window.__fake.calls.length = 0; });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menu", { name: "More" }).getByText("Sepia theme", { exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "sepia");
+  await page.waitForTimeout(100);
+  expect(await fakeBackgroundCalls(page)).toEqual([]);
+});
+
+test("the native window background follows Windows theme changes while followSystemTheme is on", async ({ page }) => {
+  await installFakeHost(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() => {
+    localStorage.setItem("mdviewer.settings.v1", JSON.stringify({ schemaVersion: 1, screenTheme: "light", followSystemTheme: true }));
+  });
+  await page.goto("/desktop.html");
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
+  ]);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "light");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
+  ]);
+});
+
+test("switching the screen theme in the workspace updates the native window background", async ({ page }) => {
+  await installFakeHost(page);
+  await page.goto("/desktop.html");
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
+  await readyReader(page, "Notes");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await openPdf(page);
+  await readyWorkspace(page, "# Notes\n\nBody.\n");
+  const screen = page.locator('#app .toolbar-group[aria-label="Screen"]');
+  await screen.locator('.seg-option[data-value="dark"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
+  ]);
+  await screen.locator('.seg-option[data-value="sepia"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "sepia");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.sepia], ["webview", BACKGROUNDS.sepia],
+  ]);
+});
+
+test("rapid theme changes serialize and coalesce the native background IPC calls", async ({ page }) => {
+  await installFakeHost(page, { background: { delayMs: 80 } });
+  await page.goto("/desktop.html");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
+  await readyReader(page, "Notes");
+  await openPdf(page);
+  await readyWorkspace(page, "# Notes\n\nBody.\n");
+  await page.evaluate(() => { window.__fake.calls.length = 0; });
+  await page.evaluate(() => {
+    const screen = document.querySelector('#app .toolbar-group[aria-label="Screen"]')!;
+    for (const value of ["dark", "light", "sepia"]) {
+      (screen.querySelector(`.seg-option[data-value="${value}"]`) as HTMLButtonElement).click();
+    }
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "sepia");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.sepia], ["webview", BACKGROUNDS.sepia],
+  ]);
+  await page.waitForTimeout(300); // Let any stale in-flight call land.
+  const calls = await fakeBackgroundCalls(page);
+  for (let index = 0; index < calls.length; index += 2) {
+    expect(calls[index]![0]).toBe("window");
+    expect(calls[index + 1]![0]).toBe("webview");
+    expect(calls[index]![1]).toBe(calls[index + 1]![1]);
+  }
+  expect(calls.at(-1)).toEqual(["webview", BACKGROUNDS.sepia]);
+  expect(calls.some(([, colour]) => colour === BACKGROUNDS.light)).toBe(false);
+});
+
+test("a rejected native background IPC is ignored without disrupting the reader", async ({ page }) => {
+  await installFakeHost(page, { background: { fail: "webview" } });
+  await page.addInitScript(() => {
+    localStorage.setItem("mdviewer.settings.v1", JSON.stringify({ schemaVersion: 1, screenTheme: "dark" }));
+  });
+  await page.goto("/desktop.html");
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
+  ]);
+  await openFiles(page, [{ name: "notes.md", text: "# Still readable\n\nBody.\n" }]);
+  await readyReader(page, "Still readable");
+  await expect(page.locator("#reader-document h1")).toHaveText("Still readable");
+});
+
+test("a one-shot background IPC failure is repainted by the next theme request", async ({ page }) => {
+  await installFakeHost(page, { background: { fail: "webview", failOnce: true } });
+  await page.addInitScript(() => {
+    localStorage.setItem("mdviewer.settings.v1", JSON.stringify({ schemaVersion: 1, screenTheme: "dark" }));
+  });
+  await page.goto("/desktop.html");
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
+  ]);
+  await page.evaluate(() => { window.__fake.calls.length = 0; });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menu", { name: "More" }).getByText("Sepia theme", { exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "sepia");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.sepia], ["webview", BACKGROUNDS.sepia],
+  ]);
+});
+
+test("reverting to the last applied theme while another colour is in flight repaints it", async ({ page }) => {
+  await installFakeHost(page, { background: { delayMs: 80 } });
+  await page.goto("/desktop.html");
+  await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
+  await readyReader(page, "Notes");
+  await openPdf(page);
+  await readyWorkspace(page, "# Notes\n\nBody.\n");
+  await page.evaluate(() => { window.__fake.calls.length = 0; });
+  const screen = page.locator('#app .toolbar-group[aria-label="Screen"]');
+  await screen.locator('.seg-option[data-value="dark"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  // Wait until the dark window call is actually in flight (the first half of the pair).
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).length).toBeGreaterThanOrEqual(1);
+  await screen.locator('.seg-option[data-value="light"]').click();
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "light");
+  await expect.poll(async () => (await fakeBackgroundCalls(page)).slice(-2)).toEqual([
+    ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
+  ]);
+  await page.waitForTimeout(300);
+  const calls = await fakeBackgroundCalls(page);
+  expect(calls.at(-1)).toEqual(["webview", BACKGROUNDS.light]);
 });

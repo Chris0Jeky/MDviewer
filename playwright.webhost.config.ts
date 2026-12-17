@@ -7,14 +7,18 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   throw new Error(`WEBHOST_E2E_PORT must be an integer between 1 and 65535; received ${process.env.WEBHOST_E2E_PORT}`);
 }
 const baseURL = `http://127.0.0.1:${port}/desktop.html`;
+// Local runs get a bounded worker count (shared host-wide lock: scripts/e2e-lock.mjs, #362).
+const localWorkers = Number(process.env.PLAYWRIGHT_WORKERS ?? "2");
+if (!Number.isInteger(localWorkers) || localWorkers < 1) {
+  throw new Error(`PLAYWRIGHT_WORKERS must be a positive integer; received ${process.env.PLAYWRIGHT_WORKERS}`);
+}
 
 export default defineConfig({
-  testDir: "tests/webhost-e2e",
   outputDir: "test-results/webhost",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 2 : undefined,
+  workers: process.env.CI ? 2 : localWorkers,
   timeout: 60_000,
   reporter: process.env.CI ? "github" : "list",
   use: { baseURL, trace: "on-first-retry", screenshot: "only-on-failure" },
@@ -25,7 +29,10 @@ export default defineConfig({
     timeout: 120_000,
   },
   projects: [
-    { name: "webhost-chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "webhost-firefox", use: { ...devices["Desktop Firefox"] } },
+    { name: "webhost-chromium", testDir: "tests/webhost-e2e", use: { ...devices["Desktop Chrome"] } },
+    { name: "webhost-firefox", testDir: "tests/webhost-e2e", use: { ...devices["Desktop Firefox"] } },
+    // The whole Windows shell suite on the browser host (web parity W2a). Specs that fake the
+    // Tauri host (fakeHost.ts) keep running the Tauri host, as they do in the desktop config.
+    { name: "webhost-desktop", testDir: "tests/desktop-e2e", use: { ...devices["Desktop Chrome"] } },
   ],
 });
