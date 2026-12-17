@@ -1,4 +1,6 @@
-import MarkdownIt from "markdown-it";
+import type { Token } from "markdown-it";
+import { DEFAULT_SETTINGS } from "../app/settings";
+import { createMarkdown } from "../render/markdown";
 import { cellText, fence } from "./escape";
 import { parseJson, type JsonValue } from "./json";
 import { budget, count, type Lens } from "./lens";
@@ -345,33 +347,64 @@ function cellLineCount(cell: Cell): number {
   return total;
 }
 
-const BOUNDARY_PARSER = new MarkdownIt({ html: true });
+// Match the reader's block parser (CommonMark plus the callout container and KaTeX math
+// plugins) so a cell that closes one of those blocks is not mistaken for an unclosed one.
+const BOUNDARY_PARSER = createMarkdown(null, DEFAULT_SETTINGS);
 const BOUNDARY_PROBE = "mdviewer-cell-boundary-probe-9f3c2";
 
 /**
- * Markdown blocks opened in one cell (a fenced code block, comment or raw pre/script/style/
- * textarea block) would otherwise swallow the lines that follow the cell. Parse the shown slice
- * with the same CommonMark block rules and a probe line after a blank boundary: a top-level
- * block that still contains the probe at its end gets the closing fence or tag appended.
- * Blocks inside a list item or blockquote end with the container, so they need no closer.
+ * Markdown blocks opened in one cell (a fenced code block, HTML comment/declaration/raw tag,
+ * `$$` math block or `:::` callout) would otherwise swallow the lines that follow the cell.
+ * Parse the shown slice with the reader's block rules and a probe line after a blank boundary:
+ * if a block still contains the probe at its end, append its closer (and the outermost open
+ * callout's marker after it). Nested callouts close with the outermost marker, because the
+ * container rule closes its outer block at the first matching marker and auto-closes inner
+ * ones; appending one marker per nesting level would leave stray `:::` paragraphs. Blocks
+ * inside a closed container end with it, so they need no closer.
  */
 function markdownCellCloser(lines: readonly string[]): string | null {
-  if (!lines.some(line => /```|~~~|<!--|<!\[CDATA\[|<![A-Za-z]|<\?|<(?:pre|script|style|textarea)(?=[\s>]|$)/i.test(line))) return null;
+  if (!lines.some(line => /```|~~~|<!--|<!\[CDATA\[|<![A-Za-z]|<\?|<(?:pre|script|style|textarea)(?=[\s>]|$)|:{3,}|\$\$/i.test(line))) return null;
   const tokens = BOUNDARY_PARSER.parse(`${lines.join("\n")}\n\n${BOUNDARY_PROBE}`, {});
+  const stack: Token[] = [];
+  let leaf: Token | null = null;
+  let around: Token[] = [];
   for (const token of tokens) {
-    if (token.level !== 0 || !token.content.endsWith(BOUNDARY_PROBE)) continue;
-    if (token.type === "fence") return token.markup;
-    if (token.type === "html_block") {
-      const content = token.content;
-      if (/^ {0,3}<!--/.test(content)) return "-->";
-      if (/^ {0,3}<\?/.test(content)) return "?>";
-      if (/^ {0,3}<!\[CDATA\[/.test(content)) return "]]>";
-      if (/^ {0,3}<![A-Za-z]/.test(content)) return ">";
-      const tag = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i.exec(content);
-      if (tag) return `</${tag[1]!.toLowerCase()}>`;
+    if (token.nesting === 1) stack.push(token);
+    else if (token.nesting === -1) stack.pop();
+    if (token.nesting !== 0) continue;
+    if (token.type === "fence" || token.type === "math_block" || token.type === "html_block") {
+      if (token.content.trimEnd().endsWith(BOUNDARY_PROBE)) {
+        leaf = token;
+        around = stack.slice();
+        break;
+      }
+      continue;
+    }
+    if (token.type === "inline" && token.content.trimEnd().endsWith(BOUNDARY_PROBE)) {
+      around = stack.slice();
+      break;
     }
   }
-  return null;
+  let closer: string | null = null;
+  if (leaf?.type === "fence") closer = leaf.markup;
+  else if (leaf?.type === "math_block") closer = "$$";
+  else if (leaf?.type === "html_block") {
+    const content = leaf.content;
+    if (/^ {0,3}<!--/.test(content)) closer = "-->";
+    else if (/^ {0,3}<\?/.test(content)) closer = "?>";
+    else if (/^ {0,3}<!\[CDATA\[/.test(content)) closer = "]]>";
+    else if (/^ {0,3}<![A-Za-z]/.test(content)) closer = ">";
+    else {
+      const tag = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i.exec(content);
+      if (tag) closer = `</${tag[1]!.toLowerCase()}>`;
+    }
+  }
+  const container = around.find(token => token.nesting === 1 && token.type.startsWith("container_"));
+  if (container) {
+    const marker = /^:{3,}$/.test(container.markup) ? container.markup : ":::";
+    closer = closer ? `${closer}\n${marker}` : marker;
+  }
+  return closer;
 }
 
 export function notebookView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {

@@ -458,4 +458,103 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(declCut.markdown).toContain("<!DOCTYPE html\n>");
     expect(textOf(rendered(declCut.markdown))).toContain("Showing 1 of 2 lines.");
   });
+
+  it("closes unclosed math blocks and callouts at Markdown cell boundaries", () => {
+    const math = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "$$\nx = 1" },
+        { cell_type: "code", execution_count: 1, source: "print('after')", outputs: [] },
+      ],
+    });
+    const mathView = toReadable(math, "notebook", { fileName: "math.ipynb" });
+    expect(mathView.markdown).toContain("$$\nx = 1\n$$");
+    const mathRoot = rendered(mathView.markdown);
+    expect([...mathRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["print('after')"]);
+    expect(strongTexts(mathRoot)).toEqual(["In [1]"]);
+
+    const callout = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: ":::note\nRemember this" },
+        { cell_type: "markdown", source: "after" },
+        { cell_type: "code", execution_count: 2, source: "print('after')", outputs: [] },
+      ],
+    });
+    const calloutView = toReadable(callout, "notebook", { fileName: "callout.ipynb" });
+    expect(calloutView.markdown).toContain(":::note\nRemember this\n:::");
+    const calloutRoot = rendered(calloutView.markdown);
+    const note = calloutRoot.querySelector(".callout-note");
+    expect(note?.textContent).toContain("Remember this");
+    expect(note?.textContent).not.toContain("after");
+    expect(note?.textContent).not.toContain("In [2]");
+    expect(textOf(calloutRoot)).toContain("after");
+    expect([...calloutRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["print('after')"]);
+    expect(strongTexts(calloutRoot)).toEqual(["In [2]"]);
+
+    const nested = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: ":::note\n:::warning\nnested" },
+        { cell_type: "code", execution_count: 3, source: "print('after')", outputs: [] },
+      ],
+    });
+    const nestedView = toReadable(nested, "notebook", { fileName: "nested-callout.ipynb" });
+    expect(nestedView.markdown).toContain(":::note\n:::warning\nnested\n:::");
+    expect(nestedView.markdown).not.toContain(":::\n:::");
+    const nestedRoot = rendered(nestedView.markdown);
+    expect(nestedRoot.querySelectorAll(".callout")).toHaveLength(2);
+    expect(nestedRoot.querySelector(".callout")?.textContent).not.toContain("print");
+    expect([...nestedRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["print('after')"]);
+    expect(strongTexts(nestedRoot)).toEqual(["In [3]"]);
+
+    const contained = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: ":::note\n```js\nconst x = 1" },
+        { cell_type: "code", execution_count: 4, source: "print('after')", outputs: [] },
+      ],
+    });
+    const containedView = toReadable(contained, "notebook", { fileName: "contained.ipynb" });
+    expect(containedView.markdown).toContain(":::note\n```js\nconst x = 1\n```\n:::");
+    const containedRoot = rendered(containedView.markdown);
+    expect([...containedRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, "")))
+      .toEqual(["const x = 1", "print('after')"]);
+    expect(containedRoot.querySelector(".callout")?.textContent).not.toContain("print");
+    expect(strongTexts(containedRoot)).toEqual(["In [4]"]);
+
+    const closedCallout = toReadable(JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [
+        { cell_type: "markdown", source: ":::tip\nHi\n:::" },
+        { cell_type: "markdown", source: "after" },
+      ],
+    }), "notebook", { fileName: "closed-callout.ipynb" });
+    expect(closedCallout.markdown).not.toContain(":::tip\nHi\n:::\n:::");
+    expect(textOf(rendered(closedCallout.markdown))).toContain("after");
+
+    const cutCallout = toReadable(JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [{ cell_type: "markdown", source: ":::note\nline one\nline two" }],
+    }), "notebook", { fileName: "cut-callout.ipynb", maxLines: 2 });
+    expect(cutCallout.truncated).toBe(true);
+    expect(cutCallout.markdown).toContain(":::note\nline one\n:::");
+    expect(textOf(rendered(cutCallout.markdown))).toContain("Showing 2 of 3 lines.");
+  });
+
+  it("does not mistake a closed math block containing fence or HTML markers for an open block", () => {
+    const cells = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "$$\n```\n<!-- note\n$$" },
+        { cell_type: "code", execution_count: 5, source: "print('next')", outputs: [] },
+      ],
+    });
+    const view = toReadable(cells, "notebook", { fileName: "closed-math.ipynb" });
+    expect(view.markdown).toContain("$$\n```\n<!-- note\n$$");
+    expect(view.markdown).not.toContain("$$\n```\n<!-- note\n$$\n```");
+    const root = rendered(view.markdown);
+    expect([...root.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""))).toEqual(["print('next')"]);
+    expect(strongTexts(root)).toEqual(["In [5]"]);
+  });
 });
