@@ -146,6 +146,9 @@ export interface CodeSpan {
   /** 0-based content line of the opener and of the closer. */
   firstLine: number;
   lastLine: number;
+  /** Offset just past the opener and just past the closer in the inline content. */
+  start: number;
+  end: number;
 }
 
 /**
@@ -177,6 +180,7 @@ export function codeSpans(content: string): CodeSpan[] {
     spans.push({
       markup: mark, text, newlines: (raw.match(/\n/g) ?? []).length,
       firstLine: lineAt(opener.index), lastLine: lineAt(closer.index),
+      start: opener.index + mark.length, end: closer.index + mark.length,
     });
     open = close;
   }

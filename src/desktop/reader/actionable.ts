@@ -33,6 +33,7 @@ export function markFields(tokens: Token[], actionable: ActionableDocument, Toke
     for (let at = start; at < end; at++) if (fields.has(at)) { relevant = true; break; }
     if (!relevant) continue;
     let line = start;
+    let sourceAt = 0;
     let atLineStart = true;
     let open = false;
     const children: Token[] = [];
@@ -55,19 +56,29 @@ export function markFields(tokens: Token[], actionable: ActionableDocument, Toke
         if (child.type === "softbreak" && (wasOpen || fields.has(line) || fields.has(line + 1))) {
           children.push(new TokenCtor("hardbreak", "br", 0));
         } else children.push(child);
+        const newline = token.content.indexOf("\n", sourceAt);
+        if (newline >= 0) sourceAt = newline + 1;
         line += 1;
         atLineStart = true;
         continue;
       }
       if (child.type === "code_inline") {
-        while (spanAt < spans.length && (spans[spanAt]!.markup !== child.markup || spans[spanAt]!.text !== child.content)) spanAt++;
-        if (spanAt < spans.length) { line += spans[spanAt]!.newlines; spanAt += 1; }
-      } else if (
-        (child.type === "html_inline" || child.type === "image" || child.type === "math_inline") &&
-        child.content.includes("\n")
-      ) {
+        while (
+          spanAt < spans.length &&
+          (spans[spanAt]!.start < sourceAt || spans[spanAt]!.markup !== child.markup || spans[spanAt]!.text !== child.content)
+        ) spanAt++;
+        if (spanAt < spans.length) {
+          line += spans[spanAt]!.newlines;
+          sourceAt = spans[spanAt]!.end;
+          spanAt += 1;
+        }
+      } else if (child.type === "html_inline" || child.type === "image" || child.type === "math_inline") {
         // Only tokens whose content is a raw source slice can advance source lines here: a
         // decoded entity in a text token (`&#10;`) contains a newline the source does not.
+        if (child.content) {
+          const found = token.content.indexOf(child.content, sourceAt);
+          if (found >= 0) sourceAt = found + child.content.length;
+        }
         line += (child.content.match(/\n/g) ?? []).length;
       }
       children.push(child);
