@@ -23,6 +23,8 @@ export interface FakeSeed {
   saveAs?: { name: string; dir: string };
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
+  /** Native window background IPC: delay or reject the window/webview colour call. */
+  background?: { delayMs?: number; fail?: boolean | "window" | "webview" };
 }
 export interface FakeState { calls: Array<[string, Record<string, unknown>]> }
 declare global { interface Window { __fake: FakeState } }
@@ -41,6 +43,12 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
+    const backgroundSeed = seed.background;
+    const setBackground = async (part: "window" | "webview") => {
+      if (backgroundSeed?.delayMs) await new Promise(resolve => setTimeout(resolve, backgroundSeed.delayMs));
+      if (backgroundSeed?.fail === true || backgroundSeed?.fail === part) throw new Error("background unavailable");
+      return null;
+    };
     const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       take_pending_files: () => empty,
       session_restore: () => empty,
@@ -107,6 +115,8 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
+      "plugin:window|set_background_color": () => setBackground("window"),
+      "plugin:webview|set_webview_background_color": () => setBackground("webview"),
       "plugin:event|listen": () => ++callback,
     };
     Object.assign(window, {
@@ -128,3 +138,12 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
 
 /** Command names the shell sent, in order. */
 export const fakeCalls = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.calls.map(([cmd]) => cmd));
+
+/** Native background colour calls in order: [window|webview, colour]. */
+export const fakeBackgroundCalls = (page: Page): Promise<Array<["window" | "webview", string]>> =>
+  page.evaluate(() => window.__fake.calls
+    .filter(([cmd]) => cmd === "plugin:window|set_background_color" || cmd === "plugin:webview|set_webview_background_color")
+    .map(([cmd, args]) => [
+      cmd === "plugin:window|set_background_color" ? "window" : "webview",
+      String(args.value),
+    ] as ["window" | "webview", string]));

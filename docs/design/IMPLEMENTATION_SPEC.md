@@ -741,8 +741,13 @@ runs. The More menu offers Save only when there is something to save; Ctrl+S sti
 why not. The left panel (Library in the native app, Outline) and the palette are separate
 chunks loaded on first use, after the first document paints. Below 860 px the panel is a
 drawer that Escape closes. `Settings.followSystemTheme` follows Windows light or dark.
-Pin on top calls `setAlwaysOnTop` and needs the window capability. Coverage:
-`tests/desktop-e2e/shell.spec.ts`, `tests/helpers/desktopTabs.ts` for the jsdom suites.
+Pin on top calls `setAlwaysOnTop` and needs the window capability. The native window and
+webview background follows the active screen theme through `Host.setBackgroundColor`
+(`--reader-bg`: light `#f6f7f9`, dark `#181c23`, sepia `#eee8db`), including changes made
+in the workspace; duplicate colours are skipped and rapid changes are serialized and
+coalesced. Native creation paints the system theme before the first frame. Coverage:
+`tests/desktop-e2e/shell.spec.ts`, `tests/desktop-e2e/startup.spec.ts`,
+`tests/helpers/desktopTabs.ts` for the jsdom suites.
 
 ## 15. Reader-only syntax-engine admission
 

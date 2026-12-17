@@ -2,7 +2,7 @@ import "../styles/document.css";
 import "../styles/shiki.css";
 import "./reader.css";
 import "./shell/shell.css";
-import { loadSettings, saveSettings } from "../app/settings";
+import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import type { App } from "../app/App";
@@ -160,6 +160,37 @@ setControlHandler((control, action) => { void writeback.change(control, action);
 // Screen theme: a fixed choice, or follow Windows (light or dark) when the setting says so.
 const systemDark = window.matchMedia?.("(prefers-color-scheme: dark)");
 const systemTheme = (): "light" | "dark" => systemDark?.matches ? "dark" : "light";
+// Mirrors --reader-bg in src/desktop/reader.css; the native host paints behind the webview.
+const BACKGROUND_COLORS: Record<ScreenTheme, string> = { light: "#f6f7f9", dark: "#181c23", sepia: "#eee8db" };
+let requestedBackground: string | null = null;
+let appliedBackground: string | null = null;
+let backgroundQueue: Promise<void> | null = null;
+function syncNativeBackground(theme: ScreenTheme): void {
+  const color = BACKGROUND_COLORS[theme] ?? BACKGROUND_COLORS.light;
+  if (color === appliedBackground && requestedBackground === null) return;
+  requestedBackground = color;
+  backgroundQueue ??= (async () => {
+    // Yield once so the queue is installed before a synchronous host failure can settle it.
+    await Promise.resolve();
+    try {
+      while (requestedBackground !== null) {
+        const next = requestedBackground;
+        requestedBackground = null;
+        if (next === appliedBackground) continue;
+        try {
+          await native.setBackgroundColor?.(next);
+          appliedBackground = next;
+        } catch {
+          // The native background is cosmetic; a host rejection must never disrupt reading.
+          // The window half may already have changed, so the next request must repaint.
+          appliedBackground = null;
+        }
+      }
+    } finally {
+      backgroundQueue = null;
+    }
+  })();
+}
 let themeAtEntry = settings.screenTheme;
 function applyTheme(): void {
   if (settings.followSystemTheme && settings.screenTheme !== systemTheme()) {
@@ -168,6 +199,7 @@ function applyTheme(): void {
     saveSettings({ ...loadSettings(), screenTheme: settings.screenTheme, followSystemTheme: true });
   }
   document.documentElement.dataset.appTheme = settings.screenTheme;
+  syncNativeBackground(settings.screenTheme);
 }
 systemDark?.addEventListener?.("change", () => { if (!app) applyTheme(); });
 applyTheme();
@@ -823,7 +855,8 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
       syncDocuments();
     });
     const offExport = app.onExportStateChange(() => syncDocuments());
-    detachWorkspace = () => { mounted.detachShortcuts(); offText(); offChange(); offExport(); };
+    const offTheme = app.onSettingsChange(next => syncNativeBackground(next.screenTheme));
+    detachWorkspace = () => { mounted.detachShortcuts(); offText(); offChange(); offExport(); offTheme(); };
     // The App, selection and dirty baselines now own every transferred source.
     // Keep the old session intact until that handoff succeeds, then release it.
     docs.releaseReader();

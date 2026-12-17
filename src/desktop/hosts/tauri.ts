@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Host, LibraryView, LinePatch, OpenBatch, PatchResult, ProjectScan, ReadResult, SaveResult } from "../native";
 
@@ -19,6 +20,9 @@ export const tauriHost: Host = {
   open: (): Promise<OpenBatch> => invoke("open_files"),
   takePending: (): Promise<OpenBatch> => invoke("take_pending_files"),
   external: (url: string): Promise<void> => invoke("open_external", { url }),
+  setBackgroundColor: (color: string): Promise<void> => tauriHost.available
+    ? getCurrentWebviewWindow().setBackgroundColor(color)
+    : Promise.resolve(),
   save: async (blob: Blob, filename: string): Promise<{ canceled: boolean }> => {
     if (blob.size > 128 * 1024 * 1024) throw new Error("This export exceeds 128 MiB. Use Print / Save as PDF for a smaller file.");
     return invoke("save_export", new Uint8Array(await blob.arrayBuffer()), {
