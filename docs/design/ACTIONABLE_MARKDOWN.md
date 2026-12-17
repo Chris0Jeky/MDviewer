@@ -94,8 +94,9 @@ string that is exactly `copy`, marks the block as the primary one and gives it a
 
 A mark, choice or field may end with `<!-- id: name -->`, where the name matches
 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and is unique in the document. The comment is invisible when
-rendered. For a chip, the key is its id. Duplicate ids are ignored for placement and reported on
-the Properties card.
+rendered. For a chip, the key is its id, so chip keys and control ids share one namespace (a chip
+`status` and a mark with `<!-- id: status -->` collide). Duplicate ids are ignored for placement
+and reported on the Properties card.
 
 ### 7. Templates
 

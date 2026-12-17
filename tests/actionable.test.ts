@@ -143,6 +143,125 @@ describe("actionable review fixes", () => {
     expect(document.controls).toEqual([expect.objectContaining({ kind: "field", key: "real", line: 4, id: "a" })]);
     expect(document.problems).toEqual([]);
   });
+
+  it("treats one escaped backtick before a longer run as an opener for the rest of the run", () => {
+    const text = "\\``a\nowner:: Ada` x\nreal:: yes\n";
+    const document = parseActionable(text);
+    expect(document.controls).toEqual([expect.objectContaining({ kind: "field", key: "real", line: 3 })]);
+  });
+});
+
+describe("actionable review fixes: fields and ids (#254)", () => {
+  it("labels field lines after a multi-line code span or inline HTML", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "Intro `code\nspan` and text\nowner:: Ada\nnotes line\nreviewer:: Lin\n\nBefore <!-- note\ncontinued --> text\nowner:: Grace\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    const fields = Array.from(doc.querySelectorAll(".am-field"));
+    expect(fields.map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([
+      ["3", "owner", "Ada"],
+      ["5", "reviewer", "Lin"],
+      ["9", "owner", "Grace"],
+    ]);
+  });
+
+  it("does not mistake a non-field line starting with a later field's key for that field", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "owner::: not a field\nplain line\nowner:: real\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "owner", "real"]]);
+    expect(doc.textContent).toContain("owner::: not a field");
+  });
+
+  it("keeps source-line identity when a decoded entity looks like a field", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "owner&#58;&#58; fake\nowner:: real\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["2", "owner", "real"]]);
+    expect(doc.textContent).toContain("owner:: fake");
+  });
+
+  it("labels a field in a footnote whose tokens are rendered out of source order", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "[^n]: Note\n    owner:: Ada\n\nText[^n].\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["2", "owner", "Ada"]]);
+  });
+
+  it("does not count a newline entity in text as a source line", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "Intro &#10;\nowner:: Ada\nowner:: Grace\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["2", "owner", "Ada"], ["3", "owner", "Grace"]]);
+  });
+
+  it("does not double-count a code span nested in a multi-line image alt", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "![`a\nb`](x) `a b`\nowner:: Ada\nowner:: Grace\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "owner", "Ada"], ["4", "owner", "Grace"]]);
+  });
+
+  it("ignores a backtick pair inside inline HTML when matching a real multi-line code span", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "<span title=\"`a b`\"></span> `a\nb` x\nowner:: Ada\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "owner", "Ada"]]);
+  });
+
+  it("labels a field after an escaped first backtick in a longer run", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "\\``a\nowner:: Ada` x\nreal:: yes\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "real", "yes"]]);
+  });
+
+  it("treats a chip key and a mark, choice or field id as one namespace", () => {
+    const text = "---\nstatus: draft\nstatus.options: [draft, done]\n---\n\n- [ ] Task <!-- id: status -->\n";
+    const document = parseActionable(text);
+    expect(document.problems).toEqual([expect.stringMatching(/"status" is used 2 times/)]);
+    expect(document.controls.map(control => [control.kind, control.line, control.id]))
+      .toEqual([["chip", 2, undefined], ["mark", 6, undefined]]);
+  });
 });
 
 describe("actionable parser robustness", () => {

@@ -1,11 +1,12 @@
 use std::sync::atomic::Ordering;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::commands::pdf::PdfReservation;
 use crate::file_policy::{
-    is_pdf_name, read_batch, skipped_files_error, ReadBatch, DATA_EXTENSIONS, MARKDOWN_EXTENSIONS,
-    PDF_EXTENSIONS,
+    count_pdf_paths, is_pdf_name, read_batch_with_pdf_limit, skipped_files_error, ReadBatch,
+    DATA_EXTENSIONS, MARKDOWN_EXTENSIONS, PDF_EXTENSIONS,
 };
 use crate::registry::{capture_revision, Binding, Registry, Token};
 use crate::DesktopState;
@@ -42,28 +43,63 @@ pub(crate) struct OpenBatch {
 }
 
 impl OpenBatch {
-    /// Start following every bound file in this batch.
-    pub(crate) fn follow(self, state: &DesktopState) -> Self {
-        for doc in self.documents.iter().filter(|doc| doc.kind.is_none()) {
-            if let Some(token) = &doc.token {
-                state.follow(token, std::path::Path::new(&doc.path));
-            }
-        }
-        self
-    }
-
     /// Record the opened files as recent in the library (paths and times only).
-    pub(crate) fn remember(self, app: &AppHandle) -> Self {
+    pub(crate) fn remember(self, app: &AppHandle, epoch: u64) -> Self {
         crate::commands::library::remember(
             app,
             self.documents
                 .iter()
                 .map(|doc| std::path::PathBuf::from(&doc.path)),
+            epoch,
         );
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn from_read_batch(batch: ReadBatch, registry: &mut Registry) -> Self {
+        let pdfs = batch
+            .documents
+            .iter()
+            .filter(|doc| is_pdf_name(&doc.name))
+            .count();
+        let mut reservation = crate::commands::pdf::reserve(pdfs);
+        Self::build(batch, registry, Some(&mut reservation), true)
+    }
+
+    /// Build a batch read for one page generation. Tokens are registered and files are followed
+    /// only while `epoch` is still current; the text registry lock keeps a page (re)load from
+    /// interleaving between the check and registration. Stale results still carry the opened
+    /// documents (without tokens) for the caller that is already gone.
+    pub(crate) fn for_page(
+        batch: ReadBatch,
+        state: &DesktopState,
+        epoch: u64,
+        reservation: Option<&mut PdfReservation>,
+    ) -> Self {
+        let mut registry = state
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = state.epoch() == epoch;
+        let batch = Self::build(batch, &mut registry, reservation, current);
+        if current {
+            // The registry lock is also the reload fence, so FileWatch's first-open setup
+            // (notify watcher start) briefly runs while held; later adds are just map inserts.
+            for doc in batch.documents.iter().filter(|doc| doc.kind.is_none()) {
+                if let Some(token) = &doc.token {
+                    state.follow(token, std::path::Path::new(&doc.path));
+                }
+            }
+        }
+        batch
+    }
+
+    fn build(
+        batch: ReadBatch,
+        registry: &mut Registry,
+        mut reservation: Option<&mut PdfReservation>,
+        allow_tokens: bool,
+    ) -> Self {
         Self {
             documents: batch
                 .documents
@@ -89,8 +125,12 @@ impl OpenBatch {
                     };
                     // A PDF's token lives in its own registry, so no text command
                     // (save, patch, reload) can ever resolve it.
-                    let token = if pdf {
-                        crate::commands::pdf::register(binding)
+                    let token = if !allow_tokens {
+                        None
+                    } else if pdf {
+                        reservation
+                            .as_deref_mut()
+                            .and_then(|reservation| reservation.register(binding))
                     } else {
                         registry.register(binding).ok()
                     };
@@ -125,6 +165,7 @@ pub(crate) async fn open_files(
     app: AppHandle,
     state: State<'_, DesktopState>,
 ) -> Result<OpenBatch, String> {
+    let epoch = state.epoch();
     if state
         .picker_open
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -133,7 +174,7 @@ pub(crate) async fn open_files(
         return Err("A file picker is already open.".into());
     }
     let dialog_app = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let selected = tauri::async_runtime::spawn_blocking(move || {
         let every: Vec<&str> = MARKDOWN_EXTENSIONS
             .iter()
             .chain(DATA_EXTENSIONS)
@@ -152,30 +193,31 @@ pub(crate) async fn open_files(
         if let Some(window) = dialog_app.get_webview_window("main") {
             picker = picker.set_parent(&window);
         }
-        picker
-            .pick_files()
-            .map(|selected| read_batch(selected, capture_revision))
+        picker.pick_files()
     })
     .await;
     state.picker_open.store(false, Ordering::Release);
-    let batch = result.map_err(|_| {
+    let selected = selected.map_err(|_| {
         "The file picker could not complete. Try opening the file again.".to_string()
     })?;
-    Ok(match batch {
-        Some(batch) => OpenBatch::from_read_batch(
-            batch,
-            &mut state
-                .registry
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        )
-        .follow(&state)
-        .remember(&app),
-        None => OpenBatch {
+    let Some(selected) = selected else {
+        return Ok(OpenBatch {
             canceled: true,
             ..OpenBatch::default()
-        },
+        });
+    };
+    // Reserve the PDF tab slots before reading: concurrent opens cannot over-commit the cap.
+    let mut reservation = crate::commands::pdf::reserve(count_pdf_paths(&selected));
+    let pdf_slots = reservation.slots();
+    let slot = crate::commands::pdf::acquire_read_slot().await;
+    let batch = tauri::async_runtime::spawn_blocking(move || {
+        let _slot = slot;
+        read_batch_with_pdf_limit(selected, capture_revision, pdf_slots)
     })
+    .await
+    .map_err(|_| "The selected files could not be read. Try opening them again.".to_string())?;
+    let batch = OpenBatch::for_page(batch, &state, epoch, Some(&mut reservation));
+    Ok(batch.remember(&app, epoch))
 }
 
 #[tauri::command]
@@ -183,6 +225,7 @@ pub(crate) async fn take_pending_files(
     app: AppHandle,
     state: State<'_, DesktopState>,
 ) -> Result<OpenBatch, String> {
+    let epoch = state.epoch();
     let pending = {
         let mut queue = state
             .pending
@@ -190,8 +233,14 @@ pub(crate) async fn take_pending_files(
             .map_err(|_| "The file-open queue is unavailable.".to_string())?;
         std::mem::take(&mut *queue)
     };
+    let mut reservation = crate::commands::pdf::reserve(count_pdf_paths(&pending.paths));
+    let pdf_slots = reservation.slots();
+    let retry = pending.paths.clone();
+    let retry_skipped = pending.skipped;
+    let slot = crate::commands::pdf::acquire_read_slot().await;
     let batch = tauri::async_runtime::spawn_blocking(move || {
-        let mut batch = read_batch(pending.paths, capture_revision);
+        let _slot = slot;
+        let mut batch = read_batch_with_pdf_limit(pending.paths, capture_revision, pdf_slots);
         if pending.skipped > 0 {
             batch.errors.push(skipped_files_error(pending.skipped));
         }
@@ -199,21 +248,27 @@ pub(crate) async fn take_pending_files(
     })
     .await
     .map_err(|_| "The selected files could not be read. Try opening them again.".to_string())?;
-    Ok(OpenBatch::from_read_batch(
-        batch,
-        &mut state
-            .registry
+    let batch = OpenBatch::for_page(batch, &state, epoch, Some(&mut reservation));
+    if state.epoch() != epoch {
+        // The page that drained the queue reloaded while the read was in flight: hand its
+        // paths back so the new page's drain sees launched files instead of losing them.
+        let mut queue = state
+            .pending
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
-    .follow(&state)
-    .remember(&app))
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.enqueue(retry);
+        queue.skipped = queue.skipped.saturating_add(retry_skipped);
+        drop(queue);
+        let _ = app.emit("mdviewer:files-pending", ());
+        return Ok(batch);
+    }
+    Ok(batch.remember(&app, epoch))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_policy::MAX_BATCH_FILES;
+    use crate::file_policy::{read_batch, MAX_BATCH_FILES};
 
     #[test]
     fn a_pdf_gets_a_pdf_token_no_text_command_can_resolve_and_kind_pdf_on_the_wire() {
@@ -246,10 +301,9 @@ endobj
             .deserialize::<Wire>()
             .unwrap();
         assert_eq!(wire.kind.as_deref(), Some("pdf"));
-        assert_eq!(
-            crate::commands::pdf::read(&wire.token.unwrap()).unwrap(),
-            bytes
-        );
+        let token = wire.token.unwrap();
+        assert_eq!(crate::commands::pdf::read(&token).unwrap(), bytes);
+        crate::commands::pdf::release_pdf(token);
     }
 
     #[test]
@@ -304,6 +358,25 @@ endobj
         assert_eq!(batch.errors.len(), 1);
         assert_eq!(batch.errors[0].name, "missing.md");
         assert!(!batch.errors[0].message.contains(&doc.dir));
+    }
+
+    #[test]
+    fn a_batch_for_an_old_page_registers_no_tokens() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("a.md");
+        std::fs::write(&path, b"hello").unwrap();
+        let state = DesktopState::default();
+        let epoch = state.epoch();
+        let batch = OpenBatch::for_page(
+            read_batch([path], capture_revision),
+            &state,
+            epoch.wrapping_add(1),
+            None,
+        );
+        assert_eq!(batch.documents.len(), 1);
+        assert_eq!(batch.documents[0].text, "hello");
+        assert!(batch.documents[0].token.is_none());
+        assert_eq!(state.registry.lock().unwrap().len(), 0);
     }
 
     #[test]

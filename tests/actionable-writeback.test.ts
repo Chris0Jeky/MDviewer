@@ -87,6 +87,19 @@ describe("actionable write-back", () => {
     expect(deps.native.patchDocument).toHaveBeenCalledTimes(2);
   });
 
+  it("plans line content on a bound file's raw mixed line endings and adopts the host's raw text", async () => {
+    const text = "---\r\nstatus: draft\r\nstatus.options: [draft, done]\r\n---\r\n\r\n- [ ] One <!-- id: one -->\n- [ ] Two";
+    const after = text.replace("- [ ] One", "- [x] One");
+    const { doc, deps, writeback } = setup(text, { results: [{ outcome: "saved", generation: 1, text: after }] });
+    doc.binding!.encoding = "utf-8-bom";
+    doc.binding!.eol = "mixed";
+    await writeback.change(control(text, 6), { kind: "mark", to: "x" });
+    expect(deps.native.patchDocument).toHaveBeenCalledWith("t".repeat(32), [{
+      line: 6, id: "one", expect: "- [ ] One <!-- id: one -->", replace: "- [x] One <!-- id: one -->",
+    }]);
+    expect(doc.text).toBe(after); // the CRLF/LF bytes and final line stay exactly as the host wrote them
+  });
+
   it("reports nothing after the notice was dismissed", async () => {
     const text = "- [ ] Task\n";
     const { doc, notices, writeback } = setup(text, { results: [{ outcome: "saved", generation: 1, text: "- [x] Task\n" }] });
