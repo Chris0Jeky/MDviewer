@@ -170,7 +170,7 @@ describe("desktop relative links, images and history", () => {
     await vi.waitFor(() => expect(shown()).toContain("Loose"));
     document.querySelector<HTMLAnchorElement>('.doc a[href="next.md"]')!.click();
     await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent)
-      .toBe("Local links open in the Windows app for documents opened from a file."));
+      .toBe("Local links open for documents opened from their file (Open, or drop the file)."));
     expect(boundary.openRelative).not.toHaveBeenCalled();
     expect(shown()).toContain("Loose");
     expect(tabTexts()).toEqual(["pasted.md"]);
