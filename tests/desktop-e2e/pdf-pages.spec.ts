@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { test, expect } from "./helpers";
+import { test, expect, onBrowserHost, openFiles } from "./helpers";
 import { encrypted, linkedDocument, longDocument, tinyPng } from "../helpers/pdfCorpus";
 import { openPdf } from "../../src/pdf/engine";
 
 /** P2 round trip: edit pages in the browser, Save a copy, reopen the file in PDFium and pdf.js. */
 async function openPdfFile(page: Page, name: string, bytes: Uint8Array): Promise<void> {
+  if (onBrowserHost()) {
+    await openFiles(page, [{ name, bytes: Buffer.from(bytes) }]);
+    return;
+  }
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Control+O");
   await (await chooser).setFiles([{ name, mimeType: "application/pdf", buffer: Buffer.from(bytes) }]);

@@ -1,10 +1,16 @@
 import type { Page } from "@playwright/test";
-import { test, expect, openFiles, readyReader } from "./helpers";
+import { test, expect, onBrowserHost, openFiles, readyReader } from "./helpers";
 import { encrypted, linkedDocument, longDocument } from "../helpers/pdfCorpus";
 
 const pdfAsset = /\/assets\/(?:pdf-[^/]+\.(?:js|css)|pdfium-[^/]+\.(?:js|wasm))$/;
 
 async function openPdfFile(page: Page, name: string, bytes: Uint8Array): Promise<void> {
+  if (onBrowserHost()) {
+    // PDF via Open works on the browser host too since readPdf landed (P1b, on main):
+    // the picker offers PDFs and the shell reads them by handle, as on Windows.
+    await openFiles(page, [{ name, bytes: Buffer.from(bytes) }]);
+    return;
+  }
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Control+O");
   await (await chooser).setFiles([{ name, mimeType: "application/pdf", buffer: Buffer.from(bytes) }]);
@@ -33,6 +39,8 @@ test("the PDF chunk and engine load only when a PDF is opened, and the PDF reads
 
   // Bookmarks become the outline and jump.
   await page.keyboard.press("Control+B");
+  // With a file host the panel opens on its Library tab (as on Windows); the Outline is the next tab.
+  if (onBrowserHost()) await page.locator("#shell-panel").getByRole("tab", { name: "Outline", exact: true }).click();
   const outline = page.locator("#reader-outline");
   await expect(outline.getByRole("button", { name: "Introduction" })).toBeVisible();
   await outline.getByRole("button", { name: "Second page" }).click();

@@ -93,10 +93,10 @@ describe("browser host: open and save", () => {
   });
 
   it("refuses unsupported types and over-limit files per file, opening the rest", async () => {
-    pick = [new FakeHandle("a.html", utf8("<p>")), new FakeHandle("b.md", utf8("# B\n")), new FakeHandle("c.md", new Uint8Array([0xc3, 0x28]))];
+    pick = [new FakeHandle("a.exe", utf8("<p>")), new FakeHandle("b.md", utf8("# B\n")), new FakeHandle("c.md", new Uint8Array([0xc3, 0x28])), new FakeHandle("d.html", utf8("<p>Hi</p>"))];
     const batch = await host.open();
-    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md"]);
-    expect(batch.errors.map(error => error.name)).toEqual(["a.html", "c.md"]);
+    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md", "d.html"]);
+    expect(batch.errors.map(error => error.name)).toEqual(["a.exe", "c.md"]);
   });
 
   it("Save writes the editor's LF text back in the file's encoding and endings, byte for byte", async () => {
