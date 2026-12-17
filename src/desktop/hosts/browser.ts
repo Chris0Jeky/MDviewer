@@ -362,6 +362,8 @@ export const browserHost: Host = {
     bindings.delete(token);
   },
 
+  // This host has no native tail-read path (WebCrypto hashes whole bytes only), so it always
+  // returns the full changed text; `tail` is accepted for the shared contract and ignored.
   async readDocument(token, adoptChange, seen): Promise<ReadResult> {
     const binding = bindings.get(token);
     if (!binding) return { outcome: "failed", code: "revoked" };

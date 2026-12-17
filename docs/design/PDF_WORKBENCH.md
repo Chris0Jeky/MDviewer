@@ -108,6 +108,11 @@ If MuPDF is adopted, that PR also:
   guard that fails if any other module imports `mupdf`, so removing it means deleting the adapter
   and the dependency;
 - uses it unmodified (a needed patch stops the work and goes to the owner first);
+- before shipping, gets a lawyer's answer on the AGPLv3 section 13 source duty for the deployed web
+  combination (MDviewer + MuPDF + build scripts): the unmodified MuPDF source offer alone may not
+  cover the Corresponding Source of the whole combined work, so the adopting PR also adds a source
+  link per deployment and records the advice (open owner/lawyer question, not settled by the
+  2026-11-13 decision);
 - publishes one self-contained source archive per release as a source-only GitHub release asset on
   this repository (this repository at the exact SHA, `package-lock.json`, MuPDF core and the mupdf.js
   wrapper at the version matching the shipped WASM with their third-party submodule trees, and the
@@ -123,7 +128,9 @@ If MuPDF is adopted, that PR also:
   (good practice, not described as a legal requirement);
 - updates the README licence section and `THIRD_PARTY_NOTICES.md`, adds a pointer only to
   `RELICENSING.md`, and checks the Rust crate licences in the native notices and whether MuPDF's
-  `COPYING` adds terms.
+  `COPYING` adds terms;
+- adds a scanned notices file for MuPDF's wasm (like `PDFIUM_THIRD_PARTY_NOTICES.txt`) to the
+  licence bundle.
 
 Independently of MuPDF, `THIRD_PARTY_NOTICES.md` now names the Unlicense component
 (`robust-predicates`, through Mermaid).

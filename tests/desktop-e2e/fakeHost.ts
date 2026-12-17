@@ -115,6 +115,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       },
       // Host re-read after a change notification (reload.rs settle): our own write echoes the
       // text with the new generation while the webview still holds the old generation.
+      // The in-memory host ignores `tail`: like the browser host it answers with the whole text.
       read_document: ({ token, adopt, generation }) => {
         const file = state.files.get(token as string);
         if (!file) return { outcome: "failed", code: "revoked" };
