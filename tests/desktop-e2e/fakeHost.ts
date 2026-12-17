@@ -33,6 +33,8 @@ export interface FakeState {
   files: Record<string, string>;
   /** Deliver a host event to the listeners the shell registered. */
   emit(event: string, payload: unknown): void;
+  /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
+  forward(files: Array<[string, string]>): void;
 }
 declare global { interface Window { __fake: FakeState } }
 
@@ -53,14 +55,19 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         callbacks.get(id)?.({ event, id: 0, payload });
       }
     };
-    const fake: FakeState = { calls: [], files: {}, emit };
+    const pending: Array<[string, string]> = [...(seed.pending ?? [])];
+    let pendingSequence = 0;
+    const fake: FakeState = {
+      calls: [], files: {}, emit,
+      forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
+    };
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
     const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       take_pending_files: () => {
-        const launch = (seed.pending ?? []).splice(0).map(([name, text], index) => {
-          const token = `p${index}`.padEnd(32, "0");
+        const launch = pending.splice(0).map(([name, text]) => {
+          const token = `p${++pendingSequence}`.padEnd(32, "0");
           fake.files[token] = text;
           generations[token] = 0;
           return { name, text, bytes: text.length, token, path: `C:\\work\\${name}`, dir: "C:\\work", encoding: "utf-8", eol: "lf" };

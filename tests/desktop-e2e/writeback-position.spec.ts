@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { installFakeHost } from "./fakeHost";
-import { test, expect, openFiles, readyReader } from "./helpers";
+import { test, expect, openFiles, openPdf, readyReader } from "./helpers";
 
 /**
  * Actionable Markdown write-back keeps the reader where it is (#334) and makes Undo easy to reach
@@ -87,4 +87,22 @@ test.describe("bound file whose write echoes before the patch reply (#345)", () 
     await expect.poll(() => page.evaluate(() => Object.values(window.__fake.files)[0])).toContain("- [x] middle task");
     await expect(page.locator(".am-notice").getByRole("button", { name: "Undo" })).toBeVisible();
   });
+});
+
+test("a forwarded task file right after a workspace round trip keeps the scroll offset (#345, #369)", async ({ page }) => {
+  page.on("console", m => { if (m.text().startsWith("[dbg]")) console.log(m.text()); });
+  await installFakeHost(page, { pending: [["first.md", "# First\n\nA short first note."]], watch: true });
+  await page.goto("/desktop.html");
+  await readyReader(page, "First");
+  await openPdf(page);
+  await expect(page.locator("#desktop-workspace")).toBeVisible();
+  // The smoke returns to reading and immediately forwards the next file.
+  await page.getByRole("button", { name: "← Reading view", exact: true }).click();
+  await page.evaluate(file => window.__fake.forward([[file.name, file.text]]), { name: "tasks.md", text: LONG });
+  await readyReader(page, "Long");
+  const top = await centreTask(page);
+  await page.getByRole("checkbox", { name: /middle task/ }).click();
+  await expectStill(page, top);
+  await expect.poll(() => page.evaluate(() => Object.values(window.__fake.files)[1])).toContain("- [x] middle task");
+  await expect(page.locator(".am-notice").getByRole("button", { name: "Undo" })).toBeVisible();
 });
