@@ -100,9 +100,10 @@ test("the native window background follows Windows theme changes while followSys
 });
 
 test("switching the screen theme in the workspace updates the native window background", async ({ page }) => {
-  await installFakeHost(page);
+  // Tie these fake-host specs to a launch file instead of openFiles: the webhost-desktop
+  // project routes openFiles to the browser picker, which the Tauri fake never calls (#391 follow-up).
+  await installFakeHost(page, { pending: [["notes.md", "# Notes\n\nBody.\n"]] });
   await page.goto("/desktop.html");
-  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
   await readyReader(page, "Notes");
   await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
     ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
@@ -123,12 +124,11 @@ test("switching the screen theme in the workspace updates the native window back
 });
 
 test("rapid theme changes serialize and coalesce the native background IPC calls", async ({ page }) => {
-  await installFakeHost(page, { background: { delayMs: 80 } });
+  await installFakeHost(page, { background: { delayMs: 80 }, pending: [["notes.md", "# Notes\n\nBody.\n"]] });
   await page.goto("/desktop.html");
   await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
     ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
   ]);
-  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
   await readyReader(page, "Notes");
   await openPdf(page);
   await readyWorkspace(page, "# Notes\n\nBody.\n");
@@ -155,7 +155,7 @@ test("rapid theme changes serialize and coalesce the native background IPC calls
 });
 
 test("a rejected native background IPC is ignored without disrupting the reader", async ({ page }) => {
-  await installFakeHost(page, { background: { fail: "webview" } });
+  await installFakeHost(page, { background: { fail: "webview" }, pending: [["notes.md", "# Still readable\n\nBody.\n"]] });
   await page.addInitScript(() => {
     localStorage.setItem("mdviewer.settings.v1", JSON.stringify({ schemaVersion: 1, screenTheme: "dark" }));
   });
@@ -164,7 +164,6 @@ test("a rejected native background IPC is ignored without disrupting the reader"
   await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
     ["window", BACKGROUNDS.dark], ["webview", BACKGROUNDS.dark],
   ]);
-  await openFiles(page, [{ name: "notes.md", text: "# Still readable\n\nBody.\n" }]);
   await readyReader(page, "Still readable");
   await expect(page.locator("#reader-document h1")).toHaveText("Still readable");
 });
@@ -189,12 +188,11 @@ test("a one-shot background IPC failure is repainted by the next theme request",
 });
 
 test("reverting to the last applied theme while another colour is in flight repaints it", async ({ page }) => {
-  await installFakeHost(page, { background: { delayMs: 80 } });
+  await installFakeHost(page, { background: { delayMs: 80 }, pending: [["notes.md", "# Notes\n\nBody.\n"]] });
   await page.goto("/desktop.html");
   await expect.poll(() => fakeBackgroundCalls(page)).toEqual([
     ["window", BACKGROUNDS.light], ["webview", BACKGROUNDS.light],
   ]);
-  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nBody.\n" }]);
   await readyReader(page, "Notes");
   await openPdf(page);
   await readyWorkspace(page, "# Notes\n\nBody.\n");
