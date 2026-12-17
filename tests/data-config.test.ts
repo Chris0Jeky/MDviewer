@@ -187,14 +187,16 @@ describe("config file readable view (D7)", () => {
       "PUBLIC_URL=https://example.com/path",
       "GIT_REMOTE=git@example.com:org/repo.git",
       "EMPTY_URL=https://example.com/@user",
+      "SUPPORT_URL=https://example.com?email=a@b",
     ].join("\n");
     const view = toReadable(source, "config", { fileName: ".env" });
     expect(view.problems).toEqual([]);
     const rows = tableRows(rendered(view.markdown))[0]!;
-    expect(rows.map(row => row.masked)).toEqual([true, true, true, false, false, false]);
+    expect(rows.map(row => row.masked)).toEqual([true, true, true, false, false, false, false]);
     expect(rows[3]!.value).toBe("https://example.com/path");
     expect(rows[4]!.value).toBe("git@example.com:org/repo.git");
     expect(rows[5]!.value).toBe("https://example.com/@user");
+    expect(rows[6]!.value).toBe("https://example.com?email=a@b");
   });
 
   it("parses whitespace-separated INI/conf values containing = and :", () => {
@@ -279,6 +281,11 @@ describe("config file readable view (D7)", () => {
     ]);
     expect(envView.markdown).toContain("| C | ok |");
 
+    const trailing = toReadable("broken   \nbroken\t\nkey=ok\n", "config", { fileName: "trail.ini" });
+    expect(trailing.problems.map(problem => problem.line)).toEqual([1, 2]);
+    expect(trailing.markdown).toContain("1 entry");
+    expect(rendered(trailing.markdown).querySelector("table")?.textContent).toContain("key");
+
     const unterminated = `PEM="\n${Array.from({ length: 20_000 }, (_, index) => `line${index}==`).join("\n")}\n`;
     const started = performance.now();
     const unterminatedView = toReadable(unterminated, "config", { fileName: "pem.env" });
@@ -335,6 +342,26 @@ describe("config file readable view (D7)", () => {
     expect(badPropertiesView.markdown).not.toContain("top-secret");
     expect(badPropertiesView.markdown).not.toContain("continued-secret");
     expect(badPropertiesView.markdown).toContain("<redacted>");
+
+    const script = 'SCRIPT="echo start\nX=1\necho done"\nNAME=ok\n';
+    const scriptView = toReadable(script, "config", { fileName: ".env" });
+    expect(scriptView.problems).toEqual([]);
+    const scriptRows = tableRows(rendered(scriptView.markdown))[0]!;
+    expect(scriptRows.map(row => row.key)).toEqual(["SCRIPT", "NAME"]);
+    expect(scriptRows[0]!.value).toContain("X=1");
+
+    const loose = [
+      "PASSWORD: colon-secret",
+      "PASSWORD space-secret",
+      "DATABASE URL = postgres://user:pw@host/db",
+      "# DATABASE_URL=postgres://user:pw@host/db",
+      "broken",
+    ].join("\n");
+    const looseView = toReadable(loose, "config", { fileName: ".env" });
+    expect(looseView.markdown).not.toContain("colon-secret");
+    expect(looseView.markdown).not.toContain("space-secret");
+    expect(looseView.markdown).not.toContain("user:pw");
+    expect(looseView.markdown).toContain("<redacted>");
   });
 
   it("treats a file with no valid entry as an invalid document and shows the raw text", () => {

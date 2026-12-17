@@ -89,7 +89,12 @@ function isSecretKey(key: string): boolean {
 
 /** A connection URL with userinfo (`scheme://user:pass@host`) carries credentials in its value. */
 function hasUrlCredentials(value: string): boolean {
-  return /[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i.test(value);
+  return /[a-z][a-z0-9+.-]*:\/\/[^/\s?#@]+@/i.test(value);
+}
+
+/** Mask credentials in any URL found in raw text, without touching query-string `@` signs. */
+function maskUrlCredentials(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s?#@]+@/gi, "$1<redacted>@");
 }
 
 type EnvValue = { value: string } | { error: string; column: number; lineDelta?: number };
@@ -166,10 +171,22 @@ function trailingBackslashes(text: string): number {
   return count;
 }
 
+/** Whether a line carries an unescaped closing quote when scanned from a fresh state. */
+function lineHasClosingQuote(line: string, quote: string): boolean {
+  if (quote === "'") return line.includes("'");
+  for (let index = 0; index < line.length; index++) {
+    const char = line.charAt(index);
+    if (char === "\\") { index++; continue; }
+    if (char === '"') return true;
+  }
+  return false;
+}
+
 /**
- * Collect a quoted `.env` value across physical lines in one linear pass. A continuation line
- * that starts a new assignment ends the value instead of being swallowed; base64 padding lines
- * (`abc=`, `abc==`) are not assignments.
+ * Collect a quoted `.env` value across physical lines in one linear pass. An assignment-looking
+ * line inside the value is content (shell scripts do this) when a later non-assignment line
+ * closes the quote; otherwise it starts the next entry, so an unterminated value does not
+ * swallow later keys (base64 padding lines such as `abc==` are not assignments).
  */
 function collectEnvQuoted(lines: readonly string[], start: number, first: string, quote: string): { text: string; next: number } {
   let escaped = false;
@@ -186,14 +203,29 @@ function collectEnvQuoted(lines: readonly string[], start: number, first: string
   };
   scan(first, 1);
   const parts = [first];
-  let index = start;
-  while (!closed && index < lines.length && !looksLikeEnvAssignment(lines[index]!)) {
+  if (closed) return { text: first, next: start };
+  const closingLater = new Array<boolean>(lines.length + 1).fill(false);
+  for (let index = lines.length - 1; index >= start; index--) {
     const line = lines[index]!;
-    index++;
+    closingLater[index] = closingLater[index + 1]!
+      || (!looksLikeEnvAssignment(line) && lineHasClosingQuote(line, quote));
+  }
+  let index = start;
+  while (index < lines.length) {
+    const line = lines[index]!;
+    if (looksLikeEnvAssignment(line)) {
+      if (!closingLater[index + 1]) break;
+      if (quote === '"' && escaped) escaped = false;
+      parts.push(line);
+      index++;
+      continue;
+    }
     // A trailing backslash inside double quotes consumes the appended newline.
     if (quote === '"' && escaped) escaped = false;
     scan(line, 0);
     parts.push(line);
+    index++;
+    if (closed) return { text: parts.join("\n"), next: index };
   }
   return { text: parts.join("\n"), next: index };
 }
@@ -240,7 +272,8 @@ function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null
   }
   let next = at;
   while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
-  if (next < body.length && (body.charAt(next) === "=" || body.charAt(next) === ":")) {
+  if (next >= body.length) return null;
+  if (body.charAt(next) === "=" || body.charAt(next) === ":") {
     return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim() };
   }
   return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim() };
@@ -445,37 +478,31 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
 
 interface RedactedLine { text: string; quote?: string; continuation?: boolean }
 
+function unclosedEnvQuote(rest: string): string | undefined {
+  if (!rest.startsWith('"') && !rest.startsWith("'")) return undefined;
+  const quote = rest.charAt(0);
+  return envQuoteClose(rest, quote) < 0 ? quote : undefined;
+}
+
 function redactEnvFallbackLine(line: string): RedactedLine {
-  const match = /^([ \t]*(?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=)([ \t]*)([\s\S]*)$/.exec(line);
+  const safe = maskUrlCredentials(line);
+  const match = /^([ \t]*(?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=)([ \t]*)([\s\S]*)$/.exec(safe);
   if (match) {
     const key = match[2]!;
-    const rest = match[5]!;
-    if (!isSecretKey(key) && !hasUrlCredentials(rest)) return { text: line };
-    let quote: string | undefined;
-    if (rest.startsWith('"') || rest.startsWith("'")) {
-      const candidate = rest.charAt(0);
-      if (envQuoteClose(rest, candidate) < 0) quote = candidate;
-    }
+    if (!isSecretKey(key)) return { text: safe };
     const text = `${match[1]!}${key}${match[3]!}${match[4]!}<redacted>`;
+    const quote = unclosedEnvQuote(match[5]!);
     return quote ? { text, quote } : { text };
   }
-  const equals = line.indexOf("=");
-  if (equals >= 0) {
-    const key = line.slice(0, equals).replace(/^[ \t]*export[ \t]+/, "").trim();
-    if (key && isSecretKey(key)) {
-      const after = line.slice(equals + 1);
-      const space = /^[ \t]*/.exec(after)![0];
-      const rest = after.slice(space.length);
-      let quote: string | undefined;
-      if (rest.startsWith('"') || rest.startsWith("'")) {
-        const candidate = rest.charAt(0);
-        if (envQuoteClose(rest, candidate) < 0) quote = candidate;
-      }
-      const text = `${line.slice(0, equals + 1)}${space}<redacted>`;
-      return quote ? { text, quote } : { text };
-    }
+  // Malformed `KEY: value` / `KEY value` lines have no assignment to parse, but a secret key
+  // followed by `:` or whitespace still carries a secret value.
+  const loose = /^([ \t]*(?:export[ \t]+)?)([^\s:=]+)([ \t]*(?::|[ \t])[ \t]*)([\s\S]*)$/.exec(safe);
+  if (loose && isSecretKey(loose[2]!)) {
+    const text = `${loose[1]!}${loose[2]!}${loose[3]!}<redacted>`;
+    const quote = unclosedEnvQuote(loose[4]!);
+    return quote ? { text, quote } : { text };
   }
-  return { text: line };
+  return { text: safe };
 }
 
 function redactStructuredFallbackLine(line: string, format: Format): RedactedLine {
@@ -498,7 +525,8 @@ function redactStructuredFallbackLine(line: string, format: Format): RedactedLin
   } else {
     let next = at;
     while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
-    valueStart = next < body.length && (body.charAt(next) === "=" || body.charAt(next) === ":") ? next + 1 : next;
+    if (next >= body.length) return { text: line };
+    valueStart = body.charAt(next) === "=" || body.charAt(next) === ":" ? next + 1 : next;
   }
   const keyRaw = body.slice(0, at);
   const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
