@@ -201,6 +201,18 @@ describe("actionable review fixes: fields and ids (#254)", () => {
     ])).toEqual([["2", "owner", "Ada"]]);
   });
 
+  it("does not count a newline entity in text as a source line", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "Intro &#10;\nowner:: Ada\nowner:: Grace\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["2", "owner", "Ada"], ["3", "owner", "Grace"]]);
+  });
+
   it("treats a chip key and a mark, choice or field id as one namespace", () => {
     const text = "---\nstatus: draft\nstatus.options: [draft, done]\n---\n\n- [ ] Task <!-- id: status -->\n";
     const document = parseActionable(text);
