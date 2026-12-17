@@ -120,6 +120,14 @@ function showActionNotice(notice: Notice | null): void {
     action.type = "button";
     action.className = "am-notice-action";
     action.textContent = notice.action.label;
+    if (notice.action.keys) {
+      const keys = document.createElement("kbd");
+      keys.className = "am-notice-keys";
+      keys.textContent = notice.action.keys;
+      action.append(" ", keys);
+      action.setAttribute("aria-keyshortcuts", notice.action.keys.replace("Ctrl", "Control"));
+      action.setAttribute("aria-label", notice.action.label); // the name stays "Undo"; the shortcut is its own property
+    }
     action.addEventListener("click", () => notice.action!.run());
     actionNotice.append(action);
   }
@@ -147,10 +155,20 @@ const writeback = createWriteback({
     return docs.applyReload(target, { outcome: "changed", text, generation, encoding: doc.binding.encoding, eol: doc.binding.eol });
   },
   setText: (doc, text) => { doc.text = text; doc.dirty = true; ++generation; syncDocuments(); },
-  // A write re-renders the document: return focus to the same control so keyboard users keep their place.
+  // A write patches only the changed block (as Edit typing does): a full render would reset and restore the
+  // offset across the code and diagram upgrades above it, and the view would jump (#334). Focus returns
+  // to the same control so keyboard users keep their place.
   rerender: () => {
     const key = (document.activeElement as HTMLElement | null)?.dataset?.amKey;
-    void render().then(() => {
+    // If the render cannot patch (the shown document is not the one recorded as rendered) it falls back
+    // to a full render, which restores the saved position: save this document's position first. A render
+    // already in flight has emptied the reader (busy): its own saved position is the real one, not 0.
+    const shown = docs.reader.active;
+    if (shown && content.getAttribute("aria-busy") !== "true") {
+      docs.reader.positions.set(shown.id, { ...docs.reader.positions.get(shown.id), reader: { scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft } });
+    }
+    syncEditor(); // a patch render leaves Edit's text alone; the write changed the source it shows
+    void render([], true).then(() => {
       if (key && !document.querySelector(".am-menu")) content.querySelector<HTMLElement>(`[data-am-key="${key}"]`)?.focus({ preventScroll: true });
     });
   },
@@ -158,6 +176,15 @@ const writeback = createWriteback({
   report,
 });
 setControlHandler((control, action) => { void writeback.change(control, action); });
+// Ctrl+Z in the reader undoes the last saved change (#335). Text fields keep their own undo, and Edit
+// and the workspace own Ctrl+Z there; a shortcut with nothing to undo is left to the browser.
+window.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.repeat || app || editing || modalOpen() || document.querySelector(".am-menu")) return;
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+  if (writeback.undoLast()) event.preventDefault();
+});
 
 // Screen theme: a fixed choice, or follow Windows (light or dark) when the setting says so.
 const systemDark = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -1142,6 +1169,11 @@ async function followChange(token: string): Promise<void> {
   try { result = await native.readDocument(token, !target.dirty, sent); }
   catch { return; } // A failed re-read changes nothing; the next notification retries.
   if (changingMode) { pendingFollow.add(token); return; }
+  // A write-back of ours may still be in flight: its watcher echo can return the written text with
+  // the new generation before the patch reply reaches us. Let the write adopt its text and patch the
+  // reader first; the generation check below then asks the host again instead of full-rendering (#345).
+  await writeback.settled();
+  if (changingMode) { pendingFollow.add(token); return; }
   const current = docs.byToken(token);
   if (!current) return;
   // The owner changed (#257) or a Save or Reload moved the binding (#248) while this read ran, so
@@ -1168,7 +1200,11 @@ async function followChange(token: string): Promise<void> {
     syncDocuments();
     return;
   }
+  // Our own write echoing back (the reply to a write can arrive after its watcher event): the text
+  // is what is shown already, so only the binding moves; a full re-render would reset the view (#345).
+  const same = result.text === current.text;
   if (!docs.applyReload(current, { ...result, text: result.text })) return;
+  if (same) { refollowed.delete(token); syncDocuments(); return; }
   refollowed.delete(token);
   if (current.owner === "reader") {
     const doc = docs.reader.documents.find(open => open.id === current.id);
