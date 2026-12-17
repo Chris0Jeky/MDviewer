@@ -5,4 +5,4 @@
  */
 import "./pdf.css";
 
-export { mountPdf, type PdfView, type PdfViewOptions } from "./view";
+export { mountPdf, type PdfSession, type PdfView, type PdfViewOptions } from "./view";

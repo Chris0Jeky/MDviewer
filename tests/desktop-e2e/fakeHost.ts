@@ -24,7 +24,7 @@ export interface FakeSeed {
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
 }
-export interface FakeState { calls: Array<[string, Record<string, unknown>]> }
+export interface FakeState { calls: Array<[string, Record<string, unknown>]>; savedExports: string[] }
 declare global { interface Window { __fake: FakeState } }
 
 export const fakeEntry = (id: string, name: string, dir: string): FakeEntry => ({ id, name, dir, path: `${dir}\\${name}`, at: 1 });
@@ -35,8 +35,9 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     const state = {
       recent: [...(seed.recent ?? [])], pinned: [...(seed.pinned ?? [])], projects: [...(seed.projects ?? [])],
       seen: new Set<string>(),
+      files: new Map<string, { name: string; text: string; generation: number }>(),
     };
-    const fake: FakeState = { calls: [] };
+    const fake: FakeState = { calls: [], savedExports: [] };
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
@@ -62,8 +63,26 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         }
         const [name, text] = seed.texts?.[id as string] ?? ["missing.md", "# Missing\n"];
         state.seen.add(id as string);
-        const document = { name, text, bytes: text.length, token: (id as string).padEnd(32, "0"), path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
+        const token = (id as string).padEnd(32, "0");
+        state.files.set(token, { name, text, generation: 0 });
+        const document = { name, text, bytes: text.length, token, path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
         return { documents: [document], errors: [], canceled: false };
+      },
+      patch_document: ({ token, patches }) => {
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        const changes = patches as Array<{ line: number; expect: string; replace: string }>;
+        if (!changes.length || changes.length > 256
+          || changes.some(patch => !Number.isInteger(patch.line) || patch.line < 1 || /[\0\r\n]/.test(patch.expect) || /\0/.test(patch.replace))) {
+          return { outcome: "failed", code: "invalid" };
+        }
+        const lines = file.text.split(/\r\n|\r|\n/);
+        const misplaced = changes.findIndex(patch => /[\r\n]/.test(patch.replace) || lines[patch.line - 1] !== patch.expect);
+        if (misplaced >= 0) return { outcome: "unplaced", index: misplaced, text: file.text };
+        for (const patch of changes) lines[patch.line - 1] = patch.replace;
+        file.text = lines.join("\n");
+        file.generation += 1;
+        return { outcome: "saved", generation: file.generation, text: file.text };
       },
       library_pin: ({ id }) => {
         const found = state.recent.find(item => item.id === id);
@@ -88,6 +107,13 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
+      save_export: body => {
+        const bytes = body instanceof Uint8Array ? body : new Uint8Array(body as unknown as ArrayBuffer);
+        let text = "";
+        for (const byte of bytes) text += String.fromCharCode(byte);
+        fake.savedExports.push(btoa(text));
+        return { canceled: false };
+      },
       "plugin:event|listen": () => ++callback,
     };
     Object.assign(window, {
@@ -109,3 +135,6 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
 
 /** Command names the shell sent, in order. */
 export const fakeCalls = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.calls.map(([cmd]) => cmd));
+
+/** Export bodies the shell sent to `save_export` (Save a copy), as base64 in order. */
+export const fakeSavedExports = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.savedExports);
