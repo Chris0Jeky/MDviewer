@@ -232,7 +232,25 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     }
   }
 
-  // Ids are unique or ignored for placement.
+  const entries = frontMatter?.entries ?? [];
+  const entry = (key: string): FrontMatterEntry | undefined => entries.find(item => item.key === key);
+  const chipProblems: string[] = [];
+  if (frontMatter?.lineCount) {
+    for (let number = 1; number < frontMatter.lineCount - 1; number++) {
+      const line = lines[number] ?? "";
+      const match = FRONT_KEY.exec(line);
+      if (!match || match[1]!.endsWith(".options")) continue;
+      const key = match[1]!;
+      const options = entry(`${key}.options`)?.value;
+      if (!Array.isArray(options) || !options.length) continue;
+      const span = scalarSpan(line, match[3]);
+      if (!span) { chipProblems.push(`The value of "${key}" is not a one-line scalar, so its chip is not interactive.`); continue; }
+      controls.push({ line: number + 1, id: key, kind: "chip", key, value: unquote(line.slice(...span), line[span[0] - 1]), options, span });
+    }
+  }
+
+  // Ids are unique or ignored for placement. A chip's key is its id, so chips share the
+  // namespace with marks, choices and fields (#254).
   const counts = new Map<string, number>();
   for (const control of controls) if (control.id) counts.set(control.id, (counts.get(control.id) ?? 0) + 1);
   for (const [id, count] of counts) {
@@ -241,8 +259,6 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     for (const control of controls) if (control.id === id) delete control.id;
   }
 
-  const entries = frontMatter?.entries ?? [];
-  const entry = (key: string): FrontMatterEntry | undefined => entries.find(item => item.key === key);
   let cycle: Mark[] = [" ", "x"];
   const declared = entry("marks")?.value;
   if (declared !== undefined) {
@@ -257,20 +273,8 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     version = Number(actionable);
     if (version > SUPPORTED_VERSION) problems.push(`This document declares actionable: ${version}; this MDviewer supports version ${SUPPORTED_VERSION} and shows what it understands.`);
   }
+  problems.push(...chipProblems);
 
-  if (frontMatter?.lineCount) {
-    for (let number = 1; number < frontMatter.lineCount - 1; number++) {
-      const line = lines[number] ?? "";
-      const match = FRONT_KEY.exec(line);
-      if (!match || match[1]!.endsWith(".options")) continue;
-      const key = match[1]!;
-      const options = entry(`${key}.options`)?.value;
-      if (!Array.isArray(options) || !options.length) continue;
-      const span = scalarSpan(line, match[3]);
-      if (!span) { problems.push(`The value of "${key}" is not a one-line scalar, so its chip is not interactive.`); continue; }
-      controls.push({ line: number + 1, id: key, kind: "chip", key, value: unquote(line.slice(...span), line[span[0] - 1]), options, span });
-    }
-  }
   controls.sort((a, b) => a.line - b.line);
   return { controls, cycle, version, problems };
 }

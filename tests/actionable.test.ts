@@ -145,6 +145,46 @@ describe("actionable review fixes", () => {
   });
 });
 
+describe("actionable review fixes: fields and ids (#254)", () => {
+  it("labels field lines after a multi-line code span or inline HTML", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "Intro `code\nspan` and text\nowner:: Ada\nnotes line\nreviewer:: Lin\n\nBefore <!-- note\ncontinued --> text\nowner:: Grace\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    const fields = Array.from(doc.querySelectorAll(".am-field"));
+    expect(fields.map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([
+      ["3", "owner", "Ada"],
+      ["5", "reviewer", "Lin"],
+      ["9", "owner", "Grace"],
+    ]);
+  });
+
+  it("does not mistake a non-field line starting with a later field's key for that field", async () => {
+    const { renderReaderDocument } = await import("../src/desktop/render");
+    const { DEFAULT_SETTINGS } = await import("../src/app/settings");
+    const text = "owner::: not a field\nplain line\nowner:: real\n";
+    const { document: doc } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(Array.from(doc.querySelectorAll(".am-field")).map(f => [
+      f.getAttribute("data-am-line"),
+      f.querySelector(".am-field-key")?.textContent,
+      f.querySelector(".am-field-value")?.textContent?.trim(),
+    ])).toEqual([["3", "owner", "real"]]);
+    expect(doc.textContent).toContain("owner::: not a field");
+  });
+
+  it("treats a chip key and a mark, choice or field id as one namespace", () => {
+    const text = "---\nstatus: draft\nstatus.options: [draft, done]\n---\n\n- [ ] Task <!-- id: status -->\n";
+    const document = parseActionable(text);
+    expect(document.problems).toEqual([expect.stringMatching(/"status" is used 2 times/)]);
+    expect(document.controls.map(control => [control.kind, control.line, control.id]))
+      .toEqual([["chip", 2, undefined], ["mark", 6, undefined]]);
+  });
+});
+
 describe("actionable parser robustness", () => {
   it("recognises task boxes whose list markers nest on the same line", () => {
     const text = "- - [ ] a\n1. - [x] b\n- > - [/] c\n";
