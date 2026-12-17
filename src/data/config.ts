@@ -9,14 +9,16 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * token, API/access/private key, auth, credential, cookie, session id and similar) show their
  * value inside a closed `<details>` disclosure, so the value stays masked until clicked. Keys,
  * values, section names and problem messages are escaped with `cellText`, so data cannot create
- * Markdown or HTML structure. Malformed lines are counted and listed with line and column in a
- * Problems section; a file with no valid entry shows the first problem and the raw text.
- * `maxRecords` (default 500 entries) and the value budget bound the tables.
+ * Markdown or HTML structure. Malformed lines are counted (the first 100 problems kept) and listed
+ * with line and column in a Problems section; a file with no valid entry shows the first problem
+ * and the raw text with secret-looking values redacted. `maxRecords` (default 500 entries) and the
+ * value budget bound stored entries and tables.
  *
- * `.env` accepts `KEY=value`, optional `export`, quoted values and unquoted ` #` comments.
- * `.properties` follows Java's line continuations (odd trailing backslashes), `=/:/space`
- * separators and escapes (including `\uXXXX`). INI/conf accept `[section]` headings, comments
- * and `=`, `:` or whitespace separators; values stay literal.
+ * `.env` accepts `KEY=value`, optional `export`, quoted values (including multiline quotes) and
+ * unquoted ` #` comments. `.properties` follows Java's line continuations (odd trailing
+ * backslashes), `=/:/space` separators and escapes (including `\uXXXX`). INI/conf accept
+ * `[section]` headings, comments and `=`, `:` or whitespace separators; values stay literal.
+ * Values containing a connection URL with userinfo (`scheme://user:pass@host`) are masked too.
  */
 
 const MAX_PROBLEMS = 100;
@@ -30,7 +32,9 @@ interface Parsed {
   sections: Section[];
   entries: number;
   comments: number;
+  namedSections: number;
   problems: Problem[];
+  problemCount: number;
 }
 
 function formatOf(fileName: string | undefined): Format {
@@ -42,43 +46,53 @@ function formatOf(fileName: string | undefined): Format {
   return "Config";
 }
 
-/** The first unescaped `=` or `:` in `text`, or -1. */
-function separatorIndex(text: string): number {
-  for (let index = 0; index < text.length; index++) {
-    const char = text.charAt(index);
-    if (char === "\\") { index++; continue; }
-    if (char === "=" || char === ":") return index;
-  }
-  return -1;
-}
-
 function unescapeKey(text: string): string {
   return text.replace(/\\([:= ])/g, "$1");
 }
 
+const SECRET_TOKENS = new Set([
+  "pass", "pwd", "passwd", "password", "passphrase", "passcode",
+  "secret", "token", "credential", "credentials", "auth", "authorization", "authorisation",
+  "cookie", "cookies", "bearer", "jwt", "csrf", "xsrf", "dsn",
+  "sessionid", "apikey", "accesskey", "privatekey", "secretkey", "clientsecret",
+]);
+/** `*_KEY` names whose other tokens describe public or structural keys, not secret material. */
+const SAFE_KEY_QUALIFIERS = new Set([
+  "public", "sort", "primary", "foreign", "partition", "group", "cache", "lookup", "routing",
+  "shard", "label", "display", "map", "menu", "shortcut", "name", "type", "id", "format",
+  "length", "size", "description", "comment",
+]);
+
 /** Secret-bearing key names, matched on lower-case tokens (camelCase is split first). */
 function isSecretKey(key: string): boolean {
-  const normalized = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  const normalized = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase();
   const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
-  for (const token of tokens) {
-    if (token === "pass" || token === "pwd" || token === "auth" || token === "cookie" || token === "cookies"
-      || token === "credential" || token === "credentials" || token === "authorization" || token === "bearer"
-      || token === "jwt" || token === "csrf" || token === "xsrf" || token === "dsn" || token === "passphrase"
-      || token === "authorisation" || token === "sessionid" || token === "apikey" || token === "accesskey"
-      || token === "privatekey" || token === "secretkey" || token === "clientsecret") return true;
-    if (/(?:pass(?:word|wd|phrase)|secret|token|credential|authorization|cookie|apikey|accesskey|privatekey|sessionid)/.test(token)) return true;
-  }
   if (tokens.some((token, index) => token === "session" && tokens[index + 1] === "id")) return true;
+  for (const token of tokens) {
+    if (SECRET_TOKENS.has(token)) return true;
+    if (/(?:password|passwd|passphrase|credential|authorization|authorisation)/.test(token)) return true;
+    if (/(?:password|passwd|passphrase|secret)$/.test(token)) return true;
+    if (/^(?:access|refresh|auth|api|id|session|bearer|oauth|csrf|xsrf|reset|verify|verification|invite|magic|app|secret|client|personal|private)token$/.test(token)) return true;
+    if (/^(?:api|access|private|secret|client|session|signing|encryption|encrypt|hmac|ssh|license|master|app|ssl|tls)key$/.test(token)) return true;
+  }
   if (tokens.includes("key")) {
-    if (tokens.length === 1) return true;
-    if (tokens.some(token => token === "api" || token === "access" || token === "private" || token === "secret"
-      || token === "auth" || token === "client" || token === "master" || token === "signing" || token === "encryption"
-      || token === "encrypt" || token === "hmac" || token === "ssh" || token === "license")) return true;
+    const others = tokens.filter(token => token !== "key");
+    if (others.length === 0) return true;
+    if (others.every(token => SAFE_KEY_QUALIFIERS.has(token))) return false;
+    return true;
   }
   return false;
 }
 
-type EnvValue = { value: string } | { error: string; column: number };
+/** A connection URL with userinfo (`scheme://user:pass@host`) carries credentials in its value. */
+function hasUrlCredentials(value: string): boolean {
+  return /[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i.test(value);
+}
+
+type EnvValue = { value: string } | { error: string; column: number; lineDelta?: number };
 
 function unescapeEnvDouble(text: string): string {
   let out = "";
@@ -95,9 +109,30 @@ function unescapeEnvDouble(text: string): string {
   return out;
 }
 
+/** Index of the closing quote of a `.env` quoted value, or -1 when it continues past `raw`. */
+function envQuoteClose(raw: string, quote: string, start = 1): number {
+  for (let index = start; index < raw.length; index++) {
+    if (quote === '"' && raw.charAt(index) === "\\") { index++; continue; }
+    if (raw.charAt(index) === quote) return index;
+  }
+  return -1;
+}
+
+/**
+ * A continuation line that starts a new assignment ends an unterminated quoted value instead of
+ * being swallowed by it; base64 padding lines (`abc=`, `abc==`) are not assignments.
+ */
+function looksLikeEnvAssignment(line: string): boolean {
+  const match = /^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=(?!=)(.*)$/.exec(line);
+  if (!match) return false;
+  const rest = match[1]!.trimStart();
+  return rest !== "" && !/^=+\s*$/.test(rest);
+}
+
 /** Parse a `.env` value from its trimmed source; `column` is the 1-based column of `raw`. */
-function parseEnvValue(raw: string, column: number): EnvValue {
+function parseEnvValue(raw: string, column: number, spacedAfterEquals = false): EnvValue {
   if (raw === "") return { value: "" };
+  if (raw.startsWith("#")) return spacedAfterEquals ? { value: "" } : { value: raw };
   const quote = raw.startsWith('"') ? '"' : raw.startsWith("'") ? "'" : "";
   if (!quote) {
     // Unquoted ` # comment` is ignored; `#` inside a value stays.
@@ -108,17 +143,18 @@ function parseEnvValue(raw: string, column: number): EnvValue {
     }
     return { value: raw };
   }
-  let close = -1;
-  for (let index = 1; index < raw.length; index++) {
-    if (quote === '"' && raw.charAt(index) === "\\") { index++; continue; }
-    if (raw.charAt(index) === quote) { close = index; break; }
-  }
+  const close = envQuoteClose(raw, quote);
   if (close < 0) return { error: "Unterminated quoted value.", column };
   const after = raw.slice(close + 1);
   const rest = after.trim();
   if (rest !== "" && !rest.startsWith("#")) {
     const leading = after.length - after.trimStart().length;
-    return { error: "Unexpected text after quoted value.", column: column + close + 1 + leading };
+    const offset = close + 1 + leading;
+    const prefix = raw.slice(0, offset);
+    const newline = prefix.lastIndexOf("\n");
+    if (newline < 0) return { error: "Unexpected text after quoted value.", column: column + offset };
+    const lineDelta = prefix.split("\n").length - 1;
+    return { error: "Unexpected text after quoted value.", column: offset - newline, lineDelta };
   }
   const inside = raw.slice(1, close);
   return { value: quote === '"' ? unescapeEnvDouble(inside) : inside };
@@ -130,7 +166,7 @@ function trailingBackslashes(text: string): number {
   return count;
 }
 
-interface Unescaped { text: string; error?: string }
+interface Unescaped { text: string; error?: string; errorOffset?: number }
 
 /** Java `.properties` escapes: `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\x` for any other char. */
 function unescapeProperties(text: string): Unescaped {
@@ -140,6 +176,7 @@ function unescapeProperties(text: string): Unescaped {
     const char = text.charAt(index);
     if (char !== "\\") { out += char; continue; }
     if (index + 1 >= text.length) break;
+    const backslash = index;
     const next = text.charAt(++index);
     if (next === "t") out += "\t";
     else if (next === "n") out += "\n";
@@ -147,7 +184,7 @@ function unescapeProperties(text: string): Unescaped {
     else if (next === "f") out += "\f";
     else if (next === "u") {
       const hex = text.slice(index + 1, index + 5);
-      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return { text: out, error: "Invalid \\u escape." };
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return { text: out, error: "Invalid \\u escape.", errorOffset: backslash };
       out += String.fromCharCode(parseInt(hex, 16));
       index += 4;
     } else out += next;
@@ -155,19 +192,57 @@ function unescapeProperties(text: string): Unescaped {
   return { text: out };
 }
 
-function parseConfig(text: string, format: Format): Parsed {
+/** Split an INI/conf line at its first unescaped separator: `=`, `:`, or whitespace (whitespace around `=`/`:` is absorbed). */
+function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null {
+  let at = 0;
+  while (at < body.length) {
+    const char = body.charAt(at);
+    if (char === "\\") { at += 2; continue; }
+    if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
+    at++;
+  }
+  if (at >= body.length) return null;
+  const separator = body.charAt(at);
+  if (separator === "=" || separator === ":") {
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(at + 1).trim() };
+  }
+  let next = at;
+  while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
+  if (next < body.length && (body.charAt(next) === "=" || body.charAt(next) === ":")) {
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim() };
+  }
+  return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim() };
+}
+
+function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
   const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const lines = source.split("\n");
-  const sections: Section[] = [{ name: null, line: 1, entries: [] }];
-  let current = sections[0]!;
+  const sections: Section[] = [];
+  let current: Section = { name: null, line: 1, entries: [] };
+  let currentStored = false;
   const problems: Problem[] = [];
+  let problemCount = 0;
   let entries = 0;
+  let storedEntries = 0;
   let comments = 0;
+  let namedSections = 0;
 
+  const addProblem = (message: string, line: number, column: number): void => {
+    problemCount += 1;
+    if (problems.length < MAX_PROBLEMS) problems.push({ message, line, column });
+  };
+  const addEntry = (key: string, value: string, line: number): void => {
+    entries += 1;
+    if (storedEntries >= maxEntries) return;
+    if (!currentStored) {
+      sections.push(current);
+      currentStored = true;
+    }
+    current.entries.push({ key, value, line });
+    storedEntries += 1;
+  };
   const finish = (): Parsed => ({
-    format,
-    sections: sections.filter(section => section.name !== null || section.entries.length > 0),
-    entries, comments, problems,
+    format, sections, entries, comments, namedSections, problems, problemCount,
   });
 
   if (format === "Properties") {
@@ -178,19 +253,36 @@ function parseConfig(text: string, format: Format): Parsed {
       const first = firstRaw.replace(/^[ \t\f]+/, "");
       if (first.trim() === "") { index++; continue; }
       if (first.startsWith("#") || first.startsWith("!")) { comments++; index++; continue; }
-      const parts: string[] = [];
+      const pieces: Array<{ line: number; column: number; text: string }> = [];
+      let physical = startLine;
       let lineText = first;
+      let indent = firstRaw.length - first.length;
       let trailing = trailingBackslashes(lineText);
       while (trailing % 2 === 1 && index + 1 < lines.length) {
-        parts.push(lineText.slice(0, -1));
+        pieces.push({ line: physical, column: indent + 1, text: lineText.slice(0, -1) });
         index++;
-        lineText = lines[index]!.replace(/^[ \t\f]+/, "");
+        physical = index + 1;
+        const nextRaw = lines[index]!;
+        lineText = nextRaw.replace(/^[ \t\f]+/, "");
+        indent = nextRaw.length - lineText.length;
         trailing = trailingBackslashes(lineText);
       }
       if (trailing % 2 === 1) lineText = lineText.slice(0, -1);
-      parts.push(lineText);
+      pieces.push({ line: physical, column: indent + 1, text: lineText });
       index++;
-      const logical = parts.join("");
+      const logical = pieces.map(piece => piece.text).join("");
+      const locate = (offset: number): { line: number; column: number } => {
+        let start = 0;
+        for (let pieceIndex = 0; pieceIndex < pieces.length; pieceIndex++) {
+          const piece = pieces[pieceIndex]!;
+          const end = start + piece.text.length;
+          if (offset < end || pieceIndex === pieces.length - 1) {
+            return { line: piece.line, column: piece.column + Math.max(0, Math.min(offset - start, piece.text.length)) };
+          }
+          start = end;
+        }
+        return { line: startLine, column: firstRaw.length - first.length + 1 };
+      };
 
       let at = 0;
       while (at < logical.length) {
@@ -201,6 +293,7 @@ function parseConfig(text: string, format: Format): Parsed {
       }
       let keyRaw: string;
       let valueRaw: string;
+      let valueStart = 0;
       if (at >= logical.length) {
         keyRaw = logical;
         valueRaw = "";
@@ -209,31 +302,36 @@ function parseConfig(text: string, format: Format): Parsed {
         while (at < logical.length && /[ \t\f]/.test(logical.charAt(at))) at++;
         if (logical.charAt(at) === "=" || logical.charAt(at) === ":") at++;
         while (at < logical.length && /[ \t\f]/.test(logical.charAt(at))) at++;
+        valueStart = at;
         valueRaw = logical.slice(at);
       }
       const column = firstRaw.length - first.length + 1;
       const keyResult = unescapeProperties(keyRaw);
       if (keyResult.error) {
-        problems.push({ message: keyResult.error, line: startLine, column });
+        const place = locate(keyResult.errorOffset ?? 0);
+        addProblem(keyResult.error, place.line, place.column);
         continue;
       }
       if (keyResult.text === "") {
-        problems.push({ message: "Key name is missing.", line: startLine, column });
+        addProblem("Key name is missing.", startLine, column);
         continue;
       }
       const valueResult = unescapeProperties(valueRaw);
       if (valueResult.error) {
-        problems.push({ message: valueResult.error, line: startLine, column });
+        const place = locate(valueStart + (valueResult.errorOffset ?? 0));
+        addProblem(valueResult.error, place.line, place.column);
         continue;
       }
-      current.entries.push({ key: keyResult.text, value: valueResult.text, line: startLine });
-      entries += 1;
+      addEntry(keyResult.text, valueResult.text, startLine);
     }
     return finish();
   }
 
-  for (const [lineIndex, rawLine] of lines.entries()) {
+  let lineIndex = 0;
+  while (lineIndex < lines.length) {
+    const rawLine = lines[lineIndex]!;
     const lineNumber = lineIndex + 1;
+    lineIndex++;
     const indent = rawLine.length - rawLine.trimStart().length;
     const trimmed = rawLine.trim();
     if (trimmed === "") continue;
@@ -245,12 +343,12 @@ function parseConfig(text: string, format: Format): Parsed {
     if (format !== "ENV" && trimmed.startsWith("[") && trimmed.endsWith("]")) {
       const name = trimmed.slice(1, -1).trim();
       if (!name) {
-        problems.push({ message: "Section name is empty.", line: lineNumber, column: indent + 2 });
+        addProblem("Section name is empty.", lineNumber, indent + 2);
         continue;
       }
-      const section: Section = { name, line: lineNumber, entries: [] };
-      sections.push(section);
-      current = section;
+      namedSections += 1;
+      current = { name, line: lineNumber, entries: [] };
+      currentStored = false;
       continue;
     }
 
@@ -264,91 +362,179 @@ function parseConfig(text: string, format: Format): Parsed {
       }
       const separator = body.indexOf("=");
       if (separator < 0) {
-        problems.push({ message: "Expected KEY=VALUE.", line: lineNumber, column: offset + 1 });
+        addProblem("Expected KEY=VALUE.", lineNumber, offset + 1);
         continue;
       }
       const key = body.slice(0, separator).trim();
       if (!key) {
-        problems.push({ message: "Key name is missing.", line: lineNumber, column: offset + 1 });
+        addProblem("Key name is missing.", lineNumber, offset + 1);
         continue;
       }
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-        problems.push({ message: `Invalid variable name "${key.slice(0, 80)}".`, line: lineNumber, column: offset + 1 });
+        addProblem(`Invalid variable name "${key.slice(0, 80)}".`, lineNumber, offset + 1);
         continue;
       }
       let valueAt = separator + 1;
-      while (valueAt < body.length && (body.charAt(valueAt) === " " || body.charAt(valueAt) === "\t")) valueAt++;
-      const raw = body.slice(valueAt).trimEnd();
-      const value = parseEnvValue(raw, offset + valueAt + 1);
+      let spaced = false;
+      while (valueAt < body.length && (body.charAt(valueAt) === " " || body.charAt(valueAt) === "\t")) {
+        valueAt++;
+        spaced = true;
+      }
+      let raw = body.slice(valueAt);
+      const quote = raw.startsWith('"') ? '"' : raw.startsWith("'") ? "'" : "";
+      if (quote) {
+        while (envQuoteClose(raw, quote) < 0 && lineIndex < lines.length && !looksLikeEnvAssignment(lines[lineIndex]!)) {
+          raw += "\n" + lines[lineIndex]!;
+          lineIndex++;
+        }
+      }
+      const value = parseEnvValue(raw.trimEnd(), offset + valueAt + 1, spaced);
       if ("error" in value) {
-        problems.push({ message: value.error, line: lineNumber, column: value.column });
+        addProblem(value.error, lineNumber + (value.lineDelta ?? 0), value.column);
         continue;
       }
-      current.entries.push({ key, value: value.value, line: lineNumber });
-      entries += 1;
+      addEntry(key, value.value, lineNumber);
       continue;
     }
 
-    const separator = separatorIndex(body);
-    let key: string;
-    let value: string;
-    if (separator >= 0) {
-      key = unescapeKey(body.slice(0, separator).trim());
-      value = body.slice(separator + 1).trim();
-    } else {
-      const spaced = /^(\S+)[ \t]+(.*)$/.exec(body.trim());
-      if (!spaced) {
-        problems.push({
-          message: "Expected key = value, key: value or key value.",
-          line: lineNumber,
-          column: offset + 1,
-        });
-        continue;
-      }
-      key = unescapeKey(spaced[1]!);
-      value = spaced[2]!.trim();
-    }
-    if (!key) {
-      problems.push({ message: "Key name is missing.", line: lineNumber, column: offset + 1 });
+    const split = splitIniLine(body);
+    if (!split) {
+      addProblem("Expected key = value, key: value or key value.", lineNumber, offset + 1);
       continue;
     }
-    current.entries.push({ key, value, line: lineNumber });
-    entries += 1;
+    const key = unescapeKey(split.keyRaw.trim());
+    if (!key) {
+      addProblem("Key name is missing.", lineNumber, offset + 1);
+      continue;
+    }
+    addEntry(key, split.valueRaw, lineNumber);
   }
   return finish();
+}
+
+interface RedactedLine { text: string; quote?: string; continuation?: boolean }
+
+function redactEnvFallbackLine(line: string): RedactedLine {
+  const match = /^([ \t]*(?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=)([ \t]*)([\s\S]*)$/.exec(line);
+  if (match) {
+    const key = match[2]!;
+    const rest = match[5]!;
+    if (!isSecretKey(key) && !hasUrlCredentials(rest)) return { text: line };
+    let quote: string | undefined;
+    if (rest.startsWith('"') || rest.startsWith("'")) {
+      const candidate = rest.charAt(0);
+      if (envQuoteClose(rest, candidate) < 0) quote = candidate;
+    }
+    const text = `${match[1]!}${key}${match[3]!}${match[4]!}<redacted>`;
+    return quote ? { text, quote } : { text };
+  }
+  const equals = line.indexOf("=");
+  if (equals >= 0) {
+    const key = line.slice(0, equals).replace(/^[ \t]*export[ \t]+/, "").trim();
+    if (key && isSecretKey(key)) {
+      const after = line.slice(equals + 1);
+      const space = /^[ \t]*/.exec(after)![0];
+      const rest = after.slice(space.length);
+      let quote: string | undefined;
+      if (rest.startsWith('"') || rest.startsWith("'")) {
+        const candidate = rest.charAt(0);
+        if (envQuoteClose(rest, candidate) < 0) quote = candidate;
+      }
+      const text = `${line.slice(0, equals + 1)}${space}<redacted>`;
+      return quote ? { text, quote } : { text };
+    }
+  }
+  return { text: line };
+}
+
+function redactStructuredFallbackLine(line: string, format: Format): RedactedLine {
+  const leading = /^[ \t\f]*/.exec(line)![0];
+  const body = line.slice(leading.length);
+  if (!body || body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) return { text: line };
+  if (body.startsWith("[") && body.trimEnd().endsWith("]")) return { text: line };
+  let at = 0;
+  while (at < body.length) {
+    const char = body.charAt(at);
+    if (char === "\\") { at += 2; continue; }
+    if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
+    at++;
+  }
+  if (at >= body.length) return { text: line };
+  const separator = body.charAt(at);
+  let valueStart: number;
+  if (separator === "=" || separator === ":") {
+    valueStart = at + 1;
+  } else {
+    let next = at;
+    while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
+    valueStart = next < body.length && (body.charAt(next) === "=" || body.charAt(next) === ":") ? next + 1 : next;
+  }
+  const keyRaw = body.slice(0, at);
+  const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
+  const rawValue = body.slice(valueStart);
+  if (!isSecretKey(key) && !hasUrlCredentials(rawValue)) return { text: line };
+  const space = /^[ \t\f]*/.exec(rawValue)![0];
+  const continuation = format === "Properties" && trailingBackslashes(body) % 2 === 1;
+  const text = `${leading}${body.slice(0, valueStart)}${space}<redacted>`;
+  return continuation ? { text, continuation: true } : { text };
+}
+
+/** Raw text for an invalid document, with secret-looking values and quoted continuations redacted. */
+function redactFallback(text: string, format: Format): string {
+  const lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let activeQuote: string | null = null;
+  let continuation = false;
+  for (const line of lines) {
+    if (activeQuote) {
+      out.push("[redacted]");
+      if (envQuoteClose(line, activeQuote, 0) >= 0) activeQuote = null;
+      continue;
+    }
+    if (continuation) {
+      out.push("[redacted]");
+      continuation = trailingBackslashes(line) % 2 === 1;
+      continue;
+    }
+    const redacted = format === "ENV" ? redactEnvFallbackLine(line) : redactStructuredFallbackLine(line, format);
+    out.push(redacted.text);
+    if (redacted.quote) activeQuote = redacted.quote;
+    if (redacted.continuation) continuation = true;
+  }
+  return out.join("\n");
 }
 
 function valueCell(entry: Entry): string {
   if (entry.value === "") return "(empty)";
   const escaped = cellText(entry.value);
-  if (!isSecretKey(entry.key)) return escaped;
+  if (!isSecretKey(entry.key) && !hasUrlCredentials(entry.value)) return escaped;
   return `<details><summary>Show value</summary>${escaped}</details>`;
 }
 
 export function configView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
   const format = formatOf(options.fileName);
-  const parsed = parseConfig(text, format);
+  const maxEntries = budget(options.maxRecords, 500);
+  const maxValueEntries = Math.floor(budget(options.maxValues, 20000) / 2);
+  const parsed = parseConfig(text, format, Math.min(maxEntries, maxValueEntries));
 
-  if (!parsed.entries && parsed.problems.length) {
+  if (!parsed.entries && parsed.problemCount) {
     const first = parsed.problems[0]!;
     lens.line(`${format} \u00b7 ${size} \u00b7 invalid document`);
     lens.line();
     lens.line(`Line ${first.line}, column ${first.column}: ${cellText(first.message)}`);
     lens.line();
-    lens.line(fence(text));
+    lens.line(fence(redactFallback(text, format)));
     return { markdown: lens.finish(), problems: parsed.problems, truncated: false, map: lens.map };
   }
 
-  const namedSections = parsed.sections.filter(section => section.name !== null).length;
   const facts = [`${format} \u00b7 ${size}`];
-  if (namedSections) facts.push(count(namedSections, "section"));
+  if (parsed.namedSections) facts.push(count(parsed.namedSections, "section"));
   facts.push(`${parsed.entries.toLocaleString("en-US")} ${parsed.entries === 1 ? "entry" : "entries"}`);
   if (parsed.comments) facts.push(count(parsed.comments, "comment"));
-  if (parsed.problems.length) facts.push(`${parsed.problems.length.toLocaleString("en-US")} not valid`);
+  if (parsed.problemCount) facts.push(`${parsed.problemCount.toLocaleString("en-US")} not valid`);
   lens.line(facts.join(" \u00b7 "));
   lens.line();
 
-  const maxEntries = budget(options.maxRecords, 500);
   let shown = 0;
   let cut = false;
   for (const section of parsed.sections) {
@@ -378,15 +564,15 @@ export function configView(text: string, size: string, lens: Lens, options: Read
     lens.line(`Showing ${shown.toLocaleString("en-US")} of ${parsed.entries.toLocaleString("en-US")} entries.`);
     lens.line();
   }
-  if (parsed.problems.length) {
+  if (parsed.problemCount) {
     lens.line("## Problems");
     lens.line();
-    for (const problem of parsed.problems.slice(0, MAX_PROBLEMS)) {
+    for (const problem of parsed.problems) {
       lens.line(`- Line ${problem.line}, column ${problem.column}: ${cellText(problem.message)}`);
     }
-    if (parsed.problems.length > MAX_PROBLEMS) {
+    if (parsed.problemCount > parsed.problems.length) {
       lens.line();
-      lens.line(`Showing the first ${MAX_PROBLEMS.toLocaleString("en-US")} of ${parsed.problems.length.toLocaleString("en-US")} problems.`);
+      lens.line(`Showing the first ${parsed.problems.length.toLocaleString("en-US")} of ${parsed.problemCount.toLocaleString("en-US")} problems.`);
     }
   }
   return { markdown: lens.finish(), problems: parsed.problems, truncated: lens.truncated, map: lens.map };
