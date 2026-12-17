@@ -177,10 +177,11 @@ cases open through the picker on both hosts rather than by drop.
   5-second deadline (checked before each directory and inside each folder's entry loop); any bound
   stops the walk and sets `truncated`. It skips `node_modules`, `.git`, `target`, `dist`, `build`,
   `.venv` and `.claude/worktrees` (including case variants and a grant rooted at `.claude`), keeps
-  dot-folders such as `.claude`, skips unreadable folders, lists Markdown plus agent data files
-  (data extensions under `.claude`/`.codex`/`.agent-harness` or root `.mcp.json`, never credential
-  stores), and marks agent files/templates as natively. File ids are opaque, stable per project +
-  path across scans, distinct across projects and never reused after Clear (matching native
+  dot-folders such as `.claude`, skips unreadable folders, lists Markdown plus readable agent files
+  (data, HTML, source code and diff extensions under `.claude`/`.codex`/`.agent-harness` or root
+  `.mcp.json`, never credential stores), and marks agent files/templates as natively. File ids are
+  opaque random ids, stable per project + path across scans (seeded from stored scope on reload),
+  distinct across projects and never reused after Clear or project removal (matching native
   `library::Ids`); the scanned map is updated in place per scan and entries no longer seen are
   pruned only after a complete (non-truncated) walk commits, so a truncated rescan keeps unvisited
   ids resolvable. Concurrent scans of one project are coalesced so map updates never interleave; a

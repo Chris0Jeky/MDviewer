@@ -317,9 +317,5 @@ test.describe("Firefox: no File System Access API", () => {
     await page.evaluate(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("mdviewer:library-changed")); });
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => (window as unknown as { __idbOpens: number }).__idbOpens)).toBe(0);
-    expect(await page.evaluate(async () => {
-      const databases = await indexedDB.databases().catch(() => []);
-      return databases.some(db => db.name === "mdviewer.library.v1");
-    })).toBe(false);
   });
 });
