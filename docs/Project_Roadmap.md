@@ -214,8 +214,8 @@ export paths.
   module [#289](https://github.com/Chris0Jeky/MDviewer/pull/289) is merged; the D5 webview copy menu
   and Save readable view as Markdown [#299](https://github.com/Chris0Jeky/MDviewer/issues/299) are merged. Those
   follow-up issues (#276, #277, #278, #282, #291, #292, #296) are closed. D7 `.html` merged (#347); D7 source code
-  and `.diff`/`.patch` merged (#400); D7 XML and `.srt`/`.vtt` subtitles are in review (PR #403); the remaining D7
-  kinds and D8 containers are not started.
+  and `.diff`/`.patch` merged (#400); D7 XML and `.srt`/`.vtt` subtitles merged (#403); D7 notebooks are in review
+  (PR #404), D7 config files are next; the remaining D7 kinds and D8 containers are not started.
 - **Merged (2026-11-12): S9 performance and polish.** Part 1 (tab switch back in about 50 ms, one sanitizer
   pass for code blocks) [#294](https://github.com/Chris0Jeky/MDviewer/pull/294) is merged. The polish pass
   [#298](https://github.com/Chris0Jeky/MDviewer/pull/298) is merged. Part 2
