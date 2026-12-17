@@ -1540,6 +1540,23 @@ async function loadLocalImages(root: HTMLElement, token: string, current: number
 function hasUnsavedWork(): boolean {
   return docs.hasUnsavedWork();
 }
+
+/**
+ * Update reload for the web shell (`src/desktop/pwa.ts`): the same guards as the
+ * beforeunload/close paths — never abandon a mode switch, a save or an export, and
+ * confirm before discarding unsaved work. Web-shell builds only
+ * (`VITE_MDV_BROWSER_HOST=1` folds this out of the Windows bundle); in the desktop
+ * builds the registration module folds away (see src/desktop/pwa.ts).
+ */
+function reloadForUpdate(): boolean {
+  if (changingMode || nativeSaveBusy || app?.exportState.busy) return false;
+  if (hasUnsavedWork() && !window.confirm("Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
+  window.location.reload();
+  return true;
+}
+if (import.meta.env.VITE_MDV_BROWSER_HOST === "1") {
+  window.__mdviewerReloadForUpdate = reloadForUpdate;
+}
 window.addEventListener("beforeunload", event => {
   if (!changingMode && !nativeSaveBusy && !app?.exportState.busy && !hasUnsavedWork()) return;
   event.preventDefault(); event.returnValue = "";
