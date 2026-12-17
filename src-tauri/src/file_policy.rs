@@ -16,6 +16,21 @@ pub const DATA_EXTENSIONS: &[&str] = &[
     "json", "jsonc", "jsonl", "ndjson", "txt", "log", "yaml", "yml", "toml", "csv", "tsv", "html",
     "htm",
 ];
+/// Append-only data kinds (#329): live reload may follow a matching prefix and read only the tail.
+pub const APPEND_ONLY_EXTENSIONS: &[&str] = &["log", "jsonl", "ndjson"];
+
+/// True when `name` is an append-only data kind allowed to use the digest-checked tail read.
+pub fn is_append_only_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        APPEND_ONLY_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+    })
+}
+
+pub fn is_append_only_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_append_only_name)
+}
 
 /// The lower-case extension of `name` when it is one MDviewer opens, else None.
 pub fn document_extension(name: &str) -> Option<String> {
@@ -115,6 +130,16 @@ impl Eol {
             (true, false, false) => Self::Lf,
             (false, true, false) => Self::Crlf,
             (false, false, true) => Self::Cr,
+            _ => Self::Mixed,
+        }
+    }
+
+    /// Combine a previously read file's line ending style with the style of text appended later.
+    pub fn merge(self, appended: Self) -> Self {
+        match (self, appended) {
+            (Self::None, other) | (other, Self::None) => other,
+            (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
+            (same, other) if same == other => same,
             _ => Self::Mixed,
         }
     }
@@ -484,6 +509,41 @@ pub fn encode_markdown(
     Ok(bytes)
 }
 
+/// Decode only bytes appended after an already decoded file. The encoding is the one established
+/// by the original file, so its BOM stays with the prefix and is not expected again.
+pub fn decode_appended(bytes: Vec<u8>, encoding: Encoding) -> Result<String, &'static str> {
+    const ENCODING_ERROR: &str =
+        "This file is not valid UTF-8 or UTF-16 text. Save it as UTF-8 and try again.";
+    let text = match encoding {
+        Encoding::Utf8 | Encoding::Utf8Bom => {
+            String::from_utf8(bytes).map_err(|_| ENCODING_ERROR)?
+        }
+        Encoding::Utf16Le | Encoding::Utf16Be => {
+            if !bytes.len().is_multiple_of(2) {
+                return Err(ENCODING_ERROR);
+            }
+            let little_endian = encoding == Encoding::Utf16Le;
+            let units = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| {
+                    if little_endian {
+                        u16::from_le_bytes(pair)
+                    } else {
+                        u16::from_be_bytes(pair)
+                    }
+                })
+                .collect::<Vec<_>>();
+            String::from_utf16(&units).map_err(|_| ENCODING_ERROR)?
+        }
+    };
+    if text.contains('\0') {
+        return Err(ENCODING_ERROR);
+    }
+    Ok(text)
+}
+
 fn decode_markdown(bytes: Vec<u8>) -> Result<String, &'static str> {
     const ENCODING_ERROR: &str =
         "This file is not valid UTF-8 or UTF-16 text. Save it as UTF-8 and try again.";
@@ -737,6 +797,61 @@ mod tests {
         assert_eq!(document_extension("x.Json").as_deref(), Some("json"));
         assert_eq!(document_extension("x.YML").as_deref(), Some("yml"));
         assert_eq!(document_extension("x.xml"), None);
+    }
+
+    #[test]
+    fn append_only_names_are_log_and_json_lines_in_any_case() {
+        for name in [
+            "busy.log",
+            "a.LOG",
+            "events.jsonl",
+            "events.JSONL",
+            "lines.ndjson",
+            "a.NdJson",
+        ] {
+            assert!(is_append_only_name(name), "{name}");
+        }
+        for name in ["notes.md", "notes.txt", "status.json", "log", "a.log.bak"] {
+            assert!(!is_append_only_name(name), "{name}");
+        }
+        assert!(is_append_only_path(Path::new("C:\\logs\\busy.log")));
+        assert!(!is_append_only_path(Path::new("C:\\logs\\busy.txt")));
+    }
+
+    #[test]
+    fn appended_bytes_decode_without_the_prefix_bom() {
+        let utf16 = {
+            let mut bytes =
+                encode_markdown("appended", Encoding::Utf16Le, Eol::None, true).unwrap();
+            bytes.drain(..2);
+            bytes
+        };
+        assert_eq!(
+            decode_appended(utf16, Encoding::Utf16Le).unwrap(),
+            "appended"
+        );
+        assert_eq!(
+            decode_appended(b"more\n".to_vec(), Encoding::Utf8).unwrap(),
+            "more\n"
+        );
+        // A BOM that starts the tail is a character, not a prefix marker.
+        assert_eq!(
+            decode_appended(b"\xef\xbb\xbfmore".to_vec(), Encoding::Utf8Bom).unwrap(),
+            "\u{feff}more"
+        );
+        assert!(decode_appended(vec![0xc3], Encoding::Utf8).is_err());
+        assert!(decode_appended(vec![b'a'], Encoding::Utf16Le).is_err());
+        assert!(decode_appended(vec![0, 0], Encoding::Utf16Be).is_err());
+    }
+
+    #[test]
+    fn line_ending_merge_treats_none_as_neutral_and_differences_as_mixed() {
+        assert_eq!(Eol::Crlf.merge(Eol::None), Eol::Crlf);
+        assert_eq!(Eol::None.merge(Eol::Lf), Eol::Lf);
+        assert_eq!(Eol::Lf.merge(Eol::Lf), Eol::Lf);
+        assert_eq!(Eol::Lf.merge(Eol::Crlf), Eol::Mixed);
+        assert_eq!(Eol::Mixed.merge(Eol::None), Eol::Mixed);
+        assert_eq!(Eol::None.merge(Eol::None), Eol::None);
     }
 
     #[test]

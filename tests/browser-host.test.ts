@@ -254,6 +254,15 @@ describe("browser host: re-read and line patches", () => {
     expect(await host.readDocument(doc.token!, true, 2)).toEqual({ outcome: "missing" });
   });
 
+  it("has no tail path, so a busy log reloads as a full changed read", async () => {
+    const handle = new FakeHandle("busy.log", utf8("one\n"));
+    const doc = await open(handle);
+    handle.outside(utf8("one\ntwo\n"));
+    expect(await host.readDocument(doc.token!, true, 0, true)).toEqual({
+      outcome: "changed", text: "one\ntwo\n", generation: 1, encoding: "utf-8", eol: "lf",
+    });
+  });
+
   it("patches lines byte-exact against the current file and reports an unplaced patch", async () => {
     const handle = new FakeHandle("tasks.md", utf16le("# Tasks\r\n- [ ] One\r\n- [ ] Two"));
     const doc = await open(handle);

@@ -112,10 +112,15 @@ change notifications (`notify` 8.2.0, ReadDirectoryChangesW; no polling). It sta
 with the first bound document, watches each folder once and non-recursively, and
 unwatches a folder with its last file. Bursts are coalesced (150 ms quiet) into one
 `mdviewer:files-changed` event whose payload is capability tokens only.
-`read_document(token, adopt)` then reports `unchanged` (the bytes this binding last
-read or saved, so this app's own save never echoes), `missing`, or `changed`; only
-`adopt: true` returns the text and moves the binding to the new bytes, so a dirty
-document's Save still conflicts.
+`read_document(token, adopt, generation, tail)` then reports `unchanged` (the bytes
+this binding last read or saved, so this app's own save never echoes), `missing`, or
+`changed`; only `adopt: true` returns the text and moves the binding to the new bytes,
+so a dirty document's Save still conflicts. With `tail: true`, an append-only data kind
+(`.log`, `.jsonl`, `.ndjson`) that grew from the bytes this binding holds answers
+`appended` with only the new decoded tail plus the new generation, encoding, EOL and
+size; the host first verifies the SHA-256 of the previously read prefix. A truncated,
+rewritten, decode-failing, other-kind or over-cap file falls back to the full read, and
+an explicit Reload sends `tail: false` so it always receives the whole text (#329).
 
 Library (`library.rs`, `commands/library.rs`): `library.json` in the app's local data folder
 holds recent files (500), pinned files and project folders (64 each) and last-seen stamps —

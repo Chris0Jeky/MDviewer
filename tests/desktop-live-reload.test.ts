@@ -32,6 +32,9 @@ function bound(name: string, text: string): OpenBatch {
 function changed(text: string | null, generation = 1): ReadResult {
   return { outcome: "changed", text, generation, encoding: "utf-8", eol: "lf" };
 }
+function appended(text: string, generation = 1): ReadResult {
+  return { outcome: "appended", appended: text, generation, size: 0, encoding: "utf-8", eol: "lf" };
+}
 const shown = () => document.getElementById("reader-document")!.textContent;
 const option = (): string => activeTab();
 const bars = () => [...document.querySelectorAll<HTMLElement>(".file-conflict")];
@@ -42,8 +45,15 @@ async function openReader(batch: OpenBatch): Promise<void> {
   document.getElementById("reader-open")!.click();
   await vi.waitFor(() => expect(shown()).toBe(batch.documents[0]!.text));
 }
-async function workspace(batch: OpenBatch) {
-  await openReader(batch);
+/** Open any bound document (Markdown or a data kind whose readable view differs from the raw text). */
+async function openDocument(batch: OpenBatch): Promise<void> {
+  boundary.open.mockResolvedValueOnce(batch);
+  document.getElementById("reader-open")!.click();
+  await vi.waitFor(() => expect(option()).toBe(batch.documents[0]!.name));
+  await vi.waitFor(() => expect(boundary.render).toHaveBeenCalled());
+}
+async function mountWorkspace(batch: OpenBatch, open: (batch: OpenBatch) => Promise<void>) {
+  await open(batch);
   const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
     flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
     focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}) };
@@ -51,6 +61,12 @@ async function workspace(batch: OpenBatch) {
   document.getElementById("reader-workspace")!.click();
   await vi.waitFor(() => expect(app.focusEditor).toHaveBeenCalledOnce());
   return app;
+}
+async function workspace(batch: OpenBatch) {
+  return mountWorkspace(batch, openReader);
+}
+async function workspaceDocument(batch: OpenBatch) {
+  return mountWorkspace(batch, openDocument);
 }
 
 beforeEach(async () => {
@@ -89,10 +105,73 @@ describe("desktop live reload", () => {
     boundary.read.mockResolvedValueOnce(changed("# One\n\nAdded by an agent."));
     boundary.changed!([TOKEN]);
     await vi.waitFor(() => expect(shown()).toBe("# One\n\nAdded by an agent."));
-    expect(boundary.read).toHaveBeenCalledWith(TOKEN, true, 0);
+    expect(boundary.read).toHaveBeenCalledWith(TOKEN, true, 0, true);
     expect(option(), "a reload is a clean state, not an edit").toBe("notes.md");
     expect(scroll.scrollTop).toBe(140);
     expect(bars().every(bar => bar.hidden)).toBe(true);
+  });
+
+  it("#329: a clean busy log appends only the new tail and advances its generation", async () => {
+    await openDocument(bound("busy.log", "one\n"));
+    boundary.read.mockResolvedValueOnce(appended("two\n"));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(shown()).toContain("one\ntwo\n"));
+    expect(boundary.read).toHaveBeenCalledWith(TOKEN, true, 0, true);
+    expect(option()).toBe("busy.log");
+    boundary.read.mockResolvedValueOnce(appended("three\n", 2));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(shown()).toContain("one\ntwo\nthree\n"));
+    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 1, true);
+  });
+
+  it("#329: a clean workspace log appends into the editor text and its baseline", async () => {
+    const app = await workspaceDocument(bound("busy.log", "one\n"));
+    const reseeded = vi.fn();
+    app.store.on("change", reseeded);
+    boundary.read.mockResolvedValueOnce(appended("two\n"));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(app.store.active!.text).toBe("one\ntwo\n"));
+    expect(reseeded).toHaveBeenCalled();
+    expect(option(), "appending keeps the document clean").toBe("busy.log");
+  });
+
+  it("#329: edits typed while an append is read are kept and offered as a conflict", async () => {
+    const app = await workspaceDocument(bound("busy.log", "one\n"));
+    const doc = app.store.active!;
+    let finish!: (result: ReadResult) => void;
+    boundary.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    boundary.changed!([TOKEN]);
+    expect(boundary.read).toHaveBeenCalledWith(TOKEN, true, 0, true);
+    app.store.updateText(doc.id, "one\nmine\n");
+    finish(appended("two\n"));
+    await vi.waitFor(() => expect(visibleBar()).toBeDefined());
+    expect(app.store.active!.text).toBe("one\nmine\n");
+    expect(visibleBar()!.textContent).toContain("busy.log changed on disk");
+    expect(option()).toBe("• busy.log");
+  });
+
+  it("#329: a rewritten or truncated log reloads the full text, not a tail", async () => {
+    const app = await workspaceDocument(bound("busy.log", "one\ntwo\n"));
+    boundary.read.mockResolvedValueOnce(changed("rewritten\n", 1));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(app.store.active!.text).toBe("rewritten\n"));
+    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 0, true);
+    boundary.read.mockResolvedValueOnce(changed("x", 2));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(app.store.active!.text).toBe("x"));
+  });
+
+  it("#329: an explicit Reload on a dirty log asks for the whole file", async () => {
+    const app = await workspaceDocument(bound("busy.log", "one\n"));
+    app.store.updateText(app.store.active!.id, "one\nmine\n");
+    boundary.read.mockResolvedValueOnce(changed(null));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(visibleBar()).toBeDefined());
+    boundary.read.mockResolvedValueOnce(changed("one\ntwo\n", 1));
+    visibleBar()!.querySelector<HTMLButtonElement>('[data-conflict-action="reload"]')!.click();
+    await vi.waitFor(() => expect(app.store.active!.text).toBe("one\ntwo\n"));
+    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 0, false);
+    expect(option()).toBe("busy.log");
   });
 
   it("a data document re-derives its readable view on reload and keeps the reading position", async () => {
@@ -140,7 +219,7 @@ describe("desktop live reload", () => {
     boundary.read.mockResolvedValueOnce(changed(null));
     boundary.changed!([TOKEN]);
     await vi.waitFor(() => expect(visibleBar()).toBeDefined());
-    expect(boundary.read).toHaveBeenCalledWith(TOKEN, false, 0);
+    expect(boundary.read).toHaveBeenCalledWith(TOKEN, false, 0, true);
     expect(visibleBar()!.textContent).toContain("notes.md changed on disk");
     expect(app.store.active!.text, "nothing is discarded without a click").toBe("# Mine");
     // Keep mine hides the bar; the edits stay dirty and Save will still conflict.
@@ -154,7 +233,7 @@ describe("desktop live reload", () => {
     boundary.read.mockResolvedValueOnce(changed("# Theirs", 1));
     visibleBar()!.querySelector<HTMLButtonElement>('[data-conflict-action="reload"]')!.click();
     await vi.waitFor(() => expect(app.store.active!.text).toBe("# Theirs"));
-    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 0);
+    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 0, false);
     expect(option()).toBe("notes.md");
     expect(visibleBar()).toBeUndefined();
   });
@@ -165,7 +244,7 @@ describe("desktop live reload", () => {
     let finish!: (result: ReadResult) => void;
     boundary.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     boundary.changed!([TOKEN]);
-    expect(boundary.read).toHaveBeenCalledWith(TOKEN, true, 0); // Clean when the notification arrived.
+    expect(boundary.read).toHaveBeenCalledWith(TOKEN, true, 0, true); // Clean when the notification arrived.
     app.store.updateText(doc.id, "# Typed meanwhile");
     finish(changed("# Theirs"));
     await vi.waitFor(() => expect(visibleBar()).toBeDefined());
@@ -221,7 +300,7 @@ describe("desktop live reload", () => {
     let finish!: (result: ReadResult) => void;
     boundary.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     boundary.changed!([TOKEN]);
-    expect(boundary.read).toHaveBeenCalledWith(TOKEN, false, 0);
+    expect(boundary.read).toHaveBeenCalledWith(TOKEN, false, 0, true);
     boundary.saveDocument.mockResolvedValueOnce({ outcome: "saved", token: TOKEN, generation: 1, name: "notes.md",
       path: "C:\\notes\\notes.md", dir: "C:\\notes", encoding: "utf-8", eol: "lf" });
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
@@ -229,7 +308,7 @@ describe("desktop live reload", () => {
     boundary.read.mockResolvedValueOnce({ outcome: "unchanged" });
     finish(changed(null, 1)); // read before the save landed: describes the old state
     await vi.waitFor(() => expect(boundary.read).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 1));
+    await vi.waitFor(() => expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 1, true));
     await Promise.resolve();
     expect(visibleBar()).toBeUndefined();
   });
@@ -265,7 +344,7 @@ describe("desktop live reload", () => {
     boundary.read.mockResolvedValueOnce(changed("# Theirs", 1));
     app.store.updateText(doc.id, "# One"); // undo back to the saved text
     await vi.waitFor(() => expect(app.store.active!.text).toBe("# Theirs"));
-    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 0);
+    expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 0, true);
   });
 
   it("a Reload completes for its document after a switch to another tab (Codex on #332)", async () => {

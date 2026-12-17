@@ -540,12 +540,16 @@ first (20 at most). Every action sends an opaque id. Proof: `tests/desktop-e2e/l
 against an in-page fake host.
 
 Live reload: `native.onFilesChanged(tokens)` drives `followChange(token)` in
-`main.ts`. A clean document re-reads with `adopt: true` and `DesktopDocuments.applyReload`
-replaces its text and baseline (the reader re-renders; S2c's block patching and change
-flash will replace the full re-render). A dirty document re-reads with `adopt: false`,
-is marked `disk: "changed"` and shows the `.file-conflict` bar (Reload / Keep mine /
-Save As) next to the notice line; Keep mine hides it for that token until the next
-change. `missing` keeps the text and reports it.
+`main.ts`. A clean document re-reads with `adopt: true, tail: true`; `ReadResult.changed`
+goes through `DesktopDocuments.applyReload` (replace text and baseline) and
+`ReadResult.appended` (an append-only `.log`/`.jsonl`/`.ndjson` whose prefix SHA-256
+matched) goes through `applyAppend` (grow text and baseline by the tail). The reader
+re-renders; S2c's block patching and change flash will replace the full re-render. A
+dirty document re-reads with `adopt: false`, is marked `disk: "changed"` and shows the
+`.file-conflict` bar (Reload / Keep mine / Save As) next to the notice line; Keep mine
+hides it for that token until the next change. Explicit Reload always sends
+`adopt: true, tail: false` and replaces the whole text. `missing` keeps the text and
+reports it.
 
 `desktop.html` and `vite.desktop.config.ts` build a separate `dist-desktop` entry.
 `src/desktop/main.ts` starts a continuous, sanitized reader with no editor, Paged.js,

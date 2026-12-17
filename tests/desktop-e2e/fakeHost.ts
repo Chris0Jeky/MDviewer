@@ -68,6 +68,14 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         const document = { name, text, bytes: text.length, token, path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
         return { documents: [document], errors: [], canceled: false };
       },
+      // The in-memory host has no digest-checked tail path; like the browser host it
+      // answers a change with the whole text and ignores `tail`.
+      read_document: ({ token, adopt, generation }) => {
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        if (file.generation === generation) return { outcome: "unchanged" };
+        return { outcome: "changed", text: adopt ? file.text : null, generation: file.generation, encoding: "utf-8", eol: "lf" };
+      },
       patch_document: ({ token, patches }) => {
         const file = state.files.get(token as string);
         if (!file) return { outcome: "failed", code: "revoked" };

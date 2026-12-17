@@ -186,6 +186,36 @@ export class DesktopDocuments {
     return true;
   }
 
+  /**
+   * Apply the appended tail of an append-only file (`.log`, `.jsonl`, `.ndjson`). The host
+   * already checked the prefix digest and moved the binding; the open text and baseline grow by
+   * `appended`. Callers only do this for a clean document; a dirty one keeps its edits.
+   */
+  applyAppend(target: SaveTarget, result: Extract<ReadResult, { outcome: "appended" }>): boolean {
+    const current = target.owner === "workspace" ? this.baselines.get(target.id)?.binding : this.reader.documents.find(open => open.id === target.id)?.binding;
+    if (current && result.generation < current.generation) return false;
+    const update = (binding: Binding): void => {
+      Object.assign(binding, { generation: result.generation, encoding: result.encoding, eol: result.eol, disk: "synced" });
+    };
+    const app = this.workspace;
+    if (target.owner === "workspace") {
+      const baseline = this.baselines.get(target.id);
+      if (!app || !baseline?.binding || !app.store.openDocs.some(doc => doc.id === target.id)) return false;
+      const text = baseline.text + result.appended;
+      update(baseline.binding);
+      this.baselines.set(target.id, { ...baseline, text, dirty: false });
+      // Re-seed the editor too: updateText would leave the textarea on the old text.
+      app.store.replaceText(target.id, text);
+      return true;
+    }
+    const doc = app ? undefined : this.reader.documents.find(open => open.id === target.id);
+    if (!doc?.binding) return false;
+    update(doc.binding);
+    doc.text += result.appended;
+    doc.dirty = false;
+    return true;
+  }
+
   /** Close a reader document and release its native capability. */
   closeReaderDocument(id: string): void {
     const token = this.reader.documents.find(doc => doc.id === id)?.binding?.token;

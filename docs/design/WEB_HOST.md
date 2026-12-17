@@ -52,6 +52,8 @@ its file input, Save Copy download and in-memory documents.
   converts them to LF, after consent.
 - **Re-read** (`readDocument`) follows `reload.rs`: same bytes are `unchanged`; a change is held
   without `adopt` (a later Save still conflicts) and adopted with it (new baseline, generation + 1).
+  The browser host has no digest-checked tail read, so it ignores `tail` and answers a change with
+  the full text (`changed`), including for `.log`/`.jsonl`/`.ndjson`.
 - Write permission is asked for (`requestPermission`), never assumed. A refusal reports
   `permission-denied` and keeps the text open.
 
