@@ -96,6 +96,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       },
       library_forget: ({ id }) => { state.recent = state.recent.filter(item => item.id !== id); },
       library_mark_seen: ({ id }) => { state.seen.add(id as string); },
+      library_mark_seen_many: ({ ids }) => { for (const id of ids as string[]) state.seen.add(id); },
       library_clear: () => { state.recent = []; state.pinned = []; state.projects = []; },
       save_document_as: () => {
         if (!seed.saveAs) return { outcome: "canceled" };
