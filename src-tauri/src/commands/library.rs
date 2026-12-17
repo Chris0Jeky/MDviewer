@@ -120,7 +120,7 @@ pub(crate) fn with_library<T>(app: &AppHandle, act: impl FnOnce(&mut Library) ->
 
 /// Record successful opens and saves as recent files. Runs off the open path:
 /// the first paint never waits for the library to load or write.
-pub(crate) fn remember(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+pub(crate) fn remember(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>, epoch: u64) {
     let paths: Vec<PathBuf> = paths.into_iter().collect();
     if paths.is_empty() {
         return;
@@ -130,7 +130,11 @@ pub(crate) fn remember(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>
     let started = clears();
     tauri::async_runtime::spawn_blocking(move || {
         with_library(&app, |library| {
-            library.record_opens(started, &paths, at, false)
+            // A page (re)load since the open/save was started must not record its paths.
+            if app.state::<DesktopState>().epoch() != epoch {
+                return;
+            }
+            library.record_opens(started, &paths, at, false);
         });
     });
 }

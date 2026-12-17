@@ -525,7 +525,7 @@ pub(crate) async fn save_document_as(
         if let Some(previous) = &previous {
             state.unfollow(previous);
         }
-        crate::commands::library::remember(&app, [std::path::PathBuf::from(path)]);
+        crate::commands::library::remember(&app, [std::path::PathBuf::from(path)], epoch);
     }
     Ok(result)
 }

@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::pdf::PdfReservation;
 use crate::file_policy::{
@@ -44,12 +44,13 @@ pub(crate) struct OpenBatch {
 
 impl OpenBatch {
     /// Record the opened files as recent in the library (paths and times only).
-    pub(crate) fn remember(self, app: &AppHandle) -> Self {
+    pub(crate) fn remember(self, app: &AppHandle, epoch: u64) -> Self {
         crate::commands::library::remember(
             app,
             self.documents
                 .iter()
                 .map(|doc| std::path::PathBuf::from(&doc.path)),
+            epoch,
         );
         self
     }
@@ -82,6 +83,8 @@ impl OpenBatch {
         let current = state.epoch() == epoch;
         let batch = Self::build(batch, &mut registry, reservation, current);
         if current {
+            // The registry lock is also the reload fence, so FileWatch's first-open setup
+            // (notify watcher start) briefly runs while held; later adds are just map inserts.
             for doc in batch.documents.iter().filter(|doc| doc.kind.is_none()) {
                 if let Some(token) = &doc.token {
                     state.follow(token, std::path::Path::new(&doc.path));
@@ -213,11 +216,7 @@ pub(crate) async fn open_files(
     .await
     .map_err(|_| "The selected files could not be read. Try opening them again.".to_string())?;
     let batch = OpenBatch::for_page(batch, &state, epoch, Some(&mut reservation));
-    Ok(if state.epoch() == epoch {
-        batch.remember(&app)
-    } else {
-        batch
-    })
+    Ok(batch.remember(&app, epoch))
 }
 
 #[tauri::command]
@@ -235,6 +234,8 @@ pub(crate) async fn take_pending_files(
     };
     let mut reservation = crate::commands::pdf::reserve(count_pdf_paths(&pending.paths));
     let pdf_slots = reservation.slots();
+    let retry = pending.paths.clone();
+    let retry_skipped = pending.skipped;
     let slot = crate::commands::pdf::acquire_read_slot().await;
     let batch = tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
@@ -247,11 +248,20 @@ pub(crate) async fn take_pending_files(
     .await
     .map_err(|_| "The selected files could not be read. Try opening them again.".to_string())?;
     let batch = OpenBatch::for_page(batch, &state, epoch, Some(&mut reservation));
-    Ok(if state.epoch() == epoch {
-        batch.remember(&app)
-    } else {
-        batch
-    })
+    if state.epoch() != epoch {
+        // The page that drained the queue reloaded while the read was in flight: hand its
+        // paths back so the new page's drain sees launched files instead of losing them.
+        let mut queue = state
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.enqueue(retry);
+        queue.skipped = queue.skipped.saturating_add(retry_skipped);
+        drop(queue);
+        let _ = app.emit("mdviewer:files-pending", ());
+        return Ok(batch);
+    }
+    Ok(batch.remember(&app, epoch))
 }
 
 #[cfg(test)]
@@ -290,10 +300,9 @@ endobj
             .deserialize::<Wire>()
             .unwrap();
         assert_eq!(wire.kind.as_deref(), Some("pdf"));
-        assert_eq!(
-            crate::commands::pdf::read(&wire.token.unwrap()).unwrap(),
-            bytes
-        );
+        let token = wire.token.unwrap();
+        assert_eq!(crate::commands::pdf::read(&token).unwrap(), bytes);
+        crate::commands::pdf::release_pdf(token);
     }
 
     #[test]

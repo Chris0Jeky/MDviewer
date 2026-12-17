@@ -49,11 +49,7 @@ pub(crate) async fn open_relative(
             .await
             .map_err(|_| "The linked file could not be read.".to_string())?;
     let batch = OpenBatch::for_page(batch, &state, epoch, None);
-    if state.epoch() == epoch {
-        Ok(batch.remember(&app))
-    } else {
-        Ok(batch)
-    }
+    Ok(batch.remember(&app, epoch))
 }
 
 /// The bytes of a local image a document references, for a blob URL. Errors are
