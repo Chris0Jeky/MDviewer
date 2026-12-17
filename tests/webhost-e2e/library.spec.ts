@@ -38,6 +38,7 @@ interface RecordSummary {
   state: {
     version: number;
     clearEpoch: number;
+    sessionEpoch: number;
     restoreOff: boolean;
     recent: Array<Record<string, unknown>>;
     pinned: Array<Record<string, unknown>>;
@@ -85,7 +86,7 @@ async function libraryRecord(page: Page): Promise<RecordSummary | null> {
 
 const entryKeys = ["at", "dir", "handle", "id", "name", "path"];
 function expectNoContent(record: RecordSummary): void {
-  expect(Object.keys(record.state).sort()).toEqual(["clearEpoch", "pinned", "projects", "recent", "restoreOff", "seen", "session", "version"]);
+  expect(Object.keys(record.state).sort()).toEqual(["clearEpoch", "pinned", "projects", "recent", "restoreOff", "seen", "session", "sessionEpoch", "version"]);
   for (const entry of [...record.state.recent, ...record.state.pinned, ...record.state.session]) {
     for (const forbidden of ["text", "bytes", "digest", "size", "encoding", "eol", "content"]) expect(entry).not.toHaveProperty(forbidden);
     for (const key of entryKeys) expect(entry, key).toHaveProperty(key);

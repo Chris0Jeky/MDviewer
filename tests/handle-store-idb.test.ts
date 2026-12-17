@@ -111,7 +111,7 @@ describe("indexedDbStore (W5 handle store)", () => {
     expect(await store.write(1, hostile)).toBe(true);
     const stored = backing.record as { revision: number; state: Record<string, unknown> };
     expect(stored.revision).toBe(2);
-    expect(Object.keys(stored.state).sort()).toEqual(["clearEpoch", "pinned", "projects", "recent", "restoreOff", "seen", "session", "version"]);
+    expect(Object.keys(stored.state).sort()).toEqual(["clearEpoch", "pinned", "projects", "recent", "restoreOff", "seen", "session", "sessionEpoch", "version"]);
     const recent = stored.state.recent as Array<Record<string, unknown>>;
     expect(recent[0]).not.toHaveProperty("text");
   });

@@ -16,6 +16,7 @@ export const MAX_PINS = 64;
 export const MAX_PROJECTS = 64;
 export const MAX_SEEN = 5_000;
 export const MAX_SESSION = 32;
+const MAX_OWNERS = 64;
 
 export interface StoredFile {
   id: string;
@@ -27,6 +28,8 @@ export interface StoredFile {
   /** Present when the file lives inside a granted project (seeds stable scan ids and seen marks). */
   projectId?: string;
   relative?: string;
+  /** Session entries only: ephemeral owner-tab ids that currently have this file open. */
+  owners?: string[];
 }
 
 export interface StoredProject {
@@ -45,6 +48,8 @@ export interface StoredState {
   version: typeof STORE_VERSION;
   /** Bumped by every Clear so an open or record started before it cannot write back. */
   clearEpoch: number;
+  /** Bumped whenever the stored session is emptied (Clear or reopen-off), invalidating carried entries. */
+  sessionEpoch: number;
   recent: StoredFile[];
   pinned: StoredFile[];
   projects: StoredProject[];
@@ -68,7 +73,7 @@ export interface LibraryStore {
 
 export function emptyState(): StoredState {
   return {
-    version: STORE_VERSION, clearEpoch: 0, recent: [], pinned: [], projects: [], seen: [], session: [], restoreOff: false,
+    version: STORE_VERSION, clearEpoch: 0, sessionEpoch: 0, recent: [], pinned: [], projects: [], seen: [], session: [], restoreOff: false,
   };
 }
 
@@ -101,7 +106,7 @@ function safeRelative(value: unknown): string | null {
   return value;
 }
 
-function cleanFile(raw: unknown, projectIds: ReadonlySet<string>): StoredFile | null {
+function cleanFile(raw: unknown, projectIds: ReadonlySet<string>, allowOwners = false): StoredFile | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Partial<StoredFile>;
   if (!isFileHandle(item.handle) || typeof item.id !== "string" || !ID_PATTERN.test(item.id)) return null;
@@ -122,6 +127,14 @@ function cleanFile(raw: unknown, projectIds: ReadonlySet<string>): StoredFile | 
       file.projectId = item.projectId;
       file.relative = relative;
     }
+  }
+  if (allowOwners && Array.isArray(item.owners)) {
+    const owners: string[] = [];
+    for (const owner of item.owners) {
+      if (typeof owner === "string" && ID_PATTERN.test(owner) && !owners.includes(owner)) owners.push(owner);
+      if (owners.length >= MAX_OWNERS) break;
+    }
+    if (owners.length) file.owners = owners;
   }
   return file;
 }
@@ -164,45 +177,103 @@ function cleanList<T>(raw: unknown, clean: (value: unknown) => T | null, cap: nu
   return out;
 }
 
+async function sameHandle(a: FileSystemFileHandle, b: FileSystemFileHandle): Promise<boolean> {
+  if (a === b) return true;
+  try {
+    const compare = (a as FileSystemFileHandle & { isSameEntry?(other: FileSystemFileHandle): Promise<boolean> }).isSameEntry;
+    return typeof compare === "function" && await compare.call(a, b) === true;
+  } catch {
+    return false;
+  }
+}
+
+interface CanonicalHandle { id: string; handle: FileSystemFileHandle }
+
+/** Give every occurrence of one entry one canonical id and handle reference, using real handle identity. */
+async function reconcileHandles(state: StoredState): Promise<StoredState> {
+  const byId = new Map<string, CanonicalHandle>();
+  const byRef = new Map<FileSystemFileHandle, CanonicalHandle>();
+  const buckets = new Map<string, CanonicalHandle[]>();
+  const bucketKey = (handle: FileSystemFileHandle): string => `${handle.kind}\u0000${handle.name}`;
+  const reconcileList = async (list: StoredFile[]): Promise<StoredFile[]> => {
+    const out: StoredFile[] = [];
+    const listed = new Set<CanonicalHandle>();
+    for (const entry of list) {
+      let canonical = byId.get(entry.id);
+      if (canonical) {
+        // Same id must name the same underlying entry; a colliding different handle (even with the
+        // same file name) is dropped instead of aliasing two entries under one id.
+        if (!await sameHandle(canonical.handle, entry.handle)) continue;
+      } else {
+        canonical = byRef.get(entry.handle);
+        if (!canonical) {
+          for (const candidate of buckets.get(bucketKey(entry.handle)) ?? []) {
+            if (await sameHandle(candidate.handle, entry.handle)) { canonical = candidate; break; }
+          }
+        }
+        if (!canonical) {
+          canonical = { id: entry.id, handle: entry.handle };
+          byId.set(canonical.id, canonical);
+          byRef.set(canonical.handle, canonical);
+          const key = bucketKey(canonical.handle);
+          const bucket = buckets.get(key);
+          if (bucket) bucket.push(canonical); else buckets.set(key, [canonical]);
+        }
+      }
+      // The same handle listed twice in one list is one entry (first wins); across lists it
+      // shares the canonical id and handle reference.
+      if (listed.has(canonical)) continue;
+      listed.add(canonical);
+      out.push(entry.id === canonical.id && entry.handle === canonical.handle
+        ? entry : { ...entry, id: canonical.id, handle: canonical.handle });
+    }
+    return out;
+  };
+  const recent = await reconcileList(state.recent);
+  const pinned = await reconcileList(state.pinned);
+  const session = await reconcileList(state.session);
+  return { ...state, recent, pinned, session };
+}
+
 /**
  * Keep only known handle/metadata fields, drop malformed records and re-apply the caps. File ids
- * are canonical across Recent, Pinned and Session (the same handle shares one id), so a cross-list
- * id collision with a different handle or with a project id is dropped; file scopes must name a
- * surviving project and a safe relative path; seen keys must belong to a surviving project and
- * carry a past stamp.
+ * are canonical across Recent, Pinned and Session: the same handle (checked with `isSameEntry`,
+ * including structured-clone handle instances) shares one id and canonical handle reference, one
+ * list keeps the first occurrence of a handle, and an id collision with a different handle or a
+ * project id is dropped; file scopes must name a surviving project and a safe relative path;
+ * seen keys must belong to a surviving project and carry a past stamp.
  */
-export function sanitizeState(raw: unknown): StoredState {
+export async function sanitizeState(raw: unknown): Promise<StoredState> {
   const state = raw && typeof raw === "object" ? raw as Partial<StoredState> : {};
   const projects = cleanList(state.projects, cleanProject, MAX_PROJECTS, entry => entry.id);
   const projectIds = new Set(projects.map(project => project.id));
-  const fileHandles = new Map<string, StoredFile>();
-  const cleanFiles = (rawList: unknown, cap: number): StoredFile[] => {
+  const cleanFiles = (rawList: unknown, cap: number, allowOwners: boolean): StoredFile[] => {
     if (!Array.isArray(rawList)) return [];
     const out: StoredFile[] = [];
     const ids = new Set<string>();
     for (const item of rawList) {
-      const cleaned = cleanFile(item, projectIds);
+      const cleaned = cleanFile(item, projectIds, allowOwners);
       if (!cleaned || ids.has(cleaned.id) || projectIds.has(cleaned.id)) continue;
-      const known = fileHandles.get(cleaned.id);
-      if (known && known.handle !== cleaned.handle && known.handle.name !== cleaned.handle.name) continue;
       ids.add(cleaned.id);
-      if (!known) fileHandles.set(cleaned.id, cleaned);
       out.push(cleaned);
       if (out.length >= cap) break;
     }
     return out;
   };
-  return {
+  const structural: StoredState = {
     version: STORE_VERSION,
     clearEpoch: typeof state.clearEpoch === "number" && Number.isFinite(state.clearEpoch) && state.clearEpoch >= 0
       ? Math.floor(state.clearEpoch) : 0,
-    recent: cleanFiles(state.recent, MAX_RECENT),
-    pinned: cleanFiles(state.pinned, MAX_PINS),
+    sessionEpoch: typeof state.sessionEpoch === "number" && Number.isFinite(state.sessionEpoch) && state.sessionEpoch >= 0
+      ? Math.floor(state.sessionEpoch) : 0,
+    recent: cleanFiles(state.recent, MAX_RECENT, false),
+    pinned: cleanFiles(state.pinned, MAX_PINS, false),
     projects,
     seen: cleanList(state.seen, item => cleanSeen(item, projectIds), MAX_SEEN, entry => entry.key),
-    session: cleanFiles(state.session, MAX_SESSION),
+    session: cleanFiles(state.session, MAX_SESSION, true),
     restoreOff: state.restoreOff === true,
   };
+  return reconcileHandles(structural);
 }
 
 interface Record {
@@ -237,21 +308,20 @@ export function indexedDbStore(factory: IDBFactory | undefined = typeof indexedD
     persistent: !!factory,
     async read() {
       const db = await open();
-      return new Promise<StoreSnapshot>((resolve, reject) => {
+      const raw = await new Promise<Record | undefined>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, "readonly");
         const get = tx.objectStore(STORE_NAME).get(RECORD_KEY);
-        get.onsuccess = () => {
-          const record = get.result as Record | undefined;
-          if (!record) { resolve({ state: emptyState(), revision: 0 }); return; }
-          const revision = typeof record.revision === "number" && Number.isFinite(record.revision) && record.revision >= 0
-            ? Math.floor(record.revision) : 0;
-          resolve({ state: sanitizeState(record.state), revision });
-        };
+        get.onsuccess = () => resolve(get.result as Record | undefined);
         get.onerror = () => reject(get.error ?? new Error("The library could not be read."));
         tx.onabort = () => reject(tx.error ?? new Error("The library could not be read."));
       });
+      if (!raw) return { state: emptyState(), revision: 0 };
+      const revision = typeof raw.revision === "number" && Number.isFinite(raw.revision) && raw.revision >= 0
+        ? Math.floor(raw.revision) : 0;
+      return { state: await sanitizeState(raw.state), revision };
     },
     async write(expectedRevision, state) {
+      const clean = await sanitizeState(state);
       const db = await open();
       return new Promise<boolean>((resolve, reject) => {
         let written = false;
@@ -265,7 +335,7 @@ export function indexedDbStore(factory: IDBFactory | undefined = typeof indexedD
           if (record && revision !== expectedRevision) return;
           if (!record && expectedRevision !== 0) return;
           written = true;
-          store.put({ revision: expectedRevision + 1, state: sanitizeState(state) }, RECORD_KEY);
+          store.put({ revision: expectedRevision + 1, state: clean }, RECORD_KEY);
         };
         get.onerror = () => reject(get.error ?? new Error("The library could not be saved."));
         tx.oncomplete = () => resolve(written);

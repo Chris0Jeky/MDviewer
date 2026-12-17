@@ -20,9 +20,12 @@ The Rust host owns OS-selected paths. The webview receives names/text and sends 
 export bytes plus a safe basename; it cannot supply an arbitrary write path. Explicit
 native saves use a dialog and atomic replacement. The ordinary web build uses browser
 downloads. Save Markdown writes a copy and does not adopt an original-file binding or
-clear the dirty baseline. Open documents and latest-close recovery stay in memory;
-there is no automatic/app-managed document or session persistence. Settings and the
-approved Pulseboard keys are the existing exceptions for app-managed user state.
+clear the dirty baseline. Open document contents and latest-close recovery stay in
+memory; there is no automatic/app-managed document-content storage. Settings, the
+approved Pulseboard keys, the Windows `library.json` (paths/timestamps only) and the
+browser host's IndexedDB handle store `mdviewer.library.v1` (handles, display metadata
+and session-entry handles only, never content) are the existing exceptions for
+app-managed user state.
 
 The next scopes are indexed in [Future work](FUTURE_WORK.md) and
 [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Save ownership

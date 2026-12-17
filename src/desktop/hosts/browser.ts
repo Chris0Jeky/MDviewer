@@ -82,9 +82,11 @@ async function permitted(handle: Handle, mode: "read" | "readwrite"): Promise<bo
 }
 
 interface Snapshot { size: number; modified: number; bytes: Uint8Array; digest: string }
-async function snapshot(handle: Handle): Promise<Snapshot> {
+async function snapshot(handle: Handle, limit: number | null = null): Promise<Snapshot> {
   const file = await handle.getFile();
-  if (file.size > MAX_FILE_BYTES) throw new Error("This selection exceeds the 25 MB limit. Open fewer or smaller files.");
+  if (file.size > MAX_FILE_BYTES || (limit !== null && limit + file.size > MAX_FILE_BYTES)) {
+    throw new Error("This selection exceeds the 25 MB limit. Open fewer or smaller files.");
+  }
   const bytes = new Uint8Array(await file.arrayBuffer());
   return { size: file.size, modified: file.lastModified, bytes, digest: await digestOf(bytes) };
 }
@@ -124,10 +126,12 @@ async function readOne(handle: Handle, prompt: "request" | "query", limit: numbe
     throw new Error(prompt === "query" ? "Open this file from the Library to grant access again."
       : "Could not read this file. Check that you have access.");
   }
-  const read = await snapshot(handle);
-  if (limit !== null && limit + read.size > MAX_FILE_BYTES) throw new Error("This selection exceeds the 25 MB limit. Open fewer or smaller files.");
+  const read = await snapshot(handle, limit);
   const { text, encoding, eol } = decodeText(read.bytes);
-  if (new TextEncoder().encode(text).length > MAX_FILE_BYTES) throw new Error("Decoded text exceeds the 25 MB limit. Open fewer or smaller files.");
+  const decodedBytes = new TextEncoder().encode(text).length;
+  if (decodedBytes > MAX_FILE_BYTES || (limit !== null && limit + decodedBytes > MAX_FILE_BYTES)) {
+    throw new Error("Decoded text exceeds the 25 MB limit. Open fewer or smaller files.");
+  }
   const token = newToken();
   bindings.set(token, { handle, size: read.size, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
   return { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol };
@@ -242,14 +246,65 @@ const folders = createFolders({
   pick: () => picker().showDirectoryPicker!({ id: "mdviewer-project", mode: "read" }),
 });
 
+// Session ownership across tabs (W5): each page holds a Web Lock for its lifetime; locks are
+// released automatically when a tab closes or reloads, so stale owners are pruned without a
+// heartbeat. Without Web Locks every stored owner is treated as live.
+const TAB_LOCK_PREFIX = "mdviewer-tab:";
+const sessionTabId = newToken();
+interface WebLocks {
+  request(name: string, callback: () => Promise<unknown>): Promise<unknown>;
+  query(): Promise<{ held?: ReadonlyArray<{ name?: string | null }> }>;
+}
+function webLocks(): WebLocks | undefined {
+  if (typeof navigator === "undefined") return undefined;
+  const locks = (navigator as Navigator & { locks?: Partial<WebLocks> }).locks;
+  return locks && typeof locks.request === "function" && typeof locks.query === "function" ? locks as WebLocks : undefined;
+}
+let sessionLock: Promise<void> | null = null;
+function holdSessionLock(): Promise<void> {
+  if (!sessionLock) {
+    const locks = webLocks();
+    sessionLock = locks
+      ? new Promise<void>(resolve => {
+        void locks.request(`${TAB_LOCK_PREFIX}${sessionTabId}`, () => {
+          resolve();
+          return new Promise<void>(() => {});
+        }).catch(() => resolve());
+      })
+      : Promise.resolve();
+  }
+  return sessionLock;
+}
+async function liveSessionTabs(): Promise<ReadonlySet<string> | null> {
+  const locks = webLocks();
+  if (!locks) return null;
+  await holdSessionLock();
+  try {
+    const live = new Set<string>([sessionTabId]);
+    for (const lock of (await locks.query()).held ?? []) {
+      const name = lock.name ?? "";
+      if (!name.startsWith(TAB_LOCK_PREFIX)) continue;
+      const id = name.slice(TAB_LOCK_PREFIX.length);
+      if (/^[A-Za-z0-9_-]{1,128}$/.test(id)) live.add(id);
+    }
+    return live;
+  } catch {
+    return null;
+  }
+}
+
 // The persisted library and session (W5): IndexedDB lazy store, handles and metadata only.
+// Session restore and pin-by-token cover bound text documents; PDF tabs have their own token
+// registry and stay out of the session/pin claim until the PDF workbench adds that contract.
 const library = createBrowserLibrary({
   store: indexedDbStore(),
   folders,
+  tabId: sessionTabId,
+  liveTabs: liveSessionTabs,
   readHandle: handle => readOne(handle as Handle, "request"),
-  restoreHandle: handle => readOne(handle as Handle, "query"),
-  openHandles: () => [...bindings.values(), ...pdfBindings.values()].map(binding => binding.handle),
-  tokenHandle: token => bindings.get(token)?.handle ?? pdfBindings.get(token)?.handle ?? null,
+  restoreHandle: (handle, limit) => readOne(handle as Handle, "query", limit),
+  openHandles: () => [...bindings.values()].map(binding => binding.handle),
+  tokenHandle: token => bindings.get(token)?.handle ?? null,
 });
 
 export const browserHost: Host = {

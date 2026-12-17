@@ -46,14 +46,13 @@ Markdown and P6 page source are not started. **PDF editing is not in the app yet
 
 **Complete push resumed 2026-12-17.** Web parity: W0 `Host` (#310), W1 browser host (#323), W2a shell entry (#355),
 W3 following the file (#357) and W4 granted folders (#359) are merged on `main` (99a2910); W5 library/session
-persistence and the W2b default flip are not started. Also merged: local HTML pages (D7 `.html` #347), owner bugs
+persistence is in review (PR #402) and the W2b default flip is not started. Also merged: local HTML pages (D7 `.html` #347), owner bugs
 #334/#335 (#345), actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace recovery #328,
 native window background #304 and the e2e Playwright lock #362. Not in the app yet: D7 source/diff (PR #400 in
-review), the remaining D7 kinds, D8 containers, W5/W2b, the context-aware weight table and PDF editing. Resume order:
+review), the remaining D7 kinds, D8 containers, W2b, the context-aware weight table and PDF editing. Resume order:
 `ORCHESTRATOR.md` current checkpoint.
 
-**#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Documents remain in memory except
-explicit user-requested saves; Windows Save/Save As (#196) writes in place through the conflict-safe replace
+**#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Document contents remain in memory except explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
 primitive. [Save / Save As](design/FILE_LIFECYCLE.md) and [optional recovery](design/RECOVERY.md) designs merged
 in #209; optional recovery storage has not shipped (#197 parked).
 

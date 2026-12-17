@@ -55,13 +55,21 @@ export interface BrowserLibraryDeps {
   folders: LibraryFolders;
   now?: () => number;
   newId?: () => string;
+  /** Stable per-page owner id for session entries (generated when omitted). */
+  tabId?: string;
+  /** Live owner-tab ids for this origin; null or omitted treats every stored owner as live. */
+  liveTabs?: () => Promise<ReadonlySet<string> | null>;
   /** Open a handle as a fresh bound document, requesting permission (a click or picker). */
   readHandle(handle: FileSystemFileHandle): Promise<OpenBatch["documents"][number]>;
-  /** Reopen a persisted handle at startup: query permission only, never request it. */
-  restoreHandle(handle: FileSystemFileHandle): Promise<OpenBatch["documents"][number]>;
-  /** Handles of every document currently open (text and PDF). */
+  /**
+   * Reopen a persisted handle at startup: query permission only, never request it. `limit` is
+   * the batch text size already reopened, so the host enforces the aggregate 25 MB limit before
+   * reading or decoding more.
+   */
+  restoreHandle(handle: FileSystemFileHandle, limit: number | null): Promise<OpenBatch["documents"][number]>;
+  /** Handles of the session-managed documents currently open in this tab. */
   openHandles(): FileSystemFileHandle[];
-  /** The bound handle behind a document token, if any. */
+  /** The bound handle behind a session-managed document token, if any. */
   tokenHandle(token: string): FileSystemFileHandle | null;
 }
 
@@ -74,7 +82,7 @@ function cloneState(state: StoredState): StoredState {
     pinned: state.pinned.map(entry => ({ ...entry })),
     projects: state.projects.map(entry => ({ ...entry })),
     seen: state.seen.map(entry => ({ ...entry })),
-    session: state.session.map(entry => ({ ...entry })),
+    session: state.session.map(entry => ({ ...entry, ...(entry.owners ? { owners: [...entry.owners] } : {}) })),
   };
 }
 
@@ -87,15 +95,17 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
   const folders = deps.folders;
   const now = deps.now ?? timeOf;
   const newId = deps.newId ?? idOf;
+  const tabId = deps.tabId ?? idOf();
 
   let memory: StoredState = emptyState();
   let revision = 0;
   let writable = true;
   let dirty = false;
   let initial: Promise<void> | null = null;
-  /** Carried session entries restore could not reopen yet, captured under `carriedEpoch`. */
+  /** Carried session entries restore could not reopen yet, captured under the carried epochs. */
   let unrestored: StoredFile[] = [];
   let carriedEpoch = 0;
+  let carriedSessionEpoch = 0;
   /** Session entries this tab restored or recorded as open; closing one removes it from the session. */
   let ownedOpen: StoredFile[] = [];
   let queue: Promise<unknown> = Promise.resolve();
@@ -118,15 +128,21 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
     if (first) {
       unrestored = memory.session.slice();
       carriedEpoch = memory.clearEpoch;
+      carriedSessionEpoch = memory.sessionEpoch;
       ownedOpen = [];
-    } else if (memory.clearEpoch !== carriedEpoch) {
-      // Another tab cleared the library: carried handles must not be written back on our next record.
+    } else if (memory.clearEpoch !== carriedEpoch || memory.sessionEpoch !== carriedSessionEpoch) {
+      // Another tab cleared the library or emptied the session: carried handles must not be
+      // written back on our next record, and stale local ownership must not delete new entries.
       unrestored = [];
+      ownedOpen = [];
       carriedEpoch = memory.clearEpoch;
+      carriedSessionEpoch = memory.sessionEpoch;
     }
     if (memory.restoreOff) {
       unrestored = [];
       ownedOpen = [];
+      carriedEpoch = memory.clearEpoch;
+      carriedSessionEpoch = memory.sessionEpoch;
     }
   }
 
@@ -149,7 +165,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         }
         try {
           const snapshot = await store.read();
-          apply(sanitizeState(snapshot.state), snapshot.revision, true);
+          apply(await sanitizeState(snapshot.state), snapshot.revision, true);
           writable = true;
         } catch {
           // An unreadable store is a read-only session, as native `library::load`; never overwrite it blindly.
@@ -159,6 +175,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           unrestored = [];
           ownedOpen = [];
           carriedEpoch = 0;
+          carriedSessionEpoch = 0;
           folders.sync([]);
         }
       })();
@@ -173,7 +190,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       if (store.persistent && writable && !dirty) {
         try {
           const fresh = await store.read();
-          apply(sanitizeState(fresh.state), fresh.revision, false);
+          apply(await sanitizeState(fresh.state), fresh.revision, false);
         } catch {
           // Keep the last known state; reads never fail because storage hiccuped.
         }
@@ -193,7 +210,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         if (options.recover && !writable && store.persistent) {
           try {
             const fresh = await store.read();
-            apply(sanitizeState(fresh.state), fresh.revision, false);
+            apply(await sanitizeState(fresh.state), fresh.revision, false);
             writable = true;
             dirty = false;
           } catch {
@@ -202,12 +219,17 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         }
         let base: { state: StoredState; revision: number };
         let offline = false;
-        if (!writable || !store.persistent || dirty) {
+        let baseWasDirty = false;
+        if (!writable || !store.persistent) {
+          base = { state: memory, revision };
+        } else if (dirty) {
+          // A previous write failed and is still pending in memory: write the combined state.
+          baseWasDirty = true;
           base = { state: memory, revision };
         } else {
           try {
             const fresh = await store.read();
-            apply(sanitizeState(fresh.state), fresh.revision, false);
+            apply(await sanitizeState(fresh.state), fresh.revision, false);
             base = { state: memory, revision };
           } catch {
             offline = true;
@@ -234,23 +256,33 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           if (options.bestEffort) return outcome.value;
           throw new Error(NOT_SAVED);
         }
+        let written: boolean;
         try {
-          const written = await store.write(base.revision, next);
-          if (written) {
-            remember(next);
-            revision = base.revision + 1;
-            dirty = false;
-            return outcome.value;
-          }
-          // Another tab moved the store: re-read and re-apply the change on the next attempt.
-          dirty = false;
-          continue;
+          written = await store.write(base.revision, next);
         } catch {
           remember(next);
           dirty = true;
           if (options.bestEffort) return outcome.value;
           throw new Error(NOT_SAVED);
         }
+        if (written) {
+          remember(next);
+          revision = base.revision + 1;
+          dirty = false;
+          return outcome.value;
+        }
+        if (baseWasDirty && !options.recover) {
+          // Another tab moved the store while an earlier change was still unsaved here. Keeping
+          // both changes in memory is the only way not to silently drop the pending one; report
+          // that they are not on disk instead of claiming success.
+          remember(next);
+          dirty = true;
+          if (options.bestEffort) return outcome.value;
+          throw new Error(NOT_SAVED);
+        }
+        // Another tab moved the store: re-read and re-apply the change on the next attempt.
+        dirty = false;
+        continue;
       }
       if (options.bestEffort) return undefined as T;
       throw new Error(NOT_SAVED);
@@ -299,9 +331,13 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
   }
 
   function keepScope(entry: StoredFile, existing: StoredFile | undefined): void {
-    if (entry.projectId || !existing?.projectId || !existing.relative) return;
-    entry.projectId = existing.projectId;
-    entry.relative = existing.relative;
+    if (!existing || (entry.projectId && entry.relative)) return;
+    if (existing.projectId && existing.relative) {
+      entry.projectId = existing.projectId;
+      entry.relative = existing.relative;
+    }
+    // Keep stored display metadata even after its project scope was removed (unpinning a
+    // project keeps `proj/docs/a.md` on Recent/Pinned entries until they are forgotten).
     entry.name = existing.name;
     entry.dir = existing.dir;
     entry.path = existing.path;
@@ -523,6 +559,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       try {
         await mutate(state => {
           state.clearEpoch += 1;
+          state.sessionEpoch += 1;
           state.recent = [];
           state.pinned = [];
           state.projects = [];
@@ -531,6 +568,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           unrestored = [];
           ownedOpen = [];
           carriedEpoch = state.clearEpoch;
+          carriedSessionEpoch = state.sessionEpoch;
           return { changed: true, value: undefined };
         }, { recover: true });
       } catch {
@@ -555,12 +593,22 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
         };
         const result = await mutate(async (state, at) => {
           const epoch = state.clearEpoch;
-          const epochChanged = epoch !== carriedEpoch;
+          const sessionEpoch = state.sessionEpoch;
+          const epochChanged = epoch !== carriedEpoch || sessionEpoch !== carriedSessionEpoch;
           const carried = epochChanged ? [] : unrestored;
           const priorOwned = epochChanged ? [] : ownedOpen;
           if (state.restoreOff) {
-            return { changed: false, value: { remaining: [] as StoredFile[], owned: [] as StoredFile[], epoch } };
+            return { changed: false, value: { remaining: [] as StoredFile[], owned: [] as StoredFile[], epoch, sessionEpoch } };
           }
+          // Ownership is per tab: prune ids of tabs that are no longer live (a closed tab's files
+          // stay as carried entries; a file another live tab still has open stays owned by it).
+          const live = deps.liveTabs ? await deps.liveTabs() : null;
+          const ownerAlive = (id: string): boolean => live === null || live.has(id) || id === tabId;
+          const cleanOwners = (owners: readonly string[] | undefined): string[] => {
+            const out: string[] = [];
+            for (const id of owners ?? []) if (ownerAlive(id) && !out.includes(id)) out.push(id);
+            return out;
+          };
           const openEntries: StoredFile[] = [];
           for (const input of inputs) {
             const existing = await findEntry([state.recent, state.pinned, state.session], input.handle);
@@ -573,35 +621,61 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           for (const entry of carried) {
             if (!await mentions(openEntries, entry.handle)) remaining.push(entry);
           }
-          // Files this tab previously had open and just closed leave the session; other tabs'
-          // entries in the shared session and carried unrestored files stay.
+          // Files this tab previously had open and just closed release this tab's ownership; an
+          // entry another live tab still owns stays, and carried unrestored files stay.
           const closed: StoredFile[] = [];
           for (const entry of priorOwned) {
             if (!await mentions(openEntries, entry.handle)) closed.push(entry);
           }
           const combined: StoredFile[] = [];
-          const add = async (candidate: StoredFile): Promise<void> => {
+          const add = async (candidate: StoredFile, owners: readonly string[]): Promise<void> => {
             if (combined.length >= MAX_SESSION) return;
-            if (await mentions(combined, candidate.handle)) return;
-            combined.push(candidate);
+            for (const existing of combined) {
+              if (existing.id === candidate.id || await sameEntry(existing.handle, candidate.handle)) {
+                const merged = cleanOwners([...(existing.owners ?? []), ...owners]);
+                if (merged.length) existing.owners = merged; else delete existing.owners;
+                return;
+              }
+            }
+            const copy: StoredFile = { ...candidate };
+            const clean = cleanOwners(owners);
+            if (clean.length) copy.owners = clean; else delete copy.owners;
+            combined.push(copy);
           };
-          for (const candidate of [...openEntries, ...remaining]) await add(candidate);
+          for (const entry of openEntries) {
+            const current = await findEntry([state.session], entry.handle);
+            const owners = [...cleanOwners(current?.owners), tabId];
+            await add(entry, owners);
+          }
+          for (const entry of remaining) {
+            const current = await findEntry([state.session], entry.handle);
+            await add(entry, cleanOwners((current ?? entry).owners));
+          }
           for (const candidate of state.session) {
-            if (await mentions(closed, candidate.handle)) continue;
-            await add(candidate);
+            if (await mentions(openEntries, candidate.handle) || await mentions(remaining, candidate.handle)) continue;
+            if (await mentions(closed, candidate.handle)) {
+              const owners = cleanOwners(candidate.owners).filter(id => id !== tabId);
+              if (!owners.length) continue;
+              await add(candidate, owners);
+            } else {
+              await add(candidate, cleanOwners(candidate.owners));
+            }
           }
           state.session = combined;
-          return { changed: true, value: { remaining, owned: openEntries, epoch } };
+          return { changed: true, value: { remaining, owned: openEntries, epoch, sessionEpoch } };
         }, { bestEffort: true });
         if (result) {
           unrestored = result.remaining;
           ownedOpen = result.owned;
           carriedEpoch = result.epoch;
+          carriedSessionEpoch = result.sessionEpoch;
         }
       },
 
       async restore(): Promise<OpenBatch> {
         const state = await snapshot();
+        const startedEpoch = state.clearEpoch;
+        const startedSessionEpoch = state.sessionEpoch;
         const batch: OpenBatch = { documents: [], errors: [], canceled: false };
         if (state.restoreOff) return batch;
         const openHandles = deps.openHandles();
@@ -618,23 +692,42 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           if (candidates.length >= free) break;
         }
         const reopened: StoredFile[] = [];
+        let total = 0;
         for (const entry of candidates) {
           try {
-            const document = await deps.restoreHandle(entry.handle);
+            const document = await deps.restoreHandle(entry.handle, total);
             batch.documents.push(document);
             reopened.push(entry);
+            if (document.kind !== "pdf") {
+              total += Math.max(document.bytes, new TextEncoder().encode(document.text).length);
+            }
           } catch (error) {
             batch.errors.push({ name: entry.name, message: errorMessage(error) });
           }
         }
         if (reopened.length) {
-          const done = new Set(reopened.map(entry => entry.id));
-          unrestored = unrestored.filter(entry => !done.has(entry.id));
-          // Reopened files are owned by this tab's open set: closing one before the next record
-          // must remove it from the session, not carry it back.
-          for (const entry of reopened) {
-            if (!ownedOpen.some(open => open.id === entry.id)) ownedOpen.push(entry);
-          }
+          await serial(async () => {
+            if (store.persistent && writable && !dirty) {
+              try {
+                const fresh = await store.read();
+                apply(await sanitizeState(fresh.state), fresh.revision, false);
+              } catch {
+                // Keep the in-memory state when storage hiccups.
+              }
+            }
+            // A Clear or reopen-off that landed while files were rereading wins over this
+            // startup's carried entries and ownership.
+            if (memory.clearEpoch !== startedEpoch || memory.sessionEpoch !== startedSessionEpoch) return;
+            const done = new Set(reopened.map(entry => entry.id));
+            unrestored = unrestored.filter(entry => !done.has(entry.id));
+            // Reopened files are owned by this tab's open set: closing one before the next record
+            // must remove it from the session, not carry it back.
+            for (const entry of reopened) {
+              if (!ownedOpen.some(open => open.id === entry.id)) ownedOpen.push(entry);
+            }
+            carriedEpoch = memory.clearEpoch;
+            carriedSessionEpoch = memory.sessionEpoch;
+          });
         }
         return batch;
       },
@@ -649,12 +742,16 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           for (let attempt = 0; attempt < 5; attempt++) {
             let base: { state: StoredState; revision: number };
             let offline = false;
-            if (!writable || !store.persistent || dirty) {
+            let baseWasDirty = false;
+            if (!writable || !store.persistent) {
+              base = { state: memory, revision };
+            } else if (dirty) {
+              baseWasDirty = true;
               base = { state: memory, revision };
             } else {
               try {
                 const fresh = await store.read();
-                apply(sanitizeState(fresh.state), fresh.revision, false);
+                apply(await sanitizeState(fresh.state), fresh.revision, false);
                 base = { state: memory, revision };
               } catch {
                 offline = true;
@@ -665,35 +762,48 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             next.restoreOff = !restore;
             if (!restore) {
               next.session = [];
-              unrestored = [];
-              ownedOpen = [];
+              next.sessionEpoch += 1;
             }
-            carriedEpoch = next.clearEpoch;
-            if (!writable || !store.persistent) {
+            const applyChoice = (): void => {
               remember(next);
+              if (!restore) {
+                unrestored = [];
+                ownedOpen = [];
+                carriedEpoch = next.clearEpoch;
+                carriedSessionEpoch = next.sessionEpoch;
+              }
+            };
+            if (!writable || !store.persistent) {
+              applyChoice();
               revision = base.revision + 1;
               return { restore: !memory.restoreOff, persisted: false };
             }
             if (offline) {
-              remember(next);
+              applyChoice();
               dirty = true;
               return { restore: !memory.restoreOff, persisted: false };
             }
+            let written: boolean;
             try {
-              const written = await store.write(base.revision, next);
-              if (written) {
-                remember(next);
-                revision = base.revision + 1;
-                dirty = false;
-                return { restore: !memory.restoreOff, persisted: true };
-              }
-              dirty = false;
-              continue;
+              written = await store.write(base.revision, next);
             } catch {
-              remember(next);
+              applyChoice();
               dirty = true;
               return { restore: !memory.restoreOff, persisted: false };
             }
+            if (written) {
+              applyChoice();
+              revision = base.revision + 1;
+              dirty = false;
+              return { restore: !memory.restoreOff, persisted: true };
+            }
+            if (baseWasDirty) {
+              applyChoice();
+              dirty = true;
+              return { restore: !memory.restoreOff, persisted: false };
+            }
+            dirty = false;
+            continue;
           }
           return { restore: !memory.restoreOff, persisted: false };
         });

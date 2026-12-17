@@ -693,17 +693,29 @@ describe("browser host: library and session wiring (W5)", () => {
     expect(await host.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
   });
 
-  it("keeps a PDF token in the session and lets it be pinned like a text document", async () => {
+  it("keeps PDF tokens out of the text session and pin-by-token claims", async () => {
     const pdf = new FakeHandle("paper.pdf", utf8("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"));
     const doc = await open(pdf);
     expect(doc.kind).toBe("pdf");
-    expect(await host.library.pinDocument(doc.token!)).toBe(true);
-    expect((await host.library.list()).pinned.map(entry => entry.name)).toEqual(["paper.pdf"]);
+    expect(await host.library.pinDocument(doc.token!)).toBe(false);
+    expect((await host.library.list()).pinned).toEqual([]);
     await host.session.record([doc.token!]);
     await host.releasePdf(doc.token!);
+    expect(await host.session.restore()).toEqual({ documents: [], errors: [], canceled: false });
+  });
+
+  it("enforces the 25 MB aggregate limit while restoring a session", async () => {
+    const firstHandle = new FakeHandle("first.md", new Uint8Array(12_600_000).fill(0x61));
+    const secondHandle = new FakeHandle("second.md", new Uint8Array(12_600_000).fill(0x61));
+    const first = await open(firstHandle);
+    const second = await open(secondHandle);
+    await host.session.record([first.token!, second.token!]);
+    await host.releaseDocument(first.token!);
+    await host.releaseDocument(second.token!);
     const restored = await host.session.restore();
-    expect(restored.documents.map(item => item.name)).toEqual(["paper.pdf"]);
-    expect(restored.documents[0]?.kind).toBe("pdf");
+    expect(restored.documents.map(doc => doc.name)).toEqual(["first.md"]);
+    expect(restored.errors.map(error => error.name)).toEqual(["second.md"]);
+    expect(restored.errors[0]?.message).toContain("25 MB");
   });
 
   it("keeps the Library and session inert without the File System Access API", async () => {
