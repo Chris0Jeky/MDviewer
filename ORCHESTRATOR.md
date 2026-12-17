@@ -3,37 +3,37 @@
 > Single source of truth for the autonomous engineering loop. Resumable: a fresh session can
 > read this file alone and continue. Keep entries terse and factual. Update at every checkpoint.
 
-> **CURRENT CHECKPOINT — 2026-12-17 (complete push resumed; W4 merged, D7 code/diff in review).** Read from GitHub and git on
-> 2026-12-17. **Main** [`99a2910`](https://github.com/Chris0Jeky/MDviewer/commit/99a2910) (merge of #359, W4 granted
-> folders): CI [49988655154](https://github.com/Chris0Jeky/MDviewer/actions/runs/49988655154) and Windows Desktop
-> [49988655092](https://github.com/Chris0Jeky/MDviewer/actions/runs/49988655092) success.
+> **CURRENT CHECKPOINT - 2026-12-17 (complete push resumed; D7 code/diff/XML/subtitles merged, notebook and W5 in review).** Read from GitHub and git on
+> 2026-12-17. **Main** [`a9ca8c4`](https://github.com/Chris0Jeky/MDviewer/commit/a9ca8c4) (merge of #403, D7 XML tree
+> and `.srt`/`.vtt` subtitles).
 > **Merged since 2026-11-13.** Complete push slices: D7 `.html` #347; owner bugs #334/#335 #345; web shell W2a #355;
 > PDF P2 pages #356; web W3 following the file #357; web W4 granted folders on the browser host #359 (grant model,
 > lexical confinement with its documented symlink limit, bounded scan, links/images/templates, folder offers);
-> actionable A1 follow-ups #378/#398 (#254 closed); library agent files and batched seen marks #389 (#292).
+> actionable A1 follow-ups #378/#398 (#254 closed); library agent files and batched seen marks #389 (#292); D7
+> source code and `.diff`/`.patch` views #400; D7 XML tree and `.srt`/`.vtt` subtitles #403.
 > Fixes: #375 (#343 alerts), #376 (#339 TOC h4), #377 (#341 local-image notice), #386 (#338 new-document wait),
 > #387 (#327 YAML cap), #388 (#342 undo focus), #390 (#362 e2e lock), #391 (#304 native window background), #392
 > (#346 native PDF bounds, closed), #393 (#325 browser-host follow-ups), #394 (#328 replace recovery), #396 (#329
 > tail reload), #397 (webhost startup test), #399 (#358 PDFium notices, closed); dependency bumps
 > #218/#372/#373/#374/#380/#381/#383/#384; docs #365/#370/#385.
-> **Open PRs.** #400 Readable data D7 source-code and diff views (`feat/d7-code-diff`, head `1cf4209`, merged `main`
-> and fixed three Codex P2s — quoted Git path UTF-8 decoding and standalone plain binary records in `67da2ee`,
-> binary paths containing ` and ` in `1cf4209`; fresh CI/Codex pending, adversarial review running). #354 P1c PDF
-> weight is a parked stale draft.
-> **Not in the app yet.** D7 source/diff (PR #400 in review), the rest of D7 (`.ipynb`, `.xml`, `.env`/`.properties`/
-> `.conf`, `.srt`/`.vtt`, `.svg`/raster images), D8 containers, W5 web library/session persistence and the W2b default
-> flip, local HTML pages, the context-aware weight table, PDF editing (P2b, P3-P6). #302 native first-frame/early-close
-> acceptance evidence is unverified; #242 scheduler/App stale-render and off-screen swap stay deferred. Open
-> noticed/research/design: #363 (Firefox cold-start timeout, passed on rerun), #353/#206 upstream Pulseboard, #202,
-> #205, #197, #196 (Save/Save As shipped).
+> **Open PRs.** #404 Readable data D7 Jupyter notebooks (`feat/d7-notebook`, independent adversarial review requested,
+> CI pending). #402 W5 browser-host library/session persistence (`feat/w5-browser-library-session`; merged
+> `origin/main` after #403, CI/Codex/independent verification pending on the new head; all earlier Codex P2s fixed,
+> including carried session entries, batch decoded UTF-8 charging, restore token release, project capacity and
+> dedupe inside the persisted mutation, and handle-key reconciliation). #354 P1c PDF weight is a parked stale draft.
+> **Not in the app yet.** D7 notebooks (PR #404 in review), D7 config files (`.env`/`.ini`/`.properties`/`.conf`,
+> prepared on `feat/d7-config`), `.svg`/raster images, D8 containers, W5 web library/session persistence (PR #402 in
+> review) and the W2b default flip, the context-aware weight table, PDF editing (P2b, P3-P6). #302 native
+> first-frame/early-close acceptance evidence is unverified; #242 scheduler/App stale-render and off-screen swap stay
+> deferred. Open noticed/research/design: #363 (Firefox cold-start timeout, passed on rerun), #353/#206 upstream
+> Pulseboard, #202, #205, #197, #196 (Save/Save As shipped).
 > **Human gates unchanged.** AI-9 and the #169 signing decision stay OPEN; AI-6, AI-7, AI-8, AI-10 and the #169 hands-on
 > boxes are delegated to agent QA, not accepted.
-> **Resume in this order.** (1) Review #400 D7 code/diff (adversarial review and `@codex review` running), address
-> findings, merge `origin/main` (W4 touched shared docs/files), push, CI/Codex green and head aged, merge. (2) Next
-> slices: W5 library/session on the browser host; remaining D7 kinds (`.ipynb`, `.xml`, `.env`/`.properties`/`.conf`
-> with secret masking, `.srt`/`.vtt`, `.svg`/raster images); D8 containers; W2b default flip after QA. (3) Keep local
-> runs single-file for heavy Vitest/cargo under load and the host-wide Playwright lock (#362); `data-escaping` passes
-> isolated when it times out in a full run.
+> **Resume in this order.** (1) Merge #402 after CI/Codex/independent verification on the merged head. (2) Merge #404
+> after CI/Codex/adversarial review on its current head. (3) Merge config D7 slice after notebook, then D7
+> `.svg`/raster images, D8 containers and W2b default flip after QA. (4) Keep local runs single-file for heavy
+> Vitest/cargo under load and the host-wide Playwright lock (#362); `data-escaping` passes isolated when it times out
+> in a full run.
 
 > **PREVIOUS CHECKPOINT — 2026-11-13 (complete push PAUSED: the owner paused the push).** Read from GitHub and git on
 > 2026-11-13. Contract: [2026-11-13-complete-push.md](docs/design/2026-11-13-complete-push.md). Lane briefs and the four

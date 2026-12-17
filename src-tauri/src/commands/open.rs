@@ -186,7 +186,10 @@ pub(crate) async fn open_files(
             .add_filter("Supported documents", &every)
             .add_filter("Markdown documents", MARKDOWN_EXTENSIONS)
             .add_filter("PDF documents", PDF_EXTENSIONS)
-            .add_filter("Data, text, HTML, source code and diff", DATA_EXTENSIONS);
+            .add_filter(
+                "Data, text, HTML, source code, diff, XML and subtitle",
+                DATA_EXTENSIONS,
+            );
         if let Some(window) = dialog_app.get_webview_window("main") {
             picker = picker.set_parent(&window);
         }

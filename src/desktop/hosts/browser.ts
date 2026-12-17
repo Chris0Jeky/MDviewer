@@ -47,6 +47,7 @@ const DOCUMENT_TYPES: PickerType[] = [
     ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".go", ".java", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
     ".php", ".rb", ".kt", ".kts", ".swift", ".scala", ".sh", ".bash", ".zsh", ".ps1", ".sql", ".css", ".vue", ".svelte",
     ".graphql", ".gql", ".r", ".tex", ".latex", ".mk", ".tf", ".hcl", ".nginx", ".dockerfile", ".diff", ".patch",
+    ".xml", ".srt", ".vtt",
   ] } },
   { description: "PDF", accept: { "application/pdf": [".pdf"] } },
 ];
@@ -130,7 +131,7 @@ async function readOneWithCharge(handle: Handle, prompt: "request" | "query", li
     };
   }
   if (!documentExtension(handle.name)) {
-    throw new Error("Only Markdown, PDF, data, text, HTML, source code and diff (.diff, .patch) files are supported.");
+    throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML and subtitle files are supported.");
   }
   const allowed = prompt === "query" ? await queryOnly(handle) : await permitted(handle, "read");
   if (!allowed) {

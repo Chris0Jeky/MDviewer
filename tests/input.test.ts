@@ -54,11 +54,14 @@ describe("input: isMarkdownFile", () => {
     expect(isMarkdownFile("app.ts", "text/plain")).toBe(true);
     expect(isMarkdownFile("fix.patch", "")).toBe(true);
     expect(isMarkdownFile("page.html", "text/html")).toBe(true);
+    expect(isMarkdownFile("feed.xml", "application/xml")).toBe(true);
+    expect(isMarkdownFile("movie.srt", "")).toBe(true);
+    expect(isMarkdownFile("movie.vtt", "text/vtt")).toBe(true);
   });
 
   it("rejects non-markdown extensions with non-markdown MIME", () => {
     expect(isMarkdownFile("photo.png", "image/png")).toBe(false);
-    expect(isMarkdownFile("feed.xml", "application/xml")).toBe(false); // not a readable data format
+    expect(isMarkdownFile("config.ini", "text/plain")).toBe(false); // not a readable data format
     expect(isMarkdownFile("archive.md.zip", "application/zip")).toBe(false);
   });
 });
@@ -71,11 +74,13 @@ describe("input: classifyFiles", () => {
       fileOf("c.png", "image/png"),
       fileOf("d.txt", "text/plain"),
       fileOf("e.xml", "application/xml"),
+      fileOf("f.srt", ""),
+      fileOf("g.ini", "text/plain"),
     ];
     const { accept, reject } = classifyFiles(files);
-    expect(accept.map((f) => f.name)).toEqual(["a.md", "b.markdown", "d.txt"]);
+    expect(accept.map((f) => f.name)).toEqual(["a.md", "b.markdown", "d.txt", "e.xml", "f.srt"]);
     expect(reject).toContain("c.png");
-    expect(reject).toContain("e.xml");
+    expect(reject).toContain("g.ini");
   });
 
   it("returns empty arrays for an empty input", () => {
