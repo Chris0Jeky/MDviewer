@@ -45,7 +45,8 @@ async function workspaceWith(batch: OpenBatch) {
   const store = new DocStore();
   const app = { store, settings: { viewMode: "split" }, exportState: { busy: false },
     flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-    focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}) };
+    focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+    onSettingsChange: vi.fn(() => () => {}) };
   boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
   document.getElementById("reader-workspace")!.click();
   await vi.waitFor(() => expect(app.focusEditor).toHaveBeenCalledOnce());

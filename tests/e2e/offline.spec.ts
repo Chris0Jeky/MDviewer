@@ -17,7 +17,8 @@
  *   npm run build
  *   E2E_TARGET=preview E2E_PORT=5283 npx playwright test tests/e2e/offline.spec.ts
  */
-import { test, expect } from "@playwright/test";
+import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { linkedDocument } from "../helpers/pdfCorpus";
 import { waitForPagination } from "../helpers/pagedDom";
 
 const IS_PREVIEW = process.env.E2E_TARGET === "preview";
@@ -86,5 +87,62 @@ test.describe("offline: the built app works with the network cut", () => {
     await expect(host.locator("figure.mermaid-figure svg").first()).toBeVisible();
 
     expect(foreignRequests, "MDviewer must never request a cross-origin URL").toEqual([]);
+  });
+
+  /**
+   * Visit `/desktop.html` directly (never passing through `/`), wait for its worker to be
+   * active, cut the network and reload. The shell's registration module
+   * (`src/desktop/pwa.ts`, web build only) must have installed the worker from this entry
+   * alone, and the shell must come back controlled, ready and genuinely offline.
+   */
+  async function visitShellOffline(page: Page, context: BrowserContext): Promise<void> {
+    await page.goto("/desktop.html");
+    await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await context.setOffline(true);
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null), { timeout: 10_000 })
+      .toBe(true);
+    await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+    const netState = await page.evaluate(() =>
+      fetch(`/__offline-probe-${Date.now()}`)
+        .then((r) => `online-${r.status}`)
+        .catch(() => "offline"),
+    );
+    expect(netState, "the reload must really have happened with the network cut").toBe("offline");
+  }
+
+  test("the companion shell registers the service worker on a direct visit and works offline", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    await visitShellOffline(page, context);
+    // Not just a painted shell: the bundled sample renders through the reader's lazy
+    // chunks, which resolves only from the precache with no network.
+    await page.locator("#reader-sample").click();
+    await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator("#reader-document h1")).toHaveText("MDviewer — Sample Document");
+  });
+
+  test("opens a PDF offline through the precached PDFium engine", async ({ page, context }) => {
+    test.setTimeout(180_000);
+    const wasmResponses: string[] = [];
+    page.on("response", (response) => {
+      if (/\/assets\/pdfium-[^/]+\.wasm$/.test(new URL(response.url()).pathname)) {
+        wasmResponses.push(`${response.status()}:${response.fromServiceWorker()}`);
+      }
+    });
+    await visitShellOffline(page, context);
+    // The shell's file input on the browser host: the PDF opens as a copy and its engine
+    // fetch must resolve from the precache — there is no network left to fetch it from.
+    await page.locator("#reader-file-input").setInputFiles({
+      name: "linked.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(linkedDocument()),
+    });
+    const view = page.locator("#reader-pdf .pdf-view");
+    await expect(view.locator(".pdf-page"), "PDFium wasm was not precached, so no PDF page rendered offline").toHaveCount(2, { timeout: 30_000 });
+    await expect(view.locator(".pdf-page").first().locator("canvas")).toBeVisible();
+    await expect(view.locator(".pdf-page").first().locator(".pdf-text")).toContainText("Hello PDF world");
+    expect(wasmResponses, "the wasm must be served by the service worker (200/fromServiceWorker)").toContain("200:true");
   });
 });

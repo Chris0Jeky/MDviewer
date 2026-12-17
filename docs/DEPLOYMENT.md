@@ -194,11 +194,15 @@ MDviewer ships a Workbox-generated service worker (`vite-plugin-pwa`, `generateS
 web-app manifest. `dist/sw.js`, `dist/workbox-<hash>.js`, and `dist/manifest.webmanifest` are
 build artifacts — nothing to configure at deploy time.
 
-- The precache is deliberately the **whole** application (~183 entries, ~11 MiB): every lazy
+- The precache is deliberately the **whole** application (~248 entries, ~16 MiB): every lazy
   chunk (Paged.js, Mermaid 12 including its bundled ELK engine, jsPDF/html2canvas-pro, Shiki
-  grammars and engine) and the KaTeX `woff2` fonts. This is what makes Print / Download / math
-  genuinely work offline instead of only *appearing* to work until the first export. A first
-  visit downloads the precache in the background.
+  grammars and engine), the KaTeX `woff2` fonts, and the PDFium `wasm` engine (~4.4 MiB,
+  fetched by `src/pdf/engine.ts` when a PDF first opens) — the `.wasm` glob and the 8 MiB
+  per-file precache limit exist so Workbox does not silently drop it. This is what makes
+  Print / Download / math / opening a PDF genuinely work offline instead of only *appearing*
+  to work until the first export. A first visit to either web entry (`/` or `/desktop.html`;
+  both register the worker, the shell through `src/desktop/pwa.ts` in the web build only)
+  downloads the precache in the background.
 - Updates use **prompt, not auto-update**: after a deploy, an already-open session shows a
   "new version available" toast and reloads only when the user accepts. Returning users can be
   one deploy behind until they do.

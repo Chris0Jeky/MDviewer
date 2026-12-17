@@ -27,6 +27,14 @@ interface PickerWindow {
 const picker = (): PickerWindow => window as unknown as PickerWindow;
 
 const MAX_BATCH_FILES = 32;
+/** Patch shape rules mirrored from `linepatch.rs`: at most 256 patches, each expect/replace at most 65,536 Unicode code points. */
+const MAX_PATCHES = 256;
+const MAX_LINE_CHARS = 65_536;
+function overLineCap(text: string): boolean {
+  let count = 0;
+  for (const _char of text) if (++count > MAX_LINE_CHARS) return true;
+  return false;
+}
 const DOCUMENT_TYPES: PickerType[] = [
   { description: "Markdown", accept: { "text/markdown": [".md", ".markdown"] } },
   { description: "Data and text", accept: { "text/plain": [".json", ".jsonc", ".jsonl", ".ndjson", ".txt", ".log", ".yaml", ".yml", ".toml", ".csv", ".tsv"] } },
@@ -90,7 +98,7 @@ async function readHandles(handles: readonly Handle[]): Promise<OpenBatch> {
         continue;
       }
       if (!documentExtension(handle.name)) {
-        throw new Error("Only Markdown, JSON, JSON Lines, YAML, TOML, CSV, TSV and plain text (.txt, .log) files are supported.");
+        throw new Error("Only Markdown, JSON, JSON Lines, YAML, TOML, CSV, TSV, HTML and plain text (.txt, .log) files are supported.");
       }
       if (!await permitted(handle, "read")) throw new Error("Could not read this file. Check that you have access.");
       const read = await snapshot(handle);
@@ -199,14 +207,27 @@ export const browserHost: Host = {
     type WithHandle = DataTransferItem & { getAsFileSystemHandle?(): Promise<FileSystemHandle | null> };
     const files = Array.from(items).filter(item => item.kind === "file") as WithHandle[];
     if (!browserHost.available || !files.length || !files.every(item => typeof item.getAsFileSystemHandle === "function")) return null;
-    // Every handle (and the plain file, for an item without one) is taken now, inside the event.
-    const plain = files.map(item => item.getAsFile());
-    const handles = Promise.all(files.map(item => item.getAsFileSystemHandle!().catch(() => null)));
+    // Every handle (and the plain file, for an item without one) is taken now, inside the event:
+    // drop items expire once the event ends, so neither call may wait for an await.
+    const plain = files.map(item => { try { return item.getAsFile(); } catch { return null; } });
+    const handles = Promise.all(files.map(item => {
+      try { return item.getAsFileSystemHandle!().catch(() => null); } catch { return null; }
+    }));
     return handles.then(async list => {
-      if (list.every(handle => handle?.kind === "file" || handle?.kind === "directory")) return readHandles(list as Handle[]);
-      // Some item has no file behind it (from an archive or another app): open everything as a
-      // copy rather than silently dropping it. The shell's own reader applies the usual rules.
-      return { copies: plain.filter((file): file is File => file !== null) };
+      const bound: Handle[] = [];
+      const copies: File[] = [];
+      list.forEach((handle, index) => {
+        if (handle?.kind === "file" || handle?.kind === "directory") bound.push(handle as Handle);
+        else if (plain[index]) copies.push(plain[index]);
+      });
+      // No item yielded a handle or a readable file: say so instead of opening nothing silently.
+      if (!bound.length && !copies.length) {
+        return { documents: [], errors: [{ name: "Dropped files", message: "The dropped files could not be read." }], canceled: false };
+      }
+      if (!copies.length) return readHandles(bound);
+      if (!bound.length) return { copies };
+      // Per item, not per drop: handled items stay bound, the rest open as copies beside them.
+      return { copies, opened: await readHandles(bound) };
     });
   },
 
@@ -217,48 +238,61 @@ export const browserHost: Host = {
   // No `save`: exports (PDF, Save a copy) stay ordinary browser downloads, as on the web today,
   // so an export can never be written over a bound document.
 
-  async patchDocument(token, patches: LinePatch[]): Promise<PatchResult> {
-    const binding = bindings.get(token);
-    if (!binding) return { outcome: "failed", code: "revoked" };
-    // The native shape rules (`linepatch.rs`): 1 to 256 patches, distinct lines, no NUL.
-    if (!patches.length || patches.length > 256
-      || patches.some(patch => !Number.isInteger(patch.line) || patch.line < 1 || /[\0\r\n]/.test(patch.expect) || /\0/.test(patch.replace))) {
-      return { outcome: "failed", code: "invalid" };
-    }
-    const repeated = patches.findIndex((patch, index) => patches.findIndex(other => other.line === patch.line) !== index);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const generationAtRead = binding.generation;
-      let read: Snapshot;
-      try { read = await snapshot(binding.handle); }
-      catch (error) { return { outcome: "failed", code: isMissing(error) ? "missing" : "unreadable" }; }
-      let decoded: ReturnType<typeof decodeText>;
-      try { decoded = decodeText(read.bytes); } catch { return { outcome: "failed", code: "encoding" }; }
-      const lines = decoded.text.split(/\r\n|\r|\n/);
-      const misplaced = patches.findIndex(patch => /[\r\n]/.test(patch.replace) || lines[patch.line - 1] !== patch.expect);
-      const index = misplaced >= 0 && (repeated < 0 || misplaced < repeated) ? misplaced : repeated;
-      if (index >= 0) {
-        if (/[\r\n]/.test(patches[index]!.replace)) return { outcome: "failed", code: "invalid" };
-        return { outcome: "unplaced", index, text: decoded.text };
+  patchDocument(token, patches: LinePatch[]): Promise<PatchResult> {
+    // A writer like Save: a patch landing during a save (or a save during a patch) must
+    // not move the binding under the other write and make it report
+    // `revoked-after-write` for a write that landed.
+    return exclusive<PatchResult>({ outcome: "failed", code: "busy" }, async () => {
+      const binding = bindings.get(token);
+      if (!binding) return { outcome: "failed", code: "revoked" };
+      // The native count rule (`linepatch.rs`) applies before the file is even split.
+      if (!patches.length || patches.length > MAX_PATCHES) return { outcome: "failed", code: "invalid" };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const generationAtRead = binding.generation;
+        let read: Snapshot;
+        try { read = await snapshot(binding.handle); }
+        catch (error) { return { outcome: "failed", code: isMissing(error) ? "missing" : "unreadable" }; }
+        let decoded: ReturnType<typeof decodeText>;
+        try { decoded = decodeText(read.bytes); } catch { return { outcome: "failed", code: "encoding" }; }
+        const lines = decoded.text.split(/\r\n|\r|\n/);
+        // In-order validation, exactly as `linepatch.rs::apply`: each patch in turn is
+        // shape-checked (a line break or NUL, or over the per-line cap, in expect or
+        // replace; a line below 1), then placed only if its remembered line still holds
+        // exactly `expect` and no earlier patch claimed that line. The first failure of
+        // either kind decides the whole change, as natively.
+        const claimed = new Set<number>();
+        for (let index = 0; index < patches.length; index++) {
+          const patch = patches[index]!;
+          if (overLineCap(patch.expect) || overLineCap(patch.replace)
+            || /[\n\r\0]/.test(patch.expect) || /[\n\r\0]/.test(patch.replace)
+            || !Number.isInteger(patch.line) || patch.line < 1) {
+            return { outcome: "failed", code: "invalid" };
+          }
+          if (claimed.has(patch.line) || lines[patch.line - 1] !== patch.expect) {
+            return { outcome: "unplaced", index, text: decoded.text };
+          }
+          claimed.add(patch.line);
+        }
+        const text = applyPatches(decoded.text, patches);
+        let bytes: Uint8Array;
+        try { bytes = encodeRaw(text, decoded.encoding); } catch { return { outcome: "failed", code: "encoding" }; } // a lone surrogate
+        if (bytes.length > MAX_FILE_BYTES) return { outcome: "failed", code: "too-large" };
+        const ours = () => bindings.get(token) === binding && binding.generation === generationAtRead;
+        const written = await writeIfUnchanged(binding, read, bytes, ours);
+        if (!written.ok) {
+          const overtaken = written.result.outcome === "conflict" ? written.result.reason === "changed"
+            : written.result.outcome === "failed" && written.result.code === "stale";
+          if (overtaken && attempt === 0) continue;
+          return { outcome: "failed", code: patchFailure(written.result) };
+        }
+        if (bindings.get(token) !== binding) return { outcome: "failed", code: "revoked-after-write" };
+        binding.encoding = decoded.encoding;
+        adopt(binding, written.snapshot, detectEol(text));
+        binding.generation += 1;
+        return { outcome: "saved", generation: binding.generation, text };
       }
-      const text = applyPatches(decoded.text, patches);
-      let bytes: Uint8Array;
-      try { bytes = encodeRaw(text, decoded.encoding); } catch { return { outcome: "failed", code: "encoding" }; } // a lone surrogate
-      if (bytes.length > MAX_FILE_BYTES) return { outcome: "failed", code: "too-large" };
-      const ours = () => bindings.get(token) === binding && binding.generation === generationAtRead;
-      const written = await writeIfUnchanged(binding, read, bytes, ours);
-      if (!written.ok) {
-        const overtaken = written.result.outcome === "conflict" ? written.result.reason === "changed"
-          : written.result.outcome === "failed" && written.result.code === "stale";
-        if (overtaken && attempt === 0) continue;
-        return { outcome: "failed", code: patchFailure(written.result) };
-      }
-      if (bindings.get(token) !== binding) return { outcome: "failed", code: "revoked-after-write" };
-      binding.encoding = decoded.encoding;
-      adopt(binding, written.snapshot, detectEol(text));
-      binding.generation += 1;
-      return { outcome: "saved", generation: binding.generation, text };
-    }
-    return { outcome: "failed", code: "conflict" };
+      return { outcome: "failed", code: "conflict" };
+    });
   },
 
   saveDocument(token, generation, text, acceptLf) {
@@ -322,6 +356,12 @@ export const browserHost: Host = {
   async readDocument(token, adoptChange, seen): Promise<ReadResult> {
     const binding = bindings.get(token);
     if (!binding) return { outcome: "failed", code: "revoked" };
+    // A writer (Save, Save As, patch) holds `exclusive` while it writes. A re-read that
+    // adopted an outside change mid-write would move the generation under it and make
+    // the landed write report `revoked-after-write`; report busy instead and let the
+    // caller retry. A read that started before the writer began is still fenced by the
+    // generation checks below.
+    if (saving) return { outcome: "failed", code: "busy" };
     // A save, patch or other re-read can move the binding while this read is in flight; a read
     // that began before the move may hold older bytes and must not be adopted as newer (#256,
     // as `reload.rs` does). Retry it; after three tries report busy and change nothing.
