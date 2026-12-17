@@ -147,9 +147,12 @@ const writeback = createWriteback({
   rerender: () => {
     const key = (document.activeElement as HTMLElement | null)?.dataset?.amKey;
     // If the render cannot patch (the shown document is not the one recorded as rendered) it falls back
-    // to a full render, which restores the saved position: save this document's position first.
+    // to a full render, which restores the saved position: save this document's position first. A render
+    // already in flight has emptied the reader (busy): its own saved position is the real one, not 0.
     const shown = docs.reader.active;
-    if (shown) docs.reader.positions.set(shown.id, { ...docs.reader.positions.get(shown.id), reader: { scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft } });
+    if (shown && content.getAttribute("aria-busy") !== "true") {
+      docs.reader.positions.set(shown.id, { ...docs.reader.positions.get(shown.id), reader: { scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft } });
+    }
     syncEditor(); // a patch render leaves Edit's text alone; the write changed the source it shows
     void render([], true).then(() => {
       if (key && !document.querySelector(".am-menu")) content.querySelector<HTMLElement>(`[data-am-key="${key}"]`)?.focus({ preventScroll: true });
@@ -1114,6 +1117,11 @@ async function followChange(token: string): Promise<void> {
   let result: ReadResult;
   try { result = await native.readDocument(token, !target.dirty, sent); }
   catch { return; } // A failed re-read changes nothing; the next notification retries.
+  if (changingMode) { pendingFollow.add(token); return; }
+  // A write-back of ours may still be in flight: its watcher echo can return the written text with
+  // the new generation before the patch reply reaches us. Let the write adopt its text and patch the
+  // reader first; the generation check below then asks the host again instead of full-rendering (#345).
+  await writeback.settled();
   if (changingMode) { pendingFollow.add(token); return; }
   const current = docs.byToken(token);
   if (!current) return;

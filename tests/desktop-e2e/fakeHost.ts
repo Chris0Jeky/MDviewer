@@ -25,8 +25,15 @@ export interface FakeSeed {
   pending?: Array<[string, string]>;
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
+  /** Emit `mdviewer:files-changed` when a patch writes, as the native watcher can before the reply (#345). */
+  watch?: boolean;
 }
-export interface FakeState { calls: Array<[string, Record<string, unknown>]>; files: Record<string, string> }
+export interface FakeState {
+  calls: Array<[string, Record<string, unknown>]>;
+  files: Record<string, string>;
+  /** Deliver a host event to the listeners the shell registered. */
+  emit(event: string, payload: unknown): void;
+}
 declare global { interface Window { __fake: FakeState } }
 
 export const fakeEntry = (id: string, name: string, dir: string): FakeEntry => ({ id, name, dir, path: `${dir}\\${name}`, at: 1 });
@@ -38,7 +45,15 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       recent: [...(seed.recent ?? [])], pinned: [...(seed.pinned ?? [])], projects: [...(seed.projects ?? [])],
       seen: new Set<string>(),
     };
-    const fake: FakeState = { calls: [], files: {} };
+    const generations: Record<string, number> = {};
+    const callbacks = new Map<number, (payload: unknown) => void>();
+    const listeners = new Map<string, number[]>();
+    const emit = (event: string, payload: unknown): void => {
+      for (const id of [...(listeners.get(event) ?? [])]) {
+        callbacks.get(id)?.({ event, id: 0, payload });
+      }
+    };
+    const fake: FakeState = { calls: [], files: {}, emit };
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
@@ -47,6 +62,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         const launch = (seed.pending ?? []).splice(0).map(([name, text], index) => {
           const token = `p${index}`.padEnd(32, "0");
           fake.files[token] = text;
+          generations[token] = 0;
           return { name, text, bytes: text.length, token, path: `C:\\work\\${name}`, dir: "C:\\work", encoding: "utf-8", eol: "lf" };
         });
         return { documents: launch, errors: [], canceled: false };
@@ -61,8 +77,22 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
           lines[patch.line - 1] = patch.replace;
         }
         fake.files[token as string] = lines.join("\n");
-        return { outcome: "saved", generation: ++saved, text: fake.files[token as string] };
+        const generation = ++saved;
+        generations[token as string] = generation;
+        // The native watcher can report the write before this reply reaches the shell.
+        if (seed.watch) emit("mdviewer:files-changed", [token]);
+        return { outcome: "saved", generation, text: fake.files[token as string] };
       },
+      // Host re-read after a change notification (reload.rs settle): our own write echoes the
+      // text with the new generation while the webview still holds the old generation.
+      read_document: ({ token, adopt, generation }) => {
+        const text = fake.files[token as string];
+        if (text === undefined) return { outcome: "failed", code: "revoked" };
+        const current = generations[token as string] ?? 0;
+        if (current === generation) return { outcome: "unchanged" };
+        return { outcome: "changed", text: adopt ? text : null, generation: current, encoding: "utf-8", eol: "lf" };
+      },
+      "plugin:event|unlisten": () => null,
       session_restore: () => empty,
       library_list: () => ({ recent: state.recent, pinned: state.pinned, projects: state.projects }),
       library_read_template: ({ id }) => {
@@ -83,7 +113,12 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         }
         const [name, text] = seed.texts?.[id as string] ?? ["missing.md", "# Missing\n"];
         state.seen.add(id as string);
-        const document = { name, text, bytes: text.length, token: (id as string).padEnd(32, "0"), path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
+        const token = (id as string).padEnd(32, "0");
+        if (generations[token] === undefined) {
+          fake.files[token] = text;
+          generations[token] = 0;
+        }
+        const document = { name, text, bytes: text.length, token, path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
         return { documents: [document], errors: [], canceled: false };
       },
       library_pin: ({ id }) => {
@@ -109,13 +144,21 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
-      "plugin:event|listen": () => ++callback,
+      "plugin:event|listen": ({ event, handler }) => {
+        const id = ++callback;
+        listeners.set(event as string, [...(listeners.get(event as string) ?? []), handler as number]);
+        return id;
+      },
     };
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
         metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
-        transformCallback: () => ++callback,
+        transformCallback: (fn: (payload: unknown) => void) => {
+          const id = ++callback;
+          callbacks.set(id, fn);
+          return id;
+        },
         convertFileSrc: (path: string) => path,
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
           // Byte bodies (Save) are not recorded; only command names and object arguments.

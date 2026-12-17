@@ -28,7 +28,8 @@ async function centreTask(page: Page): Promise<number> {
 async function expectStill(page: Page, top: number): Promise<void> {
   await readyReader(page, "Long");
   await page.waitForTimeout(300); // let late upgrades and focus settle
-  expect(Math.abs(await offset(page) - top)).toBeLessThanOrEqual(1);
+  const now = await offset(page);
+  expect(Math.abs(now - top), `scroll offset ${top} -> ${now}`).toBeLessThanOrEqual(1);
 }
 
 test("in memory: a toggle, a choice and a field keep the scroll offset (#334)", async ({ page }) => {
@@ -71,5 +72,19 @@ test.describe("bound file (native line patch)", () => {
     await expect.poll(() => page.evaluate(() => Object.values(window.__fake.files)[0])).toBe(LONG);
     await expectStill(page, top);
     await expect(page.getByRole("checkbox", { name: /middle task \(To do\)/ })).toBeVisible();
+  });
+});
+
+test.describe("bound file whose write echoes before the patch reply (#345)", () => {
+  test.beforeEach(async ({ page }) => { await installFakeHost(page, { pending: [["long.md", LONG]], watch: true }); });
+
+  test("a watcher echo that arrives before the reply keeps the scroll offset", async ({ page }) => {
+    await page.goto("/desktop.html");
+    await readyReader(page, "Long");
+    const top = await centreTask(page);
+    await page.getByRole("checkbox", { name: /middle task/ }).click();
+    await expectStill(page, top);
+    await expect.poll(() => page.evaluate(() => Object.values(window.__fake.files)[0])).toContain("- [x] middle task");
+    await expect(page.locator(".am-notice").getByRole("button", { name: "Undo" })).toBeVisible();
   });
 });
