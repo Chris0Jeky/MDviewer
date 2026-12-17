@@ -366,4 +366,41 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(zero.markdown).not.toContain("```");
     expect(zero.markdown).not.toContain("first");
   });
+
+  it("closes an unclosed or cut Markdown cell fence so later cells and notices stay outside it", () => {
+    const cells = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "```js\nconst a = 1" },
+        { cell_type: "code", execution_count: 1, source: "print('next')", outputs: [] },
+      ],
+    });
+    const view = toReadable(cells, "notebook", { fileName: "fence.ipynb" });
+    expect(view.truncated).toBe(false);
+    expect(view.markdown).toContain("```js\nconst a = 1\n```");
+    const root = rendered(view.markdown);
+    const pres = [...root.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, ""));
+    expect(pres).toEqual(["const a = 1", "print('next')"]);
+    expect(strongTexts(root)).toEqual(["In [1]"]);
+    expect(root.querySelector("pre")?.textContent).not.toContain("In [1]");
+
+    const cut = toReadable(cells, "notebook", { fileName: "fence.ipynb", maxLines: 1 });
+    expect(cut.truncated).toBe(true);
+    expect(cut.markdown).toContain("```js\n```");
+    expect(cut.markdown).toContain("Showing 1 of ");
+    const cutRoot = rendered(cut.markdown);
+    expect([...cutRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").trim())).toEqual([""]);
+    expect(cutRoot.querySelector("code")?.textContent ?? "").not.toContain("Showing 1");
+    expect(textOf(cutRoot)).toContain("Showing 1 of ");
+
+    const tilde = toReadable(JSON.stringify({
+      nbformat: 4, metadata: {},
+      cells: [
+        { cell_type: "markdown", source: "~~~\nopen" },
+        { cell_type: "markdown", source: "after" },
+      ],
+    }), "notebook", { fileName: "tilde.ipynb" });
+    expect(tilde.markdown).toContain("~~~\nopen\n~~~");
+    expect(textOf(rendered(tilde.markdown))).toContain("after");
+  });
 });

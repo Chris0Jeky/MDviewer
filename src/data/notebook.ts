@@ -344,6 +344,25 @@ function cellLineCount(cell: Cell): number {
   return total;
 }
 
+/** A closing fence for a fenced code block left open by these Markdown lines, or null. */
+function closingFence(lines: readonly string[]): string | null {
+  let open: { char: string; length: number } | null = null;
+  for (const line of lines) {
+    if (!open) {
+      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (!match) continue;
+      const marker = match[1]!;
+      // A backtick fence's info string may not contain a backtick (CommonMark).
+      if (marker.charAt(0) === "`" && match[2]!.includes("`")) continue;
+      open = { char: marker.charAt(0), length: marker.length };
+    } else {
+      const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
+      if (close && close[1]!.charAt(0) === open.char && close[1]!.length >= open.length) open = null;
+    }
+  }
+  return open ? open.char.repeat(open.length) : null;
+}
+
 export function notebookView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
   const parsed = parseJson(text);
   const invalid = (problem: Problem, problems: Problem[]): Readable => {
@@ -533,7 +552,13 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
     const take = Math.min(need, remaining);
 
     if (cell.kind === "markdown") {
-      if (take > 0) lens.line(cell.lines.slice(0, take).join("\n"), cell.path);
+      if (take > 0) {
+        const shown = cell.lines.slice(0, take);
+        const closing = closingFence(shown);
+        // A cell's unclosed fence (or one cut by maxLines) must end here so it cannot swallow
+        // later cells, labels or the truncation notice.
+        lens.line(closing ? `${shown.join("\n")}\n${closing}` : shown.join("\n"), cell.path);
+      }
       if (cell.lines.length) lens.line();
     } else if (cell.kind === "raw") {
       const shown = textLines(cell.source).slice(0, take);
