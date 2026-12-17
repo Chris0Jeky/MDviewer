@@ -20,9 +20,8 @@ editor loads only when you edit, and pagination only when you choose Export PDF�
 [Download/build instructions, shortcuts and current limits](docs/WINDOWS_DESKTOP.md).
 
 **Next development:** [prioritized work and acceptance criteria](docs/FUTURE_WORK.md),
-tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Save/Save As and
-optional crash recovery have reviewed designs and remain implementation work; the current app saves explicit
-copies and keeps open documents in memory.
+tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [Save and Save As](docs/design/FILE_LIFECYCLE.md) are implemented. Optional crash recovery
+remains design-only; unsaved edits stay in memory. The web app still downloads an explicit Markdown copy.
 
 - [What it is](#what-it-is)
 - [Why it exists](#why-it-exists)
@@ -42,7 +41,7 @@ copies and keeps open documents in memory.
 
 ## What it is
 
-MDviewer is a **local-first Markdown editor and paginated PDF preview**. Write in the source pane, drop a `.md` / `.markdown` file, paste Markdown, or use the file picker. JSON, JSON Lines, YAML, TOML, CSV/TSV and plain text files (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.txt`, `.log`) open as a **readable view**: tables, sections and an overview derived on the device, while Edit and Save keep the raw text ([Readable data](docs/design/READABLE_DATA.md)). The preview is the real page geometry — A4 or US Letter, with the breaks you will get in the PDF.
+MDviewer is a **local-first Markdown editor and paginated PDF preview**. Write in the source pane, drop a `.md` / `.markdown` file, paste Markdown, or use the file picker. JSON, JSON Lines, YAML, TOML, CSV/TSV and plain text files (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.txt`, `.log`) open as a **readable view**: tables, sections and an overview derived on the device, while Edit and Save keep the raw text. HTML files (`.html`, `.htm`) show their body sanitized: no scripts, styles or remote resources ever run or load ([Readable data](docs/design/READABLE_DATA.md)). The preview is the real page geometry — A4 or US Letter, with the breaks you will get in the PDF.
 
 The web app runs entirely in the browser; the experimental Windows distribution uses a local WebView2 window. Document text, file names, headings, URLs and exports never leave the device. PDFs you open are read and drawn on the device by a bundled PDF engine (PDFium, loaded from the app itself only when you open a PDF); scripts and launch actions inside a PDF never run. Apart from explicit user-requested Markdown/PDF saves, app-managed user state consists of a small settings object in `localStorage` (`mdviewer.settings.v1`) and the public-site SDK keys described below. The PWA separately caches application assets for offline use. There is no conversion API, no automatic document storage, and no account.
 
@@ -117,7 +116,10 @@ Only what the code actually does:
 - **Templates on Windows.** **New from template…** (More menu and command palette) lists the Markdown files in the `templates/` folder of your pinned projects, asks once for each `{{name}}` placeholder (`{{date}}`, `{{time}}` and `{{title}}` fill themselves), and opens the result as an untitled note in **Edit**; **Save As** chooses where it goes. A typed value is inserted as written, and a placeholder you leave empty stays as written. The template file is only read.
 - **Library on Windows.** Recent files, pinned files and pinned project folders, with the Markdown files of a project listed newest first. Data files (JSON, YAML, TOML, CSV and the like) inside a `.claude`, `.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files; credential files such as `auth.json` are never listed, and checkouts under `.claude/worktrees` are not scanned.
 - **No-slice pagination.** Code blocks, figures, tables and callouts stay on one page when they fit. Oversize blocks shrink slightly (≤ 1.15×) or split cleanly; tables repeat their header. List items fragment like paragraphs so a long checklist does not leave half-blank sheets.
-- **Read PDFs.** Drop a PDF (or pick one in the browser) to read it in its own tab: pages drawn on demand, selectable and copyable text, Find (`Ctrl+F`), bookmarks in the outline panel, page thumbnails, zoom, page jumps, and a password prompt for protected files (the password stays in memory). Links to web pages open through the same confirm path as Markdown links; other PDF actions are shown and never run. Editing PDFs is being built in slices ([PDF workbench](docs/design/PDF_WORKBENCH.md)).
+- **Read PDFs (Windows app; the web gets it with the companion shell).** Open a PDF (Open…, the Library, Open with, or drop it on the window) to read it in its own tab: pages drawn on demand, selectable and copyable text, Find (`Ctrl+F`), bookmarks in the outline panel, page thumbnails, zoom, page jumps, and a password prompt for protected files (the password stays in memory). Links to web pages open through the same confirm path as Markdown links; other PDF actions are never run. **Pages:** drag thumbnails to reorder, rotate, delete, duplicate, insert blank pages, images (PNG,
+JPEG) or pages from other PDFs, extract pages to a new PDF, undo and redo, and **Save a copy**. Pages
+are copied, never re-rendered; a copy after a delete is rewritten in full so the deleted pages are
+gone from the file. More editing comes in slices ([PDF workbench](docs/design/PDF_WORKBENCH.md)).
 - **Live split workspace.** Markdown / Split / Preview. A syntax-coloured source pane (`textarea` over a Shiki backdrop) beside the paginated pages. The divider is draggable and keyboard-operable; the ratio persists. Switching views does not re-render or re-paginate. The editing surface is stripped out of the printed PDF.
 - **New documents on Windows.** **New** (`Ctrl+N`) opens a blank note in **Edit**, beside its live preview, with an available `Untitled.md` name, and keeps existing documents open. **Export PDF…** loads the paginated workspace on demand; **Reading view** returns with your open documents and edits preserved.
 - **Find and Replace.** Choose **Find** or press `Ctrl/Cmd+F` in the source workspace. Search literal text, match case, see result counts and wrap through matches; the current match stays visibly marked while Find keeps keyboard focus. `Ctrl/Cmd+H` opens replacement controls. In the Find field, `Enter` / `Shift+Enter` moves forward / backward and `Escape` returns to the source. Replace all is one undoable edit. Reader and Preview-only modes keep the host's normal Find.
@@ -128,7 +130,7 @@ Only what the code actually does:
 - **Syntax-highlighted code** via [Shiki](https://shiki.style/) — TextMate grammars, six theme families (GitHub, VS Code, Nord, Min, One, Catppuccin), each a light/dark pair. Print forces the light side. Optional CSS line numbers. Unknown fence languages fall back to plain text and surface a warning.
 - **Math** via [KaTeX](https://katex.org/) (inline and display). Bad TeX renders as a red inline error instead of aborting the document.
 - **Diagrams** via [Mermaid](https://mermaid.js.org/) — rendered to a fixed-size SVG *before* pagination measures heights, then sanitized again. Print stays on the light diagram theme.
-- **Callouts** — `:::note`, `:::tip`, `:::warning`, `:::danger`.
+- **Callouts** — `:::note`, `:::tip`, `:::warning`, `:::danger`, and GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` on a quote's first line).
 - **Footnotes** collected at the foot of the page that cites them (Paged.js `float: footnote`), with citation hrefs repaired after preview.
 - **Table of contents** with real `target-counter` page numbers. An author-placed `[[toc]]` stays put; otherwise a TOC is synthesized after the first `h1`.
 - **Task lists**, block quotes, and markdown-it's typographer (quotes, dashes). Pipe tables in the sample and fixtures render as real `<table>`s and are treated as atomic blocks.
@@ -136,7 +138,7 @@ Only what the code actually does:
 - **Screen chrome only:** light / dark / sepia. Does not recolour the page sheets or the PDF.
 - **Preview zoom** — Fit / 100% / 50%. Paint-only (`transform: scale`); it never changes page breaks. A pinned page chip tracks which sheet you are on.
 - **Ingestion.** Drag-and-drop, paste, file picker, or **Open Markdown** (`Ctrl/Cmd+O`). Non-Markdown files are skipped with a banner; reads that fail are reported as unreadable, not as the wrong type. Soft confirm at 250 kB; hard refuse at 25 MB.
-- **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact in-memory text to a file. It does not persist the document in the app. On the Windows app, **Save** (`Ctrl+S`) and **Save As** (`Ctrl+Shift+S`) write the open document back to its own file, keeping its encoding and line endings, and refuse to overwrite a file another program changed; **Save Markdown** stays a copy.
+- **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact in-memory text to a file. It does not persist the document in the app. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
 - **Close recovery.** Undo the latest close in this tab. Reload or closing the tab clears it. No history store.
 - **Installable PWA** with a prompt-based update (never an unattended swap under a live document) and a Workbox precache of the lazy feature chunks and KaTeX fonts, so Print and math still work offline.
 - **Sanitized HTML.** `markdown-it` runs with `html: true` for KaTeX/Mermaid output; every fragment is run through DOMPurify and a second pass that strips automatic remote-resource loads. Embedded raster data URLs are the only images allowed in the browser; the Windows app also shows local images a document references by a relative path (PNG, JPEG, GIF, WebP, SVG as an image; `../` may reach elsewhere on the same drive), read from disk, never fetched, and shown only in its own window.
@@ -271,7 +273,7 @@ From [`docs/Project_Roadmap.md`](docs/Project_Roadmap.md) and the open GitHub is
 | --- | --- | --- |
 | P0 Scaffolding | Done | Repo, Vite/Vitest/Playwright, pinned design specs |
 | P1 Core pipeline | Done | Render → paginate → both export paths; no-slice e2e; Gate 3 (manual Chrome PDF inspection) accepted |
-| P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress and second-engine/accessibility regressions are shipped. File ownership/recovery implementation and human acceptance remain in [Future work](docs/FUTURE_WORK.md). |
+| P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress, second-engine/accessibility regression coverage and Windows Save/Save As are shipped. Optional crash recovery remains design-only; see [Future work](docs/FUTURE_WORK.md) and the [QA charters](docs/qa/ACCEPTANCE.md) for remaining work. |
 | P3 Hardening and distribution | In progress | Windows reader/installer preview, sanitization, offline PDF qualification and performance tooling are shipped. [#169](https://github.com/Chris0Jeky/MDviewer/issues/169) retains native acceptance; [#201](https://github.com/Chris0Jeky/MDviewer/issues/201)/[#202](https://github.com/Chris0Jeky/MDviewer/issues/202) track cancellation and measured responsiveness. Live/PWA acceptance is agent QA work ([acceptance](docs/qa/ACCEPTANCE.md)); the first automated promotion remains a human gate (AI-9). |
 | P4 Stretch | Deferred | Extra paper sizes/orientations; custom user themes |
 

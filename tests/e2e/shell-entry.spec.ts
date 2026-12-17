@@ -13,7 +13,11 @@ test("the web build serves the shell on the browser host beside the existing app
   await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
   await writeFile(page, "notes.md", Buffer.from("# Notes\r\n\r\nFirst.\r\n"));
   await page.evaluate(() => { window.__pick = ["notes.md"]; });
-  await page.keyboard.press("Control+O");
+  // Retry like chooseWithShortcut (#303): a lost key press must not hang the test.
+  await expect(async () => {
+    await page.keyboard.press("Control+O");
+    await page.waitForFunction(() => window.__pick.length === 0, undefined, { timeout: 5_000 });
+  }).toPass({ timeout: 45_000 });
   await expect(page.locator("#reader-document h1")).toHaveText("Notes");
   await expect(page.locator("#reader-save-state")).toHaveText("Saved");
   await page.keyboard.press("Control+e");

@@ -56,7 +56,7 @@ describe("browser host codec (mirrors file_policy.rs)", () => {
   });
 
   it("opens the native document extensions only", () => {
-    expect(["a.md", "B.MARKDOWN", "c.jsonl", "d.TSV", "e.log"].map(documentExtension)).toEqual(["md", "markdown", "jsonl", "tsv", "log"]);
-    expect(["a.html", "md", "a.md.exe", ".bashrc"].map(documentExtension)).toEqual([null, null, null, null]);
+    expect(["a.md", "B.MARKDOWN", "c.jsonl", "d.TSV", "e.log", "f.html", "g.HTM"].map(documentExtension)).toEqual(["md", "markdown", "jsonl", "tsv", "log", "html", "htm"]);
+    expect(["a.exe", "md", "a.md.exe", ".bashrc"].map(documentExtension)).toEqual([null, null, null, null]);
   });
 });

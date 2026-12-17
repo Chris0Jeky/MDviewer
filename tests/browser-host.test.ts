@@ -93,10 +93,10 @@ describe("browser host: open and save", () => {
   });
 
   it("refuses unsupported types and over-limit files per file, opening the rest", async () => {
-    pick = [new FakeHandle("a.html", utf8("<p>")), new FakeHandle("b.md", utf8("# B\n")), new FakeHandle("c.md", new Uint8Array([0xc3, 0x28]))];
+    pick = [new FakeHandle("a.exe", utf8("<p>")), new FakeHandle("b.md", utf8("# B\n")), new FakeHandle("c.md", new Uint8Array([0xc3, 0x28])), new FakeHandle("d.html", utf8("<p>Hi</p>"))];
     const batch = await host.open();
-    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md"]);
-    expect(batch.errors.map(error => error.name)).toEqual(["a.html", "c.md"]);
+    expect(batch.documents.map(doc => doc.name)).toEqual(["b.md", "d.html"]);
+    expect(batch.errors.map(error => error.name)).toEqual(["a.exe", "c.md"]);
   });
 
   it("Save writes the editor's LF text back in the file's encoding and endings, byte for byte", async () => {
@@ -404,5 +404,33 @@ describe("browser host: following the file (W3)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("browser host: PDFs (PDF_WORKBENCH.md, P1b)", () => {
+  const pdf = utf8("%PDF-1.7\n1 0 obj\n<< >>\nendobj\n%%EOF\n");
+
+  it("opens a PDF as kind pdf without decoding it, reads its bytes by token, and forgets it on release", async () => {
+    const handle = new FakeHandle("report.PDF", pdf);
+    pick = [handle];
+    const batch = await host.open();
+    expect(batch.errors).toEqual([]);
+    const doc = batch.documents[0]!;
+    expect(doc).toMatchObject({ name: "report.PDF", text: "", kind: "pdf", bytes: pdf.length });
+    expect(Array.from(await host.readPdf(doc.token!))).toEqual(Array.from(pdf));
+    // A PDF token is not a text binding: Save refuses it.
+    expect(await host.saveDocument(doc.token!, 0, "text", true)).toMatchObject({ outcome: "failed" });
+    await host.releasePdf(doc.token!);
+    await expect(host.readPdf(doc.token!)).rejects.toThrow("revoked");
+  });
+
+  it("refuses a file named .pdf that is not a PDF, and a PDF changed after it was opened", async () => {
+    const fake = new FakeHandle("fake.pdf", utf8("# not a pdf"));
+    const real = new FakeHandle("real.pdf", pdf);
+    pick = [fake, real];
+    const batch = await host.open();
+    expect(batch.errors).toEqual([{ name: "fake.pdf", message: "This file is not a PDF." }]);
+    real.outside(utf8("%PDF-1.7\nchanged\n"));
+    await expect(host.readPdf(batch.documents[0]!.token!)).rejects.toThrow("changed");
   });
 });

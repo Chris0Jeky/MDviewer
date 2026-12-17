@@ -4,6 +4,7 @@ import {
 } from "../../render/actionable";
 import type { PatchResult } from "../native";
 import type { ReaderDocument } from "../session";
+import { controlKey } from "./controls";
 
 /**
  * Actionable Markdown write-back in the reader (A3; contract "Write-back"). A bound document
@@ -13,7 +14,13 @@ import type { ReaderDocument } from "../session";
  */
 export interface Notice {
   text: string;
-  action?: { label: string; run(): void };
+  /**
+   * `keys` names the shortcut that runs the action too (shown beside it and in aria-keyshortcuts).
+   * `focusKey` identifies the control the notice is about: focus returns there if the notice
+   * closes while focused.
+   */
+  action?: { label: string; keys?: string; run(): void };
+  focusKey?: string;
 }
 
 export interface WritebackDeps {
@@ -61,6 +68,8 @@ export function createWriteback(deps: WritebackDeps): {
   forget(): void;
   /** Resolves when no host write is in flight (Edit waits for it before showing the text). */
   settled(): Promise<void>;
+  /** Undo the last saved change while its notice could still offer it (Ctrl+Z in the reader, #335). */
+  undoLast(): boolean;
 } {
   let last: LastSave | null = null;
   let busy = false;
@@ -124,7 +133,7 @@ export function createWriteback(deps: WritebackDeps): {
       const patched = patches.find(patch => patch.line === control.line) ?? patches[0]!;
       last = { docId: doc.id, token: doc.binding!.token, name: doc.name, control, line: patched.replace, before: patched.expect, after: patched.replace, action, undo: inversePatches(patches) };
       const saved = last;
-      deps.notice({ text: describe(control, action), action: { label: "Undo", run: () => { void undo(saved); } } });
+      deps.notice({ text: describe(control, action), action: { label: "Undo", keys: "Ctrl+Z", run: () => { void undo(saved); } }, focusKey: controlKey(control) });
     } finally { end(); }
   }
 
@@ -157,8 +166,11 @@ export function createWriteback(deps: WritebackDeps): {
     if (!found || spanValue(found.control) !== spanValue(saved.control)) return;
     // Another program wrote the old value back while the Undo notice could still show.
     last = null;
-    deps.notice({ text: "Another program overwrote this change.", action: { label: "Apply again", run: () => { void change(found.control, saved.action, saved); } } });
+    deps.notice({ text: "Another program overwrote this change.", action: { label: "Apply again", run: () => { void change(found.control, saved.action, saved); } }, focusKey: controlKey(found.control) });
   }
 
-  return { change, checkOverwritten, forget: () => { last = null; }, settled: () => inFlight };
+  return {
+    change, checkOverwritten, forget: () => { last = null; }, settled: () => inFlight,
+    undoLast: () => { if (!last || busy) return false; void undo(last); return true; },
+  };
 }

@@ -165,13 +165,21 @@ let picks = 0;
 export async function openFiles(page: Page, files: Array<{ name: string; text: string } | { name: string; bytes: Buffer }>,
   open?: (() => Promise<void>) | "shortcut"): Promise<void> {
   if (onBrowserHost()) {
-    // Each pick gets its own folder: two picks of "notes.md" are two files, as two copies are on the fallback path.
-    const folder = `pick-${++picks}`;
-    for (const file of files) await writeFile(page, `${folder}/${file.name}`, bytesOf(file));
-    await page.evaluate(paths => { window.__pick = paths; }, files.map(file => `${folder}/${file.name}`));
-    await (typeof open === "function" ? open() : page.keyboard.press("Control+O"));
-    // Like the file chooser path: return once the picker has handed over the files.
-    await page.waitForFunction(() => window.__pick.length === 0);
+    // Each file gets its own folder: two picks (or two same-name files in one pick) of
+    // "notes.md" are two files, as copies are on the fallback path, never one shared OPFS file.
+    const paths: string[] = [];
+    for (const file of files) {
+      const path = `pick-${++picks}/${file.name}`;
+      await writeFile(page, path, bytesOf(file));
+      paths.push(path);
+    }
+    await page.evaluate(pickedPaths => { window.__pick = pickedPaths; }, paths);
+    // Retry the press and the __pick consumption until the picker hands over the files,
+    // as chooseWithShortcut does for a real chooser (#303) — a lost press must not hang.
+    await expect(async () => {
+      await (typeof open === "function" ? open() : page.keyboard.press("Control+O"));
+      await page.waitForFunction(() => window.__pick.length === 0, undefined, { timeout: 5_000 });
+    }).toPass({ timeout: 45_000 });
     return;
   }
   const picked = files.map(file => ({ name: file.name, mimeType: mimeOf(file.name), buffer: bytesOf(file) }));

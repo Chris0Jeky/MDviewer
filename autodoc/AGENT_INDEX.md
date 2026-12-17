@@ -37,7 +37,7 @@ Export click → capture document id/name/text and settings NOW
 | Windows continuous reader and lazy workspace handoff | `src/desktop/{main,documents,commands,panels,session,render,workspace,native}.ts`, `desktop.html`, `vite.desktop.config.ts` | `tests/desktop-{session,lifetime,foundations}.test.ts`, `tests/desktop-e2e/` (including bounded Undo recovery), spec §14; `docs/WINDOWS_DESKTOP.md` |
 | Host contract (web parity W0): every platform call goes through one typed `Host` | `src/desktop/native.ts` (`Host`, result types, `native`), `src/desktop/hosts/tauri.ts` (`tauriHost`, the only `invoke` caller) | Desktop e2e against the shared in-memory IPC fake `tests/desktop-e2e/fakeHost.ts` (`installFakeHost`, `fakeCalls`); `docs/design/2026-11-13-complete-push.md` Track W |
 | Browser host (web parity W1): open and Save over the File System Access API, fallbacks elsewhere | `src/desktop/hosts/browser.ts` (`browserHost`), `src/desktop/hosts/codec.ts` (TS mirror of `file_policy.rs` encode/decode), selection in `src/desktop/native.ts` (`--mode webhost` / `VITE_MDV_BROWSER_HOST`), `npm run webhost:build` | `tests/browser-{codec,host}.test.ts`, `tests/webhost-e2e/` (`playwright.webhost.config.ts`: OPFS handles in Chromium, fallback in Firefox), CI job `webhost` (also guards that `dist-desktop` has no browser host); `docs/design/WEB_HOST.md` |
-| The shell on the web (web parity W2a): second web entry `/desktop.html` on the browser host | `vite.config.ts` (`rollupOptions.input.shell`, `VITE_MDV_BROWSER_HOST`), `desktop.html` | `tests/e2e/shell-entry.spec.ts`; the whole `tests/desktop-e2e/` suite as project `webhost-desktop` (`playwright.webhost.config.ts`; `onBrowserHost`, `installPickers`, `saveCopy` in `tests/desktop-e2e/helpers.ts`) |
+| The shell on the web (web parity W2a): second web entry `/desktop.html` on the browser host | `vite.config.ts` (`rollupOptions.input.shell`, `VITE_MDV_BROWSER_HOST`, `VITE_MDV_REGISTER_SW`, `.wasm` precache), `desktop.html`, `src/desktop/pwa.ts` (web-build-only SW registration, stubbed in `vite.desktop.config.ts`; reload guard `reloadForUpdate` in `src/desktop/main.ts`) | `tests/e2e/shell-entry.spec.ts`, `tests/e2e/offline.spec.ts` (preview-only: direct shell visit + offline PDF); the whole `tests/desktop-e2e/` suite as project `webhost-desktop` (`playwright.webhost.config.ts`; `onBrowserHost`, `installPickers`, `saveCopy` in `tests/desktop-e2e/helpers.ts`) |
 | Native file/URL/export capabilities, single-instance forwarding and Windows artifacts | `src-tauri/`, `.github/workflows/desktop.yml`, `scripts/desktop-{smoke.ps1,native-licenses.mjs}` | Native Rust tests, actual Windows smoke; `src-tauri/README.md`; no webview filesystem/shell access |
 | App orchestration, parsed-fence grammar preparation, captured export inputs, completed-render eligibility, update reload decision | `src/app/App.ts` | `tests/app-fence-languages.test.ts`, `tests/app-export-fence.test.ts`, `tests/app-export-lifetime.test.ts`; spec §§3,5,9 |
 | Document memory, atomic `addBatch` imports and serialized/coalesced render-host leases | `src/app/state.ts` | `tests/state.test.ts`, `tests/render-lease.test.ts` |
@@ -74,7 +74,7 @@ Export click → capture document id/name/text and settings NOW
 | Paged.js lifecycle, handlers, CSS, in-context measurement, shrink (Tier 3) and split (Tier 4) tiers, completeness audit and recovery | `src/paginate/{paginate,handler,cssBuilder,measure,shrinkToFit}.ts` | `tests/paginate-completeness.test.ts`, `tests/e2e/nocutoff.spec.ts`, `tests/e2e/pagination-completeness.spec.ts` |
 | Vector / raster PDF | `src/export/{print,download,footnoteMarkers}.ts` | `tests/export-download.test.ts`, `tests/raster-{content-clone,styles-ready,footnote-markers}.test.ts`, `tests/e2e/export.spec.ts`, `tests/e2e/raster-resolution.spec.ts` (preview isolation), `tests/e2e/raster-{visual,footnotes,styles-ready}.spec.ts` (saved pixels, CSS delay/failure recovery and damage controls); spec §§5,10 and `docs/PDF_VISUAL_REGRESSION.md` |
 | Offline raster capture document and CSS ownership | `src/export/offlineCapture.ts`, `src/export/download.ts` | `tests/raster-offline-capture.test.ts`, `tests/e2e/raster-offline-frame.spec.ts`, existing saved-PDF pixels and real CSS/font cache-loss/no-save/retry in `tests/e2e/raster-{visual,styles-ready,fonts-ready}.spec.ts`; spec §§5,6,10; `docs/design/RASTER_OFFLINE_CAPTURE.md` |
-| Export progress and outcomes in every workspace view | `src/ui/ExportStatus.ts`, `src/app/App.ts`, `src/export/download.ts` | `tests/export-status.test.ts`, export-lifetime/download tests, `tests/e2e/export-status.spec.ts`; spec §§5,7 and `docs/design/EXPORT_STATUS.md` |
+| Export progress and outcomes in every workspace view | `src/ui/ExportStatus.ts`, `src/app/App.ts`, `src/export/download.ts` | `tests/export-status.test.ts`, export-lifetime/download tests, `tests/e2e/export-status.spec.ts`, `tests/e2e/export-cancel.spec.ts` (#201 cancellation: `App.cancelPdfExport`, `FallbackPdfOptions.signal`, `ExportCanceled`); spec §§5,7, `docs/design/EXPORT_STATUS.md`, `RASTER_OFFLINE_CAPTURE.md` |
 | Exact source download and filename | `src/export/markdown.ts` | `tests/markdown-download.test.ts`, `tests/e2e/workspace-design.spec.ts` |
 | Local Open/Save and optional desktop New keyboard adapter and hint | `src/ui/DocumentShortcuts.ts`, `src/main.ts` | `tests/document-shortcuts.test.ts`, `tests/e2e/document-shortcuts.spec.ts`; spec §§6-8 |
 | Action hierarchy, layout disclosure, source-save UI | `src/ui/Toolbar.ts`, `src/styles/workspace.css` | Workspace and existing export/editor E2E |
@@ -410,10 +410,16 @@ Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md`
 
 - `src/pdf/engine.ts`: the only PDFium caller (`openPdf`, `PdfDocument`, `PdfOpenError`, `heap`).
 - `src/pdf/view.ts` + `pdf.css`: the reading view (`mountPdf`); `src/pdf/index.ts` is the lazy entry.
+- `src/pdf/journal.ts` (P2): `PdfEdit`, `Journal`, `apply`, `describe`; page edits live on `PdfDocument`.
 - `src/desktop/pdfs.ts`: eager PDF tab store (`PdfTabs`, `isPdfFile`, `hasPdfSignature`, caps).
 - Shell wire-up in `src/desktop/main.ts`: `pdfShown`, `showPdf`, `closePdfView`, `openWebLink`, the
   PDF branches of `readFiles`, `activateDocument`, `closeDocumentById`, `resizeText`, `render`.
-- Tests: `tests/pdf-engine.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`.
+- Native (P1b): `src-tauri/src/commands/pdf.rs` (`read_pdf`, `release_pdf`, the PDF token registry),
+  `file_policy.rs` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES`, `is_pdf_name`, `has_pdf_signature`,
+  `Document.pdf`), `commands/open.rs` (`kind: "pdf"`, no watcher). `Host.readPdf` / `Host.releasePdf`
+  in `src/desktop/native.ts`, Tauri side in `src/desktop/hosts/tauri.ts`, `openNativePdfs` in `main.ts`.
+- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
+  `tests/desktop-e2e/pdf-native.spec.ts`, `tests/desktop-e2e/pdf-pages.spec.ts` (fake host: `pdfs` seed, `read_pdf`), Rust tests in `commands/pdf.rs`.
 
 ## Development dependency compatibility
 

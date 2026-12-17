@@ -78,6 +78,9 @@ test("desktop Find and Format retain usable source space together at 560×420", 
   await expect(page.locator(".workspace-shortcuts")).toBeHidden();
   await expect(page.locator(".workspace-privacy")).toBeVisible();
   await expect(page.locator(".workspace-privacy")).toContainText("Documents stay in memory");
+  // The role=status line carries Save Markdown failures, so it must stay visible here too.
+  await expect(page.locator(".workspace-session-status")).toBeVisible();
+  await expect(page.locator(".workspace-session-status")).toHaveAttribute("role", "status");
   await expect(page.getByRole("button", { name: "Save Markdown", exact: true })).toBeVisible();
   const source = (await input.boundingBox())!;
   expect(source.height).toBeGreaterThanOrEqual(60);
