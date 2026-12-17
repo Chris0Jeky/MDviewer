@@ -57,6 +57,7 @@ describe("input: isMarkdownFile", () => {
     expect(isMarkdownFile("feed.xml", "application/xml")).toBe(true);
     expect(isMarkdownFile("movie.srt", "")).toBe(true);
     expect(isMarkdownFile("movie.vtt", "text/vtt")).toBe(true);
+    expect(isMarkdownFile("demo.ipynb", "")).toBe(true);
   });
 
   it("rejects non-markdown extensions with non-markdown MIME", () => {
@@ -75,10 +76,11 @@ describe("input: classifyFiles", () => {
       fileOf("d.txt", "text/plain"),
       fileOf("e.xml", "application/xml"),
       fileOf("f.srt", ""),
+      fileOf("h.ipynb", ""),
       fileOf("g.ini", "text/plain"),
     ];
     const { accept, reject } = classifyFiles(files);
-    expect(accept.map((f) => f.name)).toEqual(["a.md", "b.markdown", "d.txt", "e.xml", "f.srt"]);
+    expect(accept.map((f) => f.name)).toEqual(["a.md", "b.markdown", "d.txt", "e.xml", "f.srt", "h.ipynb"]);
     expect(reject).toContain("c.png");
     expect(reject).toContain("g.ini");
   });
