@@ -252,32 +252,30 @@ pub(crate) async fn library_open(
     state: State<'_, DesktopState>,
     id: String,
 ) -> Result<OpenBatch, String> {
+    let epoch = state.epoch();
     let started = clears();
     let path = with_library(&app, |library| library.ids.path(&id).map(Path::to_path_buf))
         .ok_or("This library entry is no longer available.")?;
+    let mut reservation = crate::commands::pdf::reserve(crate::file_policy::count_pdf_paths(
+        std::slice::from_ref(&path),
+    ));
+    let pdf_slots = reservation.slots();
+    let slot = crate::commands::pdf::acquire_read_slot().await;
     let read = path.clone();
     let batch = tauri::async_runtime::spawn_blocking(move || {
-        crate::file_policy::read_batch_with_pdf_limit(
-            [read],
-            capture_revision,
-            crate::commands::pdf::free_slots(),
-        )
+        let _slot = slot;
+        crate::file_policy::read_batch_with_pdf_limit([read], capture_revision, pdf_slots)
     })
     .await
     .map_err(|_| "The file could not be read. Try opening it again.".to_string())?;
     let opened = !batch.documents.is_empty();
-    let batch = OpenBatch::from_read_batch(
-        batch,
-        &mut state
-            .registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
-    .follow(&state);
+    let batch = OpenBatch::for_page(batch, &state, epoch, Some(&mut reservation));
     if opened {
         let at = library::now_ms();
         with_library(&app, |library| {
-            library.record_opens(started, std::slice::from_ref(&path), at, true)
+            if state.epoch() == epoch {
+                library.record_opens(started, std::slice::from_ref(&path), at, true);
+            }
         });
     }
     Ok(batch)
@@ -454,6 +452,7 @@ pub(crate) async fn session_record(
     state: State<'_, DesktopState>,
     tokens: Vec<String>,
 ) -> Result<(), String> {
+    let epoch = state.epoch();
     let paths: Vec<PathBuf> = {
         let registry = state
             .registry
@@ -465,12 +464,17 @@ pub(crate) async fn session_record(
             .filter_map(|token| registry.get(&token).map(|binding| binding.path.clone()))
             .collect()
     };
+    if state.epoch() != epoch {
+        return Ok(());
+    }
     let at = library::now_ms();
     // Awaited, so a record sent while the window closes is on disk before exit.
     tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopState>();
         with_library(&app, |library| {
-            // With reopen off, no session is kept at all.
-            if library.store.restore_off {
+            // With reopen off, no session is kept; a record from a page that has since
+            // (re)loaded must not overwrite the new page's session.
+            if state.epoch() != epoch || library.store.restore_off {
                 return;
             }
             library.store.record_session(&paths, at);
@@ -493,6 +497,7 @@ pub(crate) async fn session_restore(
     app: AppHandle,
     state: State<'_, DesktopState>,
 ) -> Result<OpenBatch, String> {
+    let epoch = state.epoch();
     let (open, free) = {
         let registry = state
             .registry
@@ -518,27 +523,28 @@ pub(crate) async fn session_restore(
         .map_err(|_| "The last session could not be read.".to_string())?
     };
     let attempted = restore.clone();
+    let mut reservation =
+        crate::commands::pdf::reserve(crate::file_policy::count_pdf_paths(&attempted));
+    let pdf_slots = reservation.slots();
+    let slot = crate::commands::pdf::acquire_read_slot().await;
     let batch = tauri::async_runtime::spawn_blocking(move || {
-        crate::file_policy::read_batch_with_pdf_limit(
-            restore,
-            capture_revision,
-            crate::commands::pdf::free_slots(),
-        )
+        let _slot = slot;
+        crate::file_policy::read_batch_with_pdf_limit(restore, capture_revision, pdf_slots)
     })
     .await
     .map_err(|_| "The last session could not be reopened.".to_string())?;
     let reopened: Vec<PathBuf> = batch.documents.iter().map(|doc| doc.path.clone()).collect();
     with_library(&app, |library| {
-        library.store.settle_restore(&attempted, &reopened, is_gone)
+        if state.epoch() == epoch {
+            library.store.settle_restore(&attempted, &reopened, is_gone);
+        }
     });
-    Ok(OpenBatch::from_read_batch(
+    Ok(OpenBatch::for_page(
         batch,
-        &mut state
-            .registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
-    .follow(&state))
+        &state,
+        epoch,
+        Some(&mut reservation),
+    ))
 }
 
 #[derive(Serialize)]

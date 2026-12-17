@@ -97,7 +97,7 @@ impl Registry {
         self.bindings.remove(token);
     }
 
-    /// Drop every binding (a webview reload or crash loses every token it held).
+    /// Drop every binding (a webview page (re)load loses every token it held).
     pub fn clear(&mut self) {
         self.bindings.clear();
     }

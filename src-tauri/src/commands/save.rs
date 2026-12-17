@@ -447,6 +447,7 @@ pub(crate) async fn save_document_as(
     state: State<'_, DesktopState>,
     request: Request<'_>,
 ) -> Result<SaveResult, String> {
+    let epoch = state.epoch();
     let body = parse(&request)?;
     // A token that no longer names a binding is refused before any dialog opens.
     if let Some(token) = &body.token {
@@ -488,7 +489,7 @@ pub(crate) async fn save_document_as(
     };
     let registry = state.registry.clone();
     let previous = token.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let mut result = tauri::async_runtime::spawn_blocking(move || {
         save_to_path(
             &registry,
             token.as_ref(),
@@ -500,15 +501,29 @@ pub(crate) async fn save_document_as(
     })
     .await
     .map_err(|_| "The save could not complete. Your text is still open.".to_string())?;
-    if let SaveResult::Saved {
-        token: new, path, ..
-    } = &result
-    {
+    let saved = match &result {
+        SaveResult::Saved { token, path, .. } => Some((token.clone(), path.clone())),
+        _ => None,
+    };
+    if let Some((new, path)) = saved {
+        let current = match &new {
+            Some(new) => state.follow_if_current(new, Path::new(&path), epoch),
+            None => state.epoch() == epoch,
+        };
+        if !current {
+            // A page (re)load cleared the registries while the dialog or write was in flight.
+            // Remove any token the write registered so nothing outlives the old page.
+            if let Some(new) = &new {
+                lock(&state.registry).revoke(new);
+                state.unfollow(new);
+            }
+            if let SaveResult::Saved { token, .. } = &mut result {
+                *token = None;
+            }
+            return Ok(result);
+        }
         if let Some(previous) = &previous {
             state.unfollow(previous);
-        }
-        if let Some(new) = new {
-            state.follow(new, Path::new(path));
         }
         crate::commands::library::remember(&app, [std::path::PathBuf::from(path)]);
     }

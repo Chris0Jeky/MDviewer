@@ -11,7 +11,7 @@ mod replace;
 mod watch;
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
@@ -19,7 +19,7 @@ use tauri::{Emitter, Manager, WebviewWindowBuilder};
 
 use commands::external::is_app_navigation;
 use file_policy::{resolve_launch_paths, PendingFiles};
-use registry::Registry;
+use registry::{Registry, Token};
 
 const FILES_PENDING_EVENT: &str = "mdviewer:files-pending";
 const FILES_CHANGED_EVENT: &str = "mdviewer:files-changed";
@@ -34,24 +34,56 @@ struct DesktopState {
     watch: std::sync::OnceLock<watch::FileWatch>,
     /// Recent/pinned paths and timestamps, loaded on first library use.
     library: commands::library::LibrarySlot,
+    /// Bumped when a webview page (re)load clears every binding. In-flight commands capture it
+    /// on entry and drop results (tokens, watcher follows, session writes) from an older page.
+    epoch: AtomicU64,
 }
 
 impl DesktopState {
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
     /// Follow a newly bound file; a no-op before setup (tests) or if watching fails.
-    fn follow(&self, token: &registry::Token, path: &Path) {
+    fn follow(&self, token: &Token, path: &Path) {
         if let Some(watch) = self.watch.get() {
             watch.add(token, path);
         }
     }
 
-    fn unfollow(&self, token: &registry::Token) {
+    /// Follow a newly bound file unless a page (re)load has already superseded `epoch`.
+    /// Serialized with `clear_documents` through the text registry lock.
+    pub(crate) fn follow_if_current(&self, token: &Token, path: &Path, epoch: u64) -> bool {
+        let _registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.epoch() != epoch {
+            return false;
+        }
+        self.follow(token, path);
+        true
+    }
+
+    fn unfollow(&self, token: &Token) {
         if let Some(watch) = self.watch.get() {
             watch.remove(token);
         }
     }
 
-    /// A webview reload or crash loses every open document and its tokens.
+    /// A webview page (re)load loses every open document and its tokens. The epoch moves first
+    /// and the library lock keeps an in-flight session write from crossing the reload.
     fn clear_documents(&self) {
+        self.clear_documents_with(commands::pdf::clear);
+    }
+
+    fn clear_documents_with(&self, clear_pdfs: impl FnOnce()) {
+        let _library = self
+            .library
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        clear_pdfs();
         self.registry
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -147,11 +179,10 @@ fn main() {
             let page_handle = app.handle().clone();
             WebviewWindowBuilder::from_config(app, config)?
                 .on_navigation(is_app_navigation)
-                // A (re)loaded page holds no old tokens: release both registries before its
-                // scripts run, so reloads and crash recoveries cannot leak capabilities.
+                // A (re)loaded page holds no old tokens: release both registries and the
+                // watcher before its scripts run, so a reload cannot leak capabilities.
                 .on_page_load(move |_window, payload| {
                     if payload.event() == PageLoadEvent::Started {
-                        commands::pdf::clear();
                         page_handle.state::<DesktopState>().clear_documents();
                     }
                 })
@@ -164,4 +195,44 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run MDviewer Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_policy::read_batch;
+    use crate::registry::{capture_revision, Binding};
+
+    #[test]
+    fn a_page_reload_clears_bindings_bumps_the_epoch_and_rejects_old_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        std::fs::write(&path, b"hello").unwrap();
+        let doc = read_batch([path.clone()], capture_revision)
+            .documents
+            .pop()
+            .unwrap();
+        let binding = Binding {
+            path: doc.path,
+            identity: doc.identity,
+            digest: doc.digest,
+            len: doc.bytes,
+            encoding: doc.encoding,
+            eol: doc.eol,
+            generation: 0,
+        };
+        let state = DesktopState::default();
+        let before = state.epoch();
+        let token = state.registry.lock().unwrap().register(binding).unwrap();
+        let mut cleared_pdfs = false;
+        state.clear_documents_with(|| cleared_pdfs = true);
+        assert!(cleared_pdfs, "the page clear releases the PDF registry too");
+        assert_eq!(state.epoch(), before + 1);
+        assert!(state.registry.lock().unwrap().get(&token).is_none());
+        assert!(
+            !state.follow_if_current(&token, &path, before),
+            "work from the old page cannot follow a file"
+        );
+        assert!(state.follow_if_current(&token, &path, state.epoch()));
+    }
 }

@@ -147,10 +147,12 @@ be an explicit, visible setting, off by default.
   `read_pdf(token) -> bytes` for a file the host opened or the Library holds (separate PDF token
   registry capped at 16, same open-time policy, 200 MB cap), and `save_pdf(token, generation, bytes)` /
   `save_pdf_as(token, name, bytes)` over the existing `replace.rs` primitive with the same conflict
-  rules as Markdown. `file_policy.rs` gains `.pdf`; a `.pdf` name is checked for `%PDF-` in its first
-  1 KiB before the full read/hash, and a PDF past the tab cap is refused before reading. The PDF
-  registry is cleared on webview reload/crash, and at most two `read_pdf` reads run at once (a further
-  call waits for a slot). No generic file command; the webview never sends a path.
+  rules as Markdown. `file_policy.rs` gains `.pdf`; a `.pdf` name is checked for `%PDF-` starting
+  within its first 1 KiB before the full read/hash, and a PDF past the tab cap is refused before
+  reading (open paths reserve tab slots before reading so concurrent opens cannot exceed the cap).
+  The PDF registry is cleared on webview page (re)load, and at most two PDF reads run at once
+  (open reads share the slots; further `read_pdf` calls wait asynchronously). No generic file
+  command; the webview never sends a path.
 - **Web.** Open through the existing file input and drop; save through the download fallback until
   the Web lane's browser host (W1) lands, then through the same `Host` contract.
 
@@ -231,8 +233,8 @@ extended `tests/desktop-csp.test.ts`; it is not assumed now.
 | Limit | Value | Where enforced |
 | --- | --- | --- |
 | File size to open | 200 MB | native `read_pdf`; web before reading the file |
-| Concurrent native PDF reads | 2 (further calls wait) | `commands/pdf.rs` semaphore |
-| Open PDF tabs / host PDF tokens | 16, released on reload/crash | `PdfTabs`; native PDF registry |
+| Concurrent native PDF reads | 2 (further calls wait asynchronously) | `commands/pdf.rs` read slots |
+| Open PDF tabs / host PDF tokens | 16, released on page (re)load | `PdfTabs`; native PDF registry |
 | Saved PDF size | 200 MB; an incremental save that would pass it is offered as a full rewrite (which drops earlier revisions) or refused | native `save_pdf`; web before download |
 | One page bitmap | 16,384 px per side and 32 million pixels; the zoom clamps to fit | `src/pdf` engine |
 | Pages rendered at once | visible pages plus one screen ahead, at most 12 live bitmaps; others released | P1 view |

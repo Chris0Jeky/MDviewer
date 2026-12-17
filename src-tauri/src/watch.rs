@@ -256,7 +256,7 @@ impl FileWatch {
         }
     }
 
-    /// Stop following every token (a webview reload or crash drops all document bindings).
+    /// Stop following every token (a webview page (re)load drops all document bindings).
     pub fn clear(&self) {
         let mut running = lock(&self.running);
         let mut targets = lock(&self.targets);
@@ -350,13 +350,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.md");
         std::fs::write(&path, b"one").unwrap();
-        let (watch, _) = collect();
+        let (watch, seen) = collect();
         watch.add(&token(5), &path);
         assert!(watch.started());
         assert_eq!(watch.watched_dirs(), 1);
         watch.clear();
         assert!(!watch.started());
         assert_eq!(watch.watched_dirs(), 0);
+        // Changes after clear must not report the old page's token.
+        std::fs::write(&path, b"two").unwrap();
+        std::thread::sleep(QUIET * 4);
+        assert!(
+            lock(&seen).is_empty(),
+            "a cleared watcher emits no old token"
+        );
         watch.add(&token(6), &path);
         assert!(watch.started());
         assert_eq!(watch.watched_dirs(), 1);

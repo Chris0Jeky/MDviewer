@@ -41,9 +41,29 @@ pub fn is_pdf_name(name: &str) -> bool {
     })
 }
 
-/// A PDF starts with `%PDF-` within its first 1,024 bytes.
+fn is_pdf_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_pdf_name)
+}
+
+/// Number of `.pdf` names in the first `MAX_BATCH_FILES` paths, so an open can reserve exactly
+/// as many PDF tab slots as it may need before reading anything.
+pub fn count_pdf_paths(paths: &[PathBuf]) -> usize {
+    paths
+        .iter()
+        .take(MAX_BATCH_FILES)
+        .filter(|path| is_pdf_path(path))
+        .count()
+}
+
+/// `%PDF-` must start within the first 1,024 bytes (ISO 32000-2, 7.5.2); the five-byte marker
+/// may end up to four bytes after that boundary.
+const PDF_SIGNATURE_SCAN: usize = 1024 + 4;
+
+/// A PDF's `%PDF-` header starts within its first 1,024 bytes.
 pub fn has_pdf_signature(bytes: &[u8]) -> bool {
-    bytes[..bytes.len().min(1024)]
+    bytes[..bytes.len().min(PDF_SIGNATURE_SCAN)]
         .windows(5)
         .any(|window| window == b"%PDF-")
 }
@@ -217,10 +237,7 @@ pub fn read_batch_with_pdf_limit(
             skipped += 1;
             continue;
         }
-        let pdf = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(is_pdf_name);
+        let pdf = is_pdf_path(&path);
         if pdf && pdf_slots == 0 {
             batch.errors.push(error_for(&path, PDF_TAB_LIMIT_MESSAGE));
             continue;
@@ -329,10 +346,7 @@ pub fn read_markdown(
     limit: u64,
     capture: impl FnOnce(&File, &[u8]) -> ReadRevision,
 ) -> Result<Document, FileError> {
-    let pdf = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(is_pdf_name);
+    let pdf = is_pdf_path(path);
     let (limit, too_large) = if pdf {
         (MAX_PDF_BYTES, "PDFs larger than 200 MB cannot be opened.")
     } else {
@@ -395,13 +409,16 @@ pub fn read_markdown(
     }
     if pdf {
         // Refuse a fake `.pdf` from the first 1 KiB, before reading or hashing up to 200 MB.
-        let mut head = Vec::with_capacity(1024);
-        (&file).take(1024).read_to_end(&mut head).map_err(|_| {
-            error_for(
-                path,
-                "The file could not be read completely. Try opening it again.",
-            )
-        })?;
+        let mut head = Vec::with_capacity(PDF_SIGNATURE_SCAN);
+        (&file)
+            .take(PDF_SIGNATURE_SCAN as u64)
+            .read_to_end(&mut head)
+            .map_err(|_| {
+                error_for(
+                    path,
+                    "The file could not be read completely. Try opening it again.",
+                )
+            })?;
         if !has_pdf_signature(&head) {
             return Err(error_for(path, "This file is not a PDF."));
         }
@@ -873,7 +890,7 @@ mod tests {
     #[test]
     fn refuses_a_fake_pdf_from_the_first_kib_before_hashing_the_full_file() {
         let dir = TestDirectory::new();
-        // A signature past the first 1,024 bytes is not a PDF; it must be refused without
+        // A header starting at byte 1,024 is outside the first 1 KiB; it must be refused without
         // reading or hashing the rest of the file.
         let mut late = vec![b'x'; 1024];
         late.extend_from_slice(b"%PDF-1.7\n");
@@ -886,8 +903,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.message, "This file is not a PDF.");
         assert_eq!(captured.get(), 0, "refused before hashing");
-        // A signature inside the first 1 KiB is still admitted.
-        let mut valid = vec![b'x'; 1019];
+        // A header starting at byte 1,023 is the last one inside the first 1 KiB and is admitted.
+        let mut valid = vec![b'x'; 1023];
         valid.extend_from_slice(b"%PDF-1.7\n");
         let path = dir.write("valid.pdf", &valid);
         let captured = std::cell::Cell::new(0);
@@ -899,6 +916,20 @@ mod tests {
         assert_eq!(captured.get(), 1);
         assert_eq!(document.bytes as usize, valid.len());
         assert_eq!(document.pdf.unwrap(), valid);
+    }
+
+    #[test]
+    fn counts_pdf_paths_only_in_the_batch_window() {
+        let mut paths: Vec<std::path::PathBuf> = (0..MAX_BATCH_FILES)
+            .map(|index| std::path::PathBuf::from(format!("{index}.pdf")))
+            .collect();
+        paths.extend((0..5).map(|index| std::path::PathBuf::from(format!("extra{index}.PDF"))));
+        assert_eq!(super::count_pdf_paths(&paths), MAX_BATCH_FILES);
+        assert_eq!(super::count_pdf_paths(&paths[..3]), 3);
+        assert_eq!(
+            super::count_pdf_paths(&[std::path::PathBuf::from("note.md")]),
+            0
+        );
     }
 
     #[test]

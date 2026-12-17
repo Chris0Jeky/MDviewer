@@ -880,12 +880,15 @@ mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>; // { pag
 ```
 
 Native open (P1b): `file_policy.rs` admits `.pdf` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES` 200 MB, `%PDF-`
-signature checked within the first 1 KiB before the full read/hash) outside the 25 MB text budget;
+signature checked within the first 1 KiB — the first 1,028 bytes are read for the five-byte marker —
+before the full read/hash) outside the 25 MB text budget;
 `OpenBatch` documents carry `kind: "pdf"` with empty text. Their tokens live in a separate registry
 capped at 16 in `commands/pdf.rs`, so `save_document`, `patch_document` and `read_document` cannot
 resolve them, and PDFs are not followed by the watcher; PDFs beyond the tab cap are refused before
-reading. Both registries and the watcher are cleared when the webview page (re)loads, and at most two
-`read_pdf` reads run at once. The webview reads bytes through `Host.readPdf(token)` (`read_pdf`,
+reading (open paths reserve tab slots before reading so concurrent opens cannot exceed the cap).
+Both registries, the watcher and in-flight command results are cleared or fenced when the webview
+page (re)loads, and at most two PDF reads run at once (open reads share the slots). The webview reads
+bytes through `Host.readPdf(token)` (`read_pdf`,
 digest-checked against the open: `changed` when the file differs) and calls `Host.releasePdf(token)`
 (`release_pdf`) when the tab closes. `commitBatch` splits `kind: "pdf"` documents off to
 `openNativePdfs`; only the newest open takes the view.
