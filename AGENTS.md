@@ -65,6 +65,9 @@ autodoc/        AGENT_INDEX.md code map
 - `npm run build` — typecheck + production build.
 - `npm run typecheck` / `npm run lint` — TS + ESLint.
 - `npm run test` — Vitest unit suite. `npm run test:e2e` — Playwright (real Chromium).
+- Local Playwright runs (`test:e2e`, `test:authoring`, `desktop:test`, `webhost:test`, `embed:test`)
+  share one host-wide lock and default to 2 workers so parallel lane worktrees cannot exhaust
+  RAM; CI skips the lock. See `docs/agentic/TESTING.md` (`PLAYWRIGHT_WORKERS` overrides workers).
 - `npm run agent:check` — typecheck + lint + unit tests in one shot.
 - `npm run agent:hooks:smoke` / `npm run agent:skills:validate` — validate agentic tooling before handoff.
 - Desktop (`.github/workflows/desktop.yml`): `npm run desktop:build:web`, `npm run desktop:test` (Playwright, desktop config).

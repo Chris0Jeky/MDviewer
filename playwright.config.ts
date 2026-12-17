@@ -10,6 +10,12 @@ import { defineConfig, devices } from "@playwright/test";
 // `npm run build`. The preview command requires an existing `dist/` (run build first).
 const usePreview = process.env.E2E_TARGET === "preview";
 const e2ePort = Number(process.env.E2E_PORT ?? "5180");
+// Local runs share one host-wide Playwright lock (scripts/e2e-lock.mjs) and default to 2 workers
+// so parallel lane worktrees cannot exhaust RAM (#362). Override locally with PLAYWRIGHT_WORKERS.
+const localWorkers = Number(process.env.PLAYWRIGHT_WORKERS ?? "2");
+if (!Number.isInteger(localWorkers) || localWorkers < 1) {
+  throw new Error(`PLAYWRIGHT_WORKERS must be a positive integer; received ${process.env.PLAYWRIGHT_WORKERS}`);
+}
 
 if (!Number.isInteger(e2ePort) || e2ePort < 1 || e2ePort > 65_535) {
   throw new Error(`E2E_PORT must be an integer between 1 and 65535; received ${process.env.E2E_PORT}`);
@@ -27,7 +33,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   // Cap CI parallelism: the no-slice tests measure real element heights, so CPU contention
   // from one-worker-per-core on shared runners can cause timing flakes that retries would mask.
-  workers: process.env.CI ? 2 : undefined,
+  workers: process.env.CI ? 2 : localWorkers,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL,

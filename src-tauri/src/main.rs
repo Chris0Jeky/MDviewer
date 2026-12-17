@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 use tauri::webview::NewWindowResponse;
+use tauri::window::Color;
 use tauri::{Emitter, Manager, WebviewWindowBuilder};
 
 use commands::external::is_app_navigation;
@@ -23,6 +24,55 @@ use registry::Registry;
 
 const FILES_PENDING_EVENT: &str = "mdviewer:files-pending";
 const FILES_CHANGED_EVENT: &str = "mdviewer:files-changed";
+
+/// Reader background colours (`src/desktop/reader.css`), shown natively before the first frame.
+const STARTUP_LIGHT: Color = Color(0xf6, 0xf7, 0xf9, 255);
+const STARTUP_DARK: Color = Color(0x18, 0x1c, 0x23, 255);
+
+/// `AppsUseLightTheme` is 1 for light; 0, absent or invalid starts dark rather than flashing white.
+fn theme_background(apps_use_light_theme: Option<u32>) -> Color {
+    match apps_use_light_theme {
+        Some(1) => STARTUP_LIGHT,
+        _ => STARTUP_DARK,
+    }
+}
+
+#[cfg(windows)]
+fn apps_use_light_theme() -> Option<u32> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    const SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    const VALUE: &str = "AppsUseLightTheme";
+    let subkey: Vec<u16> = SUBKEY.encode_utf16().chain(Some(0)).collect();
+    let value: Vec<u16> = VALUE.encode_utf16().chain(Some(0)).collect();
+    let mut data: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    if status == ERROR_SUCCESS {
+        Some(data)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn apps_use_light_theme() -> Option<u32> {
+    None
+}
+
+fn startup_background() -> Color {
+    theme_background(apps_use_light_theme())
+}
 
 #[derive(Default)]
 struct DesktopState {
@@ -134,6 +184,7 @@ fn main() {
                 .first()
                 .ok_or("missing main window configuration")?;
             WebviewWindowBuilder::from_config(app, config)?
+                .background_color(startup_background())
                 .on_navigation(is_app_navigation)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 // Explicit exports use the async save_export command. Never open
@@ -144,4 +195,17 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run MDviewer Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_background_uses_light_only_for_value_one() {
+        assert_eq!(theme_background(Some(1)), STARTUP_LIGHT);
+        for value in [Some(0), Some(2), Some(u32::MAX), None] {
+            assert_eq!(theme_background(value), STARTUP_DARK);
+        }
+    }
 }
