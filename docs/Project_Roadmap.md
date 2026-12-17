@@ -35,8 +35,8 @@ follow-ups (#254) closed via #378 and #398.
 readable view derived on the device. D0 to D4 and the D6 readability pass are merged on main, and JSON,
 JSON Lines, YAML, TOML, CSV, TSV and plain text open as readable views; D5 (copy) is merged (#316). D7 `.html` is
 merged (#347); D7 source code and `.diff`/`.patch` views merged (#400); D7 XML and `.srt`/`.vtt`
-subtitles are in review (PR #403); the remaining D7 kinds (`.ipynb`, `.env`/`.properties`/`.conf`,
-`.svg`/raster images) and D8 containers are not merged yet.
+subtitles merged (#403); D7 notebooks are in review (PR #404), D7 config files (`.env`/`.ini`/`.properties`/`.conf`)
+are next, and the remaining D7 kinds (`.svg`/raster images) and D8 containers are not merged yet.
 
 [PDF workbench](design/PDF_WORKBENCH.md) (owner direction, 2026-11-13; contract
 [complete push](design/2026-11-13-complete-push.md), track P): P0 design and engine decision merged
@@ -47,14 +47,13 @@ Markdown and P6 page source are not started. **PDF editing is not in the app yet
 **Complete push resumed 2026-12-17.** Web parity: W0 `Host` (#310), W1 browser host (#323), W2a shell entry (#355),
 W3 following the file (#357) and W4 granted folders (#359) are merged on `main`; W5 library/session persistence
 is in review (PR #402) and the W2b default flip is not started. Also merged: local HTML pages (D7 `.html` #347),
-D7 source code and `.diff`/`.patch` (#400), owner bugs #334/#335 (#345), actionable follow-ups #254, native PDF
-bounds #346, tail reload #329, replace recovery #328, native window background #304 and the e2e Playwright lock
-#362. Not in the app yet: D7 XML/subtitles (PR #403 in review), the remaining D7 kinds, D8 containers, W2b, the
-context-aware weight table and PDF editing. Resume order:
+D7 source code and `.diff`/`.patch` (#400), D7 XML and `.srt`/`.vtt` subtitles (#403), owner bugs #334/#335 (#345),
+actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace recovery #328, native window background
+#304 and the e2e Playwright lock #362. Not in the app yet: D7 notebooks (PR #404 in review), D7 config files,
+`.svg`/raster images, D8 containers, W2b, the context-aware weight table and PDF editing. Resume order:
 `ORCHESTRATOR.md` current checkpoint.
 
-**#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Documents remain in memory except
-explicit user-requested saves; Windows Save/Save As (#196) writes in place through the conflict-safe replace
+**#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Document contents remain in memory except explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
 primitive. [Save / Save As](design/FILE_LIFECYCLE.md) and [optional recovery](design/RECOVERY.md) designs merged
 in #209; optional recovery storage has not shipped (#197 parked).
 
@@ -215,8 +214,8 @@ export paths.
   module [#289](https://github.com/Chris0Jeky/MDviewer/pull/289) is merged; the D5 webview copy menu
   and Save readable view as Markdown [#299](https://github.com/Chris0Jeky/MDviewer/issues/299) are merged. Those
   follow-up issues (#276, #277, #278, #282, #291, #292, #296) are closed. D7 `.html` merged (#347); D7 source code
-  and `.diff`/`.patch` merged (#400); D7 XML and `.srt`/`.vtt` subtitles are in review (PR #403); the remaining D7
-  kinds and D8 containers are not started.
+  and `.diff`/`.patch` merged (#400); D7 XML and `.srt`/`.vtt` subtitles merged (#403); D7 notebooks are in review
+  (PR #404), D7 config files are next; the remaining D7 kinds and D8 containers are not started.
 - **Merged (2026-11-12): S9 performance and polish.** Part 1 (tab switch back in about 50 ms, one sanitizer
   pass for code blocks) [#294](https://github.com/Chris0Jeky/MDviewer/pull/294) is merged. The polish pass
   [#298](https://github.com/Chris0Jeky/MDviewer/pull/298) is merged. Part 2
