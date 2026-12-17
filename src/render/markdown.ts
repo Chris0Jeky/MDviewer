@@ -46,25 +46,141 @@ export interface RenderWarning {
 /**
  * Slugify shared across anchor, toc-done-right, and our synthesized TOC fallback so every
  * heading id and every link target are produced by the identical function — the only way to
- * guarantee they match. Trims, lowercases, collapses whitespace to hyphens, drops anything
- * outside `[\w-]`, and percent-encodes the result so non-ASCII headings stay valid in `href`.
+ * guarantee they match. The id is the heading text trimmed, lowercased, NFC-normalised,
+ * whitespace-collapsed to hyphens and stripped to Unicode letters, marks, numbers, `_` and `-`
+ * (emoji, punctuation and invisible bidi controls drop out). It is the DECODED id: fragments
+ * in hrefs are percent-encoded by the browser and decoded again by `decodeURIComponent`, so
+ * the id itself never contains `%`. ASCII headings slug exactly as before.
  */
 export const SLUGIFY: (s: string) => string = (s: string): string => {
   const base = String(s)
     .trim()
     .toLowerCase()
+    .normalize("NFC")
     .replace(/\s+/g, "-")
-    .replace(/[^\w-]/g, "");
+    // Emoji presentation selectors and the keycap mark are marks (\p{M}) but belong to the emoji.
+    .replace(/[︎️⃣]/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
   // A CSS id selector (used by Paged.js `target-counter` for the TOC and by our own
   // resolvers) must not start with a digit or hyphen. Numbered headings like
   // "## 1. Introduction" would otherwise produce "#1-introduction", an invalid selector
   // that throws mid-pagination. Prefix those — and empty slugs — to stay query-safe.
-  const safe = base && /^[a-z_]/.test(base) ? base : `sec-${base}`;
-  return encodeURIComponent(safe);
+  return base && /^[\p{L}_]/u.test(base) ? base : `sec-${base}`;
 };
 
 /** Container-callout flavours; each becomes a `:::name` fenced block. */
 const CALLOUTS = ["note", "tip", "warning", "danger"] as const;
+
+/**
+ * GitHub alert kinds (`> [!NOTE]` …), mapped onto callout visuals. IMPORTANT and
+ * CAUTION have no `:::` flavour, so they keep their own class (`callout-important`,
+ * `callout-caution`) plus the nearest existing family, and `data-alert` always
+ * carries the literal GitHub type.
+ */
+const GITHUB_ALERTS = {
+  note: { classes: ["note"], title: "Note" },
+  tip: { classes: ["tip"], title: "Tip" },
+  important: { classes: ["important", "warning"], title: "Important" },
+  warning: { classes: ["warning"], title: "Warning" },
+  caution: { classes: ["caution", "danger"], title: "Caution" },
+} as const;
+type GithubAlertKind = keyof typeof GITHUB_ALERTS;
+const GITHUB_ALERT_MARKER = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=$|[ \t\r\n])/i;
+
+/**
+ * GitHub alerts: a blockquote whose first line is `[!NOTE]` (also TIP, IMPORTANT,
+ * WARNING, CAUTION) becomes the same `.callout` shape as a `:::note` container —
+ * a `<div>` with a `.callout-title` — with the marker (and the line break after
+ * it) removed and the rest of the quote kept as the body, inline Markdown intact.
+ * A body on the marker's own line (`> [!NOTE] text`) is kept too. Ordinary
+ * blockquotes, unknown markers, and markers that do not lead the quote's first
+ * paragraph are untouched.
+ */
+function githubAlerts(md: MarkdownIt): void {
+  md.core.ruler.push("github-alerts", (state) => {
+    const tokens = state.tokens;
+    // One forward pass into a new array: splicing the title into the shared array per
+    // alert made a document of many alerts quadratic. Each blockquote_open pushes whether
+    // it became an alert; its blockquote_close pops that, so nesting needs no search.
+    const out: Token[] = [];
+    const alertStack: boolean[] = [];
+    for (let index = 0; index < tokens.length; index++) {
+      const open = tokens[index]!;
+      if (open.type === "blockquote_close" && alertStack.pop()) open.tag = "div";
+      out.push(open);
+      if (open.type !== "blockquote_open") continue; // `open` is any token until here
+      alertStack.push(false);
+      const inline = tokens[index + 2];
+      if (tokens[index + 1]?.type !== "paragraph_open" || inline?.type !== "inline" || !inline.children) continue;
+
+      const children = inline.children;
+      let leading = 0;
+      let prefix = "";
+      while (children[leading]?.type === "text") {
+        prefix += children[leading]!.content;
+        leading++;
+      }
+      const match = GITHUB_ALERT_MARKER.exec(prefix);
+      // The raw source must carry the marker too: an escaped `\[!NOTE]` or `&#91;!NOTE]`
+      // decodes to the same text but is a quoted literal, not an alert.
+      if (!match || !GITHUB_ALERT_MARKER.test(inline.content)) continue;
+      const kind = match[1]!.toLowerCase() as GithubAlertKind;
+      const alert = GITHUB_ALERTS[kind];
+      alertStack[alertStack.length - 1] = true;
+
+      const rest = prefix
+        .slice(match[0].length)
+        .replace(/^[ \t]+/, "")
+        .replace(/^\r?\n/, "");
+      children[0]!.content = rest;
+      for (let at = 1; at < leading; at++) children[at]!.content = "";
+      if (!rest && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
+        // Drop the emptied marker text and its line break: the body now starts on the next
+        // source line, so keep the inline map in step for the reader's line-based field
+        // labels and the actionable parser.
+        children.splice(0, leading + 1);
+        if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
+      }
+      inline.content = inline.content.replace(
+        /^[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/i,
+        "",
+      );
+
+      const classes = [CLASSES.callout, ...alert.classes.map((name) => `${CLASSES.callout}-${name}`)].join(" ");
+      const existingClass = open.attrGet("class");
+      open.attrSet("class", existingClass ? `${existingClass} ${classes}` : classes);
+      open.attrSet("data-alert", kind);
+      open.tag = "div";
+
+      const level = open.level + 1;
+      const titleOpen = new state.Token("paragraph_open", "p", 1);
+      titleOpen.block = true;
+      titleOpen.level = level;
+      titleOpen.attrSet("class", CLASSES.calloutTitle);
+      const titleInline = new state.Token("inline", "", 0);
+      titleInline.block = true;
+      titleInline.level = level;
+      titleInline.content = alert.title;
+      const titleText = new state.Token("text", "", 0);
+      titleText.content = alert.title;
+      titleInline.children = [titleText];
+      const titleClose = new state.Token("paragraph_close", "p", -1);
+      titleClose.block = true;
+      titleClose.level = level;
+      out.push(titleOpen, titleInline, titleClose);
+
+      // A marker-only first paragraph (a blank quote line follows it) is skipped so
+      // no empty paragraph survives inside the callout.
+      if (
+        children.every((child) => child.type === "text" && !child.content.trim()) &&
+        tokens[index + 3]?.type === "paragraph_close"
+      ) {
+        index += 3;
+      }
+    }
+    state.tokens = out;
+  });
+}
 
 /**
  * The plugin shape `md.use()` accepts. markdown-it 15 ships its own typings and, unlike the
@@ -120,10 +236,25 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       level: [1, 2, 3],
       listType: "ul",
       containerClass: CLASSES.toc,
+      // Marks the plugin's own list, so buildSource can pair its entries to headings by
+      // position rather than treating it as a hand-written TOC.
+      listClass: CLASSES.tocGenerated,
     })
-    .use(footnote)
-    .use(taskLists, { enabled: true, label: true })
-    .use(actionableGlyphs);
+    .use(footnote);
+  // `$<toc{...}>` JSON is merged over these options at render time; buildSource pairs the
+  // marked list with h1-h3 by position, so inline `level` / `listClass` must not apply.
+  const tocBody = md.renderer.rules.tocBody!;
+  md.renderer.rules.tocBody = (tokens, idx, ...rest) => {
+    const inline = (tokens[idx] as { inlineOptions?: Record<string, unknown> } | undefined)?.inlineOptions;
+    if (inline) {
+      delete inline.level;
+      delete inline.listClass;
+    }
+    return tocBody(tokens, idx, ...rest);
+  };
+  md.use(taskLists, { enabled: true, label: true })
+    .use(actionableGlyphs)
+    .use(githubAlerts);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the

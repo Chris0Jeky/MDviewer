@@ -59,10 +59,49 @@ export type ControlAction =
 // Each blockquote marker owns the spaces before it, so the prefix cannot backtrack exponentially.
 const QUOTES = String.raw`(?:[ \t]*>)*[ \t]*`;
 const MARKER = String.raw`(?:[-*+]|\d{1,9}[.)])[ \t]+`;
-const LIST = QUOTES + MARKER;
-const MARK_LINE = new RegExp(`^(${LIST})\\[([ xX/!?-])\\](?=[ \\t])`);
-const CHOICE_LINE = new RegExp(`^(${LIST})\\(([ x])\\)(?=[ \\t])`);
 const FIELD_LINE = new RegExp(`^(${QUOTES}(?:${MARKER})?)([A-Za-z][A-Za-z0-9_-]{0,39})::(?=[ \\t]|$)`);
+
+/**
+ * The index of the `[` or `(` of a mark or choice whose blockquote and list markers all sit
+ * on the same line (for example `- - [ ]`, `1. - [ ]` or `- > - [ ]`), or -1 when the line
+ * does not start that way. One left-to-right pass, so thousands of same-line markers stay
+ * linear, and at least one list marker must be the last thing before the bracket.
+ * Exported for its timing test only.
+ */
+export function sameLineBoxPrefix(line: string): number {  let index = 0;
+  let markers = 0;
+  let lastWasMarker = false;
+  while (index < line.length) {
+    while (line[index] === " " || line[index] === "\t") index++;
+    const char = line[index];
+    if (char === undefined || char === "[" || char === "(") break;
+    if (char === ">") {
+      index++;
+      lastWasMarker = false;
+      continue;
+    }
+    let markerEnd = -1;
+    if (char === "-" || char === "*" || char === "+") {
+      if (line[index + 1] === " " || line[index + 1] === "\t") markerEnd = index + 1;
+    } else if (char >= "0" && char <= "9") {
+      let end = index;
+      let digit = line[end];
+      while (digit !== undefined && digit >= "0" && digit <= "9") {
+        end++;
+        digit = line[end];
+      }
+      if (end - index <= 9 && (line[end] === "." || line[end] === ")")
+        && (line[end + 1] === " " || line[end + 1] === "\t")) markerEnd = end + 1;
+    }
+    if (markerEnd === -1) break;
+    index = markerEnd;
+    while (line[index] === " " || line[index] === "\t") index++;
+    markers++;
+    lastWasMarker = true;
+  }
+  return markers > 0 && lastWasMarker && (line[index] === "[" || line[index] === "(") ? index : -1;
+}
+
 const ID_COMMENT = /<!--[ \t]*id:[ \t]*([A-Za-z0-9][A-Za-z0-9._-]{0,63})[ \t]*-->[ \t]*$/;
 const FRONT_KEY = /^([A-Za-z0-9_][\w.-]*)[ \t]*:(?:([ \t]+)(.*))?$/;
 
@@ -162,19 +201,24 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
       const { end, id } = idOf(line);
       const base = { line: number + 1, ...(id ? { id } : {}) };
       if (firstOfItem && number === token.map[0]) {
-        const mark = MARK_LINE.exec(line);
-        if (mark) {
-          const at = mark[1]!.length + 1;
-          controls.push({ ...base, kind: "mark", state: (mark[2] === "X" ? "x" : mark[2]) as Mark, span: [at, at + 1] });
-          continue;
-        }
-        const choice = CHOICE_LINE.exec(line);
-        if (choice) {
-          const list = lists[lists.length - 1]!;
-          list.group ??= groups++;
-          const at = choice[1]!.length + 1;
-          controls.push({ ...base, kind: "choice", state: choice[2] as " " | "x", group: list.group, span: [at, at + 1] });
-          continue;
+        const prefix = sameLineBoxPrefix(line);
+        if (prefix !== -1) {
+          const state = line[prefix + 1];
+          const afterBox = line[prefix + 3] === " " || line[prefix + 3] === "\t";
+          if (line[prefix] === "[" && state !== undefined && " xX/!?-".includes(state)
+            && line[prefix + 2] === "]" && afterBox) {
+            const at = prefix + 1;
+            controls.push({ ...base, kind: "mark", state: (state === "X" ? "x" : state) as Mark, span: [at, at + 1] });
+            continue;
+          }
+          if (line[prefix] === "(" && state !== undefined && " x".includes(state)
+            && line[prefix + 2] === ")" && afterBox) {
+            const list = lists[lists.length - 1]!;
+            list.group ??= groups++;
+            const at = prefix + 1;
+            controls.push({ ...base, kind: "choice", state: state as " " | "x", group: list.group, span: [at, at + 1] });
+            continue;
+          }
         }
       }
       // A field line is the list item's first line or a line of a plain paragraph.

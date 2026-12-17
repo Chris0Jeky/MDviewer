@@ -211,6 +211,17 @@ function errorText(error: unknown): string {
 let sessionReady = false;
 let sessionTimer: ReturnType<typeof setTimeout> | undefined;
 let lastSession = "";
+// Records run one after another, so a flush at close can never be overtaken by an older list (#250).
+let recording: Promise<void> = Promise.resolve();
+function sendSession(tokens: string[]): Promise<void> {
+  const key = tokens.join(",");
+  const sent = recording.then(async () => {
+    if (key === lastSession) return;
+    await native.session.record(tokens);
+    lastSession = key;
+  });
+  return recording = sent.catch(() => undefined);
+}
 function recordSession(): void {
   if (!native.available || !sessionReady) return;
   // A mode transition empties one owner before the other takes over: never record that.
@@ -218,22 +229,22 @@ function recordSession(): void {
   clearTimeout(sessionTimer);
   sessionTimer = setTimeout(() => {
     if (changingMode) return; // finishMode syncs and schedules again.
-    const tokens = docs.boundTokens();
-    const key = tokens.join(",");
-    if (key === lastSession) return;
-    lastSession = key;
-    void native.session.record(tokens).catch(() => undefined);
+    void sendSession(docs.boundTokens());
   }, 500);
 }
 
-/** On window close: send the current open set now instead of after the debounce. */
+/**
+ * On window close: send the current open set now, after any record still in flight. Safe before the
+ * last session is restored: the host keeps every entry that has not been reopened yet (#305).
+ */
+// A session write that never lands (a locked or scanned library.json) must not keep the window open.
+const FLUSH_WAIT_MS = 2000;
 async function flushSession(): Promise<void> {
-  if (!native.available || !sessionReady) return;
+  if (!native.available) return;
   clearTimeout(sessionTimer);
-  const tokens = docs.boundTokens();
-  if (tokens.join(",") === lastSession) return;
-  lastSession = tokens.join(",");
-  await native.session.record(tokens);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([sendSession(docs.boundTokens()), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
+  clearTimeout(timer);
 }
 
 /** Back to clean while the file changed (Keep mine, then undo): follow the file, once per change (#234). */
@@ -452,8 +463,41 @@ function closePdfView(): void {
   void current?.view.then(view => view.destroy(), () => undefined);
 }
 
+/** Fetch natively opened PDFs' bytes and add them as tabs; the last one shows unless Markdown came too. */
+/** Natively opened PDFs whose bytes are still being read (session restore must not take the view). */
+let pendingPdfOpens = 0;
+async function openNativePdfs(documents: OpenBatch["documents"], showLast: boolean, request: number): Promise<void> {
+  pendingPdfOpens += 1;
+  try { await addNativePdfs(documents, showLast, request); } finally { pendingPdfOpens -= 1; }
+}
+async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolean, request: number): Promise<void> {
+  const problems: string[] = [];
+  let opened = false;
+  for (const doc of documents) {
+    if (!doc.token) { problems.push(`${doc.name}: this PDF is not linked to its file.`); continue; }
+    try {
+      const problem = pdfs.add(doc.name, await native.readPdf(doc.token), doc.token);
+      if (problem) { problems.push(`${doc.name}: ${problem}`); void native.releasePdf(doc.token); } else opened = true;
+    } catch (error) {
+      problems.push(`${doc.name}: ${errorText(error) === "changed" ? "the file changed after it was chosen. Open it again." : errorText(error)}`);
+      void native.releasePdf(doc.token);
+    }
+  }
+  if (problems.length) report(problems.join(" "));
+  if (!opened) return;
+  // Reading bytes takes time: only the newest open may still take the view.
+  if (app && showLast) report("The PDF opened in a tab. Return to the reading view to see it.");
+  if (showLast && request === generation && !app && !changingMode) { pdfs.activeId = pdfs.lastAdded; focusPdf(); void render(); }
+  else { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale read adds its tab without taking the active mark
+}
+
 function commitBatch(batch: OpenBatch, request: number): void {
   if (changingMode) { queuedBatches.push({ batch, request }); return; }
+  const pdfDocuments = batch.documents.filter(doc => doc.kind === "pdf");
+  if (pdfDocuments.length) {
+    batch = { ...batch, documents: batch.documents.filter(doc => doc.kind !== "pdf") };
+    void openNativePdfs(pdfDocuments, !batch.documents.length && request === generation, request);
+  }
   const errors = batch.errors.map(error => `${error.name}: ${error.message}`);
   const previousActiveId = docs.reader.activeId;
   const keepPdf = pdfShown() && request !== generation;
@@ -477,7 +521,6 @@ async function readFiles(files: File[]): Promise<void> {
   const batch: OpenBatch = { documents: [], errors: [], canceled: false };
   let total = 0;
   let openedPdf = false;
-  const shownPdf = pdfs.activeId;
   report("");
   for (const file of files.slice(0, 32)) {
     try {
@@ -510,10 +553,10 @@ async function readFiles(files: File[]): Promise<void> {
   // A batch of only PDFs shows the last one; Markdown in the same batch takes the view instead.
   // Only the newest import may take the view (a slow PDF read must not override a later choice).
   const showPdfNow = openedPdf && !batch.documents.length && request === generation && !app && !changingMode;
-  if (showPdfNow) focusPdf();
+  if (showPdfNow) { pdfs.activeId = pdfs.lastAdded; focusPdf(); }
   commitBatch(batch, request);
   if (showPdfNow) void render(batch.errors.map(error => `${error.name}: ${error.message}`));
-  else if (openedPdf) { pdfs.activeId = shownPdf ?? pdfs.activeId; syncDocuments(); } // a stale import adds its tab without taking the active mark
+  else if (openedPdf) { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale import adds its tab without taking the active mark
 }
 
 async function open(): Promise<void> {
@@ -855,6 +898,8 @@ function closeDocumentById(id: string): void {
     if (changingMode) return;
     const wasShown = pdfShown() && pdfs.activeId === id;
     if (pdfView?.id === id) closePdfView();
+    const token = pdfs.tabs.find(tab => tab.id === id)?.token;
+    if (token) void native.releasePdf(token).catch(() => undefined);
     pdfs.close(id);
     report("");
     if (!wasShown) { syncDocuments(); return; }
@@ -1506,14 +1551,18 @@ if (native.available) {
     run: async () => {
       const target = docs.saveTarget();
       if (!target?.binding) return;
-      report(await native.library.pinDocument(target.binding.token)
-        ? `Pinned ${target.name}.` : "Unpin a file first: at most 64 can be pinned.");
+      // A pin that holds only for this run (library file unwritable) is an error, never "Pinned".
+      try {
+        report(await native.library.pinDocument(target.binding.token)
+          ? `Pinned ${target.name}.` : "Unpin a file first: at most 64 can be pinned.");
+      } catch (error) { report(errorText(error)); }
       window.dispatchEvent(new Event("mdviewer:library-changed"));
     } });
   registerCommand({ id: "library.addProject", title: "Pin a project folder…", enabled: () => !changingMode && !nativeSaveBusy,
     run: async () => {
-      try { if (await native.library.addProject()) { report("Project pinned to the library."); window.dispatchEvent(new Event("mdviewer:library-changed")); } }
+      try { if (await native.library.addProject()) report("Project pinned to the library."); }
       catch (error) { report(errorText(error)); }
+      window.dispatchEvent(new Event("mdviewer:library-changed"));
     } });
   registerCommand({ id: "session.toggleRestore", title: "Reopen last session on launch (on/off)",
     run: async () => {
@@ -1558,8 +1607,7 @@ if (native.available) {
     catch (error) { report(`Could not open launched files: ${errorText(error)}`); }
   });
   void (async () => {
-    await native.onPending(() => { void drain(); });
-    await native.onFilesChanged(tokens => { for (const token of tokens) void followChange(token); });
+    // First, before any other awaited step: a close during startup still checks unsaved work and flushes (#305).
     await native.onClose(() => {
       if (changingMode || nativeSaveBusy || app?.exportState.busy) {
         report("Please wait for the current operation to finish before closing MDviewer.");
@@ -1567,6 +1615,8 @@ if (native.available) {
       }
       return !hasUnsavedWork() || window.confirm("Close MDviewer and discard unsaved edits? Use Save (Ctrl+S) to keep them.");
     }, flushSession);
+    await native.onPending(() => { void drain(); });
+    await native.onFilesChanged(tokens => { for (const token of tokens) void followChange(token); });
     await drain();
     // Reopen the last session's files after launch files, without taking focus
     // from them (paths only; the preference is on by default).
@@ -1575,7 +1625,8 @@ if (native.available) {
       const restored = await native.session.restore();
       if (restored.documents.length || restored.errors.length) {
         // Like a forwarded batch: a newer user action (an Open click) keeps ownership.
-        const owns = startedAt === generation && !docs.reader.activeId && !app;
+        // A launched PDF (shown, or its bytes still being read) keeps the view too.
+        const owns = startedAt === generation && !docs.reader.activeId && !pdfs.tabs.length && !pendingPdfOpens && !app;
         commitBatch({ ...restored, errors: restored.errors.length
           ? [{ name: "Last session", message: `${restored.errors.length} file(s) could not be reopened.` }] : [] },
         owns ? ++generation : -1);
