@@ -549,11 +549,22 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
       if (!id) return null;
       const info = folders.projectInfo(id);
       if (!info) return id;
-      await mutate(state => {
-        const project: StoredProject = { id: info.id, handle: info.handle, name: info.handle.name, at: info.at };
-        state.projects = [project, ...state.projects.filter(item => item.id !== project.id)].slice(0, MAX_PROJECTS);
-        return { changed: true, value: undefined };
-      });
+      const full = `The library holds at most ${MAX_PROJECTS} projects. Remove one first.`;
+      try {
+        await mutate(state => {
+          // Another tab may have filled the last slot after this tab's folder pick; never evict an
+          // existing project, and re-checking inside the mutation keeps the count exact on retry.
+          if (!state.projects.some(item => item.id === id) && state.projects.length >= MAX_PROJECTS) {
+            throw new Error(full);
+          }
+          const project: StoredProject = { id: info.id, handle: info.handle, name: info.handle.name, at: info.at };
+          state.projects = [project, ...state.projects.filter(item => item.id !== project.id)];
+          return { changed: true, value: undefined };
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === full) folders.remove(id);
+        throw error;
+      }
       return id;
     },
 

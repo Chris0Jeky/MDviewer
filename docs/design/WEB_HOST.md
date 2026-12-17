@@ -182,7 +182,9 @@ cases open through the picker on both hosts rather than by drop.
 
 - **Grant model and permissions.** A project is a folder the user picks with
   `showDirectoryPicker({ id: "mdviewer-project", mode: "read" })`; the same folder picked twice is
-  one project (`isSameEntry`), up to 64 projects. Resolved grants and scanned ids live in host page
+  one project (`isSameEntry`), up to 64 projects. The capacity is re-checked inside the persisted
+  mutation, so two tabs adding folders at the limit reject the later addition instead of evicting
+  an existing project, and the rejected tab drops its local grant. Resolved grants and scanned ids live in host page
   memory, synced from the W5 handle store's persisted project handles; a scan is seeded with the
   stored ids and seen stamps of the project's remembered files. A picker handle can still be lost
   or denied on reload, which is why the browser reports a lost or denied grant as "Choose it

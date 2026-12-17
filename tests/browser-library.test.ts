@@ -3,7 +3,7 @@ import type { OpenBatch } from "../src/desktop/native";
 import { createFolders, type DirHandle } from "../src/desktop/hosts/folders";
 import { createBrowserLibrary } from "../src/desktop/hosts/library";
 import { MAX_FILE_BYTES } from "../src/desktop/hosts/codec";
-import { emptyState, MAX_PINS, MAX_RECENT, MAX_SEEN, MAX_SESSION, sanitizeState, type LibraryStore, type StoredState } from "../src/desktop/hosts/handle-store";
+import { emptyState, MAX_PINS, MAX_PROJECTS, MAX_RECENT, MAX_SEEN, MAX_SESSION, sanitizeState, type LibraryStore, type StoredState } from "../src/desktop/hosts/handle-store";
 
 /**
  * The browser library and session coordinator (web parity W5) on in-memory handles and a
@@ -105,18 +105,23 @@ class MemoryStore implements LibraryStore {
   reads = 0;
   failReads = false;
   failWrites = false;
+  private writing: Promise<unknown> = Promise.resolve();
   async read() {
     this.reads += 1;
     if (this.failReads) throw new Error("read failed");
     return { state: await sanitizeState(this.state), revision: this.revision };
   }
-  async write(expected: number, next: StoredState): Promise<boolean> {
+  write(expected: number, next: StoredState): Promise<boolean> {
     this.writes += 1;
-    if (this.failWrites) throw new Error("write failed");
-    if (expected !== this.revision) return false;
-    this.state = await sanitizeState(next);
-    this.revision += 1;
-    return true;
+    const task = this.writing.then(async () => {
+      if (this.failWrites) throw new Error("write failed");
+      if (expected !== this.revision) return false;
+      this.state = await sanitizeState(next);
+      this.revision += 1;
+      return true;
+    });
+    this.writing = task.then(() => undefined, () => undefined);
+    return task;
   }
 }
 
@@ -975,6 +980,32 @@ describe("browser library: session restore and permission (W5)", () => {
     expect(restored.documents.map(doc => doc.name)).toEqual(["x.md"]);
     await second.library.session.record([]);
     expect(store.state.session).toEqual([]);
+  });
+
+  it("keeps existing projects when two tabs add folders past capacity", async () => {
+    const store = new MemoryStore();
+    const existing = Array.from({ length: MAX_PROJECTS - 1 }, (_, index) => new FakeDirHandle(`p${index}`));
+    store.state.projects = existing.map((handle, index) => ({
+      id: `p${index}`, handle: handle as unknown as FileSystemDirectoryHandle, name: handle.name, at: index,
+    }));
+    const rootA = new FakeDirHandle("a");
+    const rootB = new FakeDirHandle("b");
+    const tabA = makeHost(store, { pick: [rootA], idSeq: { value: 1000 }, clock: { value: 2_000 } });
+    const tabB = makeHost(store, { pick: [rootB], idSeq: { value: 2000 }, clock: { value: 2_000 } });
+    await Promise.all([tabA.library.list(), tabB.library.list()]);
+    const results = await Promise.allSettled([tabA.library.addProject(), tabB.library.addProject()]);
+    expect(results.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const rejected = results.find(result => result.status === "rejected") as PromiseRejectedResult;
+    expect((rejected.reason as Error).message).toContain(`at most ${MAX_PROJECTS} projects`);
+    const winner = results.find(result => result.status === "fulfilled") as PromiseFulfilledResult<string | null>;
+    expect(winner.value).toBeTruthy();
+    expect(store.state.projects).toHaveLength(MAX_PROJECTS);
+    expect(store.state.projects.map(project => project.id)).toEqual(expect.arrayContaining(existing.map((_, index) => `p${index}`)));
+    expect(store.state.projects[0]?.id).toBe(winner.value);
+    // Neither tab keeps a stray local folder grant: both lists match the persisted projects.
+    const persisted = store.state.projects.map(project => project.id).sort();
+    expect(tabA.folders.list().map(project => project.id).sort()).toEqual(persisted);
+    expect(tabB.folders.list().map(project => project.id).sort()).toEqual(persisted);
   });
 
   it("serializes snapshot reads with mutations so a stale read never overwrites a write", async () => {
