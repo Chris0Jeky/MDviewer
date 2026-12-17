@@ -480,12 +480,19 @@ describe("diff readable view (D7)", () => {
     expect(hostile.markdown).toContain("Showing 100 of 60,000 lines.");
     expect(performance.now() - started).toBeLessThan(5_000);
 
-    // Repeated bare `diff --git` headers fold into one section instead of allocating one per line.
+    // Repeated bare `diff --git` headers, blank-separated or alternating with plain headers,
+    // fold into one section instead of allocating one per line or per pair of lines.
     const gitStarted = performance.now();
     const manyGit = toReadable("diff --git x y\n".repeat(60_000), "diff", { fileName: "hostile.git", maxLines: 100 });
     expect(manyGit.truncated).toBe(true);
     expect(manyGit.markdown).toContain("1 file · +0 −0 lines");
     expect(manyGit.markdown).toContain("Showing 100 of 60,000 lines.");
+    const blankGit = toReadable("diff --git x\n\n".repeat(30_000), "diff", { fileName: "blank.git", maxLines: 100 });
+    expect(blankGit.markdown).toContain("1 file · +0 −0 lines");
+    expect(blankGit.markdown).toContain("Showing 100 of 60,000 lines.");
+    const alternating = toReadable("diff --git x\n--- a\n".repeat(30_000), "diff", { fileName: "mixed.headers", maxLines: 100 });
+    expect(alternating.markdown).toContain("1 file · +0 −0 lines");
+    expect(alternating.markdown).toContain("Showing 100 of 60,000 lines.");
     expect(performance.now() - gitStarted).toBeLessThan(5_000);
 
     // A folded run still hands a following real git section to its own parser.
@@ -502,6 +509,15 @@ describe("diff readable view (D7)", () => {
     expect(mixed.markdown).toContain("2 files · +1 −1 lines");
     expect(mixed.markdown).toContain("## one\\.ts");
     expect(mixed.markdown).toContain("## two\\.ts\n\n+1 −1 lines");
+
+    // Thousands of tiny complete hunks stay bounded: whole-file stats count every file, while
+    // only the first 10,000 sections are kept for display and the view says so.
+    const tiny = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+    const manyFiles = toReadable(tiny.repeat(10_050), "diff", { fileName: "many.diff", maxLines: 20 });
+    expect(manyFiles.truncated).toBe(true);
+    expect(manyFiles.markdown).toContain(`Diff · ${sizeOf(tiny.repeat(10_050))} · 10,050 files · +10050 −10050 lines`);
+    expect(manyFiles.markdown).toContain("Showing 20 of 50,250 lines.");
+    expect(manyFiles.markdown).toContain("Showing the first 10,000 of 10,050 files; the rest are counted, not shown.");
   });
 
   it("bounds shown patch lines across files while keeping whole-file stats", () => {

@@ -9,7 +9,10 @@ import type { Readable, ReadableOptions } from "./types";
  * removals and binary files, and keeps each file's raw patch lines for one fenced ```diff
  * block. Overview stats and per-file counts describe the whole file; the display budget
  * (`maxLines`, default 20,000) bounds the raw patch lines shown across sections and closes
- * any fence it cuts, with an explicit count. Malformed input is shown, never dropped or
+ * any fence it cuts, with an explicit count. A patch with more than 10,000 sections keeps
+ * whole-file stats and shows the first 10,000 with a stated note; content-free stub sections
+ * (repeated or alternating bare `diff --git` / `---` headers, junk lines) fold into one so
+ * hostile input cannot allocate a section per line. Malformed input is shown, never dropped or
  * allowed to escape the fence; headings and paths pass through the same cell escaping as
  * every other data value.
  */
@@ -275,9 +278,8 @@ function updateHunk(section: FileSection, line: string): "consumed" | "unexpecte
   return "unexpected";
 }
 
-function parseGitSpan(lines: readonly string[], start: number, end: number, out: FileSection[]): void {
+function parseGitSpan(lines: readonly string[], start: number, end: number): FileSection {
   const section = newSection(true);
-  out.push(section);
   section.lines.push(lines[start]!);
   setGitPaths(section, lines[start]!);
   let i = start + 1;
@@ -331,12 +333,19 @@ function parseGitSpan(lines: readonly string[], start: number, end: number, out:
     }
     i += 1;
   }
+  return section;
 }
 
-function parsePlainRange(lines: readonly string[], start: number, end: number, out: FileSection[]): void {
+function parsePlainRange(lines: readonly string[], start: number, end: number, finish: (section: FileSection) => void): void {
   let current: FileSection | null = null;
   // True while `current` holds only a plain ---/+++ header block with no hunk or binary record.
   let headerOnly = false;
+  const close = (): void => {
+    if (!current) return;
+    const done = current;
+    current = null;
+    finish(done);
+  };
   let i = start;
   while (i < end) {
     const line = lines[i]!;
@@ -355,6 +364,7 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
         }
         continue;
       }
+      close();
       const section = newSection(false, true);
       section.unrecognized = false;
       setHeader(section, line, "old", false);
@@ -365,7 +375,6 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
         section.lines.push(lines[i]!);
         i += 1;
       }
-      out.push(section);
       current = section;
       headerOnly = true;
       continue;
@@ -376,10 +385,10 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
       const headersOnly = !!current && !current.unrecognized
         && current.lines.length <= 2 && current.lines.every(entry => entry.startsWith("--- ") || entry.startsWith("+++ "));
       if (!headersOnly) {
+        close();
         const section = newSection(false, false);
         section.lines.push(line);
         parseBinaryLine(section, line);
-        out.push(section);
         current = section;
         headerOnly = false;
         i += 1;
@@ -389,7 +398,6 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
     }
     if (!current) {
       current = newSection(false, true);
-      out.push(current);
       continue;
     }
     if (line.startsWith("@@")) {
@@ -401,11 +409,11 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
     }
     if (current.hunk) {
       // Recover a file boundary from a truncated or miscounted hunk: a ---/+++ pair directly
-      // followed by a hunk header, another complete file header pair, EOF or a binary marker is
-      // a new file unless consuming it would have finished the hunk exactly (a legitimate pair
-      // of header-like hunk lines can only be the last old and new line of that hunk in a
-      // well-formed diff). A lone `--- ` line after the pair is a removed `-- ...` hunk line,
-      // not a new file header, unless a `+++ ` line follows it.
+      // followed by a hunk header, EOF or a binary marker is a new file unless consuming it
+      // would have finished the hunk exactly (a legitimate pair of header-like hunk lines can
+      // only be the last old and new line of that hunk in a well-formed diff). A lone `--- `
+      // line after the pair is a removed `-- ...` hunk line, not a new file header, unless a
+      // `+++ ` line follows it.
       if (line.startsWith("--- ") && i + 1 < end && lines[i + 1]!.startsWith("+++ ")) {
         const hunk = current.hunk;
         const exactEnd = !hunk.unknown && hunk.oldLeft === 1 && hunk.newLeft === 1;
@@ -429,38 +437,89 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
     if (line.startsWith("Binary files ")) parseBinaryLine(current, line);
     i += 1;
   }
+  close();
 }
 
-function parseSections(lines: readonly string[]): FileSection[] {
-  const out: FileSection[] = [];
+/** A parsed patch: the sections kept for display plus whole-file totals for sections beyond the cap. */
+interface ParsedDiff {
+  sections: FileSection[];
+  extraFiles: number;
+  extraAdded: number;
+  extraRemoved: number;
+  extraBinary: number;
+  extraLines: number;
+}
+
+/** Most sections kept for display; hostile input cannot allocate a section per line past this. */
+const MAX_SECTIONS = 10_000;
+
+/** Lines that make a git span a real diff entry rather than a bare or junk header stub. */
+const GIT_SUBSTANTIVE = [
+  "@@", "index ", "new file mode ", "deleted file mode ", "old mode ", "new mode ",
+  "similarity index ", "dissimilarity index ", "rename from ", "rename to ", "rename old ", "rename new ",
+  "copy from ", "copy to ", "Binary files ", "GIT binary patch",
+];
+
+/** True for a content-free stub section (bare git header, plain header-only or junk lines). */
+function isBareSection(section: FileSection): boolean {
+  if (section.unrecognized) return true;
+  if (section.git) {
+    if (section.hasHunk || section.hunk || section.binary || section.binaryPatch || section.newFile || section.deleted
+      || section.renameFrom !== undefined || section.renameTo !== undefined
+      || section.copyFrom !== undefined || section.copyTo !== undefined || section.added > 0 || section.removed > 0) {
+      return false;
+    }
+    for (let k = 1; k < section.lines.length; k++) {
+      const line = section.lines[k]!;
+      if (GIT_SUBSTANTIVE.some(prefix => line.startsWith(prefix))) return false;
+    }
+    return true;
+  }
+  return !section.hasHunk && !section.hunk && !section.binary && !section.binaryPatch
+    && section.added === 0 && section.removed === 0;
+}
+
+function parseSections(lines: readonly string[]): ParsedDiff {
+  const result: ParsedDiff = { sections: [], extraFiles: 0, extraAdded: 0, extraRemoved: 0, extraBinary: 0, extraLines: 0 };
+  /** Last kept section when it is a content-free stub: further stubs fold their lines into it. */
+  let bareLast: FileSection | null = null;
+  const emit = (section: FileSection): void => {
+    if (section.unrecognized && section.lines.every(line => line.trim() === "")) return;
+    const bare = isBareSection(section);
+    if (bare && bareLast) {
+      for (const line of section.lines) bareLast.lines.push(line);
+      return;
+    }
+    if (result.sections.length < MAX_SECTIONS) {
+      result.sections.push(section);
+      bareLast = bare ? section : null;
+      return;
+    }
+    // Beyond the display cap: count the section and its lines without keeping either.
+    result.extraLines += section.lines.length;
+    if (!section.unrecognized) {
+      result.extraFiles += 1;
+      result.extraAdded += section.added;
+      result.extraRemoved += section.removed;
+      if (section.binary) result.extraBinary += 1;
+    }
+    bareLast = null;
+  };
   let i = 0;
   while (i < lines.length) {
     if (lines[i]!.startsWith("diff --git ")) {
-      // A run of bare `diff --git` header lines (each immediately followed by another) is
-      // malformed; fold it into one section instead of allocating a section per line for
-      // hostile input such as `diff --git x y` repeated. The last line of a run that reaches
-      // EOF is folded too; when a non-header line follows the run, that line starts the next
-      // real git section and is parsed normally on the next iteration.
-      let run = i;
-      while (run + 1 < lines.length && lines[run + 1]!.startsWith("diff --git ")) run += 1;
-      if (run > i) {
-        const stop = run === lines.length - 1 ? lines.length : run;
-        parseGitSpan(lines, i, stop, out);
-        i = stop;
-        continue;
-      }
       let end = i + 1;
       while (end < lines.length && !lines[end]!.startsWith("diff --git ")) end += 1;
-      parseGitSpan(lines, i, end, out);
+      emit(parseGitSpan(lines, i, end));
       i = end;
       continue;
     }
     let end = i + 1;
     while (end < lines.length && !lines[end]!.startsWith("diff --git ")) end += 1;
-    parsePlainRange(lines, i, end, out);
+    parsePlainRange(lines, i, end, emit);
     i = end;
   }
-  return out.filter(section => !(section.unrecognized && section.lines.every(line => line.trim() === "")));
+  return result;
 }
 
 /** Display path: the destination for renames/copies, the surviving name for add/delete. */
@@ -515,13 +574,15 @@ function sectionMeta(section: FileSection): string {
 }
 
 export function diffView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
-  const sections = parseSections(splitLines(text));
-  const totalLines = sections.reduce((total, section) => total + section.lines.length, 0);
+  const parsed = parseSections(splitLines(text));
+  const sections = parsed.sections;
+  const totalLines = sections.reduce((total, section) => total + section.lines.length, 0) + parsed.extraLines;
   const fileSections = sections.filter(section => !section.unrecognized);
-  const binaryFiles = fileSections.filter(section => section.binary).length;
-  const added = sections.reduce((total, section) => total + section.added, 0);
-  const removed = sections.reduce((total, section) => total + section.removed, 0);
-  const overview = ["Diff", size, count(fileSections.length, "file"), `+${added} −${removed} lines`];
+  const fileCount = fileSections.length + parsed.extraFiles;
+  const binaryFiles = fileSections.filter(section => section.binary).length + parsed.extraBinary;
+  const added = sections.reduce((total, section) => total + section.added, 0) + parsed.extraAdded;
+  const removed = sections.reduce((total, section) => total + section.removed, 0) + parsed.extraRemoved;
+  const overview = ["Diff", size, count(fileCount, "file"), `+${added} −${removed} lines`];
   if (binaryFiles) overview.push(count(binaryFiles, "binary file"));
   lens.line(overview.join(" · ")); lens.line();
 
@@ -536,9 +597,12 @@ export function diffView(text: string, size: string, lens: Lens, options: Readab
     lens.line(fence(section.lines.slice(0, take).join("\n"), "diff")); lens.line();
     shown += take;
   }
-  const truncated = shown < totalLines;
-  if (truncated) {
+  const truncated = shown < totalLines || parsed.extraFiles > 0;
+  if (shown < totalLines) {
     lens.line(`Showing ${shown.toLocaleString("en-US")} of ${totalLines.toLocaleString("en-US")} lines.`);
+  }
+  if (parsed.extraFiles > 0) {
+    lens.line(`Showing the first ${fileSections.length.toLocaleString("en-US")} of ${fileCount.toLocaleString("en-US")} files; the rest are counted, not shown.`);
   }
   return { markdown: lens.finish(), problems: [], truncated, map: lens.map };
 }
