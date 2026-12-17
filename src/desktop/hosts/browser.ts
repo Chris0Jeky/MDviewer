@@ -1,5 +1,6 @@
 import type { Host, OpenBatch, PatchResult, ReadResult, SaveResult } from "../native";
 import { applyPatches, type LinePatch } from "../../render/actionable";
+import { hasPdfSignature } from "../pdfs";
 import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, encodeRaw, encodeText, type Encoding, type Eol } from "./codec";
 
 /**
@@ -95,8 +96,8 @@ async function readHandles(handles: readonly Handle[]): Promise<OpenBatch> {
         if (!await permitted(handle, "read")) throw new Error("Could not read this file. Check that you have access.");
         const file = await handle.getFile();
         if (file.size > MAX_PDF_BYTES) throw new Error("PDFs larger than 200 MB cannot be opened.");
-        const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
-        if (!String.fromCharCode(...head).includes("%PDF-")) throw new Error("This file is not a PDF.");
+        const head = new Uint8Array(await file.slice(0, 1028).arrayBuffer());
+        if (!hasPdfSignature(head)) throw new Error("This file is not a PDF.");
         const token = newToken();
         pdfBindings.set(token, { handle, size: file.size, modified: file.lastModified });
         batch.documents.push({ name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" });

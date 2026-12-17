@@ -15,9 +15,12 @@ export function isPdfFile(name: string, mime = ""): boolean {
   return /\.pdf$/i.test(name) || mime === "application/pdf";
 }
 
-/** A PDF starts with `%PDF-` within its first 1,024 bytes (ISO 32000-2, 7.5.2, with leading junk tolerated). */
+/**
+ * A PDF's `%PDF-` header starts within its first 1,024 bytes (ISO 32000-2, 7.5.2, with leading
+ * junk tolerated), so the five-byte marker may extend four bytes past that boundary.
+ */
 export function hasPdfSignature(bytes: Uint8Array): boolean {
-  const head = String.fromCharCode(...bytes.subarray(0, 1024));
+  const head = String.fromCharCode(...bytes.subarray(0, 1028));
   return head.includes("%PDF-");
 }
 

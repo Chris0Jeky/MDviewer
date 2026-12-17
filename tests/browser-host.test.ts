@@ -629,4 +629,15 @@ describe("browser host: PDFs (PDF_WORKBENCH.md, P1b)", () => {
     real.outside(utf8("%PDF-1.7\nchanged\n"));
     await expect(host.readPdf(batch.documents[0]!.token!)).rejects.toThrow("changed");
   });
+
+  it("admits %PDF- starting in the last bytes of the first KiB and refuses one starting after it", async () => {
+    const inside = new Uint8Array(1028);
+    inside.set(utf8("%PDF-"), 1023);
+    const beyond = new Uint8Array(1029);
+    beyond.set(utf8("%PDF-"), 1024);
+    pick = [new FakeHandle("inside.pdf", inside), new FakeHandle("beyond.pdf", beyond)];
+    const batch = await host.open();
+    expect(batch.documents.map(doc => doc.name)).toEqual(["inside.pdf"]);
+    expect(batch.errors).toEqual([{ name: "beyond.pdf", message: "This file is not a PDF." }]);
+  });
 });

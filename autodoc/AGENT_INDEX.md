@@ -422,9 +422,12 @@ Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md`
 - `src/desktop/pdfs.ts`: eager PDF tab store (`PdfTabs`, `isPdfFile`, `hasPdfSignature`, caps).
 - Shell wire-up in `src/desktop/main.ts`: `pdfShown`, `showPdf`, `closePdfView`, `openWebLink`, the
   PDF branches of `readFiles`, `activateDocument`, `closeDocumentById`, `resizeText`, `render`.
-- Native (P1b): `src-tauri/src/commands/pdf.rs` (`read_pdf`, `release_pdf`, the PDF token registry),
-  `file_policy.rs` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES`, `is_pdf_name`, `has_pdf_signature`,
-  `Document.pdf`), `commands/open.rs` (`kind: "pdf"`, no watcher). `Host.readPdf` / `Host.releasePdf`
+- Native (P1b): `src-tauri/src/commands/pdf.rs` (`read_pdf`, `release_pdf`, `PdfStore` /
+  `PdfReservation`, `MAX_PDF_TABS`, the PDF token registry, two-slot `ReadSlots`),
+  `file_policy.rs` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES`, `MAX_PDF_TABS`, `is_pdf_name`,
+  `has_pdf_signature`, `count_pdf_paths`, `read_batch_with_pdf_limit`, `Document.pdf`),
+  `commands/open.rs` (`kind: "pdf"`, no watcher), `main.rs` (`DesktopState::epoch`,
+  `clear_documents_with`, `on_page_load` registry/watch clear). `Host.readPdf` / `Host.releasePdf`
   in `src/desktop/native.ts`, Tauri side in `src/desktop/hosts/tauri.ts`, `openNativePdfs` in `main.ts`.
 - Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
   `tests/desktop-e2e/pdf-native.spec.ts`, `tests/desktop-e2e/pdf-pages.spec.ts` (fake host: `pdfs` seed, `read_pdf`), Rust tests in `commands/pdf.rs`.

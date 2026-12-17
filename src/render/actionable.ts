@@ -136,12 +136,27 @@ function blockParser(): InstanceType<typeof MarkdownItCtor> {
   return parser;
 }
 
+export interface CodeSpan {
+  /** The backtick run that opened the span. */
+  markup: string;
+  /** The content as markdown-it's `code_inline` token holds it (line feeds as spaces, one space trimmed). */
+  text: string;
+  /** Source line feeds inside the span (the last line of a multi-line span is not a line start). */
+  newlines: number;
+  /** 0-based content line of the opener and of the closer. */
+  firstLine: number;
+  lastLine: number;
+  /** Offset just past the opener and just past the closer in the inline content. */
+  start: number;
+  end: number;
+}
+
 /**
- * The paragraph lines (0-based within its content) that begin inside a multi-line code span:
- * a backtick run opens a span closed by the next run of the same length (CommonMark).
+ * The code spans of inline content in source order: a backtick run opens a span closed by the
+ * next run of the same length (CommonMark); an escaped backtick opens nothing (#254).
  */
-function linesInCodeSpans(content: string): Set<number> {
-  const inside = new Set<number>();
+export function codeSpans(content: string): CodeSpan[] {
+  const spans: CodeSpan[] = [];
   const runs = [...content.matchAll(/`+/g)];
   let line = 0;
   let scanned = 0;
@@ -151,14 +166,38 @@ function linesInCodeSpans(content: string): Set<number> {
   };
   for (let open = 0; open < runs.length; open++) {
     const opener = runs[open]!;
-    if (content[opener.index - 1] === "\\") continue; // an escaped backtick opens nothing
+    let before = opener.index - 1;
+    while (before >= 0 && content[before] === "\\") before--;
+    let openerAt = opener.index;
+    let mark = opener[0];
+    if ((opener.index - 1 - before) % 2 === 1) {
+      // markdown-it's escape consumes one backtick; any further backticks in the run remain.
+      if (mark.length === 1) continue;
+      openerAt += 1;
+      mark = mark.slice(1);
+    }
     let close = open + 1;
-    while (close < runs.length && runs[close]![0].length !== opener[0].length) close++;
+    while (close < runs.length && runs[close]![0].length !== mark.length) close++;
     if (close === runs.length) continue;
-    const first = lineAt(opener.index);
-    const last = lineAt(runs[close]!.index);
-    for (let at = first + 1; at <= last; at++) inside.add(at);
+    const closer = runs[close]!;
+    const raw = content.slice(openerAt + mark.length, closer.index);
+    let text = raw.replace(/\n/g, " ");
+    if (text.startsWith(" ") && text.endsWith(" ") && /[^ ]/.test(text)) text = text.slice(1, -1);
+    spans.push({
+      markup: mark, text, newlines: (raw.match(/\n/g) ?? []).length,
+      firstLine: lineAt(openerAt), lastLine: lineAt(closer.index),
+      start: openerAt + mark.length, end: closer.index + mark.length,
+    });
     open = close;
+  }
+  return spans;
+}
+
+/** The paragraph lines (0-based within its content) that begin inside a multi-line code span. */
+function linesInCodeSpans(content: string): Set<number> {
+  const inside = new Set<number>();
+  for (const span of codeSpans(content)) {
+    for (let at = span.firstLine + 1; at <= span.lastLine; at++) inside.add(at);
   }
   return inside;
 }
@@ -232,7 +271,25 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     }
   }
 
-  // Ids are unique or ignored for placement.
+  const entries = frontMatter?.entries ?? [];
+  const entry = (key: string): FrontMatterEntry | undefined => entries.find(item => item.key === key);
+  const chipProblems: string[] = [];
+  if (frontMatter?.lineCount) {
+    for (let number = 1; number < frontMatter.lineCount - 1; number++) {
+      const line = lines[number] ?? "";
+      const match = FRONT_KEY.exec(line);
+      if (!match || match[1]!.endsWith(".options")) continue;
+      const key = match[1]!;
+      const options = entry(`${key}.options`)?.value;
+      if (!Array.isArray(options) || !options.length) continue;
+      const span = scalarSpan(line, match[3]);
+      if (!span) { chipProblems.push(`The value of "${key}" is not a one-line scalar, so its chip is not interactive.`); continue; }
+      controls.push({ line: number + 1, id: key, kind: "chip", key, value: unquote(line.slice(...span), line[span[0] - 1]), options, span });
+    }
+  }
+
+  // Ids are unique or ignored for placement. A chip's key is its id, so chips share the
+  // namespace with marks, choices and fields (#254).
   const counts = new Map<string, number>();
   for (const control of controls) if (control.id) counts.set(control.id, (counts.get(control.id) ?? 0) + 1);
   for (const [id, count] of counts) {
@@ -241,8 +298,6 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     for (const control of controls) if (control.id === id) delete control.id;
   }
 
-  const entries = frontMatter?.entries ?? [];
-  const entry = (key: string): FrontMatterEntry | undefined => entries.find(item => item.key === key);
   let cycle: Mark[] = [" ", "x"];
   const declared = entry("marks")?.value;
   if (declared !== undefined) {
@@ -257,20 +312,8 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     version = Number(actionable);
     if (version > SUPPORTED_VERSION) problems.push(`This document declares actionable: ${version}; this MDviewer supports version ${SUPPORTED_VERSION} and shows what it understands.`);
   }
+  problems.push(...chipProblems);
 
-  if (frontMatter?.lineCount) {
-    for (let number = 1; number < frontMatter.lineCount - 1; number++) {
-      const line = lines[number] ?? "";
-      const match = FRONT_KEY.exec(line);
-      if (!match || match[1]!.endsWith(".options")) continue;
-      const key = match[1]!;
-      const options = entry(`${key}.options`)?.value;
-      if (!Array.isArray(options) || !options.length) continue;
-      const span = scalarSpan(line, match[3]);
-      if (!span) { problems.push(`The value of "${key}" is not a one-line scalar, so its chip is not interactive.`); continue; }
-      controls.push({ line: number + 1, id: key, kind: "chip", key, value: unquote(line.slice(...span), line[span[0] - 1]), options, span });
-    }
-  }
   controls.sort((a, b) => a.line - b.line);
   return { controls, cycle, version, problems };
 }

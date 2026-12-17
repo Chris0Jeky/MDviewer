@@ -30,6 +30,7 @@ pub(crate) async fn open_relative(
     token: String,
     href: String,
 ) -> Result<OpenBatch, String> {
+    let epoch = state.epoch();
     let document = base(&state, &token)?;
     let target = assets::resolve(&document, &href)
         .map(assets::with_markdown_extension)
@@ -47,15 +48,8 @@ pub(crate) async fn open_relative(
         tauri::async_runtime::spawn_blocking(move || read_batch([target], capture_revision))
             .await
             .map_err(|_| "The linked file could not be read.".to_string())?;
-    Ok(OpenBatch::from_read_batch(
-        batch,
-        &mut state
-            .registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
-    .follow(&state)
-    .remember(&app))
+    let batch = OpenBatch::for_page(batch, &state, epoch, None);
+    Ok(batch.remember(&app, epoch))
 }
 
 /// The bytes of a local image a document references, for a blob URL. Errors are
