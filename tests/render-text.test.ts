@@ -39,7 +39,8 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(["a.yaml", "a.yml", "a.toml", "a.csv", "a.tsv"].map(dataDocumentKind)).toEqual(["yaml", "yaml", "toml", "csv", "csv"]);
     expect(["a.html", "a.htm", "a.ts", "a.py", "a.diff", "a.patch"].map(dataDocumentKind))
       .toEqual(["html", "html", "code", "code", "diff", "diff"]);
-    expect(["a.md", "a.xml", "a"].map(dataDocumentKind)).toEqual([null, null, null]);
+    expect(["a.xml", "a.srt", "a.vtt"].map(dataDocumentKind)).toEqual(["xml", "subtitle", "subtitle"]);
+    expect(["a.md", "a.ini", "a.svg", "a"].map(dataDocumentKind)).toEqual([null, null, null, null]);
     const code = renderTextOf("app.ts", "export const answer = 42;\n");
     expect(code.data?.kind).toBe("code");
     expect(code.data?.label).toBe("Source code");
@@ -53,7 +54,8 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(isMarkdownFile("data.json", "application/json")).toBe(true);
     expect(isMarkdownFile("notes.txt", "text/plain")).toBe(true);
     expect(isMarkdownFile("sheet.csv", "text/csv")).toBe(true);
-    expect(isMarkdownFile("feed.xml", "application/xml")).toBe(false);
+    expect(isMarkdownFile("feed.xml", "application/xml")).toBe(true);
+    expect(isMarkdownFile("config.ini", "text/plain")).toBe(false);
   });
 });
 

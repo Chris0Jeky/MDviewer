@@ -8,6 +8,8 @@ import { MAX_YAML_DOCUMENTS, parseYaml, prepareYaml } from "./yaml";
 import { htmlView } from "./html";
 import { CODE_LANGUAGES, codeView } from "./code";
 import { diffView } from "./diff";
+import { xmlView } from "./xml";
+import { subtitleView } from "./subtitle";
 import type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export { valueAt, copyValue, subtreeJson, pathForms } from "./copy";
@@ -28,6 +30,8 @@ export function dataKindOf(fileName: string): DataKind | null {
     case "txt": case "log": return "text";
     case "html": case "htm": return "html";
     case "diff": case "patch": return "diff";
+    case "xml": return "xml";
+    case "srt": case "vtt": return "subtitle";
     default: return Object.hasOwn(CODE_LANGUAGES, extension ?? "") ? "code" : null;
   }
 }
@@ -50,6 +54,8 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
   if (kind === "html") return htmlView(text, size(text), lens);
   if (kind === "code") return codeView(text, size(text), lens, options);
   if (kind === "diff") return diffView(text, size(text), lens, options);
+  if (kind === "xml") return xmlView(text, size(text), lens, options);
+  if (kind === "subtitle") return subtitleView(text, size(text), lens, options);
   if (kind !== "json" && kind !== "jsonl") {
     return structured(text, kind, options, lens);
   }

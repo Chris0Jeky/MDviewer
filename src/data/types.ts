@@ -1,4 +1,4 @@
-export type DataKind = "json" | "jsonl" | "yaml" | "toml" | "csv" | "text" | "html" | "code" | "diff";
+export type DataKind = "json" | "jsonl" | "yaml" | "toml" | "csv" | "text" | "html" | "code" | "diff" | "xml" | "subtitle";
 
 export interface ReadableOptions {
   fileName?: string;

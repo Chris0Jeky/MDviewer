@@ -86,12 +86,15 @@ describe("source code readable view (D7)", () => {
   });
 
   it("does not claim extensions owned by other kinds or images", () => {
-    for (const name of ["a.json", "a.jsonc", "a.jsonl", "a.ndjson", "a.yaml", "a.yml", "a.toml", "a.csv", "a.tsv", "a.txt", "a.log", "a.html", "a.htm", "a.md", "a.markdown", "a.xml", "a.ini", "a.env", "a.svg", "a.png", "a.ipynb"]) {
+    for (const name of ["a.json", "a.jsonc", "a.jsonl", "a.ndjson", "a.yaml", "a.yml", "a.toml", "a.csv", "a.tsv", "a.txt", "a.log", "a.html", "a.htm", "a.md", "a.markdown", "a.xml", "a.srt", "a.vtt", "a.ini", "a.env", "a.svg", "a.png", "a.ipynb"]) {
       expect(dataKindOf(name), name).not.toBe("code");
       expect(dataKindOf(name), name).not.toBe("diff");
     }
-    expect(dataKindOf("a.xml")).toBeNull();
+    expect(dataKindOf("a.xml")).toBe("xml");
+    expect(dataKindOf("a.SRT")).toBe("subtitle");
+    expect(dataKindOf("a.vtt")).toBe("subtitle");
     expect(dataKindOf("a.svg")).toBeNull();
+    expect(dataKindOf("a.ini")).toBeNull();
     expect(dataKindOf("a.md")).toBeNull();
   });
 
