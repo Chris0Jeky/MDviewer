@@ -4,7 +4,7 @@
 > (use the `mdv-roadmap-sync` skill). Companion docs: [`PRODUCT_VISION.md`](./PRODUCT_VISION.md),
 > [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`design/IMPLEMENTATION_SPEC.md`](./design/IMPLEMENTATION_SPEC.md).
 >
-> Last updated: 2026-11-12 (Readable data and Actionable Markdown status; other sections as of 2026-11-05).
+> Last updated: 2026-11-13 (complete push paused; Readable data, Actionable Markdown and PDF status; other sections as of 2026-11-05).
 
 ## Status legend
 
@@ -22,25 +22,30 @@ site retains its separate deployment record.
 Use [Future work](FUTURE_WORK.md) / [#195](https://github.com/Chris0Jeky/MDviewer/issues/195)
 for the next implementation work. Windows Save/Save As (#196) shipped with the conflict-safe
 replace (S1a #226) and owned Save/Save As (S1b #231); the optional recovery contract #197 stays
-parked; design bounded raster
-cancellation #201 and profile measured authoring bottlenecks #202. Unicode heading
-identity #204, upstream engagement accounting #206 and pagination whitespace
-research #205 remain separate.
+parked; bounded raster cancellation #201 (#352) and Unicode heading identity #204 (#351)
+are done; measured authoring bottlenecks #202, upstream engagement accounting #206 and
+pagination whitespace research #205 remain separate.
 
 [Actionable Markdown v1](design/ACTIONABLE_MARKDOWN.md) joined the companion push on 2026-11-11
 (owner: "Yes, add it"): clickable marks, choices, fields and status chips written back byte-exact,
-in slices A1–A5. A1 to A4 are merged on main (see P2); A5 ([#300](https://github.com/Chris0Jeky/MDviewer/issues/300)) is later.
+in slices A1–A5. A1 to A5 are merged on main (A5, the embeddable element, in #318).
 
 [Readable data v1](design/READABLE_DATA.md) (owner request, 2026-11-12) opens data files as a
 readable view derived on the device. D0 to D4 and the D6 readability pass are merged on main, and JSON,
-JSON Lines, YAML, TOML, CSV, TSV and plain text open as readable views; D5 (copy) is next (see P2).
+JSON Lines, YAML, TOML, CSV, TSV and plain text open as readable views; D5 (copy) is merged (#316). D7 `.html` is
+open (#347); the rest of D7 and D8 containers are not started.
 
 [PDF workbench](design/PDF_WORKBENCH.md) (owner direction, 2026-11-13; contract
 [complete push](design/2026-11-13-complete-push.md), track P): P0 design and engine decision merged
-(#312, PDFium-WASM); P1a reading view in progress; P1b native open, then P2 pages, P3 annotate, P4
-edit on the page, P5 decompile to Markdown, P6 page source.
+(#312, PDFium-WASM); P1a reading view (#322) and P1b native open (#344) merged, so PDFs open and read; P2 pages (#356)
+and P1c weight (#354, draft) are open; P2b, P3 annotate, P4 edit on the page, P5 decompile to Markdown and P6 page
+source are not started. **PDF editing is not in the app yet.**
 
-**#169 and AI-6/AI-7/AI-8/AI-9 remain OPEN.** Documents remain in memory except
+**Complete push paused 2026-11-13** (the owner paused the push). Not in the app yet: PDF editing, the web shell (W1
+browser host #323 is merged; W2a to W5 are open or not started, and `index.html` is still the old app), local HTML
+pages, the context-aware weight table, D8 and most of D7. Resume order: `ORCHESTRATOR.md` current checkpoint.
+
+**#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Documents remain in memory except
 explicit user-requested saves. [Save / Save As](design/FILE_LIFECYCLE.md) and
 [optional recovery](design/RECOVERY.md) designs merged in #209; no in-place writes
 or recovery storage were implemented by that design PR.
@@ -181,7 +186,8 @@ export paths.
   [#285](https://github.com/Chris0Jeky/MDviewer/pull/285), the picker/command
   [#286](https://github.com/Chris0Jeky/MDviewer/pull/286) and its wiring
   [#295](https://github.com/Chris0Jeky/MDviewer/pull/295) are merged: New from template reads a pinned project's
-  `templates/` folder. **Later:** A5 embeddable element ([#300](https://github.com/Chris0Jeky/MDviewer/issues/300)).
+  `templates/` folder. **A5 embeddable element** ([#300](https://github.com/Chris0Jeky/MDviewer/issues/300)): `<mdviewer-reader>`
+  and its `change` event are implemented with a plain-page e2e in CI (in review).
   Open follow-ups: [#254](https://github.com/Chris0Jeky/MDviewer/issues/254).
 - **In progress (2026-11-12): Readable data, D0 to D4 and D6 merged** ([contract](design/READABLE_DATA.md)).
   Merged: D0 spec [#269](https://github.com/Chris0Jeky/MDviewer/pull/269); D1 JSON, JSON Lines and
@@ -245,7 +251,7 @@ export paths.
   live/PWA and representative Windows acceptance remain separate open gates.
 - **Done (2026-11-05): Shiki 4.6 [#193](https://github.com/Chris0Jeky/MDviewer/pull/193), merge `5fbb219c`.** The real compressed WASM loader is qualified with a test-only jsdom byte-stream compatibility bridge. The generated WASM JavaScript asset is smaller; this does not establish representative runtime performance. Both Node lanes passed 832 units at the historical `203c0979` application checkpoint.
 - **Measured responsiveness:** [#202](https://github.com/Chris0Jeky/MDviewer/issues/202) refreshes the existing performance ladder and profiles authoring bottlenecks. Incremental page feedback already ships; whole-process native comparisons and budgets stay in #169.
-- **Export lifetime:** [#201](https://github.com/Chris0Jeky/MDviewer/issues/201) designs bounded cancellation beyond the current per-phase CSS/font/frame deadlines. Offline output qualification is already complete.
+- **Export lifetime:** [#201](https://github.com/Chris0Jeky/MDviewer/issues/201) bounded cancellation is implemented: Cancel while preparing or rendering, the lease held until the renderer settles, a per-page progress bound and the Print fallback. The renderer's uninterruptible `fonts.ready` wait is recorded in `RASTER_OFFLINE_CAPTURE.md`. Offline output qualification is already complete.
 - **Done:** sanitize untrusted raw HTML, CSS resource URLs (including escaped/obfuscated forms),
   embedded images, and Mermaid SVG output.
 - **Done:** Mermaid fences bypass Shiki and render to sanitized, styled SVG text across flowchart and
@@ -319,6 +325,6 @@ Explicitly out of scope for now; revisit only after P1–P3 land.
 1. Preserve the shipped no-slice, sanitization, edit-ownership and export-lifetime contracts.
 2. Keep the shipped Windows Save/Save As (#196: S1a #226, S1b #231) conflict-safe as new document kinds arrive.
 3. Implement and fault-test the reviewed opt-in recovery design (#197, parked), coordinated with file identity, revocation and storage limits.
-4. Qualify cancellation (#201) and improve measured authoring bottlenecks (#202). Keep representative native acceptance and efficiency evidence in #169.
+4. Qualify cancellation (#201, implemented; human and second-engine acceptance open) and improve measured authoring bottlenecks (#202). Keep representative native acceptance and efficiency evidence in #169.
 5. Resolve the remaining ledger-backed follow-ups in [Future work](FUTURE_WORK.md), including Unicode IDs, the upstream SDK issue and the explicitly deferred pagination trade-off.
 6. Keep P4 options, canonical-host selection and human release/deployment decisions explicit; do not infer their completion from green CI.

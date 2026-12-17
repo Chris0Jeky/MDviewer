@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,10 @@ pub const MAX_PINS: usize = 64;
 pub const MAX_SEEN: usize = 5_000;
 pub const SCAN_DEPTH: usize = 8;
 pub const SCAN_FILES: usize = 5_000;
+/// Directories one scan may read, and how long it may run: a pinned drive root or a huge tree
+/// with few Markdown files stops here instead of walking on in a blocking task.
+pub const SCAN_DIRS: usize = 10_000;
+pub const SCAN_TIME: Duration = Duration::from_secs(5);
 const SKIPPED: [&str; 6] = ["node_modules", ".git", "target", "dist", "build", ".venv"];
 /// Folders whose data files the Library lists as agent data (D5).
 const AGENT_FOLDERS: [&str; 3] = [".claude", ".codex", ".agent-harness"];
@@ -84,13 +88,33 @@ pub struct Store {
     pub session: Vec<Stamped>,
     /// "Reopen last session on launch" is on unless this is set.
     pub restore_off: bool,
+    /// Last session's files no open document stands for yet: not reopened because they were
+    /// unavailable at launch or cut by the file cap. Kept in every record until the file is open
+    /// (then the open set owns it) or the library is cleared. Memory only: it starts as the
+    /// stored session (`Library::load`) and the file already holds what it carries.
+    #[serde(skip)]
+    pub unrestored: Vec<Stamped>,
+}
+
+/// The case-folded identity of a path (Windows paths compare case-insensitively).
+pub fn seen_key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
 }
 
 fn same(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    seen_key(a) == seen_key(b)
+}
+
+/// `serde_json` refuses a path that is not valid Unicode (an unpaired UTF-16 surrogate in a
+/// Windows name), which would fail every save. Such a path is never stored.
+fn storable(path: &Path) -> bool {
+    path.to_str().is_some()
 }
 
 fn upsert(list: &mut Vec<Stamped>, path: &Path, at: u64, cap: usize) {
+    if !storable(path) {
+        return;
+    }
     list.retain(|entry| !same(&entry.path, path));
     list.insert(
         0,
@@ -107,8 +131,9 @@ impl Store {
         upsert(&mut self.recent, path, at, MAX_RECENT);
     }
     pub fn pin_file(&mut self, path: &Path, at: u64) -> bool {
-        if self.pinned_files.len() >= MAX_PINS
-            && !self.pinned_files.iter().any(|e| same(&e.path, path))
+        if !storable(path)
+            || (self.pinned_files.len() >= MAX_PINS
+                && !self.pinned_files.iter().any(|e| same(&e.path, path)))
         {
             return false;
         }
@@ -116,7 +141,7 @@ impl Store {
         true
     }
     pub fn pin_project(&mut self, path: &Path, at: u64) -> bool {
-        if !crate::file_policy::is_local_file_path(path) {
+        if !storable(path) || !crate::file_policy::is_local_file_path(path) {
             return false;
         }
         if self.projects.len() >= MAX_PINS && !self.projects.iter().any(|e| same(&e.path, path)) {
@@ -135,8 +160,27 @@ impl Store {
     pub fn mark_seen(&mut self, path: &Path, at: u64) {
         upsert(&mut self.seen, path, at, MAX_SEEN);
     }
-    pub fn seen_at(&self, path: &Path) -> Option<u64> {
-        self.seen.iter().find(|e| same(&e.path, path)).map(|e| e.at)
+    /// Stamp every path as seen at `at`; the same as `mark_seen` for each, in one pass.
+    pub fn mark_seen_many(&mut self, paths: &[PathBuf], at: u64) {
+        let mut unique = HashSet::new();
+        let fresh: Vec<Stamped> = paths
+            .iter()
+            .filter(|path| storable(path) && unique.insert(seen_key(path)))
+            .map(|path| Stamped {
+                path: path.clone(),
+                at,
+            })
+            .collect();
+        self.seen.retain(|e| !unique.contains(&seen_key(&e.path)));
+        self.seen.splice(0..0, fresh);
+        self.seen.truncate(MAX_SEEN);
+    }
+    /// Every seen stamp by `seen_key`, built once so a scan looks files up in O(1).
+    pub fn seen_map(&self) -> HashMap<String, u64> {
+        self.seen
+            .iter()
+            .map(|e| (seen_key(&e.path), e.at))
+            .collect()
     }
     /// Forget every path; the reopen-on-launch preference is kept.
     pub fn clear(&mut self) {
@@ -146,18 +190,37 @@ impl Store {
         };
     }
 
-    /// Replace the remembered session with these files (32 at most, like a session).
+    /// Replace the remembered session with the open files (32 at most, like a session), followed by
+    /// the last session's files that were never reopened, so a flaky launch never forgets them.
     pub fn record_session(&mut self, paths: &[PathBuf], at: u64) {
+        self.unrestored
+            .retain(|entry| !paths.iter().any(|path| same(path, &entry.path)));
+        let open = paths.iter().map(|path| Stamped {
+            path: path.clone(),
+            at,
+        });
         let mut unique = HashSet::new();
-        self.session = paths
-            .iter()
-            .filter(|path| unique.insert(path.to_string_lossy().to_lowercase()))
+        self.session = open
+            .chain(self.unrestored.iter().cloned())
+            .filter(|entry| storable(&entry.path) && unique.insert(seen_key(&entry.path)))
             .take(crate::file_policy::MAX_BATCH_FILES)
-            .map(|path| Stamped {
-                path: path.clone(),
-                at,
-            })
             .collect();
+    }
+
+    /// After a reopen attempt: forget a carried file only when it is definitely gone (deleted
+    /// from a folder that is still there). An unplugged drive or a locked file is kept.
+    /// A file that did reopen is owned by the open set from now on: closing it before the next
+    /// record must forget it, not carry it back.
+    pub fn settle_restore(
+        &mut self,
+        attempted: &[PathBuf],
+        reopened: &[PathBuf],
+        gone: impl Fn(&Path) -> bool,
+    ) {
+        self.unrestored.retain(|entry| {
+            !reopened.iter().any(|path| same(path, &entry.path))
+                && !(attempted.iter().any(|path| same(path, &entry.path)) && gone(&entry.path))
+        });
     }
 
     /// The files to reopen on launch, minus any already open.
@@ -174,7 +237,8 @@ impl Store {
 
     /// Drop anything that is not an absolute local drive path, and re-apply caps.
     fn sanitize(mut self) -> Self {
-        let keep = |e: &Stamped| crate::file_policy::is_local_file_path(&e.path);
+        let keep =
+            |e: &Stamped| storable(&e.path) && crate::file_policy::is_local_file_path(&e.path);
         for (list, cap) in [
             (&mut self.recent, MAX_RECENT),
             (&mut self.pinned_files, MAX_PINS),
@@ -283,18 +347,15 @@ pub struct ScannedFile {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Scan {
     pub files: Vec<ScannedFile>,
-    /// True when the depth or file bound stopped the walk early.
+    /// True when the depth, file, directory or time bound stopped the walk early.
     pub truncated: bool,
 }
 
-#[cfg(windows)]
-fn is_reparse(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-#[cfg(not(windows))]
-fn is_reparse(metadata: &fs::Metadata) -> bool {
+/// A junction, symlink or other name-redirecting reparse point: never followed. Std reports
+/// exactly these (the reparse tag's name-surrogate bit) as symlinks on Windows. A OneDrive Files
+/// On-Demand placeholder is also a reparse point (cloud tag, `RECALL_ON_DATA_ACCESS` while it is
+/// not downloaded) but redirects nowhere, so a synced project folder scans like any other (#251).
+fn redirects(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
@@ -304,22 +365,37 @@ fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
-/// Bounded walk of a project folder for Markdown files and agent data files (`is_agent_data`).
-/// Never follows a junction, symlink or other reparse point; skips build/dependency folders and
+/// Bounded walk (depth, files, directories, time) of a project folder for Markdown files and agent data files (`is_agent_data`).
+/// Never follows a junction, symlink or other redirecting reparse point; skips build/dependency folders and
 /// the checkouts under `.claude/worktrees/`; includes dot-folders such as `.claude`.
 pub fn scan(root: &Path) -> Scan {
+    scan_with(root, SCAN_DIRS, Instant::now() + SCAN_TIME, Instant::now)
+}
+
+fn scan_with(root: &Path, max_dirs: usize, deadline: Instant, now: impl Fn() -> Instant) -> Scan {
     let mut scan = Scan::default();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
-    while let Some((dir, depth)) = stack.pop() {
+    let mut dirs = 0usize;
+    'walk: while let Some((dir, depth)) = stack.pop() {
+        if dirs >= max_dirs || now() >= deadline {
+            scan.truncated = true;
+            break;
+        }
+        dirs += 1;
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            // A huge flat folder must not outlast the deadline either (Codex on #320).
+            if now() >= deadline {
+                scan.truncated = true;
+                break 'walk;
+            }
             let path = entry.path();
             let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if is_reparse(&metadata) {
+            if redirects(&metadata) {
                 continue;
             }
             if metadata.is_dir() {
@@ -384,7 +460,7 @@ fn template_project<'a>(projects: &'a [Stamped], path: &Path) -> Option<&'a Path
 /// Read a pinned project's template (name, text) with no side effect: no binding, watcher,
 /// Recent entry or seen mark, and nothing written. Only a Markdown file directly inside a
 /// pinned project's `templates/` folder qualifies; neither that folder nor the file may be a
-/// junction, symlink or other reparse point; the usual local-path and encoding rules apply,
+/// junction, symlink or other redirecting reparse point; the usual local-path and encoding rules apply,
 /// with a 1 MB cap (`MAX_TEMPLATE_BYTES`).
 pub fn read_template(projects: &[Stamped], path: &Path) -> Result<(String, String), String> {
     template_project(projects, path).ok_or("This is not a template of a pinned project.")?;
@@ -394,7 +470,7 @@ pub fn read_template(projects: &[Stamped], path: &Path) -> Result<(String, Strin
             Ok(metadata) if metadata.is_file() && metadata.len() > MAX_TEMPLATE_BYTES => {
                 return Err("This template is larger than 1 MB.".into());
             }
-            Ok(metadata) if !is_reparse(&metadata) => {}
+            Ok(metadata) if !redirects(&metadata) => {}
             Ok(_) => {
                 return Err("This template goes through a folder shortcut and is not read.".into())
             }
@@ -491,6 +567,88 @@ mod tests {
         assert_eq!(store, Store::default());
     }
 
+    /// A path `serde_json` cannot write: an unpaired UTF-16 surrogate (Windows) or invalid UTF-8.
+    fn unwritable(dir: &tempfile::TempDir) -> PathBuf {
+        #[cfg(windows)]
+        let name = {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x2E, 0x6D, 0x64])
+        };
+        #[cfg(unix)]
+        let name = {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![0x61, 0xFF, 0x2E, 0x6D, 0x64])
+        };
+        dir.path().join(name)
+    }
+
+    #[test]
+    fn a_path_json_cannot_write_is_never_stored_so_saving_keeps_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bad, good) = (unwritable(&dir), abs(&dir, "good.md"));
+        assert!(bad.to_str().is_none());
+        let mut store = Store::default();
+        store.opened(&bad, 1);
+        store.mark_seen(&bad, 1);
+        assert!(!store.pin_file(&bad, 1));
+        assert!(!store.pin_project(&bad, 1));
+        store.record_session(&[bad.clone(), good.clone()], 1);
+        store.opened(&good, 2);
+        let file = dir.path().join("library.json");
+        save(&file, &store).expect("the library still persists");
+        assert_eq!(load(&file).0.recent.len(), 1);
+        assert_eq!(store.session.len(), 1);
+        assert!(store.seen.is_empty() && store.pinned_files.is_empty());
+        // A store that somehow holds one (an old build) is cleaned on load, not left unsavable.
+        store.recent.push(Stamped { path: bad, at: 3 });
+        assert!(store
+            .sanitize()
+            .recent
+            .iter()
+            .all(|e| e.path.to_str().is_some()));
+    }
+
+    #[test]
+    fn mark_seen_many_stamps_every_path_once_dedupes_and_keeps_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::default();
+        store.mark_seen(&abs(&dir, "old.md"), 1);
+        store.mark_seen(&abs(&dir, "keep.md"), 2);
+        store.mark_seen_many(
+            &[
+                abs(&dir, "a.md"),
+                abs(&dir, "OLD.md"),
+                abs(&dir, "A.MD"),
+                unwritable(&dir),
+            ],
+            9,
+        );
+        let seen = store.seen_map();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert_eq!(seen.get(&seen_key(&abs(&dir, "a.md"))), Some(&9));
+        assert_eq!(seen.get(&seen_key(&abs(&dir, "old.md"))), Some(&9));
+        assert_eq!(seen.get(&seen_key(&abs(&dir, "keep.md"))), Some(&2));
+        let many: Vec<_> = (0..MAX_SEEN + 5)
+            .map(|n| abs(&dir, &format!("{n}.md")))
+            .collect();
+        store.mark_seen_many(&many, 10);
+        assert_eq!(store.seen.len(), MAX_SEEN);
+    }
+
+    #[test]
+    fn seen_map_answers_like_a_case_folding_lookup_without_scanning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::default();
+        store.mark_seen(&abs(&dir, "Notes.MD"), 7);
+        store.mark_seen(&abs(&dir, "b.md"), 9);
+        store.mark_seen(&abs(&dir, "notes.md"), 11); // Same file: the later stamp wins.
+        let seen = store.seen_map();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.get(&seen_key(&abs(&dir, "NOTES.md"))), Some(&11));
+        assert_eq!(seen.get(&seen_key(&abs(&dir, "B.md"))), Some(&9));
+        assert_eq!(seen.get(&seen_key(&abs(&dir, "c.md"))), None);
+    }
+
     #[test]
     fn the_session_keeps_open_bound_files_in_order_and_survives_clear_preferences() {
         let dir = tempfile::tempdir().unwrap();
@@ -516,6 +674,101 @@ mod tests {
         let many: Vec<_> = (0..40).map(|n| abs(&dir, &format!("{n}.md"))).collect();
         store.record_session(&many, 1);
         assert_eq!(store.session.len(), crate::file_policy::MAX_BATCH_FILES);
+    }
+
+    #[test]
+    fn a_reopened_file_closed_before_the_first_record_is_not_carried_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b] = ["a.md", "b.md"].map(|n| abs(&dir, n));
+        let stamped = |paths: &[&PathBuf]| -> Vec<Stamped> {
+            paths
+                .iter()
+                .map(|p| Stamped {
+                    path: (*p).clone(),
+                    at: 1,
+                })
+                .collect()
+        };
+        let mut store = Store {
+            session: stamped(&[&a, &b]),
+            unrestored: stamped(&[&a, &b]),
+            ..Store::default()
+        };
+        // Both reopen; the user closes a before the first (debounced) record lands.
+        store.settle_restore(&[a.clone(), b.clone()], &[a.clone(), b.clone()], |_| false);
+        store.record_session(std::slice::from_ref(&b), 5);
+        let paths: Vec<PathBuf> = store.session.iter().map(|e| e.path.clone()).collect();
+        assert_eq!(
+            paths,
+            std::slice::from_ref(&b),
+            "a was closed: it must not come back"
+        );
+    }
+
+    #[test]
+    fn unrestored_session_files_are_carried_until_opened_gone_or_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["a.md", "b.md", "c.md"].map(|n| abs(&dir, n));
+        let stamped = |paths: &[&PathBuf]| -> Vec<Stamped> {
+            paths
+                .iter()
+                .map(|p| Stamped {
+                    path: (*p).clone(),
+                    at: 1,
+                })
+                .collect()
+        };
+        let mut store = Store {
+            session: stamped(&[&a, &b, &c]),
+            unrestored: stamped(&[&a, &b, &c]),
+            ..Store::default()
+        };
+        let paths = |store: &Store| -> Vec<PathBuf> {
+            store.session.iter().map(|e| e.path.clone()).collect()
+        };
+        // Launch: only a is open (the others were unavailable); a record before any restore.
+        store.record_session(std::slice::from_ref(&a), 5);
+        assert_eq!(paths(&store), [a.clone(), b.clone(), c.clone()]);
+        // The user closes a: it is forgotten, the unreopened ones are still carried.
+        store.record_session(&[], 6);
+        assert_eq!(paths(&store), [b.clone(), c.clone()]);
+        // A carried file that opens later is owned by the open set; closing it forgets it.
+        store.record_session(&[abs(&dir, "B.md")], 7);
+        store.record_session(&[], 8);
+        assert_eq!(paths(&store), std::slice::from_ref(&c));
+        // Only a file that is definitely gone is dropped after a reopen attempt.
+        store.settle_restore(std::slice::from_ref(&c), &[], |_| false);
+        assert_eq!(
+            paths(&store),
+            std::slice::from_ref(&c),
+            "unavailable, not gone: kept"
+        );
+        store.settle_restore(std::slice::from_ref(&b), &[], |_| true);
+        store.record_session(&[], 9);
+        assert_eq!(
+            paths(&store),
+            std::slice::from_ref(&c),
+            "not attempted: kept"
+        );
+        store.settle_restore(std::slice::from_ref(&c), &[], |_| true);
+        store.record_session(&[], 10);
+        assert!(store.session.is_empty());
+        // Open files take the cap; carried ones fill what is left.
+        store.unrestored = stamped(&[&a]);
+        let many: Vec<_> = (0..crate::file_policy::MAX_BATCH_FILES)
+            .map(|n| abs(&dir, &format!("{n}.md")))
+            .collect();
+        store.record_session(&many, 11);
+        assert_eq!(store.session.len(), crate::file_policy::MAX_BATCH_FILES);
+        assert!(!paths(&store).contains(&a));
+        store.record_session(&many[..3], 12);
+        assert_eq!(
+            paths(&store).last(),
+            Some(&a),
+            "carried after the open files"
+        );
+        store.clear();
+        assert!(store.unrestored.is_empty() && store.session.is_empty());
     }
 
     #[test]
@@ -616,6 +869,53 @@ mod tests {
         assert!(scan.truncated);
     }
 
+    #[test]
+    fn scan_stops_at_the_directory_and_time_bounds_and_reports_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..20 {
+            fs::create_dir(dir.path().join(format!("empty{n}"))).unwrap();
+        }
+        fs::write(dir.path().join("a.md"), b"x").unwrap();
+        let far = Instant::now() + Duration::from_secs(3_600);
+        let all = scan_with(dir.path(), usize::MAX, far, Instant::now);
+        assert!(!all.truncated && all.files.len() == 1, "{all:?}");
+        let few = scan_with(dir.path(), 5, far, Instant::now);
+        assert!(few.truncated, "the directory bound is reported");
+        let late = scan_with(dir.path(), usize::MAX, Instant::now(), Instant::now);
+        assert!(late.truncated, "a passed deadline is reported");
+    }
+
+    #[test]
+    fn the_deadline_also_stops_a_walk_inside_one_large_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..50 {
+            fs::write(dir.path().join(format!("note{n}.md")), b"x").unwrap();
+        }
+        // The clock passes the deadline after the root is entered, while its entries are listed.
+        let start = Instant::now();
+        let calls = std::cell::Cell::new(0u32);
+        let clock = || {
+            calls.set(calls.get() + 1);
+            if calls.get() <= 3 {
+                start
+            } else {
+                start + Duration::from_secs(10)
+            }
+        };
+        let scan = scan_with(
+            dir.path(),
+            usize::MAX,
+            start + Duration::from_secs(5),
+            clock,
+        );
+        assert!(scan.truncated, "the deadline inside a folder is reported");
+        assert!(
+            scan.files.len() < 50,
+            "the walk stopped early: {}",
+            scan.files.len()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn scan_never_follows_a_junction() {
@@ -638,6 +938,27 @@ mod tests {
             .collect();
         assert_eq!(files, ["mine.md"]);
         fs::remove_dir(&link).unwrap(); // Removes the junction only.
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scan_never_follows_a_directory_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.md"), b"x").unwrap();
+        fs::write(dir.path().join("mine.md"), b"x").unwrap();
+        let link = dir.path().join("linked");
+        // Creating a symlink needs a privilege some machines do not grant: skip there.
+        if std::os::windows::fs::symlink_dir(outside.path(), &link).is_err() {
+            return;
+        }
+        let files: Vec<_> = scan(dir.path())
+            .files
+            .into_iter()
+            .map(|f| f.relative)
+            .collect();
+        assert_eq!(files, ["mine.md"]);
+        fs::remove_dir(&link).unwrap();
     }
 
     #[test]

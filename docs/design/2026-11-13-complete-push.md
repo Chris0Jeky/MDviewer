@@ -130,7 +130,7 @@ Goal: the web serves the same shell as Windows, with a browser host behind the `
   PWA, the Pulseboard bar and its print exclusion, the sample document, the 250 kB confirm gate,
   the phone toolbar strip and every existing export test. Ship in two steps: the shell behind a
   second entry with the full desktop e2e suite running against the browser host, then the default
-  flip in its own PR with a new human acceptance item. Shortcuts that browsers own (`Ctrl+P`,
+  flip in its own PR, accepted under its QA charter (AI-11), not an owner item. Shortcuts that browsers own (`Ctrl+P`,
   `Ctrl+K` in some, `Ctrl+T`, `Ctrl+W`) get web-safe alternatives listed in the palette.
 - **W3, follow the file.** Visible-tab re-read of open bound documents; the same reader patch,
   conflict bar and "changed since you looked" mark as Windows.
@@ -242,13 +242,19 @@ first and announces it; until then the other lanes touch `src/desktop/{main,nati
 wire-up lines. Merge `origin/main` into a slice branch before opening its PR. Sync the spec,
 `AGENT_INDEX.md` and the roadmap in the PR that changes their truth; keep `ORCHESTRATOR.md` entries
 to ten lines. Never deploy (AI-9); never self-clear an `ACTION_ITEMS.md` item. Distinct `E2E_PORT`
-and `DESKTOP_E2E_PORT` per worktree. The owner's real files are private: read locally only, never
+and `DESKTOP_E2E_PORT` per worktree. The owner's real files are private: read locally only (the QA lane never reads them; it uses
+invented files), never
 copied into the repository, a fixture, a PR or an issue. After each merge, five lines to the
 coordinator: what merged, proof, what is not verified, next slice, any decision needed.
 
 ## Human items
 
-AI-6, AI-7, AI-8, AI-9, AI-10 and #169 stay OPEN and are not touched by this push. Lanes add, when
-their work ships: **AI-11** accept the web shell before the default flip is deployed (W2);
-**AI-12** try PDF editing on copies of your own PDFs (P2 to P4); **AI-13** try the new readable
-kinds on your own files (D7, D8). Each with a step-by-step guide, as `ACTION_ITEMS.md` requires.
+Owner decision 2026-11-13: mechanical acceptance checks are agent QA work, not owner tasks. AI-6,
+AI-7, AI-8, AI-10 and the hands-on boxes of #169 moved to "Delegated to agent QA" in
+`ACTION_ITEMS.md` (delegated, not accepted); only AI-9 and the parked #169 signing decision stay
+with the owner. The planned owner items become **QA charters** in `docs/qa/ACCEPTANCE.md`, run by
+the QA lane on the first green build after a lane reports the feature merged: **AI-11** the web
+shell before the default flip is deployed (W2); **AI-12** PDF editing on copies of invented PDFs
+(P2 to P4); **AI-13** the new readable kinds (D7, D8). Lanes tell the QA lane when a user-visible
+feature merges; they add no owner task. QA charters use invented files only, never the
+owner's documents.

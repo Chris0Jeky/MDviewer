@@ -1,5 +1,7 @@
 # Claude Operating Contract — MDviewer
 
+@AGENTS.md
+
 Compact session contract for Claude Code in `MDviewer/`. Keep it short. Put repeatable
 procedures in `.claude/skills/*/SKILL.md` and deep detail in `docs/*`.
 
@@ -28,14 +30,13 @@ When sources conflict, follow the higher source and report the conflict.
 
 ## First 5 Minutes
 
-1. Read `ACTION_ITEMS.md` (human-owned tasks + current-state snapshot).
-2. Read `AGENTS.md`.
-3. Read `ORCHESTRATOR.md` (resumable live state and next work).
-4. Read `docs/Project_Roadmap.md`.
-5. Read `docs/design/IMPLEMENTATION_SPEC.md` and `autodoc/AGENT_INDEX.md`.
-6. Pick one primary skill and at most one support skill.
-7. Identify the smallest safe, reviewable change.
-8. State blockers, assumptions, the verification target, and the docs-sync target before editing.
+1. Read the top status block of `ACTION_ITEMS.md` (human-owned tasks + current-state snapshot); the rest is history, read on demand.
+2. Read the CURRENT CHECKPOINT block of `ORCHESTRATOR.md` (resumable live state and next work); the rest is history, read on demand.
+3. Read `docs/Project_Roadmap.md`.
+4. Read `docs/design/IMPLEMENTATION_SPEC.md` and `autodoc/AGENT_INDEX.md`.
+5. Pick one primary skill and at most one support skill.
+6. Identify the smallest safe, reviewable change.
+7. State blockers, assumptions, the verification target, and the docs-sync target before editing.
 
 Do not bulk-read `node_modules`, `dist`, build output, or generated artifacts unless the task requires it.
 
@@ -46,25 +47,32 @@ remains design-only and sessions stay memory-only.
 
 ## Human Action Items
 
-`ACTION_ITEMS.md` is the running list of tasks only the user (Chris) can do — manual
-browser testing, product go/no-go — plus a verified current-state snapshot. Rules:
+`ACTION_ITEMS.md` is the running list of tasks only the user (Chris) can do — credentials,
+repository and environment settings, approvals, product, licence and signing decisions — plus a
+verified current-state snapshot. Mechanical acceptance checks (trying a build on files, browser and
+live-site passes, install, print, keyboard and Narrator) are **agent QA work** by owner decision
+2026-11-13: they sit under "Delegated to agent QA" with charters in `docs/qa/ACCEPTANCE.md`. Rules:
 
 1. **Read it at session start.**
-2. **Flag every OPEN / BLOCKED item** near the top of any status report, summary, or handoff. Never let an open item go unmentioned.
-3. **Clear an item only on explicit user confirmation.** Move it to the Completed log with date + one-line result.
+2. **Flag every OPEN / BLOCKED item** near the top of any status report, summary, or handoff, and list the delegated items with their status ("delegated, not accepted" until their charters pass). Never let an open item go unmentioned.
+3. **Clear an OPEN item only on explicit user confirmation.** Move it to the Completed log with date + one-line result.
 4. **Keep the current-state snapshot accurate** when verified truth changes.
 5. When you discover a new human-only task, add an `AI-N` item with a step-by-step guide and tell the user.
+   A check an agent can run is never a human-only task: add it to `docs/qa/ACCEPTANCE.md` instead.
+6. **Delegated is not accepted.** A delegated item's status changes only with evidence (CI link, QA
+   session report, issue); never record a delegated item as accepted by the owner. It closes only
+   under `ACTION_ITEMS.md` rule 5.
 
 ## Git Workflow
 
-Full detail: [`docs/agentic/GIT_WORKFLOW.md`](docs/agentic/GIT_WORKFLOW.md). The
-`pre_tool_use.py` hook enforces the safety rules.
+Full detail: [`docs/agentic/GIT_WORKFLOW.md`](docs/agentic/GIT_WORKFLOW.md). Rules below are
+agent-held: `scripts/agent_hooks/pre_tool_use.py` exists but is not wired as a hook.
 
-- **Protected branches** (`main`, `master`, `develop`, `release`): no rebase, force-push, hard/soft/mixed reset, `commit --amend`, `checkout -- <path>`, `restore`, `pull --rebase`. Hook-blocked.
-- **Always blocked**: `rm -rf`, `sudo`, `chmod -R 777`, bare force-push, `git clean -f`, `curl|sh`, `npm publish`.
+- **Protected branches** (`main`, `master`, `develop`, `release`): no rebase, force-push, hard/soft/mixed reset, `commit --amend`, `checkout -- <path>`, `restore`, `pull --rebase`.
+- **Never run**: `rm -rf`, `sudo`, `chmod -R 777`, bare force-push, `git clean -f`, `curl|sh`, `npm publish`.
 - **Update branch:** `git merge main` (not rebase). **Diverged remote:** `git merge origin/<branch>`.
 - **Never `git commit --amend` after pushing.** New commit instead.
-- **Commits have no `Co-Authored-By` trailer** (`includeCoAuthoredBy: false`).
+- **Commits have no `Co-Authored-By` trailer** (attribution is empty in `.claude/settings.json`).
 - Before any history-rewriting/discarding command: explain it in plain language, state the risk and reversibility, and let the user run it.
 
 ## Default Work Style
@@ -120,8 +128,11 @@ change is considered done:
   render/pagination/export change). Render order intact.
 - **CI/tests**: `npm run typecheck`, `npm run lint`, `npm run test` green; `npm run test:e2e`
   green for render/pagination/export/UI changes. New code has tests.
-- **Manual (Gate, human)**: drag-drop → preview → Print/Save-as-PDF and Download-PDF verified in
-  a real browser for UI/pagination/export changes (tracked as an AI-N item when it needs Chris).
+- **Acceptance (agent QA, post-merge)**: for UI/pagination/export changes, drag-drop → preview →
+  Print/Save-as-PDF and Download-PDF verified in a real browser by the QA lane on the next green
+  build after the merge, under its charter in `docs/qa/ACCEPTANCE.md`. It does not block the merge
+  (the automated gates above do); the PR names the charter, and a failure becomes a `qa` issue the
+  owning lane fixes. Not an owner task (owner decision 2026-11-13).
 - **Zero tech debt**: no TODO without a tracked follow-up; no skipped required tests; no silent workarounds. Report the existing opt-in performance-ladder skips separately; they do not replace required verification.
 - **Docs sync**: roadmap, `IMPLEMENTATION_SPEC.md`, and `AGENT_INDEX.md` updated if their truth changed.
 
@@ -149,7 +160,7 @@ in the current environment.
 
 ## Local Settings
 
-Committed `.claude/settings.json` holds shared guardrails (`bypassPermissions` + the safety
-hooks in `scripts/agent_hooks/*`). Use `.claude/settings.local.json` only for machine-specific
+Committed `.claude/settings.json` holds allow/deny guardrails and the logging hooks; it sets no
+`defaultMode` (the permission mode is the user's). Use `.claude/settings.local.json` only for machine-specific
 overrides (gitignored). MCP defaults live in `.mcp.json` (credential-free: context7, playwright,
 ripgrep) — verify a server is live via `/mcp` before relying on it.

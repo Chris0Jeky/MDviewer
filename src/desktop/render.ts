@@ -1,6 +1,7 @@
 import { getReaderHighlighter, isSupportedLanguage } from "../render/highlight";
 import type { MarkdownIt, Token } from "markdown-it";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
+import { retargetTocLinks } from "../render/buildSource";
 import { renderAllMermaid } from "../render/mermaid";
 import { sanitizeRenderedHtml } from "../render/sanitize";
 import type { Settings } from "../app/settings";
@@ -11,7 +12,7 @@ import { collectFences, installSourceMap, sourceLines, stampSourceMap } from "./
 import { decorateCopy } from "./reader/copy";
 import { parseActionable } from "../render/actionable";
 import { chipRow, markFields } from "./reader/actionable";
-import { decorateControls } from "./reader/controls";
+import { decorateControls, desktopControlHandler, type ControlHandler, type MenuHost } from "./reader/controls";
 
 /**
  * Continuous reading keeps natural endnotes and never invokes Paged.js.
@@ -28,7 +29,13 @@ export async function renderReaderDocument(
   fileName = "",
   paint?: (document: HTMLElement) => HTMLElement | null,
   /** A data document's readable view: actionable controls and the front matter card stay off. */
-  options: { data?: boolean } = {},
+  options: {
+    data?: boolean;
+    /** Where control gestures go and where menus open (default: the desktop reader's handler and the page body). */
+    controls?: { onAction: ControlHandler; menuHost: MenuHost };
+    /** false leaves out the Copy buttons, which announce through the page body (the embedded element). */
+    copy?: boolean;
+  } = {},
 ): Promise<{ document: HTMLElement; warnings: string[] }> {
   const md = createMarkdown(null, settings);
   const env = {};
@@ -62,12 +69,16 @@ export async function renderReaderDocument(
   document.className = CLASSES.doc;
   document.setAttribute(ATTRS.codeTheme, settings.codeTheme);
   document.innerHTML = result.html;
+  // The reader presents the authored TOC raw (no buildPaginationSource pass), so apply the
+  // same h1–h3 re-pointing the paginated source gets in injectToc.
+  retargetTocLinks(document);
   if (!options.data && (frontMatter || actionable.problems.length)) document.prepend(frontMatterCard(frontMatter, fileName, actionable.problems));
   const chips = chipRow(actionable);
   if (chips) document.prepend(chips);
   // Before Mermaid: a diagram replaces its <pre> inside the stamped wrapper, keeping copy.
-  decorateCopy(document, source, fileName);
-  decorateControls(document, actionable);
+  if (options.copy !== false) decorateCopy(document, source, fileName);
+  wrapTables(document);
+  decorateControls(document, actionable, options.controls?.onAction ?? desktopControlHandler, options.controls?.menuHost ?? window.document.body);
   const warnings = result.warnings.map(warning => warning.message);
   if (!text.trim()) warnings.push("This document is empty. Press Ctrl+E to write in it.");
 
@@ -106,6 +117,21 @@ export async function renderReaderDocument(
 }
 
 const PENDING = "reader-pending";
+
+/**
+ * A table that is wider than the card scrolls sideways inside its own box; the card and the
+ * page never do. The wrapper keeps the table's source range, like a code block's wrapper.
+ */
+function wrapTables(root: HTMLElement): void {
+  for (const table of root.querySelectorAll("table")) {
+    const wrapper = window.document.createElement("div");
+    wrapper.className = "reader-table";
+    const range = table.getAttribute("data-src");
+    if (range) wrapper.setAttribute("data-src", range);
+    table.replaceWith(wrapper);
+    wrapper.append(table);
+  }
+}
 
 /** Replace each placeholder still inside `root` (a superseded render's root is emptied). */
 function upgradeCode(md: MarkdownIt, tokens: Token[], env: Parameters<MarkdownIt["parse"]>[1], root: HTMLElement): void {

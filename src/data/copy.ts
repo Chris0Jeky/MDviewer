@@ -43,7 +43,7 @@ function list(items: JsonValue[]): JsonValue {
  */
 export function valueAt(text: string, kind: DataKind, path: string, fileName = ""): JsonValue | undefined {
   const parts = pathParts(path);
-  if (!parts || kind === "text") return undefined;
+  if (!parts || kind === "text" || kind === "html") return undefined;
   let value: JsonValue | undefined;
   switch (kind) {
     case "json": value = parseJson(text).value ?? parseJson(text, true).value; break;
@@ -58,7 +58,8 @@ export function valueAt(text: string, kind: DataKind, path: string, fileName = "
     }
     case "yaml": {
       const result = parseYaml(text);
-      if (!result.invalid) value = result.values.length === 1 ? result.values[0] : list(result.values);
+      // Documents past the compose cap are unread: a root list of them would claim to be all.
+      if (!result.invalid) value = result.values.length === 1 ? result.values[0] : result.unread && !parts.length ? undefined : list(result.values);
       break;
     }
     case "toml": value = parseToml(text).value; break;

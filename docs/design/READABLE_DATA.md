@@ -104,12 +104,21 @@ The same generic layout applies inside YAML multi-document and conversation view
   Durations and byte sizes gain a human form when the key names the unit.
 - **Empty values** (`{}`, `[]`, `""`, `null`) are shown as what they are.
 
+## Wide tables (#301)
+
+- **Reader.** Every table sits in a `.reader-table` box (`wrapTables` in `src/desktop/render.ts`, carrying the table's source range like a code block's wrapper). A table of six or more columns keeps each cell on a natural line (capped at 22em) and scrolls sideways inside that box; the card and the page never scroll sideways. Fewer columns reflow to the card. Headers are never broken inside a word.
+- **PDF.** A table always reflows to the page width and is never zoomed or clipped. Seven or more columns also get a smaller type size (`print.css`: 7, 10 and 14 columns). Past about 16 columns of long values the columns still break words; that is the cost of the no-clip guarantee in portrait.
+- **Collapsed content.** A closed `<details>` (tool calls, metadata) stays closed in the PDF, so its content is not printed; the pagination audit ignores blocks inside it.
+
 ## Fidelity
 
 1. Keys are shown verbatim. Within an object's table and among its sections the order is the file's order; the table comes before the sections.
 2. Every scalar is shown exactly as written. Numbers keep their source text, so large integers and
    `1.0` are not altered. This needs MDviewer's own small parser, which also gives line and column
    for errors, tolerates comments, keeps duplicate keys and records where each value sits.
+   Columns count UTF-16 code units in every format (an emoji is two).
+   A YAML alias reads `alias of &name (anchor at line N)`; an alias with no anchor before it is
+   reported as a problem.
 3. Nothing is dropped silently. Anything collapsed or cut states how much, and offers the rest.
 4. Data cannot create structure. Every value is escaped, so a string holding `|`, a backtick,
    `# heading`, `- [ ]` or HTML shows as that text. Strings rendered as Markdown pass the same
@@ -124,8 +133,11 @@ content (the common chat-message shape), or agent transcript records that wrap s
 - A turn carrying only tool results is headed as a tool result, with its actual role in parentheses.
 - Message text is rendered as Markdown.
 - Tool calls, tool results and thinking are collapsed, each with its name and a one-line summary.
-- The overview counts turns and tool calls by name, and gives the time span and token totals when
-  the file has them.
+- An OpenAI-style assistant turn with `tool_calls` and no content is a turn; its calls are counted
+  by function name.
+- The overview counts turns and tool calls by name, and gives the time span (earliest to latest
+  readable time, whatever the file order) and token totals when the file has them. Plain decimals
+  add exactly; other spellings (an exponent) are shown as "about".
 - A record the lens does not understand is shown with the generic lens, collapsed. It is never
   skipped.
 
@@ -137,6 +149,9 @@ content (the common chat-message shape), or agent transcript records that wrap s
   `SIZE_HARD_BYTES`). The readable view is built to a budget
   (initially 20,000 values, or 500 records of a JSON Lines file), then offers the next part and
   "Show all". The overview always describes the whole file. Budgets are set by measurement.
+  Memory is bounded before the budget applies: a YAML stream composes at most 10,000 documents
+  (the rest are counted, not read or checked), and CSV and TSV keep cells only for the rows the
+  values budget can hold, while still counting every row and column.
 - **Large view.** The large-document confirmation (`SIZE_SOFT_BYTES`, about 250 KB, "Pagination
   may briefly freeze the page") today measures the file's bytes at open. For a data document it
   also counts the readable view, which can be larger than the file (listed under Boundaries).
@@ -210,6 +225,7 @@ not make. No real file ever becomes a fixture.
 | D4 | YAML, TOML, CSV and TSV | D1, D3 |
 | D5 | Copy value, path and subtree; agent data files in the Library; save the readable view as Markdown (done: #289, #290, #299) | D3 |
 | D6 | Readability pass: one table per object, row-sized values inline, record tables with shallow nesting and for JSON Lines, typed strings quoted, literal blocks | D1 to D4 |
+| D7 | More text-shaped kinds ([complete push](2026-11-13-complete-push.md), Track D). **HTML (`.html`, `.htm`):** the body is shown as HTML through the reader's own pipeline, so the one sanitizer decides what survives (no scripts, styles, frames, forms, autoloading or remote resources; relative images load as for Markdown; authored inputs stay inert). The view is a title, an overview line naming the title, links and images, a line naming what was not run or loaded, and the body as one HTML block (blank lines become empty comments so the block cannot end early, also inside `<pre>`). Edit shows the source, which Save writes unchanged; no copy menu (no values). | D3 |
 
 ## Later, not in version 1
 
