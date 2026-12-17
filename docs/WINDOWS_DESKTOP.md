@@ -270,19 +270,19 @@ way and AI-9 stays with the owner; all remain open.
 
 ## Local Windows builds and native checks
 
-Local builds are kept outside the repository, in `C:\Users\jekyt\source\mdv-builds\main-<rev>\` (the
-installer and a `portable` folder), so a later session can reuse them. The build and the UI Automation check
-scripts are in `C:\Users\jekyt\source\mdv-builds\tools\`; its `README.md` is the reference. `build.sh` builds
-a detached worktree of `origin/main` (about five minutes). `run-all.ps1 -Exe <portable\mdviewer.exe>` launches
-that build and runs every UI Automation check (write-back and Undo, Edit, data files) on copies of invented
-fixtures, never on a real document.
+Local builds can be kept outside the repository, in a `main-<rev>` folder holding the installer and a
+`portable` folder, so a later session can reuse them. The sanitized UI Automation check scripts live in
+[`scripts/qa/`](../scripts/qa/README.md); its README is the reference. `scripts/qa/run-all.ps1 -Exe
+<portable\mdviewer.exe>` launches that build and runs every UI Automation check (write-back and Undo, Edit,
+data files) on copies of invented fixtures in the system temp directory, never on a real document. It moves
+`library.json` aside before the first launch and restores its exact bytes afterwards.
 
 Two lessons these checks follow, and any new local launch must too:
 
 - **Protect the owner's state.** The app is single-instance, so before any local native launch check that no
-  `mdviewer` process is running (if one is, it is the owner's: stop). Back up the owner's
-  `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json` before the first launch, and after the app has closed
-  restore those exact bytes and compare the hash.
+  `mdviewer` process is running (if one is, it is the owner's: stop). Move the owner's
+  `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json` aside before the first launch so no session is restored,
+  and after the app has closed restore those exact bytes and compare the hash.
 - **UI Automation timing is not a paint measurement.** Chromium builds its accessibility tree only after the
   first query, so a UI Automation poll measures that query, not when the window painted. Measure start-up
   inside the app, not with these scripts.

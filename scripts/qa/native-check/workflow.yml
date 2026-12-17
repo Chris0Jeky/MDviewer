@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+env:
+  NODE_VERSION: "22"
+defaults: &defaults
+  runs-on: ubuntu-latest
+  timeout-minutes: 10
+jobs:
+  test:
+    <<: *defaults
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: npm ci
+      - name: Test
+        run: |
+          npm run typecheck
+          npm run test -- --reporter=dot
+        env:
+          CI: true
+  deploy:
+    needs: [test]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - run: echo "version 1.10"
+        continue-on-error: no

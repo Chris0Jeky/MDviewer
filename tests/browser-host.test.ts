@@ -13,9 +13,22 @@ class FakeHandle {
   exists = true;
   writes = 0;
   constructor(public name: string, public bytes: Uint8Array) {}
+  /** Make the next N `getFile().arrayBuffer()` reads fail like a temporarily locked file. */
+  failReads = 0;
   async getFile(): Promise<File> {
     if (!this.exists) throw new DOMException("gone", "NotFoundError");
-    return new File([this.bytes as Uint8Array<ArrayBuffer>], this.name, { lastModified: this.modified });
+    const file = new File([this.bytes as Uint8Array<ArrayBuffer>], this.name, { lastModified: this.modified });
+    if (this.failReads <= 0) return file;
+    return {
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified,
+      type: file.type,
+      arrayBuffer: async () => {
+        this.failReads -= 1;
+        throw new DOMException("locked", "NotReadableError");
+      },
+    } as unknown as File;
   }
   async createWritable() {
     const chunks: Uint8Array[] = [];
@@ -471,26 +484,45 @@ describe("browser host: following the file (W3)", () => {
     try {
       setVisibility("visible");
       const seen: string[][] = [];
-      const stop = await host.onFilesChanged(tokens => seen.push(tokens));
-      await vi.advanceTimersByTimeAsync(1000);
+      // Like the shell: every notification starts a re-read, which settles the stamp.
+      let reads: Array<Promise<unknown>> = [];
+      const stop = await host.onFilesChanged(tokens => {
+        seen.push(tokens);
+        for (const token of tokens) reads.push(host.readDocument(token, true, 0));
+      });
+      // Let the shell's re-read really finish before the next poll; crypto.subtle is not
+      // a fake timer, so a fire-and-forget read can still be in flight at the next tick.
+      const settle = async (): Promise<void> => {
+        await Promise.all(reads);
+        reads = [];
+      };
+      const tick = async (): Promise<void> => {
+        await vi.advanceTimersByTimeAsync(1000);
+        await settle();
+      };
+      await tick();
       expect(seen).toEqual([]); // unchanged since it was read
       handle.outside(utf8("# Theirs\n"));
-      await vi.advanceTimersByTimeAsync(1000);
+      await tick();
       expect(seen).toEqual([[doc.token]]);
-      await vi.advanceTimersByTimeAsync(3000);
+      await tick();
+      await tick();
+      await tick();
       expect(seen).toHaveLength(1); // one report per change, not one per second
 
       setVisibility("hidden");
       handle.outside(utf8("# Again\n"));
       await vi.advanceTimersByTimeAsync(3000);
+      await settle();
       expect(seen).toHaveLength(1); // nothing is read while the tab is hidden
       setVisibility("visible");
       document.dispatchEvent(new Event("visibilitychange"));
       await vi.advanceTimersByTimeAsync(0);
+      await settle();
       expect(seen).toEqual([[doc.token], [doc.token]]);
 
       handle.exists = false;
-      await vi.advanceTimersByTimeAsync(1000);
+      await tick();
       expect(seen).toHaveLength(3); // a deleted file is reported too; the re-read says "missing"
 
       stop();
@@ -498,6 +530,38 @@ describe("browser host: following the file (W3)", () => {
       handle.outside(utf8("# After\n"));
       await vi.advanceTimersByTimeAsync(3000);
       expect(seen).toHaveLength(3); // no listener, no polling
+    } finally {
+      vi.useRealTimers();
+      setVisibility("visible");
+    }
+  });
+
+  it("reports a change again after a failed re-read until a read succeeds", async () => {
+    const handle = new FakeHandle("notes.md", utf8("# Notes\n"));
+    const doc = await open(handle);
+    vi.useFakeTimers();
+    try {
+      setVisibility("visible");
+      const seen: string[][] = [];
+      const stop = await host.onFilesChanged(tokens => seen.push(tokens));
+      await vi.advanceTimersByTimeAsync(1000);
+      handle.outside(utf8("# Theirs\n"));
+      handle.failReads = 1;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(seen).toEqual([[doc.token]]); // metadata moved
+      // The shell's re-read fails while another program holds the file.
+      expect(await host.readDocument(doc.token!, true, 0)).toEqual({ outcome: "failed", code: "unreadable" });
+      // The change is still pending, so the next poll reports it again.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(seen).toEqual([[doc.token], [doc.token]]);
+      // Once the read succeeds, the change is settled and not reported again.
+      expect(await host.readDocument(doc.token!, true, 0)).toMatchObject({
+        outcome: "changed",
+        text: "# Theirs\n",
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(seen).toHaveLength(2);
+      stop();
     } finally {
       vi.useRealTimers();
       setVisibility("visible");

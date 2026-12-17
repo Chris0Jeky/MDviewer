@@ -377,11 +377,20 @@ export const browserHost: Host = {
       const before = binding.generation;
       let current: Snapshot;
       try { current = await snapshot(binding.handle); }
-      catch (error) { return isMissing(error) ? { outcome: "missing" } : { outcome: "failed", code: "unreadable" }; }
+      catch (error) {
+        if (isMissing(error)) {
+          observed.set(token, "missing");
+          return { outcome: "missing" };
+        }
+        return { outcome: "failed", code: "unreadable" };
+      }
       if (bindings.get(token) !== binding) return { outcome: "failed", code: "revoked" };
       if (binding.generation === before || current.digest === binding.digest) read = current;
     }
     if (!read) return { outcome: "failed", code: "busy" };
+    // A successful re-read settles the reported change; a failed one leaves the stamp
+    // pending so the next look reports it again (the shell retries on that notification).
+    observed.set(token, `${read.size}:${read.modified}`);
     if (read.digest === binding.digest) {
       binding.modified = read.modified; // A rewrite with the same bytes is not a change.
       if (binding.generation === seen) return { outcome: "unchanged" };
@@ -494,8 +503,8 @@ async function look(): Promise<void> {
         stamp = "missing";
       }
       // First sight compares with what the document read, so a change since opening is reported.
+      // `observed` advances only when readDocument settles it, so a failed re-read is retried.
       const before = observed.get(token) ?? `${binding.size}:${binding.modified}`;
-      observed.set(token, stamp);
       if (stamp !== before && bindings.has(token)) changed.push(token);
     }
     for (const token of observed.keys()) if (!bindings.has(token)) observed.delete(token);

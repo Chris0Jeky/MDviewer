@@ -25,3 +25,6 @@
 *.ttf   binary
 # Actionable Markdown conformance fixtures carry exact bytes (BOM, CRLF, mixed endings).
 tests/fixtures/actionable/** -text
+
+# QA native fixtures keep exact bytes (CRLF, mixed endings, Unicode).
+scripts/qa/native-check/** -text

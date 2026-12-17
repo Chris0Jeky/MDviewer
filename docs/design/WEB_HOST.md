@@ -65,8 +65,12 @@ read the file). The shell then does exactly what it does for the native watcher:
 adopts the change into a clean document and patches the reader; a document with unsaved edits keeps
 them, shows the conflict bar and marks the file changed, and Save refuses until the change is taken.
 Nothing is read while the tab is hidden; returning to the tab looks at once. Only open documents are
-followed, never a folder; a deleted file is reported and the re-read answers `missing`. A file that
-cannot be read for a moment (a lock, a permission) is skipped and looked at again next time.
+followed, never a folder; a deleted file is reported and the re-read answers `missing`. A file whose
+metadata cannot be read for a moment (a lock, a permission) is skipped and looked at again next time.
+A reported change stays pending until `readDocument` answers: a successful read settles the stamp,
+while a failed re-read is reported again on the next look instead of leaving the reader stale.
+The service worker's navigation fallback denies `/desktop.html`, so the companion shell entry is
+served from the precache rather than `index.html` after the worker takes control.
 
 ## The shell on the web (W2a)
 

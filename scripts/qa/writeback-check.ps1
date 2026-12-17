@@ -1,0 +1,74 @@
+param([string]$Exe, [string]$Doc)
+# Native check of Actionable Markdown write-back in the built app, through UI Automation:
+# toggle the first checkbox, confirm the file changed by exactly that one character, then Undo
+# and confirm the file is byte-identical to the original. Skips if the app is already running.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Fg {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+}
+"@
+if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
+$AE = [System.Windows.Automation.AutomationElement]
+$scope = [System.Windows.Automation.TreeScope]
+$CT = [System.Windows.Automation.ControlType]
+$latin = [Text.Encoding]::GetEncoding(28591)
+function Same([byte[]]$a, [byte[]]$b) { return [System.Linq.Enumerable]::SequenceEqual($a, $b) }
+function Foreground([int]$procId) { $o = 0; [void][Fg]::GetWindowThreadProcessId([Fg]::GetForegroundWindow(), [ref]$o); return ($o -eq $procId) }
+function FindAll($win, $type) { return $win.FindAll($scope::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $type))) }
+
+$before = [IO.File]::ReadAllBytes($Doc)
+$s = $latin.GetString($before); $at = $s.IndexOf('[ ]')
+$expected = $latin.GetBytes($s.Remove($at, 3).Insert($at, '[x]'))
+
+$p = Start-Process -FilePath $Exe -ArgumentList ('"' + $Doc + '"') -PassThru
+$win = $null; $boxes = $null
+for ($i = 0; $i -lt 50; $i++) {
+  Start-Sleep -Milliseconds 500
+  $p.Refresh(); if ($p.HasExited) { break }
+  $win = $AE::RootElement.FindFirst($scope::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $p.Id)))
+  if (-not $win) { continue }
+  $boxes = FindAll $win $CT::CheckBox
+  if ($boxes.Count -ge 2) { break }
+}
+"checkboxes=$($boxes.Count) names=" + ((@($boxes) | ForEach-Object { $_.Current.Name }) -join ' | ')
+if (-not $boxes -or $boxes.Count -lt 1) { if (-not $p.HasExited) { [void]$p.CloseMainWindow() }; 'NO_CHECKBOX'; exit 4 }
+$cb = $boxes[0]
+
+# 1) the assistive-technology route: UIA Toggle or Invoke
+$pat = $null; $how = 'none'
+if ($cb.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) { $pat.Toggle(); $how = 'toggle' }
+elseif ($cb.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) { $pat.Invoke(); $how = 'invoke' }
+Start-Sleep -Milliseconds 2000
+$after = [IO.File]::ReadAllBytes($Doc)
+"uia_$how wrote=$(-not (Same $after $before)) byte_exact=$(Same $after $expected)"
+
+# 2) if that wrote nothing: a real key press, only when our window is in front
+if (Same $after $before) {
+  $cb.SetFocus(); Start-Sleep -Milliseconds 400
+  if (Foreground $p.Id) {
+    [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep -Milliseconds 2000
+    $after = [IO.File]::ReadAllBytes($Doc)
+    "space_key wrote=$(-not (Same $after $before)) byte_exact=$(Same $after $expected)"
+  } else { 'space_key skipped: window not in front' }
+}
+
+# 3) Undo, if the change was written
+if (Same $after $expected) {
+  $undo = $null
+  foreach ($b in (FindAll $win $CT::Button)) { if ($b.Current.Name -like 'Undo*') { $undo = $b; break } }
+  if ($undo) {
+    $ip = $null
+    if ($undo.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke() }
+    Start-Sleep -Milliseconds 2000
+    $back = [IO.File]::ReadAllBytes($Doc)
+    if (-not (Same $back $before)) {
+      $undo.SetFocus(); Start-Sleep -Milliseconds 400
+      if (Foreground $p.Id) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 2000; $back = [IO.File]::ReadAllBytes($Doc); 'undo used a real Enter key' }
+    }
+    "undo restored_original=$(Same $back $before)"
+  } else { 'undo button not found' }
+}
+if (-not $p.HasExited) { [void]$p.CloseMainWindow(); Start-Sleep -Seconds 2; $p.Refresh(); "closed=$($p.HasExited)" }
