@@ -24,7 +24,7 @@ export interface FakeSeed {
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
 }
-export interface FakeState { calls: Array<[string, Record<string, unknown>]> }
+export interface FakeState { calls: Array<[string, Record<string, unknown>]>; savedExports: string[] }
 declare global { interface Window { __fake: FakeState } }
 
 export const fakeEntry = (id: string, name: string, dir: string): FakeEntry => ({ id, name, dir, path: `${dir}\\${name}`, at: 1 });
@@ -36,7 +36,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       recent: [...(seed.recent ?? [])], pinned: [...(seed.pinned ?? [])], projects: [...(seed.projects ?? [])],
       seen: new Set<string>(),
     };
-    const fake: FakeState = { calls: [] };
+    const fake: FakeState = { calls: [], savedExports: [] };
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
@@ -88,6 +88,13 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
+      save_export: body => {
+        const bytes = body instanceof Uint8Array ? body : new Uint8Array(body as unknown as ArrayBuffer);
+        let text = "";
+        for (const byte of bytes) text += String.fromCharCode(byte);
+        fake.savedExports.push(btoa(text));
+        return { canceled: false };
+      },
       "plugin:event|listen": () => ++callback,
     };
     Object.assign(window, {
@@ -109,3 +116,6 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
 
 /** Command names the shell sent, in order. */
 export const fakeCalls = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.calls.map(([cmd]) => cmd));
+
+/** Export bodies the shell sent to `save_export` (Save a copy), as base64 in order. */
+export const fakeSavedExports = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.savedExports);

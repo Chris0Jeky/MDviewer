@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { test, expect } from "./helpers";
-import { linkedDocument, longDocument, tinyPng } from "../helpers/pdfCorpus";
+import { encrypted, linkedDocument, longDocument, tinyPng } from "../helpers/pdfCorpus";
 import { openPdf } from "../../src/pdf/engine";
 
 /** P2 round trip: edit pages in the browser, Save a copy, reopen the file in PDFium and pdf.js. */
@@ -95,4 +95,55 @@ test("Extract opens the selected pages as a new PDF tab; closing an edited PDF a
   page.once("dialog", dialog => { expect(dialog.message()).toContain("Discard unsaved changes"); void dialog.dismiss(); });
   await page.keyboard.press("Control+W");
   await expect(page.getByRole("tab", { name: /book \(2 pages\)\.pdf/ })).toHaveCount(1);
+});
+
+test("multiple PDFs inserted in one action keep their order and insertion position", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openPdfFile(page, "book.pdf", await longDocument(3, 1));
+  await expect(view(page).locator(".pdf-page")).toHaveCount(3);
+  // Insert two multi-page PDFs after page 1 (the current page).
+  await view(page).locator('input[type="file"][accept*="pdf"]').setInputFiles([
+    { name: "first.pdf", mimeType: "application/pdf", buffer: Buffer.from(linkedDocument()) },
+    { name: "second.pdf", mimeType: "application/pdf", buffer: Buffer.from(await longDocument(2, 1)) },
+  ]);
+  await expect(view(page).locator(".pdf-page")).toHaveCount(7);
+  await expect(page.locator("#reader-status")).toContainText("inserted 2 files · not saved");
+
+  const download = page.waitForEvent("download");
+  await pagesBar(page).getByRole("button", { name: "Save a copy…" }).click();
+  const file = await download;
+  const saved = new Uint8Array(readFileSync((await file.path())!));
+  // book page 1, first.pdf (linked: no "Page N"), second.pdf (pages 1-2), book pages 2-3.
+  expect(await order(saved)).toEqual([1, 0, 0, 1, 2, 2, 3]);
+});
+
+test("an insertion failure is reported, with partial-success count when earlier files were inserted", async ({ page }) => {
+  test.setTimeout(90_000);
+  const locked = await encrypted(linkedDocument(), "s3cret");
+  await openPdfFile(page, "book.pdf", await longDocument(3, 1));
+  await expect(view(page).locator(".pdf-page")).toHaveCount(3);
+  await view(page).locator('input[type="file"][accept*="pdf"]').setInputFiles([
+    { name: "first.pdf", mimeType: "application/pdf", buffer: Buffer.from(linkedDocument()) },
+    { name: "locked.pdf", mimeType: "application/pdf", buffer: Buffer.from(locked) },
+    { name: "third.pdf", mimeType: "application/pdf", buffer: Buffer.from(await longDocument(2, 1)) },
+  ]);
+  await expect(page.locator("#reader-status")).toContainText("inserted 1 of 3 files");
+  await expect(page.locator("#reader-status")).toContainText("locked.pdf: This PDF needs a password.");
+  await expect(page.locator("#reader-status")).not.toContainText("inserted 3 files");
+  await expect(view(page).locator(".pdf-page")).toHaveCount(5);
+  await expect(page.getByRole("tab", { name: /book\.pdf/ })).toHaveAttribute("title", /unsaved changes/);
+});
+
+test("a fully failed insertion reports the error and leaves the PDF unchanged", async ({ page }) => {
+  test.setTimeout(90_000);
+  const locked = await encrypted(linkedDocument(), "s3cret");
+  await openPdfFile(page, "book.pdf", await longDocument(3, 1));
+  await expect(view(page).locator(".pdf-page")).toHaveCount(3);
+  await view(page).locator('input[type="file"][accept*="pdf"]').setInputFiles([
+    { name: "locked.pdf", mimeType: "application/pdf", buffer: Buffer.from(locked) },
+  ]);
+  await expect(page.locator("#reader-status")).toContainText("book.pdf · locked.pdf: This PDF needs a password.");
+  await expect(page.locator("#reader-status")).not.toContainText("inserted");
+  await expect(view(page).locator(".pdf-page")).toHaveCount(3);
+  await expect(page.getByRole("tab", { name: /book\.pdf/ })).not.toHaveAttribute("title", /unsaved changes/);
 });

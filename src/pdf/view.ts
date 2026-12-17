@@ -23,6 +23,10 @@ export interface PdfViewOptions {
   onDirty?(dirty: boolean): void;
   /** A one-line status (page, count, zoom). */
   status(text: string): void;
+  /** A kept edit session for this tab (its document, journal and view state), when it was opened before. */
+  session?: PdfSession;
+  /** The shell keeps the opened session while the tab lives, so a tab switch does not lose edits. */
+  onSession?(session: PdfSession): void;
 }
 
 export interface PdfView {
@@ -35,15 +39,19 @@ export interface PdfView {
   destroy(keepDocument?: boolean): void;
 }
 
-/** What survives a rebuild of the view after an edit, undo or redo. */
-interface Session {
+/**
+ * What survives a rebuild of the view after an edit, undo or redo, and a tab switch: the open
+ * document, its edit journal and the view state. The shell owns one per tab until the tab closes.
+ */
+export interface PdfSession {
   doc: PdfDocument;
   journal: Journal;
   zoom: number;
   page: number;
   thumbs: boolean;
   selected: Set<number>;
-  rebuild(): void;
+  /** Release the engine document (closing the tab; safe to call more than once). */
+  dispose(): void;
 }
 
 const MAX_LIVE = 12;
@@ -107,21 +115,37 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
     zoomBy: step => view?.zoomBy(step),
     focusFind: () => view?.focusFind(),
     showOutline: () => view?.showOutline(),
-    destroy: () => { destroyed = true; view?.destroy(); root.remove(); },
+    destroy: (keepDocument = false) => { destroyed = true; view?.destroy(keepDocument); root.remove(); },
+  };
+
+  const mountSession = (session: PdfSession): void => {
+    const rebuild = (): void => {
+      view?.destroy(true);
+      view = buildView(root, session.doc, options, session, rebuild);
+    };
+    try {
+      view = buildView(root, session.doc, options, session, rebuild);
+    } catch (error) {
+      session.doc.close();
+      throw error;
+    }
   };
 
   const attempt = async (password: string): Promise<boolean> => {
     try {
+      if (options.session) {
+        if (destroyed || options.signal?.aborted) { root.remove(); return true; }
+        mountSession(options.session);
+        return true;
+      }
       const doc = await openPdf(options.bytes, password);
       if (destroyed || options.signal?.aborted) { doc.close(); root.remove(); return true; }
-      const session: Session = {
+      const session: PdfSession = {
         doc, journal: new Journal(options.bytes, password), zoom: 1, page: 0, thumbs: false, selected: new Set(),
-        rebuild: () => {
-          view?.destroy(true);
-          view = buildView(root, session.doc, options, session);
-        },
+        dispose: () => session.doc.close(),
       };
-      try { view = buildView(root, doc, options, session); } catch (error) { doc.close(); throw error; }
+      mountSession(session);
+      options.onSession?.(session);
       return true;
     } catch (error) {
       if (error instanceof PdfOpenError && error.code === "password") return false;
@@ -167,7 +191,7 @@ function passwordPrompt(root: HTMLElement, options: PdfViewOptions, attempt: (pa
   queueMicrotask(() => input.focus());
 }
 
-function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: Session): PdfView {
+function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: PdfSession, rebuild: () => void): PdfView {
   const sizes = Array.from({ length: doc.pageCount }, (_, i) => doc.pageSize(i));
   let zoom = session.zoom;
   let current = Math.min(session.page, doc.pageCount - 1);
@@ -603,7 +627,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     remember(focusPage);
     options.onDirty?.(session.journal.dirty);
     options.status(`${options.name} · ${describe(change)} · not saved`);
-    session.rebuild();
+    rebuild();
   };
   const step = async (direction: "undo" | "redo"): Promise<void> => {
     if (busy || (direction === "undo" ? !session.journal.canUndo : !session.journal.canRedo)) return;
@@ -618,7 +642,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       options.onDirty?.(session.journal.dirty);
       options.status(`${options.name} · ${direction === "undo" ? "Undone" : "Redone"}`);
       busy = false;
-      session.rebuild();
+      rebuild();
     } catch (error) {
       busy = false;
       options.status(`${options.name} · ${error instanceof Error ? error.message : "That could not be undone."}`);
@@ -661,7 +685,8 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   });
   /** Insert files after the target pages, one journal entry each. Images are decoded by the browser first. */
   const insertFiles = async (files: File[], kind: "image" | "pdf"): Promise<void> => {
-    let at = targets().at(-1)! + 1;
+    const after = targets().at(-1)!;
+    let at = after + 1;
     const changes: PdfEdit[] = [];
     for (const file of files.slice(0, 50)) {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -677,20 +702,33 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       }
       at += 1;
     }
-    let focus = targets().at(-1)! + 1;
+    let focus = after + 1;
+    let inserted = 0;
+    let failure: string | null = null;
     for (const change of changes) {
       if (change.op === "insertPdf") change.at = focus;
+      const before = session.doc.pageCount;
       try { session.journal.record(session.doc, change); } catch (error) {
-        options.status(`${options.name} · ${change.op === "insertPdf" ? change.name : "Image"}: ${error instanceof Error ? error.message : "could not be inserted"}`);
+        const label = change.op === "insertPdf" ? change.name : "Image";
+        failure = `${label}: ${error instanceof Error ? error.message : "could not be inserted"}`;
         break;
       }
-      focus = change.op === "insertPdf" ? focus + session.doc.pageCount - doc.pageCount : focus + 1;
+      focus += session.doc.pageCount - before;
+      inserted += 1;
+    }
+    if (inserted === 0) {
+      if (failure) options.status(`${options.name} · ${failure}`);
+      return;
     }
     session.selected.clear();
-    remember(targets().at(-1)! + 1);
+    remember(focus);
     options.onDirty?.(session.journal.dirty);
-    options.status(`${options.name} · inserted ${changes.length} file${changes.length === 1 ? "" : "s"} · not saved`);
-    session.rebuild();
+    if (failure) {
+      options.status(`${options.name} · inserted ${inserted} of ${changes.length} files · ${failure} · not saved`);
+    } else {
+      options.status(`${options.name} · inserted ${changes.length} file${changes.length === 1 ? "" : "s"} · not saved`);
+    }
+    rebuild();
   };
   extract.addEventListener("click", () => {
     const pages = targets();

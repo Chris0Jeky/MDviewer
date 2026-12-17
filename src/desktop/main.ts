@@ -11,7 +11,7 @@ import { native, type OpenBatch, type ReadResult, type SaveResult } from "./nati
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
 import { PdfTabs, isPdfFile, MAX_PDF_BYTES } from "./pdfs";
-import type { PdfView } from "../pdf";
+import type { PdfSession, PdfView } from "../pdf";
 import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
 import { mountTabs } from "./shell/tabs";
@@ -61,6 +61,8 @@ const settings = loadSettings();
 const docs = new DesktopDocuments();
 // PDF tabs (PDF_WORKBENCH.md, P1). The view loads lazily; at most one is mounted at a time.
 const pdfs = new PdfTabs();
+/** Edit sessions (open document, journal, view state) kept per PDF tab until the tab closes. */
+const pdfSessions = new Map<string, PdfSession>();
 let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController } | null = null;
 /** A PDF is shown when one is active and no reader document is. */
 const pdfShown = (): boolean => !app && !!pdfs.active && !docs.reader.activeId;
@@ -438,14 +440,17 @@ function showPdf(): void {
   scroll.hidden = true;
   pdfHost.hidden = false;
   if (pdfView?.id === tab.id) { void pdfView.view.then(view => view.showOutline(), () => undefined); return; }
-  closePdfView();
+  closePdfView(true);
   outline.replaceChildren();
   status.textContent = `Opening ${tab.name}…`;
   saveState.textContent = "";
   const abort = new AbortController();
+  const kept = pdfSessions.get(tab.id);
   const view = import("../pdf").then(module => module.mountPdf(pdfHost, {
     name: tab.name, bytes: tab.bytes, outline, openExternal: openWebLink, signal: abort.signal,
     saveCopy: savePdfCopy, openPdf: openPdfBytes,
+    ...(kept ? { session: kept } : {}),
+    onSession: session => { pdfSessions.set(tab.id, session); },
     onDirty: dirty => { tab.dirty = dirty; syncDocuments(); },
     status: text => { if (pdfView?.id === tab.id && pdfShown()) status.textContent = text; },
   }));
@@ -485,11 +490,12 @@ function openPdfBytes(name: string, bytes: Uint8Array): void {
   void render();
 }
 
-function closePdfView(): void {
+/** Destroy the mounted PDF view; `keepDocument` keeps its tab's session alive for a later switch back. */
+function closePdfView(keepDocument = false): void {
   const current = pdfView;
   pdfView = null;
   current?.abort.abort();
-  void current?.view.then(view => view.destroy(), () => undefined);
+  void current?.view.then(view => view.destroy(keepDocument), () => undefined);
 }
 
 /** Fetch natively opened PDFs' bytes and add them as tabs; the last one shows unless Markdown came too. */
@@ -928,7 +934,9 @@ function closeDocumentById(id: string): void {
     const tab = pdfs.tabs.find(candidate => candidate.id === id);
     if (tab?.dirty && !window.confirm(`Discard unsaved changes to ${tab.name}?`)) return;
     const wasShown = pdfShown() && pdfs.activeId === id;
-    if (pdfView?.id === id) closePdfView();
+    if (pdfView?.id === id) closePdfView(true);
+    pdfSessions.get(id)?.dispose();
+    pdfSessions.delete(id);
     const token = pdfs.tabs.find(tab => tab.id === id)?.token;
     if (token) void native.releasePdf(token).catch(() => undefined);
     pdfs.close(id);
