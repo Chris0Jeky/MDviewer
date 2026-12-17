@@ -57,6 +57,8 @@ const pdfBindings = new Map<string, { handle: Handle; size: number; modified: nu
 interface Binding {
   handle: Handle;
   size: number;
+  /** Decoded text bytes, charged against the reader's aggregate memory limit. */
+  textBytes: number;
   modified: number;
   digest: string;
   encoding: Encoding;
@@ -133,7 +135,7 @@ async function readOne(handle: Handle, prompt: "request" | "query", limit: numbe
     throw new Error("Decoded text exceeds the 25 MB limit. Open fewer or smaller files.");
   }
   const token = newToken();
-  bindings.set(token, { handle, size: read.size, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
+  bindings.set(token, { handle, size: read.size, textBytes: decodedBytes, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
   return { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol };
 }
 
@@ -304,6 +306,7 @@ const library = createBrowserLibrary({
   readHandle: handle => readOne(handle as Handle, "request"),
   restoreHandle: (handle, limit) => readOne(handle as Handle, "query", limit),
   openHandles: () => [...bindings.values()].map(binding => binding.handle),
+  openBytes: () => [...bindings.values()].reduce((total, binding) => total + binding.textBytes, 0),
   tokenHandle: token => bindings.get(token)?.handle ?? null,
 });
 
@@ -410,6 +413,7 @@ export const browserHost: Host = {
         if (bindings.get(token) !== binding) return { outcome: "failed", code: "revoked-after-write" };
         binding.encoding = decoded.encoding;
         adopt(binding, written.snapshot, detectEol(text));
+        binding.textBytes = new TextEncoder().encode(text).length;
         binding.generation += 1;
         void library.touch([{ handle: binding.handle }]).catch(() => undefined);
         return { outcome: "saved", generation: binding.generation, text };
@@ -435,6 +439,7 @@ export const browserHost: Host = {
       if (!written.ok) return written.result;
       if (bindings.get(token) !== binding || binding.generation !== generation) return { outcome: "failed", code: "revoked-after-write" };
       adopt(binding, written.snapshot, savedEol(eol));
+      binding.textBytes = new TextEncoder().encode(text).length;
       binding.generation += 1;
       void library.touch([{ handle: binding.handle }]).catch(() => undefined);
       return savedResult(token, binding);
@@ -460,10 +465,11 @@ export const browserHost: Host = {
       // file when it returns, so refusing now could leave an empty file where the user confirmed
       // a replacement: every refusal happens before the picker, and from here the text is written.
       // (Natively, Save As onto the document's own changed file is refused; here it replaces it.)
-      const binding: Binding = { handle, size: 0, modified: 0, digest: "", encoding: style.encoding, eol: style.eol, generation: 0 };
+      const binding: Binding = { handle, size: 0, textBytes: 0, modified: 0, digest: "", encoding: style.encoding, eol: style.eol, generation: 0 };
       const written = await writeIfUnchanged(binding, null, bytes);
       if (!written.ok) return written.result;
       adopt(binding, written.snapshot, savedEol(style.eol));
+      binding.textBytes = new TextEncoder().encode(text).length;
       // The document closed while the picker was open: the text is on disk, nothing is bound.
       if (token && bindings.get(token) !== own) return { outcome: "failed", code: "revoked-after-write" };
       if (token) bindings.delete(token);
@@ -520,7 +526,7 @@ export const browserHost: Host = {
     if (!adoptChange) return { outcome: "changed", text: null, generation: binding.generation, encoding: binding.encoding, eol: binding.eol };
     let decoded: ReturnType<typeof decodeText>;
     try { decoded = decodeText(read.bytes); } catch { return { outcome: "failed", code: "unreadable" }; }
-    Object.assign(binding, { size: read.size, modified: read.modified, digest: read.digest, encoding: decoded.encoding, eol: decoded.eol });
+    Object.assign(binding, { size: read.size, textBytes: new TextEncoder().encode(decoded.text).length, modified: read.modified, digest: read.digest, encoding: decoded.encoding, eol: decoded.eol });
     binding.generation += 1;
     return { outcome: "changed", text: decoded.text, generation: binding.generation, encoding: binding.encoding, eol: binding.eol };
   },

@@ -69,6 +69,8 @@ export interface BrowserLibraryDeps {
   restoreHandle(handle: FileSystemFileHandle, limit: number | null): Promise<OpenBatch["documents"][number]>;
   /** Handles of the session-managed documents currently open in this tab. */
   openHandles(): FileSystemFileHandle[];
+  /** Decoded text bytes of the session-managed documents already open in this tab. */
+  openBytes?(): number;
   /** The bound handle behind a session-managed document token, if any. */
   tokenHandle(token: string): FileSystemFileHandle | null;
 }
@@ -692,7 +694,9 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           if (candidates.length >= free) break;
         }
         const reopened: StoredFile[] = [];
-        let total = 0;
+        // Documents already open (launch files drained before restore) count against the same
+        // aggregate limit as the batch, so restore never reopens a file the shell must then reject.
+        let total = Math.max(0, deps.openBytes?.() ?? 0);
         for (const entry of candidates) {
           try {
             const document = await deps.restoreHandle(entry.handle, total);

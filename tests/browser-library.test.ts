@@ -188,6 +188,7 @@ function makeHost(store: LibraryStore, options: HostOptions = {}) {
       return read(handle, false, limit);
     },
     openHandles: () => [...tokens.values()] as unknown as FileSystemFileHandle[],
+    openBytes: () => [...tokens.values()].reduce((sum, handle) => sum + handle.bytes.length, 0),
     tokenHandle: token => (tokens.get(token) as unknown as FileSystemFileHandle | undefined) ?? null,
   });
   return {
@@ -931,6 +932,35 @@ describe("browser library: session restore and permission (W5)", () => {
     expect(batch.errors[0]!.message).toContain("25 MB");
     await reader.library.session.record(batch.documents.map(doc => doc.token!));
     expect(store.state.session.map(entry => entry.name)).toEqual(["big1.md", "small.md", "big2.md"]);
+  });
+
+  it("counts already-open text against the restore budget and keeps over-budget entries", async () => {
+    const store = new MemoryStore();
+    const ids = { value: 0 };
+    const clock = { value: 1_000 };
+    const launch = new FakeFileHandle("launch.md", new Uint8Array(20_000_000).fill(0x61));
+    const remembered = new FakeFileHandle("remembered.md", new Uint8Array(10_000_000).fill(0x61));
+    const writer = makeHost(store, { idSeq: ids, clock });
+    writer.bind("tr", remembered);
+    await writer.library.session.record(["tr"]);
+    writer.close();
+
+    // A launched file is already open when startup restore runs; its bytes leave only 5 MB free.
+    const reader = makeHost(store, { idSeq: ids, clock });
+    reader.bind("tl", launch);
+    const batch = await reader.library.session.restore();
+    expect(batch.documents).toEqual([]);
+    expect(batch.errors.map(error => error.name)).toEqual(["remembered.md"]);
+    expect(batch.errors[0]!.message).toContain("25 MB");
+    await reader.library.session.record(["tl"]);
+    expect(store.state.session.map(entry => entry.name).sort()).toEqual(["launch.md", "remembered.md"]);
+    // The entry stays carried: the next startup still reports it instead of dropping it.
+    reader.close();
+    const next = makeHost(store, { idSeq: ids, clock });
+    next.bind("tl", launch);
+    const later = await next.library.session.restore();
+    expect(later.documents).toEqual([]);
+    expect(later.errors.map(error => error.name)).toEqual(["remembered.md"]);
   });
 
   it("does not carry a restored file back after it is closed before the next record", async () => {

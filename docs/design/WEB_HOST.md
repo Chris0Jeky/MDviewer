@@ -162,9 +162,10 @@ cases open through the picker on both hosts rather than by drop.
   reopens only handles whose permission still `queryPermission` reports `granted`; it never calls
   `requestPermission`, so startup cannot raise a browser prompt. Restore enforces the aggregate
   25 MB text limit as native `read_batch_with_pdf_limit` does — charging the larger of raw bytes
-  and decoded UTF-8 per file — passing the already-used size to the host before it reads or
-  decodes the next file; an over-budget file is reported in the batch and left carried, not
-  marked reopened. Its carried/owned update is serialized and epoch-checked, so a Clear during a
+  and decoded UTF-8 per file, starting from the text bytes of documents already open in the tab
+  (launch files are drained before restore) — passing the already-used size to the host before it
+  reads or decodes the next file; an over-budget file is reported in the batch and left carried,
+  not marked reopened. Its carried/owned update is serialized and epoch-checked, so a Clear during a
   slow restore wins. A blocked or denied file is reported in the batch and stays in the carried
   list until it reopens (a Library click may request permission, and the next session record
   then owns it) or the library is cleared. With reopen-on-launch off, no session is recorded, an
