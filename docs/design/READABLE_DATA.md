@@ -150,8 +150,10 @@ content (the common chat-message shape), or agent transcript records that wrap s
   (initially 20,000 values, or 500 records of a JSON Lines file), then offers the next part and
   "Show all". The overview always describes the whole file. Budgets are set by measurement.
   Memory is bounded before the budget applies: a YAML stream composes at most 10,000 documents
-  (the rest are counted, not read or checked), and CSV and TSV keep cells only for the rows the
-  values budget can hold, while still counting every row and column.
+  (the rest are counted, not read or checked, and the overview says so; once only those unread
+  documents remain the view is not cut short and no Show more/Show all offer is shown), and CSV
+  and TSV keep cells only for the rows the values budget can hold, while still counting every row
+  and column.
 - **Large view.** The large-document confirmation (`SIZE_SOFT_BYTES`, about 250 KB, "Pagination
   may briefly freeze the page") today measures the file's bytes at open. For a data document it
   also counts the readable view, which can be larger than the file (listed under Boundaries).

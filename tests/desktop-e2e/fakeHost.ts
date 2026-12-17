@@ -35,6 +35,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     const state = {
       recent: [...(seed.recent ?? [])], pinned: [...(seed.pinned ?? [])], projects: [...(seed.projects ?? [])],
       seen: new Set<string>(),
+      files: new Map<string, { name: string; text: string; generation: number }>(),
     };
     const fake: FakeState = { calls: [] };
     window.__fake = fake;
@@ -62,8 +63,26 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         }
         const [name, text] = seed.texts?.[id as string] ?? ["missing.md", "# Missing\n"];
         state.seen.add(id as string);
-        const document = { name, text, bytes: text.length, token: (id as string).padEnd(32, "0"), path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
+        const token = (id as string).padEnd(32, "0");
+        state.files.set(token, { name, text, generation: 0 });
+        const document = { name, text, bytes: text.length, token, path: `C:\\work\\board\\${name}`, dir: "C:\\work\\board", encoding: "utf-8", eol: "lf" };
         return { documents: [document], errors: [], canceled: false };
+      },
+      patch_document: ({ token, patches }) => {
+        const file = state.files.get(token as string);
+        if (!file) return { outcome: "failed", code: "revoked" };
+        const changes = patches as Array<{ line: number; expect: string; replace: string }>;
+        if (!changes.length || changes.length > 256
+          || changes.some(patch => !Number.isInteger(patch.line) || patch.line < 1 || /[\0\r\n]/.test(patch.expect) || /\0/.test(patch.replace))) {
+          return { outcome: "failed", code: "invalid" };
+        }
+        const lines = file.text.split(/\r\n|\r|\n/);
+        const misplaced = changes.findIndex(patch => /[\r\n]/.test(patch.replace) || lines[patch.line - 1] !== patch.expect);
+        if (misplaced >= 0) return { outcome: "unplaced", index: misplaced, text: file.text };
+        for (const patch of changes) lines[patch.line - 1] = patch.replace;
+        file.text = lines.join("\n");
+        file.generation += 1;
+        return { outcome: "saved", generation: file.generation, text: file.text };
       },
       library_pin: ({ id }) => {
         const found = state.recent.find(item => item.id === id);

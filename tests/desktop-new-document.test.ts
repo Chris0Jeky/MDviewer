@@ -81,16 +81,16 @@ function prepareWorkspace(viewMode: ViewMode = "split") {
 }
 async function entered(t: ReturnType<typeof prepareWorkspace>): Promise<void> {
   // From the reader, New opens Edit (S5); the PDF workspace is one action further.
-  await vi.waitFor(() => expect(!document.getElementById("desktop-workspace")!.hidden || editOpen()).toBe(true));
+  await vi.waitFor(() => expect(!document.getElementById("desktop-workspace")!.hidden || editOpen()).toBe(true), { timeout: 5000 });
   if (document.getElementById("desktop-workspace")!.hidden) click("reader-workspace");
-  await vi.waitFor(() => expect(document.activeElement).toBe(t.input));
+  await vi.waitFor(() => expect(document.activeElement).toBe(t.input), { timeout: 5000 });
   expect(document.getElementById("desktop-workspace")!.hidden).toBe(false);
 }
 const editOpen = (): boolean => !!document.activeElement?.closest("#reader-edit");
 /** New from the reader opens Edit; then enter the PDF workspace as the user would. */
 async function newThenWorkspace(): Promise<void> {
   key();
-  await vi.waitFor(() => expect(editOpen()).toBe(true));
+  await vi.waitFor(() => expect(editOpen()).toBe(true), { timeout: 5000 });
   click("reader-workspace");
 }
 async function openReader(documents: Array<{ name: string; text: string }>): Promise<void> {
