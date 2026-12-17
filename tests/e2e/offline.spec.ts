@@ -123,6 +123,22 @@ test.describe("offline: the built app works with the network cut", () => {
     await expect(page.locator("#reader-document h1")).toHaveText("MDviewer — Sample Document");
   });
 
+  test("navigating from the main app to the companion shell is not swallowed by the navigation fallback", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    await page.goto("/");
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null), { timeout: 10_000 })
+      .toBe(true);
+    await context.setOffline(true);
+    // The active worker's navigation fallback must not serve index.html for /desktop.html;
+    // the shell comes from the precached entry and boots (Codex P1 on #357).
+    await page.goto("/desktop.html");
+    await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+    await expect(page.locator("#reader-shell")).toBeVisible();
+  });
+
   test("opens a PDF offline through the precached PDFium engine", async ({ page, context }) => {
     test.setTimeout(180_000);
     const wasmResponses: string[] = [];
