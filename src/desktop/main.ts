@@ -96,6 +96,7 @@ actionNotice.hidden = true;
 document.body.append(actionNotice);
 let actionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
 let actionFocusKey: string | null = null;
+let shownActionNotice: Notice | null = null;
 function restoreActionFocus(key: string | null): void {
   const inReader = !content.hidden && !scroll.hidden && !shell.hidden;
   const control = key && inReader ? content.querySelector<HTMLElement>(`[data-am-key="${key}"]`) : null;
@@ -106,11 +107,14 @@ function showActionNotice(notice: Notice | null): void {
   clearTimeout(actionNoticeTimer);
   const hadFocus = actionNotice.contains(document.activeElement);
   const previousKey = actionFocusKey;
+  const previous = shownActionNotice;
+  shownActionNotice = notice;
   actionNotice.replaceChildren();
   actionNotice.hidden = !notice;
   actionFocusKey = notice?.focusKey ?? null;
   // Removing a focused notice button drops focus to <body>, outside the reader's scroll container.
   if (hadFocus) restoreActionFocus(actionFocusKey ?? previousKey);
+  if (previous && previous !== notice) previous.onDismiss?.();
   if (!notice) return;
   const text = document.createElement("span");
   text.textContent = notice.text;
@@ -1631,21 +1635,103 @@ function step(stack: string[], other: string[]): void {
   }
 }
 
+/** A captured link source: the stable document key survives mode transitions and Save As. */
+interface LinkSource { key: string; name: string }
+interface FolderOffer extends LinkSource { href: string; phase: "offered" | "picking"; notice?: Notice }
+
+let folderOffer: FolderOffer | null = null;
+let folderNotice: Notice | null = null;
+
+/** Forget the pending folder offer (library changed, attempt finished, notice dismissed). */
+function clearFolderOffer(): void {
+  const notice = folderNotice;
+  folderOffer = null;
+  folderNotice = null;
+  if (notice && shownActionNotice === notice) showActionNotice(null);
+}
+
+/** Offer the folder grant in place, one live offer per source link until it is answered or dismissed. */
+function offerFolder(source: LinkSource, href: string, message: string): void {
+  if (folderOffer?.phase === "offered" && folderOffer.key === source.key
+    && folderOffer.href === href) return;
+  const offer: FolderOffer = { ...source, href, phase: "offered" };
+  const notice: Notice = {
+    text: message,
+    action: { label: "Choose folder…", run: () => { void grantAndFollow(offer); } },
+    onDismiss: () => {
+      if (folderOffer === offer) folderOffer = null;
+      if (folderNotice === offer.notice) folderNotice = null;
+    },
+  };
+  offer.notice = notice;
+  folderOffer = offer;
+  folderNotice = notice;
+  showActionNotice(notice);
+}
+
 /** Open a relative Markdown link or `@path` import from the active document. */
 async function followRelativeLink(href: string): Promise<void> {
   const source = docs.saveTarget();
   if (!native.available || !source?.binding) {
-    report("Local links open in the Windows app for documents opened from a file.");
+    report(native.available ? "Local links open for documents opened from their file (Open, or drop the file)."
+      : "Local links open in the Windows app for documents opened from a file.");
     return;
   }
   if (changingMode) return;
-  const from = app ? null : docs.reader.activeId;
+  const from = source.owner === "reader" ? source.id : null;
   const request = ++generation;
+  const before = docs.reader.activeId;
   report("");
   try {
     commitBatch(await native.openRelative(source.binding.token, href), request);
-    if (!app && docs.reader.activeId) visit(docs.reader.activeId, from);
-  } catch (error) { report(errorText(error)); }
+    const active = docs.reader.activeId;
+    if (!app && request === generation && active && active !== before) visit(active, from);
+  } catch (error) {
+    // The browser host resolves links only inside a folder the user granted: offer it in place.
+    if (error instanceof Error && error.name === "NeedsFolder") {
+      offerFolder({ key: source.key, name: source.name }, href, errorText(error));
+    } else report(errorText(error));
+  }
+}
+
+/** Pick a folder for an offered link, then follow it from the document that was captured when offered. */
+async function grantAndFollow(offer: FolderOffer): Promise<void> {
+  showActionNotice(null);
+  offer.phase = "picking";
+  folderOffer = offer;
+  let projectId: string | null;
+  try { projectId = await native.library.addProject(); }
+  catch (error) { clearFolderOffer(); report(errorText(error)); return; }
+  if (!projectId) { clearFolderOffer(); return; }
+  window.dispatchEvent(new Event("mdviewer:library-changed"));
+  // A tab switch while the picker was open must not redirect the link to another document.
+  // Resolve by the stable logical key: it survives mode switches and a Save As that rebinds the
+  // same document, while a closed document's old mode-local id is never matched to a new one.
+  const live = docs.byKey(offer.key);
+  if (!live) {
+    clearFolderOffer();
+    report(`${offer.name} is no longer open, so the link was not followed.`);
+    return;
+  }
+  if (!live.binding) {
+    clearFolderOffer();
+    report(`${offer.name} is no longer linked to its file, so the link was not followed.`);
+    return;
+  }
+  const from = live.owner === "reader" ? live.id : null;
+  const request = ++generation;
+  const before = docs.reader.activeId;
+  report("");
+  try {
+    commitBatch(await native.openRelative(live.binding.token, offer.href), request);
+    const active = docs.reader.activeId;
+    if (!app && request === generation && active && active !== before) visit(active, from);
+  } catch (error) {
+    // A wrong folder (still NeedsFolder) or another failure closes this offer; the user can retry.
+    report(errorText(error));
+  } finally {
+    clearFolderOffer();
+  }
 }
 
 // Local images: the sanitizer keeps a relative src inert as data-local-src; the
@@ -1692,6 +1778,24 @@ async function loadLocalImages(root: HTMLElement, token: string, current: number
   }
 }
 
+/**
+ * After the library changes (a folder grant, removal or clear), retry local images that did not
+ * load: a full render releases the failure cache and reloads them against the current grants.
+ */
+function refreshLocalImages(): void {
+  if (app || changingMode) return;
+  const doc = docs.reader.active;
+  if (!doc?.binding || renderedReaderId !== doc.id) return;
+  const images = [...content.querySelectorAll<HTMLImageElement>("img[data-local-src]")];
+  if (!images.some(image => !image.src.startsWith("blob:"))) return;
+  for (const [src, url] of imageCache) if (!url) imageCache.delete(src);
+  void render();
+}
+window.addEventListener("mdviewer:library-changed", () => {
+  clearFolderOffer();
+  refreshLocalImages();
+});
+
 function hasUnsavedWork(): boolean {
   return docs.hasUnsavedWork() || pdfs.tabs.some(tab => tab.dirty);
 }
@@ -1732,9 +1836,12 @@ if (native.available) {
     } });
   registerCommand({ id: "library.addProject", title: "Pin a project folder…", enabled: () => !changingMode && !nativeSaveBusy,
     run: async () => {
-      try { if (await native.library.addProject()) report("Project pinned to the library."); }
-      catch (error) { report(errorText(error)); }
-      window.dispatchEvent(new Event("mdviewer:library-changed"));
+      try {
+        if (await native.library.addProject()) {
+          report("Project pinned to the library.");
+          window.dispatchEvent(new Event("mdviewer:library-changed"));
+        }
+      } catch (error) { report(errorText(error)); }
     } });
   registerCommand({ id: "session.toggleRestore", title: "Reopen last session on launch (on/off)",
     run: async () => {

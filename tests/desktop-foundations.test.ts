@@ -77,6 +77,31 @@ describe("desktop document ownership", () => {
     ]);
   });
 
+  it("resolves by stable key after mode ids are reused, never by a stale mode-local id", () => {
+    const docs = new DesktopDocuments();
+    const a = { name: "a.md", text: "# A", bytes: 3, token: "1".repeat(32), path: "C:\\n\\a.md", dir: "C:\\n", encoding: "utf-8" as const, eol: "lf" as const };
+    const b = { name: "b.md", text: "# B", bytes: 3, token: "2".repeat(32), path: "C:\\n\\b.md", dir: "C:\\n", encoding: "utf-8" as const, eol: "lf" as const };
+    expect(docs.addBatch([a, b], true)).toEqual([]);
+    const readerB = docs.reader.documents[1]!;
+    expect(readerB.id).toBe("reader-2");
+    const bKey = readerB.key;
+    expect(docs.saveTarget()?.key).toBe(docs.reader.documents[0]!.key);
+    const store = new DocStore();
+    const app = { store, restoreDocumentPosition: vi.fn() } as unknown as App;
+    docs.adoptReaderInto(app);
+    docs.releaseReader();
+    expect(docs.byKey(bKey)).toMatchObject({ owner: "workspace", name: "b.md", key: bKey, binding: { token: b.token } });
+    expect(docs.addBatch([{ name: "c.md", text: "# C", bytes: 3 }], true)).toEqual([]);
+    store.remove(store.openDocs.find(doc => doc.name === "a.md")!.id);
+    docs.returnToReader(docs.readerSnapshot(app));
+    // Fresh reader ids: the old id "reader-2" now names c.md, while the key still names b.md.
+    expect(docs.reader.documents.map(doc => [doc.id, doc.name])).toEqual([["reader-1", "b.md"], ["reader-2", "c.md"]]);
+    expect(docs.byKey(bKey)).toMatchObject({ owner: "reader", id: "reader-1", name: "b.md", key: bKey, binding: { token: b.token } });
+    expect(docs.byKey("missing-key")).toBeNull();
+    expect(docs.byKey("")).toBeNull();
+    expect(docs.byToken(b.token)?.key).toBe(bKey);
+  });
+
   it("ignores host fields without a token", () => {
     expect(bindingOf({ name: "a.md", text: "", bytes: 0, token: null, path: "C:\\a.md" })).toBeUndefined();
   });

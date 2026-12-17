@@ -4,11 +4,11 @@ import type { OpenBatch } from "../src/desktop/native";
 
 // The real desktop entry and command registry; the native host is stubbed.
 const boundary = vi.hoisted(() => ({
-  pending: vi.fn(), render: vi.fn(), libraryOpen: vi.fn(), pin: vi.fn(), addProject: vi.fn(), clear: vi.fn(),
+  pending: vi.fn(), render: vi.fn(), libraryOpen: vi.fn(), pin: vi.fn(), addProject: vi.fn(), clear: vi.fn(), libraryList: vi.fn(),
 }));
 vi.mock("../src/desktop/native", () => ({ native: {
   available: true, open: vi.fn(), takePending: boundary.pending, releaseDocument: vi.fn(async () => {}),
-  library: { open: boundary.libraryOpen, pinDocument: boundary.pin, addProject: boundary.addProject, clear: boundary.clear },
+  library: { open: boundary.libraryOpen, pinDocument: boundary.pin, addProject: boundary.addProject, clear: boundary.clear, list: boundary.libraryList },
   onPending: vi.fn(async () => () => {}), onClose: vi.fn(async () => () => {}), onFilesChanged: vi.fn(async () => () => {}),
 } }));
 vi.mock("../src/desktop/workspace", () => ({ startWorkspace: vi.fn() }));
@@ -83,6 +83,36 @@ describe("desktop library seam", () => {
     runCommand("library.clear");
     await vi.waitFor(() => expect(boundary.clear).toHaveBeenCalledOnce());
     confirm.mockRestore();
+  });
+
+  it("the Library panel announces a project grant through mdviewer:library-changed", async () => {
+    boundary.libraryList.mockResolvedValue({ recent: [], pinned: [], projects: [] });
+    vi.stubGlobal("IntersectionObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+      unobserve(): void {}
+      takeRecords(): [] { return []; }
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    try {
+      const { mountLibrary } = await import("../src/desktop/shell/library-panel");
+      const stop = mountLibrary(host);
+      await vi.waitFor(() => expect(boundary.libraryList).toHaveBeenCalled());
+      const events: Event[] = [];
+      const listener = (event: Event): void => { events.push(event); };
+      window.addEventListener("mdviewer:library-changed", listener);
+      boundary.addProject.mockResolvedValueOnce("p1");
+      const before = boundary.libraryList.mock.calls.length;
+      host.querySelector<HTMLButtonElement>(".shell-library-action")!.click();
+      await vi.waitFor(() => expect(events.map(event => event.type)).toEqual(["mdviewer:library-changed"]));
+      await vi.waitFor(() => expect(boundary.libraryList.mock.calls.length).toBeGreaterThan(before));
+      window.removeEventListener("mdviewer:library-changed", listener);
+      stop();
+    } finally {
+      host.remove();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("a pin that could not be saved is reported as an error, not as pinned", async () => {
