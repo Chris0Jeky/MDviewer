@@ -17,9 +17,10 @@
 > (#346 native PDF bounds, closed), #393 (#325 browser-host follow-ups), #394 (#328 replace recovery), #396 (#329
 > tail reload), #397 (webhost startup test), #399 (#358 PDFium notices, closed); dependency bumps
 > #218/#372/#373/#374/#380/#381/#383/#384; docs #365/#370/#385.
-> **Open PRs.** #404 Readable data D7 Jupyter notebooks (`feat/d7-notebook`; merged `origin/main` after #402, boundary
-> fixes from Codex/adversarial review in progress; exact-head CI/Codex/adversarial verification pending). #354 P1c PDF
-> weight is a parked stale draft.
+> **Open PRs.** #404 Readable data D7 Jupyter notebooks (`feat/d7-notebook`, head `aacf929`; merged `origin/main` after
+> #402 and fixed the five boundary/reference findings: probe line-map detection, raw HTML element closers, per-cell
+> reference-label namespacing, footnote-definition isolation and column-0 cell boundary); exact-head CI/Codex/adversarial
+> verification requested. #354 P1c PDF weight is a parked stale draft.
 > **Not in the app yet.** D7 notebooks (PR #404 in review), D7 config files (`.env`/`.ini`/`.properties`/`.conf`,
 > prepared on `feat/d7-config`), `.svg`/raster images, D8 containers, the W2b default flip, the context-aware weight
 > table, PDF editing (P2b, P3-P6). #302 native
