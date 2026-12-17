@@ -485,29 +485,44 @@ describe("browser host: following the file (W3)", () => {
       setVisibility("visible");
       const seen: string[][] = [];
       // Like the shell: every notification starts a re-read, which settles the stamp.
+      let reads: Array<Promise<unknown>> = [];
       const stop = await host.onFilesChanged(tokens => {
         seen.push(tokens);
-        for (const token of tokens) void host.readDocument(token, true, 0);
+        for (const token of tokens) reads.push(host.readDocument(token, true, 0));
       });
-      await vi.advanceTimersByTimeAsync(1000);
+      // Let the shell's re-read really finish before the next poll; crypto.subtle is not
+      // a fake timer, so a fire-and-forget read can still be in flight at the next tick.
+      const settle = async (): Promise<void> => {
+        await Promise.all(reads);
+        reads = [];
+      };
+      const tick = async (): Promise<void> => {
+        await vi.advanceTimersByTimeAsync(1000);
+        await settle();
+      };
+      await tick();
       expect(seen).toEqual([]); // unchanged since it was read
       handle.outside(utf8("# Theirs\n"));
-      await vi.advanceTimersByTimeAsync(1000);
+      await tick();
       expect(seen).toEqual([[doc.token]]);
-      await vi.advanceTimersByTimeAsync(3000);
+      await tick();
+      await tick();
+      await tick();
       expect(seen).toHaveLength(1); // one report per change, not one per second
 
       setVisibility("hidden");
       handle.outside(utf8("# Again\n"));
       await vi.advanceTimersByTimeAsync(3000);
+      await settle();
       expect(seen).toHaveLength(1); // nothing is read while the tab is hidden
       setVisibility("visible");
       document.dispatchEvent(new Event("visibilitychange"));
       await vi.advanceTimersByTimeAsync(0);
+      await settle();
       expect(seen).toEqual([[doc.token], [doc.token]]);
 
       handle.exists = false;
-      await vi.advanceTimersByTimeAsync(1000);
+      await tick();
       expect(seen).toHaveLength(3); // a deleted file is reported too; the re-read says "missing"
 
       stop();
