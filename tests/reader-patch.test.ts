@@ -36,6 +36,19 @@ describe("reader block patching", () => {
     expect(sourceOf(live)?.lines.join("\n")).toBe(AFTER);
   }, 30_000);
 
+  it("keeps unchanged blocks attached in place while changed blocks are swapped", async () => {
+    const live = document.createElement("div");
+    await patch(live, BEFORE);
+    const heading = live.querySelector("h1")!;
+    const observer = new MutationObserver(() => {});
+    observer.observe(live, { childList: true });
+    expect(await patch(live, AFTER)).toBe(2);
+    const removed = observer.takeRecords().flatMap(mutation => [...mutation.removedNodes]);
+    observer.disconnect();
+    expect(removed).not.toContain(heading);
+    expect(live.querySelector("h1")).toBe(heading);
+  });
+
   it("replaces a block whose markup depends on a changed block elsewhere", async () => {
     const live = document.createElement("div");
     await patch(live, "See [the docs][ref].\n\n[ref]: https://example.com/a\n");
