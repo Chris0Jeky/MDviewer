@@ -4,7 +4,7 @@
 > (use the `mdv-roadmap-sync` skill). Companion docs: [`PRODUCT_VISION.md`](./PRODUCT_VISION.md),
 > [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`design/IMPLEMENTATION_SPEC.md`](./design/IMPLEMENTATION_SPEC.md).
 >
-> Last updated: 2026-11-13 (complete push paused; Readable data, Actionable Markdown and PDF status; other sections as of 2026-11-05).
+> Last updated: 2026-12-17 (complete push resumed; W2a/W3/W4 web parity, PDF P2 pages and D7 `.html` merged; D7 code/diff in PR #400).
 
 ## Status legend
 
@@ -28,27 +28,34 @@ pagination whitespace research #205 remain separate.
 
 [Actionable Markdown v1](design/ACTIONABLE_MARKDOWN.md) joined the companion push on 2026-11-11
 (owner: "Yes, add it"): clickable marks, choices, fields and status chips written back byte-exact,
-in slices A1–A5. A1 to A5 are merged on main (A5, the embeddable element, in #318).
+in slices A1-A5. A1 to A5 are merged on main (A5, the embeddable element, in #318); the A1 review
+follow-ups (#254) closed via #378 and #398.
 
 [Readable data v1](design/READABLE_DATA.md) (owner request, 2026-11-12) opens data files as a
 readable view derived on the device. D0 to D4 and the D6 readability pass are merged on main, and JSON,
 JSON Lines, YAML, TOML, CSV, TSV and plain text open as readable views; D5 (copy) is merged (#316). D7 `.html` is
-open (#347); the rest of D7 and D8 containers are not started.
+merged (#347); D7 source code and `.diff`/`.patch` views are in review (PR #400); the remaining D7 kinds
+(`.ipynb`, `.xml`, `.env`/`.properties`/`.conf`, `.srt`/`.vtt`, `.svg`/raster images) and D8 containers are not
+merged yet.
 
 [PDF workbench](design/PDF_WORKBENCH.md) (owner direction, 2026-11-13; contract
 [complete push](design/2026-11-13-complete-push.md), track P): P0 design and engine decision merged
-(#312, PDFium-WASM); P1a reading view (#322) and P1b native open (#344) merged, so PDFs open and read; P2 pages (#356)
-and P1c weight (#354, draft) are open; P2b, P3 annotate, P4 edit on the page, P5 decompile to Markdown and P6 page
-source are not started. **PDF editing is not in the app yet.**
+(#312, PDFium-WASM); P1a reading view (#322), P1b native open (#344) and P2 pages (#356) merged, so PDFs open, read
+and navigate pages; P1c weight (#354) is a parked draft; P2b, P3 annotate, P4 edit on the page, P5 decompile to
+Markdown and P6 page source are not started. **PDF editing is not in the app yet.**
 
-**Complete push paused 2026-11-13** (the owner paused the push). Not in the app yet: PDF editing, the web shell (W1
-browser host #323 is merged; W2a to W5 are open or not started, and `index.html` is still the old app), local HTML
-pages, the context-aware weight table, D8 and most of D7. Resume order: `ORCHESTRATOR.md` current checkpoint.
+**Complete push resumed 2026-12-17.** Web parity: W0 `Host` (#310), W1 browser host (#323), W2a shell entry (#355),
+W3 following the file (#357) and W4 granted folders (#359) are merged on `main` (99a2910); W5 library/session
+persistence and the W2b default flip are not started. Also merged: local HTML pages (D7 `.html` #347), owner bugs
+#334/#335 (#345), actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace recovery #328,
+native window background #304 and the e2e Playwright lock #362. Not in the app yet: D7 source/diff (PR #400 in
+review), the remaining D7 kinds, D8 containers, W5/W2b, the context-aware weight table and PDF editing. Resume order:
+`ORCHESTRATOR.md` current checkpoint.
 
 **#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Documents remain in memory except
-explicit user-requested saves. [Save / Save As](design/FILE_LIFECYCLE.md) and
-[optional recovery](design/RECOVERY.md) designs merged in #209; no in-place writes
-or recovery storage were implemented by that design PR.
+explicit user-requested saves; Windows Save/Save As (#196) writes in place through the conflict-safe replace
+primitive. [Save / Save As](design/FILE_LIFECYCLE.md) and [optional recovery](design/RECOVERY.md) designs merged
+in #209; optional recovery storage has not shipped (#197 parked).
 
 ## Active gate
 
@@ -187,9 +194,9 @@ export paths.
   [#286](https://github.com/Chris0Jeky/MDviewer/pull/286) and its wiring
   [#295](https://github.com/Chris0Jeky/MDviewer/pull/295) are merged: New from template reads a pinned project's
   `templates/` folder. **A5 embeddable element** ([#300](https://github.com/Chris0Jeky/MDviewer/issues/300)): `<mdviewer-reader>`
-  and its `change` event are implemented with a plain-page e2e in CI (in review).
-  Open follow-ups: [#254](https://github.com/Chris0Jeky/MDviewer/issues/254).
-- **In progress (2026-11-12): Readable data, D0 to D4 and D6 merged** ([contract](design/READABLE_DATA.md)).
+  and its `change` event are implemented with a plain-page e2e in CI (merged #318). A1 review follow-ups
+  [#254](https://github.com/Chris0Jeky/MDviewer/issues/254) closed via #378 and #398.
+- **Done (2026-11-12 to 2026-12-17): Readable data, D0 to D6 and D7 `.html` merged; D7 source/diff in PR #400** ([contract](design/READABLE_DATA.md)).
   Merged: D0 spec [#269](https://github.com/Chris0Jeky/MDviewer/pull/269); D1 JSON, JSON Lines and
   plain text [#270](https://github.com/Chris0Jeky/MDviewer/pull/270); D2 conversation lens
   [#273](https://github.com/Chris0Jeky/MDviewer/pull/273); D3 native open/save
@@ -205,19 +212,18 @@ export paths.
   [#290](https://github.com/Chris0Jeky/MDviewer/pull/290). The Windows app opens `.json`, `.jsonc`, `.jsonl`,
   `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.txt` and `.log` as readable views. D5 pure copy
   module [#289](https://github.com/Chris0Jeky/MDviewer/pull/289) is merged; the D5 webview copy menu
-  and Save readable view as Markdown [#299](https://github.com/Chris0Jeky/MDviewer/issues/299) are merged. Open
-  issues: [#276](https://github.com/Chris0Jeky/MDviewer/issues/276), [#277](https://github.com/Chris0Jeky/MDviewer/issues/277),
-  [#278](https://github.com/Chris0Jeky/MDviewer/issues/278), [#282](https://github.com/Chris0Jeky/MDviewer/issues/282),
-  [#291](https://github.com/Chris0Jeky/MDviewer/issues/291), [#292](https://github.com/Chris0Jeky/MDviewer/issues/292)
-  and [#296](https://github.com/Chris0Jeky/MDviewer/issues/296).
+  and Save readable view as Markdown [#299](https://github.com/Chris0Jeky/MDviewer/issues/299) are merged. Those
+  follow-up issues (#276, #277, #278, #282, #291, #292, #296) are closed. D7 `.html` merged (#347); D7 source code
+  and `.diff`/`.patch` are in review (PR #400); the remaining D7 kinds and D8 containers are not started.
 - **Merged (2026-11-12): S9 performance and polish.** Part 1 (tab switch back in about 50 ms, one sanitizer
   pass for code blocks) [#294](https://github.com/Chris0Jeky/MDviewer/pull/294) is merged. The polish pass
   [#298](https://github.com/Chris0Jeky/MDviewer/pull/298) is merged. Part 2
   [#297](https://github.com/Chris0Jeky/MDviewer/pull/297) (native start-up numbers, first frame in the theme
-  colour from a bundled stylesheet, with a guard against inline style in `desktop.html`) is merged. Next:
-  [#301](https://github.com/Chris0Jeky/MDviewer/issues/301) (data views after D6),
-  [#302](https://github.com/Chris0Jeky/MDviewer/issues/302) (native window background and closable during a
-  slow start; Core halves #304 and #305) and [#306](https://github.com/Chris0Jeky/MDviewer/issues/306) (clippy).
+  colour from a bundled stylesheet, with a guard against inline style in `desktop.html`) is merged. Done since:
+  [#301](https://github.com/Chris0Jeky/MDviewer/issues/301) (data-view polish), the
+  [#302](https://github.com/Chris0Jeky/MDviewer/issues/302) Core halves #304/#305 (#391) and
+  [#306](https://github.com/Chris0Jeky/MDviewer/issues/306) (clippy). Remaining:
+  [#302](https://github.com/Chris0Jeky/MDviewer/issues/302) native first-frame/early-close acceptance evidence.
 - **File lifecycle:** Windows Save/Save As [#196](https://github.com/Chris0Jeky/MDviewer/issues/196)
   shipped through the conflict-safe replace (S1a #226) and owned Save/Save As (S1b #231); Save Copy
   stays the explicit copy. Optional recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197)
