@@ -17,6 +17,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 }
 
 const CHANGED = "Changed on disk since you last viewed it";
+/** Bound each expanded project group so a large agent tree cannot flood the panel. */
+const GROUP_LIMIT = 50;
 
 function fileButton(label: string, detail: string, open: () => void, changed = false): HTMLElement {
   const item = node("li", "shell-library-item");
@@ -143,9 +145,11 @@ export function mountLibrary(host: HTMLElement): () => void {
     item.append(files);
     try {
       const scan = await native.library.scan(project.id);
+      const agent = scan.files.filter(file => file.agent);
+      const changed = scan.files.filter(file => !file.agent && file.unseen);
       const groups: Array<[string, ProjectFile[]]> = [
-        ["Agent files", scan.files.filter(file => file.agent)],
-        ["Changed since you looked", scan.files.filter(file => !file.agent && file.unseen).slice(0, 50)],
+        ["Agent files", agent.slice(0, GROUP_LIMIT)],
+        ["Changed since you looked", changed.slice(0, GROUP_LIMIT)],
       ];
       for (const [title, list] of groups) {
         if (!list.length) continue;
@@ -154,13 +158,16 @@ export function mountLibrary(host: HTMLElement): () => void {
         for (const file of list) ul.append(fileButton(file.name, file.relative.replace(/[\\/]?[^\\/]*$/, ""), open(file.id), file.unseen));
         files.append(ul);
       }
-      // Only what is listed here: each mark is one store write, and unlisted files were never shown.
+      if (agent.length > GROUP_LIMIT) files.append(node("p", "shell-library-note", `Only the first ${GROUP_LIMIT} of ${agent.length} agent files are listed.`));
+      if (changed.length > GROUP_LIMIT) files.append(node("p", "shell-library-note", `Only the first ${GROUP_LIMIT} of ${changed.length} changed files are listed.`));
+      // Only what is listed here is marked: the batched command persists every stamp in one write,
+      // and files hidden beyond the group cap were never shown.
       const unseen = groups.flatMap(([, list]) => list).filter(file => file.unseen);
       if (unseen.length) {
         const seen = node("button", "shell-library-action", "Mark all as seen");
         seen.type = "button";
         seen.addEventListener("click", () => {
-          void Promise.all(unseen.map(file => native.library.markSeen(file.id)))
+          void native.library.markSeenMany(unseen.map(file => file.id))
             .then(() => expand(project, item, toggle, true))
             .then(() => {
               status.textContent = `Marked ${unseen.length} ${unseen.length === 1 ? "file" : "files"} in ${project.name} as seen.`;

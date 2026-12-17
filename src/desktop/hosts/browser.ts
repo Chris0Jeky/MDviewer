@@ -358,6 +358,7 @@ export const browserHost: Host = {
     unpin: async () => undefined,
     forget: async () => undefined,
     markSeen: async () => undefined,
+    markSeenMany: async () => undefined,
     addProject: async () => null,
     clear: async () => undefined,
     readTemplate: unavailable("Templates"),

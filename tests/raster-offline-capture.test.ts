@@ -172,6 +172,9 @@ it("bounds srcdoc navigation and removes it when no load event arrives", async (
   expect(capture).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
   expect(document.querySelector("iframe.html2canvas-container")).toBeNull();
+  // jsdom 31.3 schedules its own rendering frame after a DOM removal; flush it so the count
+  // still proves no capture timer survived.
+  await vi.advanceTimersByTimeAsync(20);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -187,5 +190,8 @@ it("stops srcdoc navigation on cancel before the renderer starts, then removes t
   expect(capture).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
   expect(document.querySelector("iframe.html2canvas-container")).toBeNull();
+  // jsdom 31.3 schedules its own rendering frame after a DOM removal; flush it so the count
+  // still proves no capture timer survived.
+  await vi.advanceTimersByTimeAsync(20);
   expect(vi.getTimerCount()).toBe(0);
 });
