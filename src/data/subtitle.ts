@@ -25,11 +25,15 @@ interface Cue {
 interface ParsedSubtitles {
   cues: Cue[];
   problems: Problem[];
+  problemCount: number;
   invalidCues: number;
   notes: number;
   styles: number;
   regions: number;
 }
+
+/** Only the first 100 problems are kept; the full count is reported in the Problems section. */
+const MAX_PROBLEMS = 100;
 
 /** Parse a timestamp token to milliseconds; null when malformed. SRT requires hours. */
 function parseStamp(token: string, format: "srt" | "vtt"): number | null {
@@ -67,21 +71,31 @@ function parseTiming(line: string, format: "srt" | "vtt"): TimingResult {
 
 function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
   const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const lines = source.split("\n");
   const cues: Cue[] = [];
   const problems: Problem[] = [];
+  let problemCount = 0;
   let invalidCues = 0;
   let notes = 0;
   let styles = 0;
   let regions = 0;
   let index = 0;
+  const addProblem = (problem: Problem): void => {
+    problemCount++;
+    if (problems.length < MAX_PROBLEMS) problems.push(problem);
+  };
+  if (source.trim() === "") return { cues, problems, problemCount, invalidCues, notes, styles, regions };
+  const lines = source.split("\n");
 
   if (format === "vtt") {
     if (lines[0] !== undefined && /^WEBVTT(?:[ \t].*)?$/.test(lines[0])) {
       index = 1;
-      while (index < lines.length && lines[index]!.trim() !== "") index++;
+      // Header metadata is skipped until the blank line, but a cue timing line is never swallowed.
+      while (index < lines.length && lines[index]!.trim() !== "" && !lines[index]!.includes("-->")) index++;
+      if (index < lines.length && lines[index]!.trim() !== "" && lines[index]!.includes("-->")) {
+        addProblem({ message: "Missing blank line after the WEBVTT header.", line: index + 1, column: 1 });
+      }
     } else {
-      problems.push({ message: "Missing WEBVTT header.", line: 1, column: 1 });
+      addProblem({ message: "Missing WEBVTT header.", line: 1, column: 1 });
     }
   }
 
@@ -92,25 +106,51 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
     while (index < lines.length && lines[index]!.trim() !== "") index++;
     const block = lines.slice(blockStart, index);
     const first = block[0]!;
-    if (format === "vtt") {
-      if (/^NOTE(?:[ \t]|$)/.test(first)) { notes++; continue; }
-      if (first.trim() === "STYLE") { styles++; continue; }
-      if (first.trim() === "REGION") { regions++; continue; }
-    }
     const timingIndex = block.findIndex(line => line.includes("-->"));
+    if (format === "vtt") {
+      const keyword = /^NOTE(?:[ \t]|$)/.test(first) ? "NOTE"
+        : first.trim() === "STYLE" ? "STYLE"
+          : first.trim() === "REGION" ? "REGION" : "";
+      if (keyword) {
+        if (timingIndex < 0) {
+          if (keyword === "NOTE") notes++; else if (keyword === "STYLE") styles++; else regions++;
+          continue;
+        }
+        // A NOTE/STYLE/REGION block without its blank separator must not swallow the cue.
+        addProblem({
+          message: `A ${keyword} block is not separated from the following cue by a blank line.`,
+          line: blockStart + timingIndex + 1,
+          column: 1,
+        });
+        const parsed = parseTiming(block[timingIndex]!, format);
+        if ("error" in parsed) {
+          addProblem({ message: parsed.error, line: blockStart + timingIndex + 1, column: parsed.column });
+          invalidCues++;
+          continue;
+        }
+        cues.push({
+          label: undefined,
+          start: parsed.timing.start,
+          end: parsed.timing.end,
+          settings: parsed.timing.settings,
+          text: block.slice(timingIndex + 1).join("\n"),
+        });
+        continue;
+      }
+    }
     if (timingIndex < 0) {
-      problems.push({ message: "Cue has no timing line.", line: blockStart + 1, column: 1 });
+      addProblem({ message: "Cue has no timing line.", line: blockStart + 1, column: 1 });
       invalidCues++;
       continue;
     }
     if (timingIndex > 1) {
-      problems.push({ message: "Unexpected text before the timing line.", line: blockStart + 1, column: 1 });
+      addProblem({ message: "Unexpected text before the timing line.", line: blockStart + 1, column: 1 });
     }
     const label = timingIndex === 1 ? block[0]!.trim() : undefined;
     const timingLineNumber = blockStart + timingIndex + 1;
     const parsed = parseTiming(block[timingIndex]!, format);
     if ("error" in parsed) {
-      problems.push({ message: parsed.error, line: timingLineNumber, column: parsed.column });
+      addProblem({ message: parsed.error, line: timingLineNumber, column: parsed.column });
       invalidCues++;
       continue;
     }
@@ -122,7 +162,7 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
       text: block.slice(timingIndex + 1).join("\n"),
     });
   }
-  return { cues, problems, invalidCues, notes, styles, regions };
+  return { cues, problems, problemCount, invalidCues, notes, styles, regions };
 }
 
 function clock(millis: number): string {
@@ -136,9 +176,9 @@ function clock(millis: number): string {
   return milli > 0 ? `${base}.${String(milli).padStart(3, "0")}` : base;
 }
 
-function problemLines(problems: readonly Problem[]): string[] {
-  const lines = problems.slice(0, 100).map(p => `Line ${p.line}, column ${p.column}: ${cellText(p.message)}`);
-  if (problems.length > 100) lines.push(`And ${count(problems.length - 100, "more problem")}.`);
+function problemLines(problems: readonly Problem[], total: number): string[] {
+  const lines = problems.slice(0, MAX_PROBLEMS).map(p => `Line ${p.line}, column ${p.column}: ${cellText(p.message)}`);
+  if (total > MAX_PROBLEMS) lines.push(`And ${count(total - MAX_PROBLEMS, "more problem")}.`);
   return lines;
 }
 
@@ -148,7 +188,7 @@ export function subtitleView(text: string, size: string, lens: Lens, options: Re
   const parsed = parseSubtitles(text, format);
   const { cues, problems } = parsed;
 
-  if (!cues.length && problems.length) {
+  if (!cues.length && parsed.problemCount) {
     const first = problems[0]!;
     lens.line(`${formatLabel} · ${size} · invalid document`);
     lens.line();
@@ -189,13 +229,13 @@ export function subtitleView(text: string, size: string, lens: Lens, options: Re
   }
   if (lens.truncated) {
     lens.line();
-    lens.line(`Showing ${shown.toLocaleString("en-US")} of ${totalCues.toLocaleString("en-US")} cues.`);
+    lens.line(`Showing ${shown.toLocaleString("en-US")} of ${cues.length.toLocaleString("en-US")} cues.`);
   }
-  if (problems.length) {
+  if (parsed.problemCount) {
     lens.line();
     lens.line("## Problems", "$");
     lens.line();
-    for (const line of problemLines(problems)) lens.line(`- ${line}`, "$");
+    for (const line of problemLines(problems, parsed.problemCount)) lens.line(`- ${line}`, "$");
   }
   return { markdown: lens.finish(), problems, truncated: lens.truncated, map: lens.map };
 }

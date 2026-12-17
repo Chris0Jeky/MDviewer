@@ -55,6 +55,20 @@ class ParseError extends Error {
 }
 
 const XML_SPACE = (code: number): boolean => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+// XML whitespace is only space, tab, CR and LF; other Unicode spaces (NBSP, em space) are content.
+const XML_ONLY_SPACE = (value: string): boolean => {
+  for (let index = 0; index < value.length; index++) if (!XML_SPACE(value.charCodeAt(index))) return false;
+  return true;
+};
+// Index-based so a long internal whitespace run never retries a trailing anchored regex at every position.
+function trimXml(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && XML_SPACE(value.charCodeAt(start))) start++;
+  while (end > start && XML_SPACE(value.charCodeAt(end - 1))) end--;
+  return value.slice(start, end);
+}
+const collapseXml = (value: string): string => value.replace(/[ \t\r\n]+/g, " ");
 // Names are kept as written (namespaces use colons): ASCII letters, `_`, `:` or any non-ASCII
 // start; letters, digits, `-`, `.`, `_`, `:` or non-ASCII after that. Lenient on Unicode.
 const nameStart = (code: number): boolean =>
@@ -71,6 +85,14 @@ function parseName(source: string, start: number, limit: number): number {
 }
 
 const PREDEFINED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+// XML allows Unicode spaces (NBSP, em space, ideographic space) and JS treats line/paragraph
+// separators and the BOM as trim/line-break whitespace; Markdown, HTML and the output's
+// trailing trim would collapse or drop them, so keep them as entities.
+const UNICODE_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2028\u2029\ufeff]/g;
+function xmlCell(text: string): string {
+  return cellText(text).replace(UNICODE_SPACE, char => `&#${char.codePointAt(0)};`);
+}
 
 function validXmlChar(code: number): boolean {
   return code === 0x9 || code === 0xa || code === 0xd
@@ -132,13 +154,22 @@ function parseXml(source: string): Parsed {
   let i = 0;
   let root: XElement | null = null;
   let rootClosed = false;
-  let sawContent = false;
   let comments = 0;
   let instructions = 0;
   let doctypes = 0;
   const before: XmlMisc[] = [];
   const after: XmlMisc[] = [];
   const stack: XElement[] = [];
+
+  // XML 1.0 Char: raw control characters, unpaired surrogates and U+FFFE/U+FFFF are not
+  // well-formed anywhere in the document, including text, attributes, comments and CDATA.
+  for (let at = 0; at < n;) {
+    const code = source.codePointAt(at)!;
+    if (!validXmlChar(code)) {
+      throw new ParseError(`Invalid XML character U+${code.toString(16).toUpperCase().padStart(4, "0")}.`, at);
+    }
+    at += code > 0xffff ? 2 : 1;
+  }
 
   const appendText = (decoded: string): void => {
     const parent = stack[stack.length - 1];
@@ -154,12 +185,16 @@ function parseXml(source: string): Parsed {
       if (next < 0) next = n;
       const raw = source.slice(i, next);
       if (!stack.length) {
-        const m = /\S/.exec(raw);
+        const m = /[^ \t\r\n]/.exec(raw);
         if (m) {
           if (rootClosed) throw new ParseError("Content after the root element.", i + m.index);
           throw new ParseError("Text before the root element.", i + m.index);
         }
       } else {
+        const literalEnd = raw.indexOf("]]>");
+        if (literalEnd >= 0) {
+          throw new ParseError("Character data cannot contain \"]]>\"; write &gt; instead.", i + literalEnd);
+        }
         appendText(decodeReferences(raw, i, false));
       }
       i = next;
@@ -168,13 +203,16 @@ function parseXml(source: string): Parsed {
     if (source.startsWith("<!--", i)) {
       const end = source.indexOf("-->", i + 4);
       if (end < 0) throw new ParseError("Unterminated comment.", i);
+      const body = source.slice(i + 4, end);
+      if (body.includes("--") || body.endsWith("-")) {
+        throw new ParseError("XML comments cannot contain \"--\" or end with \"-\".", i);
+      }
       comments++;
       const parent = stack[stack.length - 1];
-      const comment: XComment = { kind: "comment", text: source.slice(i + 4, end) };
+      const comment: XComment = { kind: "comment", text: body };
       if (parent) parent.children.push(comment);
       else (rootClosed ? after : before).push(comment);
       i = end + 3;
-      sawContent = true;
       continue;
     }
     if (source.startsWith("<![CDATA[", i)) {
@@ -191,9 +229,11 @@ function parseXml(source: string): Parsed {
       const nameEnd = parseName(source, i + 2, end);
       if (nameEnd < 0) throw new ParseError("Processing instruction is missing a target name.", i);
       const target = source.slice(i + 2, nameEnd);
-      const data = source.slice(nameEnd, end).trim();
-      if (target.toLowerCase() === "xml") {
-        if (root || sawContent || stack.length) throw new ParseError("The XML declaration must be at the start of the document.", i);
+      const data = trimXml(source.slice(nameEnd, end));
+      if (target === "xml") {
+        if (i !== 0) throw new ParseError("The XML declaration must be at the start of the document.", i);
+      } else if (target.toLowerCase() === "xml") {
+        throw new ParseError("Processing instruction target \"XML\" is reserved.", i);
       } else {
         instructions++;
         const parent = stack[stack.length - 1];
@@ -202,11 +242,11 @@ function parseXml(source: string): Parsed {
         else (rootClosed ? after : before).push(pi);
       }
       i = end + 2;
-      sawContent = true;
       continue;
     }
     if (source.startsWith("<!DOCTYPE", i)) {
       if (root || stack.length) throw new ParseError("DOCTYPE must come before the root element.", i);
+      if (doctypes) throw new ParseError("Only one DOCTYPE declaration is allowed.", i);
       let j = i + 9;
       let brackets = 0;
       let quote = "";
@@ -214,7 +254,23 @@ function parseXml(source: string): Parsed {
         const char = source.charAt(j);
         if (quote) {
           if (char === quote) quote = "";
-        } else if (char === '"' || char === "'") {
+          j++;
+          continue;
+        }
+        // Comments and processing instructions inside the internal subset may hold quotes and "]".
+        if (source.startsWith("<!--", j)) {
+          const end = source.indexOf("-->", j + 4);
+          if (end < 0) throw new ParseError("Unterminated comment.", j);
+          j = end + 3;
+          continue;
+        }
+        if (source.startsWith("<?", j)) {
+          const end = source.indexOf("?>", j + 2);
+          if (end < 0) throw new ParseError("Unterminated processing instruction.", j);
+          j = end + 2;
+          continue;
+        }
+        if (char === '"' || char === "'") {
           quote = char;
         } else if (char === "[") {
           brackets++;
@@ -227,7 +283,6 @@ function parseXml(source: string): Parsed {
       }
       if (j >= n) throw new ParseError("Unterminated DOCTYPE declaration.", i);
       doctypes++;
-      sawContent = true;
       i = j + 1;
       continue;
     }
@@ -245,7 +300,6 @@ function parseXml(source: string): Parsed {
       open.end = j;
       if (!stack.length) rootClosed = true;
       i = j;
-      sawContent = true;
       continue;
     }
     if (source.startsWith("<!", i)) throw new ParseError("Unsupported declaration.", i);
@@ -272,6 +326,7 @@ function parseXml(source: string): Parsed {
       }
       if (!char) throw new ParseError(`Start tag <${name}> is not closed.`, j);
       if (!spaced) throw new ParseError(`Attributes in <${name}> must be separated by whitespace.`, j);
+      const attrStart = j;
       const attrEnd = parseName(source, j, n);
       if (attrEnd < 0) throw new ParseError(`Invalid attribute name in <${name}>.`, j);
       const attrName = source.slice(j, attrEnd);
@@ -285,9 +340,14 @@ function parseXml(source: string): Parsed {
       const valueStart = j + 1;
       const valueEnd = source.indexOf(quote, valueStart);
       if (valueEnd < 0) throw new ParseError(`Attribute "${attrName}" has an unterminated value.`, valueStart - 1);
-      if (seen.has(attrName)) throw new ParseError(`Attribute "${attrName}" appears more than once on <${name}>.`, j);
+      const rawValue = source.slice(valueStart, valueEnd);
+      const unescaped = rawValue.indexOf("<");
+      if (unescaped >= 0) {
+        throw new ParseError(`Attribute "${attrName}" value contains an unescaped "<"; write &lt; instead.`, valueStart + unescaped);
+      }
+      if (seen.has(attrName)) throw new ParseError(`Attribute "${attrName}" appears more than once on <${name}>.`, attrStart);
       seen.add(attrName);
-      const value = decodeReferences(source.slice(valueStart, valueEnd), valueStart, true);
+      const value = decodeReferences(rawValue, valueStart, true);
       attrs.push({ name: attrName, value });
       j = valueEnd + 1;
     }
@@ -302,7 +362,6 @@ function parseXml(source: string): Parsed {
       stack.push(element);
     }
     i = j;
-    sawContent = true;
   }
   if (stack.length) {
     const open = stack[stack.length - 1]!;
@@ -327,17 +386,17 @@ function locate(source: string, index: number): { line: number; column: number }
 
 /** Trim outer blank lines and common indentation; whitespace-only text is not shown. */
 function cleanText(raw: string): string {
-  if (raw.indexOf("\n") < 0) return raw.trim();
+  if (raw.indexOf("\n") < 0) return trimXml(raw);
   const lines = raw.split("\n");
   let start = 0;
   let end = lines.length;
-  while (start < end && lines[start]!.trim() === "") start++;
-  while (end > start && lines[end - 1]!.trim() === "") end--;
+  while (start < end && XML_ONLY_SPACE(lines[start]!)) start++;
+  while (end > start && XML_ONLY_SPACE(lines[end - 1]!)) end--;
   if (start >= end) return "";
   let prefix: string | null = null;
   for (let k = start; k < end; k++) {
     const line = lines[k]!;
-    if (line.trim() === "") continue;
+    if (XML_ONLY_SPACE(line)) continue;
     const lead = /^[ \t]*/.exec(line)![0];
     if (prefix === null) {
       prefix = lead;
@@ -352,9 +411,9 @@ function cleanText(raw: string): string {
   const out: string[] = [];
   for (let k = start; k < end; k++) {
     const line = lines[k]!;
-    out.push(line.trim() === "" ? "" : line.startsWith(cut) ? line.slice(cut.length) : line.replace(/^[ \t]*/, ""));
+    out.push(XML_ONLY_SPACE(line) ? "" : line.startsWith(cut) ? line.slice(cut.length) : line.replace(/^[ \t]*/, ""));
   }
-  return out.join("\n").replace(/^\s+/, "").replace(/\s+$/, "");
+  return trimXml(out.join("\n"));
 }
 
 /** Headings give way to lists here; 23 nested list levels stay below renderer nesting limits. */
@@ -371,7 +430,7 @@ export function xmlView(text: string, size: string, lens: Lens, _options: Readab
     const problem: Problem = { message: error.message, line, column };
     lens.line(`XML · ${size} · invalid document`);
     lens.line();
-    lens.line(`Line ${line}, column ${column}: ${cellText(error.message)}`);
+    lens.line(`Line ${line}, column ${column}: ${xmlCell(error.message)}`);
     lens.line();
     lens.line(fence(text));
     return { markdown: lens.finish(), problems: [problem], truncated: false, map: lens.map };
@@ -415,11 +474,11 @@ export function xmlView(text: string, size: string, lens: Lens, _options: Readab
 
   const renderMisc = (node: XmlMisc, indent: string, path: string): void => {
     if (node.kind === "comment") {
-      const body = node.text.replace(/\s+/g, " ").trim();
-      lens.line(`${indent}- ${cellText(body ? `<!-- ${body} -->` : "<!---->")}`, path);
+      const body = trimXml(collapseXml(node.text));
+      lens.line(`${indent}- ${xmlCell(body ? `<!-- ${body} -->` : "<!---->")}`, path);
     } else {
-      const body = node.data ? ` ${node.data.replace(/\s+/g, " ").trim()}` : "";
-      lens.line(`${indent}- ${cellText(`<?${node.target}${body}?>`)}`, path);
+      const body = node.data ? ` ${trimXml(collapseXml(node.data))}` : "";
+      lens.line(`${indent}- ${xmlCell(`<?${node.target}${body}?>`)}`, path);
     }
   };
 
@@ -440,18 +499,18 @@ export function xmlView(text: string, size: string, lens: Lens, _options: Readab
         structural = true;
       }
     }
-    const head = `- **${cellText(`<${element.name}>`)}**${element.attrs.map(attr =>
-      ` ${cellText(attr.name)}="${cellText(attr.value.replace(/\s+/g, " "))}"`).join("")}`;
+    const head = `- **${xmlCell(`<${element.name}>`)}**${element.attrs.map(attr =>
+      ` ${xmlCell(attr.name)}="${xmlCell(collapseXml(attr.value))}"`).join("")}`;
     if (!structural) {
       if (!lens.take(1 + element.attrs.length + texts.length)) return false;
       const display = texts[0]?.display;
       if (!display) {
         lens.line(`${indent}${head}`, path);
       } else if (!display.includes("\n")) {
-        lens.line(`${indent}${head} — ${cellText(display)}`, path);
+        lens.line(`${indent}${head} — ${xmlCell(display)}`, path);
       } else {
         lens.line(`${indent}${head}`, path);
-        for (const line of display.split("\n")) lens.line(line ? `${indent}  > ${cellText(line)}` : `${indent}  >`, path);
+        for (const line of display.split("\n")) lens.line(line ? `${indent}  > ${xmlCell(line)}` : `${indent}  >`, path);
         lens.line();
       }
       return true;
@@ -464,15 +523,15 @@ export function xmlView(text: string, size: string, lens: Lens, _options: Readab
       if (child.kind === "text") {
         if (!child.display) continue;
         if (!lens.take(1)) return false;
-        lens.line(`${childIndent}- ${cellText(child.display)}`, path);
+        lens.line(`${childIndent}- ${xmlCell(child.display)}`, path);
       } else if (child.kind === "comment") {
         if (!lens.take(1)) return false;
-        const body = child.text.replace(/\s+/g, " ").trim();
-        lens.line(`${childIndent}- ${cellText(body ? `<!-- ${body} -->` : "<!---->")}`, path);
+        const body = trimXml(collapseXml(child.text));
+        lens.line(`${childIndent}- ${xmlCell(body ? `<!-- ${body} -->` : "<!---->")}`, path);
       } else if (child.kind === "pi") {
         if (!lens.take(1)) return false;
-        const body = child.data ? ` ${child.data.replace(/\s+/g, " ").trim()}` : "";
-        lens.line(`${childIndent}- ${cellText(`<?${child.target}${body}?>`)}`, path);
+        const body = child.data ? ` ${trimXml(collapseXml(child.data))}` : "";
+        lens.line(`${childIndent}- ${xmlCell(`<?${child.target}${body}?>`)}`, path);
       } else {
         const occurrence = (siblingCounts.get(child.name) ?? 0) + 1;
         siblingCounts.set(child.name, occurrence);

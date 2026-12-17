@@ -7,7 +7,7 @@ pub const MAX_EXPORT_BYTES: usize = 128 * 1024 * 1024;
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ExportKind {
     Markdown,
-    /// A data, text, HTML, source-code or diff document, written as raw UTF-8 text.
+    /// A data, text, HTML, source-code, diff, XML or subtitle document, written as raw UTF-8 text.
     Data,
     Pdf,
 }
