@@ -331,9 +331,19 @@ describe("memory before the display budget, and YAML/CSV fidelity (#282)", () =>
     expect(parseYaml(text.repeat(10_001))).toMatchObject({ unread: 1 });
     const view = toReadable(text.repeat(12_000), "yaml");
     expect(view.markdown).toContain("12,000 documents");
+    expect(view.markdown).toContain("documents after 10,000 are not checked");
     expect(view.markdown).toContain("Showing 500 of 12,000 documents.");
     expect(view.truncated).toBe(true);
-  });
+    // Once every composed document is shown, only the unread cap remains: not a cut-short view.
+    const complete = toReadable(text.repeat(12_000), "yaml", { maxRecords: 20_000 });
+    expect(complete.markdown).toContain("Showing 10,000 of 12,000 documents.");
+    expect(complete.markdown).toContain("documents after 10,000 are not checked");
+    expect(complete.truncated).toBe(false);
+    // A stream within the cap carries no not-checked note.
+    const within = toReadable(text.repeat(10_000), "yaml", { maxRecords: 20_000 });
+    expect(within.markdown).not.toContain("are not checked");
+    expect(within.truncated).toBe(false);
+  }, 60_000);
 
   it("counts a stream of bare document markers in bounded time", () => {
     const started = performance.now();
