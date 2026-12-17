@@ -1039,13 +1039,15 @@ window.addEventListener("drop", event => {
   void readFiles(Array.from(event.dataTransfer.files));
 });
 
-async function openBound(dropped: Promise<OpenBatch | { copies: File[] }>): Promise<void> {
+async function openBound(dropped: Promise<OpenBatch | { copies: File[]; opened?: OpenBatch }>): Promise<void> {
   const request = ++generation;
   report("");
   try {
     const batch = await dropped;
-    if ("copies" in batch) await readFiles(batch.copies);
-    else commitBatch(batch, request);
+    if ("copies" in batch) {
+      if (batch.opened) commitBatch(batch.opened, request);
+      if (batch.copies.length) await readFiles(batch.copies);
+    } else commitBatch(batch, request);
   } catch (error) { report(`Could not open files: ${errorText(error)}`); }
 }
 
