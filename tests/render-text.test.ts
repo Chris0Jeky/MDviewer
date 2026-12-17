@@ -56,4 +56,17 @@ describe("prepareRenderText (D4: parsers that load on demand)", () => {
     expect(renderTextOf("sheet.csv", "name,port\ndemo,8080\n").text).toContain("demo");
     expect(renderTextOf("config.toml", 'name = "demo"\n').text).toContain("demo");
   });
+
+  it("drops the cut-short offer once only the YAML composer cap remains", async () => {
+    await prepareRenderText("stream.yaml");
+    const text = "---\na: 1\n".repeat(12_000);
+    const cut = renderTextOf("stream.yaml", text);
+    expect(cut.data?.readable.truncated).toBe(true);
+    expect(cut.text).toContain("documents after 10,000 are not checked");
+    showAllOf("stream.yaml");
+    const all = renderTextOf("stream.yaml", text);
+    expect(all.data?.readable.truncated).toBe(false);
+    expect(all.text).toContain("Showing 10,000 of 12,000 documents.");
+    expect(all.text).toContain("documents after 10,000 are not checked");
+  }, 60_000);
 });

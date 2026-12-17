@@ -32,6 +32,8 @@ export interface FakeState {
   calls: Array<[string, Record<string, unknown>]>;
   /** Current text of each bound file by token. */
   files: Record<string, string>;
+  /** Bodies of `save_export` calls (Save a copy), base64 in order. */
+  savedExports: string[];
   /** Deliver a host event to the listeners the shell registered. */
   emit(event: string, payload: unknown): void;
   /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
@@ -59,7 +61,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     const pending: Array<[string, string]> = [...(seed.pending ?? [])];
     let pendingSequence = 0;
     const fake: FakeState = {
-      calls: [], files: {}, emit,
+      calls: [], files: {}, savedExports: [], emit,
       forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
     };
     window.__fake = fake;
@@ -155,6 +157,13 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
+      save_export: body => {
+        const bytes = body instanceof Uint8Array ? body : new Uint8Array(body as unknown as ArrayBuffer);
+        let text = "";
+        for (const byte of bytes) text += String.fromCharCode(byte);
+        fake.savedExports.push(btoa(text));
+        return { canceled: false };
+      },
       "plugin:event|listen": ({ event, handler }) => {
         const id = ++callback;
         listeners.set(event as string, [...(listeners.get(event as string) ?? []), handler as number]);
@@ -184,3 +193,6 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
 
 /** Command names the shell sent, in order. */
 export const fakeCalls = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.calls.map(([cmd]) => cmd));
+
+/** Export bodies the shell sent to `save_export` (Save a copy), as base64 in order. */
+export const fakeSavedExports = (page: Page): Promise<string[]> => page.evaluate(() => window.__fake.savedExports);
