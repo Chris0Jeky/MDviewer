@@ -10,9 +10,19 @@ const config = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", im
 // build never uses that mode, so its bundle does not contain the browser host.
 export default defineConfig(({ mode }) => ({
   // Defined in every mode, so an inherited environment variable can never change the Windows bundle.
-  define: { "import.meta.env.VITE_MDV_BROWSER_HOST": JSON.stringify(mode === "webhost" ? "1" : "0") },
+  // REGISTER_SW is "0" in every mode here: src/desktop/pwa.ts (loaded by desktop.html) folds
+  // its registration away and virtual:pwa-register resolves to the stub below, because this
+  // config has no VitePWA plugin and these bundles must never register a service worker.
+  define: {
+    "import.meta.env.VITE_MDV_BROWSER_HOST": JSON.stringify(mode === "webhost" ? "1" : "0"),
+    "import.meta.env.VITE_MDV_REGISTER_SW": JSON.stringify("0"),
+  },
   publicDir: false,
   plugins: [{
+    name: "desktop-pwa-register-stub",
+    resolveId(id) { return id === "virtual:pwa-register" ? "\0mdviewer-pwa-register-stub" : undefined; },
+    load(id) { return id === "\0mdviewer-pwa-register-stub" ? "export function registerSW() { return () => Promise.resolve(false); }\n" : undefined; },
+  }, {
     name: "desktop-content-security-policy",
     transformIndexHtml(html, context) {
       const csp = context.server ? config.app.security.devCsp : config.app.security.csp;

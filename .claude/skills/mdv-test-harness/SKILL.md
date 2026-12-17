@@ -42,4 +42,5 @@ rule that drives everything: jsdom has NO layout, so anything depending on
 ## Verify
 
 `npm run test` (Vitest) and `npm run test:e2e` (Playwright). State which lanes ran and
-their results; never claim a lane passed unless it ran in this environment.
+their results; never claim a lane passed unless it ran in this environment. Local Playwright
+npm scripts share a host-wide lock and default to 2 workers (`docs/agentic/TESTING.md`).
