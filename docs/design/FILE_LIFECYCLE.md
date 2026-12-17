@@ -181,14 +181,19 @@ Hardening after S1b (#229, #313, #328), each with a Windows test in `replace.rs`
   the save when it cannot, so a file with a tighter ACL than its folder is not
   loosened. Owner and SACL are not copied; Save As keeps the folder default.
 - A recovered sibling `name (MDviewer recovered <id>).ext` shortens a long stem so
-  the name fits 255 UTF-16 units, never splitting a surrogate pair.
+  the name fits 255 UTF-16 units, never splitting a surrogate pair; an extension too
+  long to leave room for the marker is refused and retained.
 - Recovery after a Save As or an in-place replace that crashed before commit keeps
   its temporary as such a sibling instead of deleting it (#313, #328). For a Save As
   the temporary is the only on-disk copy of the text; for a replace the original
-  stays in place (or is rolled back from the aside) and the temporary holds the text
+  stays in place, is rolled back from the aside, or is preserved as its own recovered
+  sibling if an outside claimant took the name, and the temporary holds the text
   being saved. Recovery never completes the save under the chosen name. A failure
-  reported to the caller still removes the temporary, because the editor keeps the
-  text. Recovery runs when something next touches that folder (a Save, a line patch,
+  reported to the caller disposes the temporary while its handle is still held
+  (Save As) or on the immediate recovery pass (replace), because the editor keeps
+  the text; an external lock that blocks that cleanup leaves the temp for a later
+  sweep, which retains it as a recovered sibling rather than deleting under doubt.
+  Recovery runs when something next touches that folder (a Save, a line patch,
   or opening a missing path there), so until then the text sits in the `.mdv-replace-*.tmp`.
 ## Implementation slices and qualification
 

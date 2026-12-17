@@ -730,14 +730,22 @@ mod win {
                 disposition(&journal, true).map_err(|e| err(e, Stage::Cleanup))
             })()
             .is_ok();
+        // A reported failure disposes its temp because the editor still holds
+        // the text. For a failed Save As, dispose through the handles still held:
+        // reopening the destination could fail on the external lock/claimant that
+        // made the commit fail, leaving the failed save for a later sweep to
+        // publish as a recovered sibling (Codex P2 on #394).
+        let failed_save_as = committed.is_err() && original.is_none();
+        if !cleaned && failed_save_as {
+            let _ = disposition(&temp, true);
+            let _ = disposition(&journal, true);
+        }
         drop(original);
         drop(temp);
         drop(journal);
-        if !cleaned {
+        if !cleaned && !failed_save_as {
             // Best effort immediate rollback; an external claimant in the name
             // gap is NEVER overwritten. Ambiguous records remain for recovery.
-            // A failure reported to the caller disposes its temp, since the
-            // editor still holds the text.
             let _ = recover_one(&journal_path, false);
         }
         committed.map(|()| ReplaceOutcome::Replaced(new))
@@ -1703,6 +1711,42 @@ mod win {
                 }
                 eprintln!("FAULT create-new {stage:?}: injected=1 crash=2 recovered=3");
             }
+        }
+
+        #[test]
+        fn failed_save_as_disposes_temp_while_destination_is_locked() {
+            // #394 review: an outside file locked against sharing between the
+            // Save As absence check and commit makes the rename fail; reopening
+            // the destination for recovery would fail too, so the failed temp
+            // must be disposed through the still-held handle and never surface
+            // as a recovered sibling later.
+            let (dir, path) = fixture();
+            fs::remove_file(&path).unwrap();
+            let hook_dir = dir.path().to_owned();
+            let worker_path = path.clone();
+            let worker = std::thread::spawn(move || {
+                HOOK.with_borrow_mut(|h| {
+                    *h = Some((Stage::RenameIntoPlace, hook_dir));
+                });
+                let result = create_new(&worker_path, NEW);
+                HOOK.with_borrow_mut(|h| *h = None);
+                result
+            });
+            wait(&dir.path().join("go"));
+            fs::write(&path, EXTERNAL).unwrap();
+            let lock = OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            fs::write(dir.path().join("done"), b"done").unwrap();
+            let result = worker.join().unwrap();
+            assert!(result.is_err());
+            drop(lock);
+            assert_eq!(fs::read(&path).unwrap(), EXTERNAL);
+            assert!(recover_journal(path.parent().unwrap()).unwrap().is_empty());
+            assert!(recovered(path.parent().unwrap()).is_empty());
+            assert_clean(path.parent().unwrap());
         }
 
         fn crash_fixture(stage: Stage) -> (tempfile::TempDir, PathBuf) {
