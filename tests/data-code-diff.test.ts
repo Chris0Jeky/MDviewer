@@ -68,6 +68,7 @@ describe("source code readable view (D7)", () => {
 
   it("maps every source extension to a bundled Shiki language and a valid fenced view", async () => {
     expect(CODE_EXTENSIONS).toEqual(CODE_CASES.map(([extension]) => extension));
+    for (const extension of CODE_EXTENSIONS) expect(DOCUMENT_EXTENSIONS, extension).toContain(extension);
     for (const [extension, language, format] of CODE_CASES) {
       expect(dataKindOf(`sample.${extension}`)).toBe("code");
       expect(dataKindOf(`sample.${extension.toUpperCase()}`)).toBe("code");
@@ -340,6 +341,25 @@ describe("diff readable view (D7)", () => {
     expect(view.markdown.match(/^```diff$/gm)).toHaveLength(1);
   });
 
+  it("keeps repeated header-like pairs inside one valid plain hunk together", () => {
+    const patch = [
+      "--- a/f.txt",
+      "+++ b/f.txt",
+      "@@ -1,2 +1,2 @@",
+      "--- foo",
+      "+++ bar",
+      "--- baz",
+      "+++ qux",
+      "",
+    ].join("\n");
+    const view = toReadable(patch, "diff", { fileName: "pairs.diff" });
+    expect(view.markdown).toContain(" · 1 file · +2 −2 lines\n");
+    expect(view.markdown).toContain("## f\\.txt\n\n+2 −2 lines");
+    expect(view.markdown).not.toContain("## foo");
+    expect(view.markdown).not.toContain("## baz");
+    expect(view.markdown.match(/^```diff$/gm)).toHaveLength(1);
+  });
+
   it("reads plain ---/+++ multi-file patches with CRLF, timestamps, multiple hunks and header-like hunk lines", () => {
     const patch = [
       "--- a/one.txt\t2026-01-01 00:00:00 +0000",
@@ -459,6 +479,29 @@ describe("diff readable view (D7)", () => {
     expect(hostile.markdown).toContain("1 file · +0 −0 lines");
     expect(hostile.markdown).toContain("Showing 100 of 60,000 lines.");
     expect(performance.now() - started).toBeLessThan(5_000);
+
+    // Repeated bare `diff --git` headers fold into one section instead of allocating one per line.
+    const gitStarted = performance.now();
+    const manyGit = toReadable("diff --git x y\n".repeat(60_000), "diff", { fileName: "hostile.git", maxLines: 100 });
+    expect(manyGit.truncated).toBe(true);
+    expect(manyGit.markdown).toContain("1 file · +0 −0 lines");
+    expect(manyGit.markdown).toContain("Showing 100 of 60,000 lines.");
+    expect(performance.now() - gitStarted).toBeLessThan(5_000);
+
+    // A folded run still hands a following real git section to its own parser.
+    const mixed = toReadable([
+      "diff --git a/one.ts b/one.ts",
+      "diff --git a/two.ts b/two.ts",
+      "--- a/two.ts",
+      "+++ b/two.ts",
+      "@@ -1 +1 @@",
+      "-x",
+      "+y",
+      "",
+    ].join("\n"), "diff", { fileName: "mixed.patch" });
+    expect(mixed.markdown).toContain("2 files · +1 −1 lines");
+    expect(mixed.markdown).toContain("## one\\.ts");
+    expect(mixed.markdown).toContain("## two\\.ts\n\n+1 −1 lines");
   });
 
   it("bounds shown patch lines across files while keeping whole-file stats", () => {

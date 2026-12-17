@@ -410,9 +410,8 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, o
         const hunk = current.hunk;
         const exactEnd = !hunk.unknown && hunk.oldLeft === 1 && hunk.newLeft === 1;
         const after = i + 2 < end ? lines[i + 2]! : "";
-        const afterStartsPair = after.startsWith("--- ") && i + 3 < end && lines[i + 3]!.startsWith("+++ ");
         const headerNext = i + 2 >= end || after.startsWith("@@") || after.startsWith("diff --git ")
-          || afterStartsPair || after.startsWith("GIT binary patch") || after.startsWith("Binary files ");
+          || after.startsWith("GIT binary patch") || after.startsWith("Binary files ");
         if (hunk.unknown || (headerNext && !exactEnd)) {
           current.hunk = null;
           continue;
@@ -436,11 +435,29 @@ function parseSections(lines: readonly string[]): FileSection[] {
   const out: FileSection[] = [];
   let i = 0;
   while (i < lines.length) {
-    const git = lines[i]!.startsWith("diff --git ");
+    if (lines[i]!.startsWith("diff --git ")) {
+      // A run of bare `diff --git` header lines (each immediately followed by another) is
+      // malformed; fold it into one section instead of allocating a section per line for
+      // hostile input such as `diff --git x y` repeated. The last line of a run that reaches
+      // EOF is folded too; when a non-header line follows the run, that line starts the next
+      // real git section and is parsed normally on the next iteration.
+      let run = i;
+      while (run + 1 < lines.length && lines[run + 1]!.startsWith("diff --git ")) run += 1;
+      if (run > i) {
+        const stop = run === lines.length - 1 ? lines.length : run;
+        parseGitSpan(lines, i, stop, out);
+        i = stop;
+        continue;
+      }
+      let end = i + 1;
+      while (end < lines.length && !lines[end]!.startsWith("diff --git ")) end += 1;
+      parseGitSpan(lines, i, end, out);
+      i = end;
+      continue;
+    }
     let end = i + 1;
-    while (end < lines.length && lines[end]!.startsWith("diff --git ") === false) end += 1;
-    if (git) parseGitSpan(lines, i, end, out);
-    else parsePlainRange(lines, i, end, out);
+    while (end < lines.length && !lines[end]!.startsWith("diff --git ")) end += 1;
+    parsePlainRange(lines, i, end, out);
     i = end;
   }
   return out.filter(section => !(section.unrecognized && section.lines.every(line => line.trim() === "")));
