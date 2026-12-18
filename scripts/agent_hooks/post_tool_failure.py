@@ -74,7 +74,7 @@ def main() -> int:
         or ""
     )
     if isinstance(response, dict):
-        failure = response.get("error") or response.get("message") or json.dumps(response)[:MAX_FIELD]
+        failure = response.get("error") or response.get("message") or json.dumps(response)
     else:
         failure = str(response)
 
