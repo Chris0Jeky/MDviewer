@@ -96,10 +96,13 @@ def main() -> int:
     except Exception:
         return 0  # fail open
 
-    if payload.get("tool_name") != "Bash":
+    if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
         return 0
-    command = (payload.get("tool_input") or {}).get("command") or ""
-    if not command:
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return 0
+    command = tool_input.get("command")
+    if not isinstance(command, str) or not command:
         return 0
 
     for pat, reason in UNCONDITIONAL_DENY:
