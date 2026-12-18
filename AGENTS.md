@@ -106,7 +106,7 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 - Publication is standing-authorized: keep commits small and logical, push scoped branches, and open
   ready-for-review PRs after relevant local checks (draft only while the work is still being written; never merged from draft). A PR is aged once an independent adversarial review has
   examined its latest head, exact-head CI has completed green, every comment is triaged, and the
-  head has aged at least three minutes (global law 2f). The repository is T2 with push and merge free
+  head has aged at least three minutes (global law 3f). The repository is T2 with push and merge free
   (`.agent-harness/tier.json`, owner decision 2026-10-15); merging is not deploying (AI-9). Actionable findings require finding → commit
   evidence, while informational/bot notices require an explicit non-finding triage. Any head change
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
