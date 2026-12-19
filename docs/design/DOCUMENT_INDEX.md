@@ -8,8 +8,10 @@ Documents panel. Meaning-based search is not implemented; see "Why full text" be
 A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned project folders:
 
 - With an empty search box, documents newest first under day headings. Filters: **Reports and
-  plans** (chosen by words in the file name or its folder: report, plan, audit, review and similar), **Unread**, **All**. A document is marked **New** until it is first
-  opened and **Changed** when its text changed after that. **Mark all as read** resets both.
+  plans** (chosen by words in the file name or its folder: report, plan, audit, review and similar), **Unread**, **All**. A document
+  written since the list was turned on is marked **New** until it is first opened, and any document is
+  marked **Changed** when its text changed after it was last opened. What was there before counts
+  as read; **Mark all as read** moves that line to now.
 - With words in the box, the best matches and the line that matched.
 - It is **off until the reader turns it on**. Turning it off, or **Clear library**, deletes the
   index. The reader chooses the folders by pinning them.
@@ -23,24 +25,28 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    always busy still gets a complete index.
 3. **Only changed files are read.** A file is read when its size or modification time differs from
    the index. Newest files are read first, so a first run is useful within seconds. After that, OS change
-   notices keep the index current; the folders are walked again when the panel is shown more than
-   ten minutes after the last walk.
+   notices keep the index current; the folders are walked again when a project is pinned or unpinned, and
+   when the panel is shown more than ten minutes after the last walk or after the OS lost notices.
 4. **Each document once.** Files with the same text are one document. Two clones of one repository
-   (same `origin`) show the newest version of each file. Linked git worktrees, dependency, build,
+   (same `origin`) show the newest version of each file, in the list and in a search. Of several
+   copies, one named or filed as a report stands for the document. Linked git worktrees, dependency, build,
    archive and backup folders, symbolic links and cloud files not on this PC are skipped. A folder
    the reader pins is always read, whatever its name.
 5. **Text stays in the files.** `index.db` (SQLite FTS5, in the app's local data folder) holds
    paths, titles, times, a content hash and a word index. The table is contentless; snippets are
    read from the live file when a result is shown. The word index does reveal which words a
-   document contains, so it is deleted with the library.
+   document contains, so it is deleted with the library. Unpinning a folder removes its documents
+   and rewrites the word index, so their words do not stay in the file.
 6. **The webview sends no path.** Results carry opaque library ids and open through
    `library_open`. Titles, names and snippets reach the page through `textContent`.
-7. **Derived and disposable.** A damaged index, or one from another schema, is rebuilt.
+7. **Derived and disposable.** An index that cannot be opened, or one from another schema, is
+   rebuilt. Damage found later is reported; turning the list off and on rebuilds it. A rebuild
+   counts everything as read.
 
 ## Speed budget
 
 Asserted by `stays_within_the_speed_budget` in `src-tauri/src/search_tests.rs` on 4,000 invented
-documents, unoptimized, on a shared CI runner:
+documents; CI runs it on a release build on a shared runner:
 
 | | Budget |
 |---|---|
@@ -81,8 +87,8 @@ changed file, because it writes a segment per commit.
 
 ## Known limits
 
-- A linked worktree is never listed, so a document that exists only there is not found, and a
+- A linked worktree is not listed unless it is pinned itself, so a document that exists only there is not found, and a
   checkout that is behind its remote shows its older text.
 - The OS refuses to eject a removable drive while a pinned folder on it is being watched.
-- A renamed folder is noticed at the next full check, not at once.
+- A renamed folder, or one moved to the Recycle Bin, is noticed at the next full check, not at once.
 - Only the first 2 MB of a file are indexed.
