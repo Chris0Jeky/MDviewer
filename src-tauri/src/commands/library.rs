@@ -360,7 +360,7 @@ pub(crate) fn library_pin(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn library_unpin(app: AppHandle, id: String) -> Result<(), String> {
     let Some(path) = with_library(&app, |l| l.path_of(&id)) else {
         return Ok(());

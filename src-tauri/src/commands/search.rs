@@ -52,6 +52,8 @@ struct Progress {
     /// Bumped whenever the documents changed, so the panel knows when to ask again.
     version: AtomicU64,
     failed: AtomicBool,
+    /// The OS dropped change notices: walk the folders when the panel is next shown.
+    missed: AtomicBool,
 }
 
 struct Worker {
@@ -83,11 +85,10 @@ fn roots(app: &AppHandle) -> Vec<PathBuf> {
     with_library(app, |library| library.project_paths())
 }
 
-/// Start the indexing thread unless it runs. Only called with the index turned on.
-fn start(app: &AppHandle, file: PathBuf) {
-    let slot = &app.state::<DesktopState>().search;
+/// Start the indexing thread unless it runs. Does nothing while the index is turned off.
+fn start(slot: &SearchSlot, file: PathBuf, roots: impl Fn() -> Vec<PathBuf> + Send + 'static) {
     let mut worker = lock(&slot.worker);
-    // Looked at under the lock `discard` holds: a list turned off a moment ago stays off.
+    // Looked at under the lock `stop_and_delete` holds: a list turned off a moment ago stays off.
     if worker.as_ref().is_some_and(|w| !w.thread.is_finished()) || !file.is_file() {
         return;
     }
@@ -96,16 +97,16 @@ fn start(app: &AppHandle, file: PathBuf) {
     let checked = Arc::new(Mutex::new(None));
     let progress = slot.progress.clone();
     progress.failed.store(false, Ordering::Release);
+    progress.missed.store(false, Ordering::Release);
     progress.indexing.store(true, Ordering::Release);
     let thread = {
-        let (app, sender, stop, checked) =
-            (app.clone(), sender.clone(), stop.clone(), checked.clone());
+        let (sender, stop, checked) = (sender.clone(), stop.clone(), checked.clone());
         std::thread::Builder::new()
             .name("document-index".into())
             .spawn(move || {
                 lower_priority();
                 let work = Work {
-                    roots: &|| roots(&app),
+                    roots: &roots,
                     sender,
                     receiver,
                     stop: &stop,
@@ -127,13 +128,15 @@ fn start(app: &AppHandle, file: PathBuf) {
     }
 }
 
-/// Turn the index off and delete it. Also part of "Clear library": it names every document.
+fn start_for(app: &AppHandle, file: PathBuf) {
+    let handle = app.clone();
+    start(&app.state::<DesktopState>().search, file, move || {
+        roots(&handle)
+    });
+}
+
 /// Blocks until the thread has finished the batch in hand.
-pub(crate) fn discard(app: &AppHandle) -> Result<(), String> {
-    let Some(file) = index_file(app) else {
-        return Ok(());
-    };
-    let slot = &app.state::<DesktopState>().search;
+fn stop_and_delete(slot: &SearchSlot, file: &Path) -> Result<(), String> {
     let mut running = lock(&slot.worker);
     if let Some(worker) = running.take() {
         worker.stop.store(true, Ordering::Release);
@@ -142,17 +145,32 @@ pub(crate) fn discard(app: &AppHandle) -> Result<(), String> {
     }
     let mut reader = lock(&slot.reader);
     reader.take();
-    search::remove(&file).map_err(|_| {
+    search::remove(file).map_err(|_| {
         "The document index could not be deleted. Close other copies of MDviewer and try again."
             .to_string()
     })
 }
 
-/// A project was pinned or unpinned: look at the folders again if the index is in use.
-pub(crate) fn projects_changed(app: &AppHandle) {
-    if let Some(worker) = lock(&app.state::<DesktopState>().search.worker).as_ref() {
-        let _ = worker.sender.send(Message::Recheck);
+/// Turn the index off and delete it. Also part of "Clear library": it names every document.
+pub(crate) fn discard(app: &AppHandle) -> Result<(), String> {
+    match index_file(app) {
+        Some(file) => stop_and_delete(&app.state::<DesktopState>().search, &file),
+        None => Ok(()),
     }
+}
+
+/// A project was pinned or unpinned: look at the folders again. An index not used yet in this run
+/// is started for it, so an unpinned folder does not stay in the file.
+pub(crate) fn projects_changed(app: &AppHandle) {
+    let Some(file) = index_file(app) else { return };
+    let slot = &app.state::<DesktopState>().search;
+    if let Some(worker) = lock(&slot.worker).as_ref() {
+        if !worker.thread.is_finished() {
+            let _ = worker.sender.send(Message::Recheck);
+            return;
+        }
+    }
+    start_for(app, file);
 }
 
 struct Work<'a> {
@@ -161,7 +179,7 @@ struct Work<'a> {
     receiver: Receiver<Message>,
     stop: &'a AtomicBool,
     checked: &'a Mutex<Option<Instant>>,
-    progress: &'a Progress,
+    progress: &'a Arc<Progress>,
 }
 
 impl Work<'_> {
@@ -170,7 +188,7 @@ impl Work<'_> {
         loop {
             let roots = (self.roots)();
             // Watch before walking, so a change during the walk is not missed.
-            let _watcher = watch(&roots, self.sender.clone());
+            let _watcher = watch(&roots, self.sender.clone(), self.progress.clone());
             self.check(&mut db, &roots)?;
             if !self.follow(&mut db, &roots)? {
                 return Ok(());
@@ -227,7 +245,13 @@ impl Work<'_> {
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
-            if search::touch(db, &paths, roots)? > 0 {
+            let busy = Busy::default();
+            let control = Control {
+                stop: self.stop,
+                progress: &|_, _| {},
+                pause: &|| busy.give_way(self.stop),
+            };
+            if search::touch(db, &paths, roots, &control)? > 0 {
                 self.progress.version.fetch_add(1, Ordering::AcqRel);
             }
             if recheck {
@@ -239,9 +263,16 @@ impl Work<'_> {
 
 /// Follow Markdown changes below the pinned folders. A folder that cannot be watched is still
 /// walked whenever the panel is shown again.
-fn watch(roots: &[PathBuf], sender: Sender<Message>) -> Option<RecommendedWatcher> {
+fn watch(
+    roots: &[PathBuf],
+    sender: Sender<Message>,
+    progress: Arc<Progress>,
+) -> Option<RecommendedWatcher> {
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        let Ok(event) = event else { return };
+        let event = match event {
+            Ok(event) if !event.need_rescan() => event,
+            _ => return progress.missed.store(true, Ordering::Release),
+        };
         if event.kind.is_access() {
             return;
         }
@@ -341,10 +372,11 @@ pub(crate) struct Status {
 pub(crate) fn search_status(app: AppHandle, state: State<'_, DesktopState>, wake: bool) -> Status {
     let file = index_file(&app).filter(|file| file.is_file());
     if let (true, Some(file)) = (wake, &file) {
-        start(&app, file.clone());
+        start_for(&app, file.clone());
         if let Some(worker) = lock(&state.search.worker).as_ref() {
             let checked = *lock(&worker.checked);
-            if checked.is_some_and(|at| at.elapsed() > RECHECK) {
+            let missed = || state.search.progress.missed.swap(false, Ordering::AcqRel);
+            if checked.is_some_and(|at| at.elapsed() > RECHECK || missed()) {
                 *lock(&worker.checked) = None;
                 let _ = worker.sender.send(Message::Recheck);
             }
@@ -368,14 +400,18 @@ pub(crate) fn search_turn(app: AppHandle, on: bool) -> Result<(), String> {
         return discard(&app);
     }
     let file = index_file(&app).ok_or("The app's data folder could not be found.")?;
-    let made = file
-        .parent()
-        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-        && search::open(&file).is_ok();
+    let made = {
+        // Not while another call is deleting it.
+        let state = app.state::<DesktopState>();
+        let _turn = lock(&state.search.worker);
+        file.parent()
+            .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            && search::open(&file).is_ok()
+    };
     if !made {
         return Err("The document index could not be created. Check free space and access to the app's data folder.".into());
     }
-    start(&app, file);
+    start_for(&app, file);
     Ok(())
 }
 
@@ -390,10 +426,13 @@ fn ask<T>(app: &AppHandle, act: impl Fn(&Connection) -> rusqlite::Result<T>) -> 
         *reader = Some(search::open_reader(&file).map_err(|_| FAILED.to_string())?);
     }
     let result = act(reader.as_ref().expect("opened above"));
-    if result.is_err() {
+    result.map_err(|error| {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
+            return "The document list is busy. Try again in a moment.".to_string();
+        }
         reader.take();
-    }
-    result.map_err(|_| FAILED.to_string())
+        FAILED.to_string()
+    })
 }
 
 #[derive(Serialize)]
@@ -532,15 +571,18 @@ pub(crate) fn search_snippets(
     text: String,
 ) -> Vec<Option<Snippet>> {
     let query = Query::parse(&text.chars().take(MAX_QUERY).collect::<String>());
-    let paths: Vec<Option<PathBuf>> = with_library(&app, |library| {
-        ids.iter()
-            .take(MAX_SNIPPETS)
-            .map(|id| library.path_of(id))
-            .collect()
+    let (paths, roots): (Vec<Option<PathBuf>>, _) = with_library(&app, |library| {
+        let paths = ids.iter().take(MAX_SNIPPETS);
+        let paths = paths.map(|id| library.path_of(id)).collect();
+        (paths, library.project_paths())
     });
     paths
         .into_iter()
-        .map(|path| search::snippet(&path.filter(|path| library::is_markdown(path))?, &query))
+        // Ids outlive an unpinned folder and a file replaced by a link: look again.
+        .map(|path| {
+            let path = path.filter(|path| search::is_document(path, &roots))?;
+            search::snippet(&path, &query)
+        })
         .collect()
 }
 
@@ -610,7 +652,7 @@ mod tests {
         let file = dir.path().join("index.db");
         let (sender, receiver) = mpsc::channel();
         let (stop, checked) = (AtomicBool::new(false), Mutex::new(None));
-        let progress = Progress::default();
+        let progress = Arc::new(Progress::default());
         let wait = |what: &str, ready: &dyn Fn() -> bool| {
             let end = Instant::now() + Duration::from_secs(30);
             while !ready() {
@@ -651,6 +693,35 @@ mod tests {
         });
         search::remove(&file).unwrap();
         assert!(!file.exists());
+    }
+
+    /// Turning the list off deletes the index, and a panel still asking does not bring it back.
+    #[test]
+    fn turned_off_means_gone_until_turned_on_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("a.md"), "# First").unwrap();
+        let file = dir.path().join("index.db");
+        let slot = SearchSlot::default();
+        let wake = || {
+            let docs = docs.clone();
+            start(&slot, file.clone(), move || vec![docs.clone()]);
+        };
+        wake();
+        assert!(lock(&slot.worker).is_none(), "never turned on");
+        for _ in 0..3 {
+            drop(search::open(&file).unwrap());
+            wake();
+            wake();
+            assert!(lock(&slot.worker).is_some());
+            *lock(&slot.reader) = Some(search::open_reader(&file).unwrap());
+            stop_and_delete(&slot, &file).unwrap();
+            wake();
+            assert!(lock(&slot.worker).is_none() && lock(&slot.reader).is_none());
+            let left = std::fs::read_dir(dir.path()).unwrap().count();
+            assert_eq!(left, 1, "only the documents are left");
+        }
     }
 
     /// `\\?\C:\x` as `C:\x`.

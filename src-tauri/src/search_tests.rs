@@ -21,7 +21,10 @@ impl World {
     }
     /// Write a file whose time is `at` seconds after 2020.
     fn write(&self, name: &str, text: impl AsRef<[u8]>, at: u64) -> PathBuf {
-        let path = self.root().join(name);
+        // As the OS reports it.
+        let path = self
+            .root()
+            .join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
         File::options()
@@ -129,6 +132,152 @@ fn a_touched_or_copied_file_is_not_a_changed_document() {
     assert_eq!(world.find("same text").len(), 1);
 }
 
+/// Renaming or moving a document keeps its text, so only its name tells the difference.
+#[test]
+fn a_renamed_or_moved_document_is_found_and_filed_by_its_new_name() {
+    // The OS reports both names in no particular order: try both, and the full walk.
+    for order in 0..3 {
+        let mut world = World::new();
+        let old = world.write("notes.md", "# Tulips\n\ntext", 5);
+        world.sync();
+        assert!(world.newest(true).is_empty());
+        let new = world.write("plans/audit.md", "# Tulips\n\ntext", 5);
+        let roots = [world.root()];
+        let mut touched = |path: &PathBuf| {
+            let paths = HashSet::from([path.clone()]);
+            touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap();
+        };
+        match order {
+            0 => {
+                touched(&new);
+                fs::remove_file(&old).unwrap();
+                touched(&old);
+            }
+            1 => {
+                fs::remove_file(&old).unwrap();
+                touched(&old);
+                touched(&new);
+            }
+            _ => {
+                fs::remove_file(&old).unwrap();
+                world.sync();
+            }
+        }
+        assert_eq!(world.newest(true), ["audit.md"], "order {order}");
+        assert_eq!(world.find("audit "), ["audit.md"]);
+        assert_eq!(world.find("plans "), ["audit.md"]);
+        assert!(world.find("notes ").is_empty());
+        assert_eq!(world.find("text "), ["audit.md"]);
+        // And back to a plain name: no longer a report.
+        world.write("plain.md", "# Tulips\n\ntext", 5);
+        world.sync();
+        fs::remove_file(&new).unwrap();
+        world.sync();
+        assert!(world.newest(true).is_empty());
+        assert_eq!(world.find("plain "), ["plain.md"]);
+        assert!(world.find("audit ").is_empty());
+    }
+}
+
+#[test]
+fn a_deleted_folder_leaves_the_list_but_an_unplugged_one_does_not() {
+    let mut world = World::new();
+    let file = world.write("notes/a.md", "# A", 1);
+    world.sync();
+    let (root, paths) = (world.root(), HashSet::from([file]));
+    let away = world.dir.path().join("away");
+    fs::rename(&root, &away).unwrap();
+    let roots = [root.clone()];
+    let touched =
+        |world: &mut World| touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap();
+    assert_eq!(touched(&mut world), 0);
+    fs::rename(&away, &root).unwrap();
+    fs::remove_dir_all(root.join("notes")).unwrap();
+    assert_eq!(touched(&mut world), 1);
+    assert!(world.newest(false).is_empty());
+}
+
+#[test]
+fn an_unpinned_folder_leaves_no_words_or_names_in_the_file() {
+    let mut world = World::new();
+    for n in 0..120 {
+        world.write(&format!("keep/{n}.md"), format!("# Keep {n}\n\ncommon"), n);
+        world.write(
+            &format!("private/zanzibar{n}.md"),
+            format!("# Quokka {n}\n\nokapi{n} common"),
+            n,
+        );
+    }
+    world.sync();
+    let file = world.dir.path().join("index.db");
+    let holds = |word: &str| {
+        let bytes = fs::read(&file).unwrap().to_ascii_lowercase();
+        bytes
+            .windows(word.len())
+            .any(|part| part == word.as_bytes())
+    };
+    assert!(holds("zanzibar") && holds("quokka") && holds("okapi"));
+    world.sync_roots(&[world.root().join("keep")]);
+    assert_eq!(count(&world.db).unwrap(), 120);
+    for word in ["zanzibar", "quokka", "okapi", "private"] {
+        assert!(!holds(word), "{word} is still in the file");
+    }
+    assert_eq!(world.find("common ").len(), 20);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_link_is_not_followed() {
+    let mut world = World::new();
+    world.write("a.md", "# A", 1);
+    let outside = world.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("b.md"), "# Outside").unwrap();
+    let link = world.root().join("link");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([&link, &outside])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    world.sync();
+    assert_eq!(world.newest(false), ["a.md"]);
+    let paths = HashSet::from([link.join("b.md")]);
+    let roots = [world.root()];
+    assert_eq!(
+        touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap(),
+        0
+    );
+    assert!(is_document(&world.root().join("a.md"), &roots));
+    assert!(!is_document(&link.join("b.md"), &roots));
+    assert!(!is_document(&outside.join("b.md"), &roots));
+}
+
+/// Closing the app right after unpinning must not leave the words for good.
+#[test]
+fn an_interrupted_clean_up_is_finished_by_the_next_walk() {
+    let mut world = World::new();
+    world.write("keep/a.md", "# Keep", 1);
+    for n in 0..60 {
+        world.write(&format!("private/{n}.md"), format!("# Quokka {n}"), n);
+    }
+    world.sync();
+    let roots = [world.root().join("keep")];
+    let stop = AtomicBool::new(false);
+    world.db.execute("UPDATE state SET leftover=1", []).unwrap();
+    stop.store(true, Ordering::Release);
+    sync(&mut world.db, &roots, &free(&stop)).unwrap();
+    let leftover = |db: &Connection| -> bool {
+        db.query_row("SELECT leftover FROM state", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert!(leftover(&world.db));
+    world.sync_roots(&roots);
+    assert!(!leftover(&world.db));
+    let bytes = fs::read(world.dir.path().join("index.db")).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("quokka"));
+}
+
 #[test]
 fn clones_of_one_repository_show_the_newest_version_once() {
     let mut world = World::new();
@@ -154,6 +303,10 @@ fn clones_of_one_repository_show_the_newest_version_once() {
     assert!(hits.iter().any(|hit| hit.path == new));
     let list = newest(&world.db, false, 9, |_| Some(true)).unwrap();
     assert_eq!((list.len(), &list[0].path), (2, &new));
+    assert!(
+        world.find("old ").is_empty(),
+        "only the older version says so"
+    );
     assert_eq!(
         origin_key("https://user:secret@example.com/me/repo.git/"),
         "example.com/me/repo"
@@ -220,13 +373,19 @@ fn applies_single_changes_by_the_same_rules_as_the_walk() {
     ]);
     world.write("wt/.git", "gitdir: /r/.git/worktrees/wt", 3);
     fs::write(world.dir.path().join("outside.md"), "cherry").unwrap();
-    assert_eq!(touch(&mut world.db, &paths, &roots).unwrap(), 2);
-    assert_eq!(touch(&mut world.db, &paths, &roots).unwrap(), 0);
+    assert_eq!(
+        touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap(),
+        2
+    );
+    assert_eq!(
+        touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap(),
+        0
+    );
     assert_eq!(world.find("cherry"), ["b.md"]);
     assert_eq!(world.find("melon"), ["a.md"]);
     fs::remove_file(&a).unwrap();
     assert_eq!(
-        touch(&mut world.db, &HashSet::from([a]), &roots).unwrap(),
+        touch(&mut world.db, &HashSet::from([a]), &roots, &free(&NO_STOP)).unwrap(),
         1
     );
     assert!(world.find("melon").is_empty());
@@ -437,7 +596,13 @@ fn stays_within_the_speed_budget() {
     let edited = world.write("d1/1.md", "# Edited\n\nokapi", 5);
     let roots = [world.root()];
     timed(1_000, "one edit", &mut || {
-        touch(&mut world.db, &HashSet::from([edited.clone()]), &roots).unwrap();
+        touch(
+            &mut world.db,
+            &HashSet::from([edited.clone()]),
+            &roots,
+            &free(&NO_STOP),
+        )
+        .unwrap();
     });
     assert_eq!(world.find("okapi"), ["1.md"]);
 }

@@ -55,7 +55,8 @@ pub fn open(file: &Path) -> Result<Connection> {
         let db = Connection::open(file)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-4096;",
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-4096;
+             PRAGMA secure_delete=ON;",
         )?;
         let version = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         Ok((db, version))
@@ -74,17 +75,22 @@ pub fn open(file: &Path) -> Result<Connection> {
     let tx = db.transaction()?;
     tx.execute_batch(
         "CREATE TABLE docs(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, title TEXT NOT NULL,
-                           changed INTEGER NOT NULL, report INTEGER NOT NULL);
+                           changed INTEGER NOT NULL, report INTEGER NOT NULL,
+                           -- The `files.key` whose name and folder stand for the document.
+                           key TEXT NOT NULL);
          CREATE INDEX docs_changed ON docs(changed);
          CREATE TABLE files(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
                             size INTEGER NOT NULL, modified INTEGER NOT NULL,
                             doc INTEGER NOT NULL, twin INTEGER NOT NULL);
          CREATE INDEX files_doc ON files(doc);
-         CREATE TABLE state(baseline INTEGER NOT NULL);
+         CREATE INDEX files_twin ON files(twin);
+         CREATE TABLE state(baseline INTEGER NOT NULL,
+                            -- Words of an unpinned folder may still be in the file.
+                            leftover INTEGER NOT NULL DEFAULT 0);
          CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
              contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');",
     )?;
-    tx.execute("INSERT INTO state VALUES(?)", [now_ms() as i64])?;
+    tx.execute("INSERT INTO state(baseline) VALUES(?)", [now_ms() as i64])?;
     tx.pragma_update(None, "user_version", SCHEMA)?;
     tx.commit()?;
     Ok(db)
@@ -104,7 +110,7 @@ pub fn open_reader(file: &Path) -> Result<Connection> {
         file,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    db.busy_timeout(Duration::from_secs(2))?;
+    db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA cache_size=-8192;")?;
     Ok(db)
 }
@@ -136,17 +142,28 @@ enum Git {
     Repo(Option<Arc<Repo>>),
 }
 
+/// The start of a small git file; empty for a link, which may lead out of the folder.
+fn git_text(path: &Path) -> String {
+    let mut bytes = Vec::new();
+    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        if let Ok(file) = fs::File::open(path) {
+            let _ = file.take(64 * 1024).read_to_end(&mut bytes);
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 fn git(dir: &Path, marker_is_dir: bool) -> Git {
     let marker = dir.join(".git");
     if !marker_is_dir {
-        let link = fs::read_to_string(&marker).unwrap_or_default();
+        let link = git_text(&marker);
         return if link.replace('\\', "/").contains("/worktrees/") {
             Git::LinkedWorktree
         } else {
             Git::Repo(None)
         };
     }
-    let config = fs::read_to_string(marker.join("config")).unwrap_or_default();
+    let config = git_text(&marker.join("config"));
     let origin = config
         .lines()
         .map(str::trim)
@@ -209,7 +226,7 @@ fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Fou
     }
 }
 
-/// Visit every Markdown file below `root`. Returns the folders that could not be read: what the
+/// Visit every Markdown file below `root`. Returns the places that could not be read: what the
 /// index knows below them is kept, so an unplugged drive never empties the list.
 fn walk(root: &Path, control: &Control, visit: &mut dyn FnMut(Found)) -> Vec<PathBuf> {
     let mut unread = Vec::new();
@@ -231,7 +248,13 @@ fn walk(root: &Path, control: &Control, visit: &mut dyn FnMut(Found)) -> Vec<Pat
         // `DirEntry::metadata` costs no extra call on Windows and does not follow links.
         let entries: Vec<_> = entries
             .into_iter()
-            .filter_map(|entry| entry.metadata().ok().map(|metadata| (entry, metadata)))
+            .filter_map(|entry| match entry.metadata() {
+                Ok(metadata) => Some((entry, metadata)),
+                Err(_) => {
+                    unread.push(entry.path());
+                    None
+                }
+            })
             .collect();
         if let Some((_, marker)) = entries.iter().find(|(e, _)| e.file_name() == ".git") {
             match git(&dir, marker.is_dir()) {
@@ -256,7 +279,11 @@ fn walk(root: &Path, control: &Control, visit: &mut dyn FnMut(Found)) -> Vec<Pat
     unread
 }
 
-/// The rules of `walk` for one path reported by the OS: is it a document of one of `roots`?
+/// Is this path a document of one of `roots` right now, by the rules of `walk`?
+pub fn is_document(path: &Path, roots: &[PathBuf]) -> bool {
+    locate(path, roots).is_some()
+}
+
 fn locate(path: &Path, roots: &[PathBuf]) -> Option<Found> {
     if !is_markdown(path) {
         return None;
@@ -340,6 +367,11 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
     if control.stopped() {
         return Ok(0);
     }
+    let pinned: Vec<String> = roots.iter().map(|root| seen_key(root)).collect();
+    let inside = |key: &String| pinned.iter().any(|root| Path::new(key).starts_with(root));
+    if !known.keys().all(inside) {
+        db.execute("UPDATE state SET leftover=1", [])?;
+    }
     let gone: Vec<i64> = known
         .iter()
         .filter(|(key, file)| {
@@ -354,6 +386,17 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
             forget(&tx, *id)?;
         }
         tx.commit()?;
+        if control.stopped() {
+            return Ok(0);
+        }
+    }
+    // Words of removed documents stay in the file until it is merged, and an unpinned folder must
+    // not leave its words behind.
+    if db.query_row("SELECT leftover FROM state", [], |row| row.get(0))? {
+        merge(db, control)?;
+        if !control.stopped() {
+            db.execute("UPDATE state SET leftover=0", [])?;
+        }
     }
     fresh.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
     let total = fresh.len();
@@ -363,7 +406,10 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
             return Ok(0);
         }
         // Read outside the transaction: a slow disk must not hold the write lock.
-        let pages: Vec<_> = batch.iter().filter_map(|f| Some((f, read(f)?))).collect();
+        let pages: Vec<_> = batch
+            .iter()
+            .filter_map(|f| Some((f, read(&f.path)?)))
+            .collect();
         let tx = db.transaction()?;
         for (file, page) in &pages {
             store(&tx, file, page)?;
@@ -373,7 +419,7 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
         (control.pause)();
     }
     if total > 2_000 {
-        db.execute_batch("INSERT INTO words(words) VALUES('optimize')")?;
+        merge(db, control)?;
     }
     // A reader may hold the log open; the next run truncates it then.
     let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
@@ -381,37 +427,74 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
     Ok(total + gone.len())
 }
 
-/// Apply changes the OS reported. Returns how many files changed.
-pub fn touch(db: &mut Connection, paths: &HashSet<PathBuf>, roots: &[PathBuf]) -> Result<usize> {
-    let mut changed = 0;
-    for path in paths {
-        let known: Option<(i64, i64, i64)> = db
-            .query_row(
-                "SELECT id, size, modified FROM files WHERE key=?",
-                [seen_key(path)],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        match (locate(path, roots), known) {
-            (Some(file), Some((_, size, at))) if size == file.size && at == file.modified => {}
-            (Some(file), _) => {
-                let Some(page) = read(&file) else { continue };
-                let tx = db.transaction()?;
-                store(&tx, &file, &page)?;
-                tx.commit()?;
-                changed += 1;
-            }
-            // Gone for certain only when its folder is still there (not an unplugged drive).
-            (None, Some((id, ..))) if !path.exists() && path.parent().is_some_and(Path::is_dir) => {
-                let tx = db.transaction()?;
-                forget(&tx, id)?;
-                tx.commit()?;
-                changed += 1;
-            }
-            _ => {}
+/// Merge the word index into one segment, in short steps: others can write in between, and it
+/// can be stopped.
+fn merge(db: &Connection, control: &Control) -> Result<()> {
+    let mut pages = -500; // A negative first step also picks up segments a merge would leave.
+    while !control.stopped() {
+        let before = db.total_changes();
+        db.execute("INSERT INTO words(words, rank) VALUES('merge', ?)", [pages])?;
+        if db.total_changes() - before < 2 {
+            break;
         }
+        pages = 500;
+        (control.pause)();
+    }
+    Ok(())
+}
+
+/// Apply changes the OS reported. Returns how many files changed.
+pub fn touch(
+    db: &mut Connection,
+    paths: &HashSet<PathBuf>,
+    roots: &[PathBuf],
+    control: &Control,
+) -> Result<usize> {
+    let paths: Vec<&PathBuf> = paths.iter().collect();
+    let mut changed = 0;
+    for batch in paths.chunks(BATCH) {
+        if control.stopped() {
+            break;
+        }
+        let (mut pages, mut gone) = (Vec::new(), Vec::new());
+        for path in batch {
+            let known: Option<(i64, i64, i64)> = db
+                .prepare_cached("SELECT id, size, modified FROM files WHERE key=?")?
+                .query_row([seen_key(path)], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .optional()?;
+            match (locate(path, roots), known) {
+                (Some(file), Some((_, size, at))) if size == file.size && at == file.modified => {}
+                (Some(file), _) => pages.extend(read(&file.path).map(|page| (file, page))),
+                (None, Some((id, ..))) if left(path, roots) => gone.push(id),
+                _ => {}
+            }
+        }
+        let tx = db.transaction()?;
+        for id in &gone {
+            forget(&tx, *id)?;
+        }
+        for (file, page) in &pages {
+            store(&tx, file, page)?;
+        }
+        tx.commit()?;
+        changed += pages.len() + gone.len();
+        (control.pause)();
     }
     Ok(changed)
+}
+
+/// `locate` found no document at `path`: is that certain, or is its drive unplugged or the file
+/// locked? A file still there became a link, or a cloud file no longer on this PC.
+fn left(path: &Path, roots: &[PathBuf]) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => roots
+            .iter()
+            .any(|root| path.starts_with(root) && root.is_dir()),
+        Err(_) => false,
+    }
 }
 
 /// What one file contributes to the index.
@@ -422,7 +505,12 @@ struct Page {
     body: String,
 }
 
+/// `None` too for a link, which may lead out of the folder, and a cloud file not on this PC.
 fn read_bytes(path: &Path) -> Option<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || is_remote(&metadata) {
+        return None;
+    }
     let mut bytes = Vec::new();
     File::open(path)
         .ok()?
@@ -446,8 +534,8 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-fn read(file: &Found) -> Option<Page> {
-    let bytes = read_bytes(&file.path)?;
+fn read(path: &Path) -> Option<Page> {
+    let bytes = read_bytes(path)?;
     let text = decode(&bytes);
     let (mut title, mut heads, mut body) = (String::new(), String::new(), String::new());
     for (line, heading) in lines(&text) {
@@ -504,20 +592,32 @@ fn twin(file: &Found) -> i64 {
 fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
     // A clock that runs ahead must not pin a document to the top of the list.
     let changed = file.modified.min(now_ms() as i64);
-    let known: Option<i64> = db
-        .prepare_cached("SELECT id FROM docs WHERE hash=?")?
-        .query_row([&page.hash[..]], |row| row.get(0))
+    let key = seen_key(&file.path);
+    let known: Option<(i64, bool)> = db
+        .prepare_cached("SELECT id, report FROM docs WHERE hash=?")?
+        .query_row([&page.hash[..]], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let doc = match known {
         // A copy, a fresh clone or a touched file is not a change of the document.
-        Some(doc) => {
+        Some((doc, report)) => {
             db.prepare_cached("UPDATE docs SET changed=min(changed, ?2) WHERE id=?1")?
                 .execute([doc, changed])?;
+            // Of several copies, one named or filed as a report stands for the document.
+            if !report && is_report(&file.path) {
+                describe(db, doc, &file.path, Some(page))?;
+            }
             doc
         }
-        None => add(db, file, page, changed)?,
+        None => {
+            db.prepare_cached(
+                "INSERT INTO docs(hash,title,changed,report,key) VALUES(?,?,?,0,'')",
+            )?
+            .execute(params![&page.hash[..], page.title, changed])?;
+            let doc = db.last_insert_rowid();
+            describe(db, doc, &file.path, Some(page))?;
+            doc
+        }
     };
-    let key = seen_key(&file.path);
     let before: Option<i64> = db
         .prepare_cached("SELECT doc FROM files WHERE key=?")?
         .query_row([&key], |row| row.get(0))
@@ -536,50 +636,68 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
         twin(file)
     ])?;
     match before {
-        Some(before) if before != doc => drop_unused(db, before),
+        Some(before) if before != doc => settle(db, before),
         _ => Ok(()),
     }
 }
 
-fn add(db: &Connection, file: &Found, page: &Page, changed: i64) -> Result<i64> {
-    db.prepare_cached("INSERT INTO docs(hash,title,changed,report) VALUES(?,?,?,?)")?
-        .execute(params![
-            &page.hash[..],
-            page.title,
-            changed,
-            is_report(&file.path)
-        ])?;
-    let doc = db.last_insert_rowid();
-    let name = file.path.file_stem().unwrap_or_default().to_string_lossy();
-    let folder = file.path.parent().unwrap_or(Path::new(""));
+/// Let the file at `path` stand for the document: its name and folder are listed and searched.
+/// Without a page (the file could not be read) the words stay as they were.
+fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Result<()> {
+    db.prepare_cached("UPDATE docs SET key=?2, report=?3 WHERE id=?1")?
+        .execute(params![doc, seen_key(path), is_report(path)])?;
+    let Some(page) = page else { return Ok(()) };
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let folder = path.parent().unwrap_or(Path::new(""));
     let folders: Vec<_> = folder
         .components()
         .map(|part| part.as_os_str().to_string_lossy())
         .collect();
     let place = folders[folders.len().saturating_sub(5)..].join(" ");
+    db.prepare_cached("DELETE FROM words WHERE rowid=?")?
+        .execute([doc])?;
     db.prepare_cached("INSERT INTO words(rowid,name,title,heads,place,body) VALUES(?,?,?,?,?,?)")?
         .execute(params![doc, name, page.title, page.heads, place, page.body])?;
-    Ok(doc)
+    Ok(())
 }
 
 fn forget(db: &Connection, file: i64) -> Result<()> {
     let doc: i64 = db
         .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc")?
         .query_row([file], |row| row.get(0))?;
-    drop_unused(db, doc)
+    settle(db, doc)
 }
 
-fn drop_unused(db: &Connection, doc: i64) -> Result<()> {
-    let gone = db
-        .prepare_cached(
-            "DELETE FROM docs WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM files WHERE doc=?1)",
-        )?
-        .execute([doc])?;
-    if gone > 0 {
+/// A file no longer holds this document: drop it with its last file, or let another copy stand
+/// for it when the one that did is gone.
+fn settle(db: &Connection, doc: i64) -> Result<()> {
+    let copies: Vec<(String, PathBuf)> = db
+        .prepare_cached("SELECT key, path FROM files WHERE doc=? ORDER BY id")?
+        .query_map([doc], |row| {
+            Ok((row.get(0)?, row.get::<_, String>(1)?.into()))
+        })?
+        .collect::<Result<_>>()?;
+    let Some((_, first)) = copies.first() else {
+        db.prepare_cached("DELETE FROM docs WHERE id=?")?
+            .execute([doc])?;
         db.prepare_cached("DELETE FROM words WHERE rowid=?")?
             .execute([doc])?;
+        return Ok(());
+    };
+    let (hash, key): (Vec<u8>, String) = db
+        .prepare_cached("SELECT hash, key FROM docs WHERE id=?")?
+        .query_row([doc], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    if copies.iter().any(|(copy, _)| *copy == key) {
+        return Ok(());
     }
-    Ok(())
+    let path = copies
+        .iter()
+        .map(|(_, path)| path)
+        .find(|path| is_report(path))
+        .unwrap_or(first);
+    // Edited since it was indexed: its own change is on the way.
+    let page = read(path).filter(|page| page.hash[..] == hash[..]);
+    describe(db, doc, path, page.as_ref())
 }
 
 /// What agents write for a person to read: reports, plans, reviews and the like, by the words in
@@ -613,7 +731,7 @@ pub struct Hit {
 }
 
 const HIT: &str = "d.title, d.changed, f.path, f.twin
-    FROM docs d JOIN files f ON f.id=(SELECT min(id) FROM files WHERE doc=d.id)";
+    FROM docs d JOIN files f ON f.key=d.key";
 
 fn hit(row: &rusqlite::Row) -> Result<(Hit, i64)> {
     let hit = Hit {
@@ -714,7 +832,11 @@ pub fn find(db: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
     let mut statement = db.prepare_cached(&format!(
         "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
              FROM words WHERE words MATCH ?1 ORDER BY score LIMIT ?2)
-         SELECT {HIT} JOIN best b ON b.id=d.id ORDER BY b.score"
+         SELECT {HIT} JOIN best b ON b.id=d.id
+         -- An older version in another clone stays hidden even when only it has the words.
+         WHERE NOT EXISTS(SELECT 1 FROM files g JOIN docs e ON e.id=g.doc
+                          WHERE g.twin=f.twin AND e.changed>d.changed)
+         ORDER BY b.score"
     ))?;
     let rows = statement.query_map(params![query.expression(), (limit * 3) as i64], hit)?;
     let mut hits: Vec<Hit> = Vec::new();
@@ -735,7 +857,8 @@ pub fn find(db: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
     Ok(hits)
 }
 
-pub fn count(db: &Connection) -> Result<usize> {
+#[cfg(test)]
+fn count(db: &Connection) -> Result<usize> {
     db.query_row("SELECT count(*) FROM docs", [], |row| row.get::<_, i64>(0))
         .map(|count| count as usize)
 }
