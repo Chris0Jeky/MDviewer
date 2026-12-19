@@ -28,7 +28,16 @@
 Generated from the agent-hq decision inbox, the only source for these items. Answer in the estate cockpit or in chat; agents regenerate the list with `py -3 scripts/decisions.py render --write <this file> --repo <id>` in agent-hq, never by hand.
 
 <!-- owner-inbox:begin (generated from agent-hq decisions; do not edit) -->
-No open owner decisions in the agent-hq inbox for this repository.
+- [ ] **mdviewer-meaning-search-20261219: Should MDviewer's next step be an optional search by meaning, using Google's EmbeddingGemma model on this PC?**
+  - (a) Try the new search first, then add it (recommended): You use the list and word search for a while. An agent measures the app on your real folders, then measures a lighter setup of the model and builds it as an optional extra, off by default.
+    + Speed on your real folders is checked before anything heavier is added; + You learn which searches the words alone miss; - Search by meaning comes later
+  - (b) Start it now: An agent starts on the optional extra in its next session, beginning with the lighter setup and Google's licence terms.
+    + Finds documents whose own words you don't remember, sooner; - The word search has not yet been measured in the app on your real folders
+  - (c) Stay with word search: No model is added. Agents work on looks, speed and the open follow-ups.
+    + Smallest and simplest app; - Questions that avoid the document's own words often miss
+  - Why: The model clearly finds more, but you asked for speed first, and the app has not been measured on your real folders yet.
+  - Why an agent may not decide: It sets what the product becomes next and how much of the PC it may use, which is your choice.
+  - Source: `decisions/mdviewer-meaning-search-20261219.json`
 <!-- owner-inbox:end -->
 
 ## Current State (snapshot)
