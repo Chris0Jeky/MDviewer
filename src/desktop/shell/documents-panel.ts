@@ -138,7 +138,7 @@ export function mountDocuments(host: HTMLElement, search: DocumentSearch): () =>
     const when = searching ? dayLabel(hit.changed, Date.now()) : timeOf(hit.changed);
     open.append(head, node("span", "shell-docs-place", `${when} · ${place.join(" › ")}`));
     open.addEventListener("click", () => {
-      void openLibraryEntry(hit.id).then(() => open.querySelector(".shell-docs-mark")?.remove(), fail);
+      void openLibraryEntry(hit.id).then(opened => { if (opened) open.querySelector(".shell-docs-mark")?.remove(); }, fail);
     });
     item.append(open);
     return item;

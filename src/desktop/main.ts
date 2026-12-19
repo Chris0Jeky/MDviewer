@@ -687,12 +687,15 @@ async function open(): Promise<void> {
 }
 
 /** Open a library entry exactly like a picked file (same admission and notices). */
-async function openFromLibrary(id: string): Promise<void> {
-  if (changingMode || !native.available) return;
+async function openFromLibrary(id: string): Promise<boolean> {
+  if (changingMode || !native.available) return false;
   const request = ++generation;
   report("");
-  try { commitBatch(await native.library.open(id), request); }
-  catch (error) { report(`Could not open this file: ${errorText(error)}`); }
+  try {
+    const batch = await native.library.open(id);
+    commitBatch(batch, request);
+    return batch.documents.length > 0;
+  } catch (error) { report(`Could not open this file: ${errorText(error)}`); return false; }
 }
 
 /** New: an untitled note in Edit. `text` (from a template) starts it with content, unsaved. */
@@ -1863,9 +1866,11 @@ if (native.available) {
       if (!next.persisted) { report("The preference could not be saved; it applies until MDviewer closes."); return; }
       report(next.restore ? "MDviewer will reopen your open files next time." : "MDviewer will start empty next time.");
     } });
-  registerCommand({ id: "library.clear", title: "Clear library (recent files, pins, projects and the document index)",
+  registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {
-      if (!window.confirm("Clear the library? Recent files, pinned files, pinned projects and the document index are forgotten. None of your files is deleted.")) return;
+      if (!window.confirm(documentSearch
+        ? "Clear the library? Recent files, pinned files, pinned projects and the document index are forgotten. None of your files is deleted."
+        : "Clear the library? Recent files, pinned files and pinned projects are forgotten. No file is deleted.")) return;
       try { await native.library.clear(); report("Library cleared."); window.dispatchEvent(new Event("mdviewer:library-changed")); }
       catch (error) { report(errorText(error)); }
     } });
