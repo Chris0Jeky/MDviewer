@@ -33,6 +33,12 @@ No open owner decisions in the agent-hq inbox for this repository.
 
 ## Current State (snapshot)
 
+- **2026-12-19 (Documents panel merged)** — main
+  [`72868ff`](https://github.com/Chris0Jeky/MDviewer/commit/72868ff) (merge of #413): one list of the Markdown in
+  pinned folders and a full-text search in the Windows app, off until turned on; follow-ups in #414. W5 (#402) is merged
+  too. Not verified: the packaged app's start-up, memory and speed on a large real folder. **OPEN owner items:
+  AI-9, the parked #169 signing decision and the inbox question above.** Delegated, not accepted: AI-6, AI-7, AI-8,
+  AI-10, #169 hands-on boxes and the Documents panel charter. Resume order: `ORCHESTRATOR.md`.
 - **2026-12-17 (complete push resumed; W4 merged, D7 code/diff in review)** — main
   [`99a2910`](https://github.com/Chris0Jeky/MDviewer/commit/99a2910) (merge of #359, web W4 granted folders; CI and
   Windows Desktop success on it).
