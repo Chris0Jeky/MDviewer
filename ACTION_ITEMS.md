@@ -28,11 +28,26 @@
 Generated from the agent-hq decision inbox, the only source for these items. Answer in the estate cockpit or in chat; agents regenerate the list with `py -3 scripts/decisions.py render --write <this file> --repo <id>` in agent-hq, never by hand.
 
 <!-- owner-inbox:begin (generated from agent-hq decisions; do not edit) -->
-No open owner decisions in the agent-hq inbox for this repository.
+- [ ] **mdviewer-meaning-search-20261219: Should MDviewer's next step be an optional search by meaning, using Google's EmbeddingGemma model on this PC?**
+  - (a) Try the new search first, then add it (recommended): You use the list and word search for a while. An agent measures the app on your real folders, then measures a lighter setup of the model and builds it as an optional extra, off by default.
+    + Speed on your real folders is checked before anything heavier is added; + You learn which searches the words alone miss; - Search by meaning comes later
+  - (b) Start it now: An agent starts on the optional extra in its next session, beginning with the lighter setup and Google's licence terms.
+    + Finds documents whose own words you don't remember, sooner; - The word search has not yet been measured in the app on your real folders
+  - (c) Stay with word search: No model is added. Agents work on looks, speed and the open follow-ups.
+    + Smallest and simplest app; - Questions that avoid the document's own words often miss
+  - Why: The model clearly finds more, but you asked for speed first, and the app has not been measured on your real folders yet.
+  - Why an agent may not decide: It sets what the product becomes next and how much of the PC it may use, which is your choice.
+  - Source: `decisions/mdviewer-meaning-search-20261219.json`
 <!-- owner-inbox:end -->
 
 ## Current State (snapshot)
 
+- **2026-12-19 (Documents panel merged)** — main
+  [`72868ff`](https://github.com/Chris0Jeky/MDviewer/commit/72868ff) (merge of #413): one list of the Markdown in
+  pinned folders and a full-text search in the Windows app, off until turned on; follow-ups in #414. W5 (#402) is merged
+  too. Not verified: the packaged app's start-up, memory and speed on a large real folder. **OPEN owner items:
+  AI-9, the parked #169 signing decision and the inbox question above.** Delegated, not accepted: AI-6, AI-7, AI-8,
+  AI-10, #169 hands-on boxes and the Documents panel charter. Resume order: `ORCHESTRATOR.md`.
 - **2026-12-17 (complete push resumed; W4 merged, D7 code/diff in review)** — main
   [`99a2910`](https://github.com/Chris0Jeky/MDviewer/commit/99a2910) (merge of #359, web W4 granted folders; CI and
   Windows Desktop success on it).

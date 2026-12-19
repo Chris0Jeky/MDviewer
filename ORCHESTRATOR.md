@@ -3,7 +3,21 @@
 > Single source of truth for the autonomous engineering loop. Resumable: a fresh session can
 > read this file alone and continue. Keep entries terse and factual. Update at every checkpoint.
 
-> **CURRENT CHECKPOINT - 2026-12-17 (complete push resumed; D7 code/diff/XML/subtitles merged, notebook and W5 in review).** Read from GitHub and git on
+> **CURRENT CHECKPOINT - 2026-12-19 (Documents panel merged).** Read from GitHub and git on 2026-12-19. **Main**
+> [`72868ff`](https://github.com/Chris0Jeky/MDviewer/commit/72868ff) (merge of #413).
+> **Merged since the checkpoint below.** #413: the Windows Documents panel, one list of the Markdown in pinned
+> folders (newest first, New and Changed marks, copies shown once) and a full-text search. Off until the reader
+> turns it on. Contract: [DOCUMENT_INDEX.md](docs/design/DOCUMENT_INDEX.md). Also #402 (W5 browser library and
+> session), #405, #406 and #407 (docs).
+> **Not verified.** Start-up time, memory and speed of the packaged app on a large real folder, and the
+> "Documents panel (Windows)" charter in `docs/qa/ACCEPTANCE.md`: delegated, not accepted.
+> **Open PRs.** #404 (D7 notebooks), #408 to #412 (hook and QA script fixes) and the parked draft #354.
+> **Resume in this order.** (1) Run that charter and the measurement on the build from main. (2) #414, its first
+> four items first. (3) Search by meaning only on the owner's answer (`mdviewer-meaning-search-20261219`).
+> (4) #404, then the order of the checkpoint below, without #402.
+> **Human gates unchanged.** AI-9 and the #169 signing decision stay OPEN.
+
+> **PREVIOUS CHECKPOINT - 2026-12-17 (complete push resumed; D7 code/diff/XML/subtitles merged, notebook and W5 in review).** Read from GitHub and git on
 > 2026-12-17. **Main** [`a9ca8c4`](https://github.com/Chris0Jeky/MDviewer/commit/a9ca8c4) (merge of #403, D7 XML tree
 > and `.srt`/`.vtt` subtitles).
 > **Merged since 2026-11-13.** Complete push slices: D7 `.html` #347; owner bugs #334/#335 #345; web shell W2a #355;
