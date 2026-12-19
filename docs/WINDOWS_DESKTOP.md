@@ -99,6 +99,15 @@ credential files such as `auth.json` are never listed, and checkouts under `.cla
 It stores only paths and times in `library.json` in the
 app's local data folder, never file contents; **Clear library** forgets everything.
 
+The **Documents** panel (`Ctrl+Shift+F`) shows the Markdown of all pinned project folders in one
+list, newest first, with **New** and **Changed** marks, and searches all of it from one box. Pin the
+folder that holds your projects to see everything at once. It is off until you choose **Turn on**.
+MDviewer then builds a word index (`index.db`, next to `library.json`) in the background at the
+lowest priority, gives way while the PC is busy, and afterwards reads only files that changed.
+Worktree copies, dependencies, build output and archives are skipped, and a document that exists
+in several copies is listed once. The index never holds a document's text; **Turn off** and **Clear
+library** delete it. Rules and speed limits: [Document index](design/DOCUMENT_INDEX.md).
+
 Open files follow their changes on disk. When an agent or another program writes
 a file you have open and you have not edited it, MDviewer shows the new text in
 place. If you have unsaved edits, a bar offers **Reload** (take the file's text),
@@ -183,7 +192,8 @@ Documents stay in memory until you save or export them. Save (Ctrl+S) writes a b
 back to its own file; Save As writes it to a file you choose. The app has no account, document
 uploads, autosave or document telemetry. It saves display settings and, on Windows, a Library
 file (`library.json`: recent and pinned paths, pinned projects, seen times and the last session's
-files; paths and timestamps only). Bundled rendering assets work without a network connection
+files; paths and timestamps only) and, if you turn on the Documents panel, the word index
+`index.db` described above. Bundled rendering assets work without a network connection
 after WebView2 is installed. Clicking a normal HTTP(S) link opens your default
 browser; other link schemes and automatic remote resource loads are blocked.
 
@@ -281,6 +291,7 @@ Local builds can be kept outside the repository, in a `main-<rev>` folder holdin
 <portable\mdviewer.exe>` launches that build and runs every UI Automation check (write-back and Undo, Edit,
 data files) on copies of invented fixtures in the system temp directory, never on a real document. It moves
 `library.json` aside before the first launch and restores its exact bytes afterwards.
+Move `index.db`, `index.db-wal` and `index.db-shm` aside with it when they exist.
 
 Two lessons these checks follow, and any new local launch must too:
 

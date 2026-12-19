@@ -1,0 +1,855 @@
+//! The document index: one list and one search box over every Markdown file in the pinned
+//! project folders. A derived, rebuildable SQLite FTS5 database (`index.db` in the app's local
+//! data folder) that exists only after the reader turns it on. It stores paths, titles, times and
+//! a word index, never a document's text: the FTS table is contentless, and snippets are read
+//! from the live files. Nothing here touches Tauri; `commands/search.rs` owns the thread and IPC.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result};
+use sha2::{Digest, Sha256};
+
+use crate::library::{is_markdown, now_ms, seen_key};
+
+/// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
+const SCHEMA: i64 = 1;
+/// Only this much of a file is indexed. Longer Markdown is generated output.
+const MAX_TEXT: u64 = 2_000_000;
+/// Files committed together, and how often the caller may pause the work.
+const BATCH: usize = 50;
+/// Folders that hold copies, dependencies, build output or archives. Compared in lower case and
+/// only below a pinned folder, so pinning one of these on purpose still works.
+#[rustfmt::skip]
+const SKIPPED: [&str; 34] = [
+    ".git", "node_modules", "bower_components", "site-packages", "target", "dist", "build", "out",
+    "coverage", "vendor", "venv", ".venv", "env", "__pycache__", ".tox", ".cache", ".next",
+    ".nuxt", ".gradle", ".cargo", ".rustup", ".npm", "worktrees", ".worktrees", "archive",
+    "archives", "_archive", ".archive", "backup", "backups", "appdata", ".trash", "$recycle.bin",
+    "system volume information",
+];
+
+/// What the caller lets the walk and the indexer do: stop, report progress, give way.
+pub struct Control<'a> {
+    pub stop: &'a AtomicBool,
+    /// Files done and files to read.
+    pub progress: &'a dyn Fn(usize, usize),
+    /// Called between batches; may sleep while the PC is busy.
+    pub pause: &'a dyn Fn(),
+}
+
+impl Control<'_> {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+}
+
+/// Open the index for writing; create it, or rebuild one that is damaged or of another version.
+pub fn open(file: &Path) -> Result<Connection> {
+    let connect = || -> Result<(Connection, i64)> {
+        let db = Connection::open(file)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-4096;",
+        )?;
+        let version = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        Ok((db, version))
+    };
+    let mut db = match connect() {
+        Ok((db, SCHEMA)) => return Ok(db),
+        Ok((db, 0)) => db,
+        Err(error) if !is_damaged(&error) => return Err(error),
+        // Everything in it can be derived again.
+        other => {
+            drop(other);
+            remove(file).map_err(|_| rusqlite::Error::InvalidPath(file.to_path_buf()))?;
+            connect()?.0
+        }
+    };
+    let tx = db.transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE docs(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, title TEXT NOT NULL,
+                           changed INTEGER NOT NULL, report INTEGER NOT NULL);
+         CREATE INDEX docs_changed ON docs(changed);
+         CREATE TABLE files(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
+                            size INTEGER NOT NULL, modified INTEGER NOT NULL,
+                            doc INTEGER NOT NULL, twin INTEGER NOT NULL);
+         CREATE INDEX files_doc ON files(doc);
+         CREATE TABLE state(baseline INTEGER NOT NULL);
+         CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
+             contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');",
+    )?;
+    tx.execute("INSERT INTO state VALUES(?)", [now_ms() as i64])?;
+    tx.pragma_update(None, "user_version", SCHEMA)?;
+    tx.commit()?;
+    Ok(db)
+}
+
+pub fn is_damaged(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    matches!(
+        error.sqlite_error_code(),
+        Some(DatabaseCorrupt | NotADatabase)
+    )
+}
+
+/// A second connection for questions, so a search never waits for the indexer.
+pub fn open_reader(file: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        file,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.busy_timeout(Duration::from_secs(2))?;
+    db.execute_batch("PRAGMA cache_size=-8192;")?;
+    Ok(db)
+}
+
+/// Delete the index and its side files. A missing file is fine; a locked one is an error.
+pub fn remove(file: &Path) -> std::io::Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = file.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::remove_file(PathBuf::from(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A git checkout. Two clones of one repository share `origin`, so the same file in both is one
+/// document in the list (the newest version).
+#[derive(Debug)]
+struct Repo {
+    root: PathBuf,
+    origin: String,
+}
+
+enum Git {
+    /// `git worktree add` made this folder: another copy of a repository.
+    LinkedWorktree,
+    Repo(Option<Arc<Repo>>),
+}
+
+fn git(dir: &Path, marker_is_dir: bool) -> Git {
+    let marker = dir.join(".git");
+    if !marker_is_dir {
+        let link = fs::read_to_string(&marker).unwrap_or_default();
+        return if link.replace('\\', "/").contains("/worktrees/") {
+            Git::LinkedWorktree
+        } else {
+            Git::Repo(None)
+        };
+    }
+    let config = fs::read_to_string(marker.join("config")).unwrap_or_default();
+    let origin = config
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[remote \"origin\"]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| line.strip_prefix("url")?.trim_start().strip_prefix('='))
+        .map(origin_key);
+    Git::Repo(origin.map(|origin| {
+        Arc::new(Repo {
+            root: dir.to_path_buf(),
+            origin,
+        })
+    }))
+}
+
+/// `https://host/a/b.git` and `git@host:a/b` name one repository.
+fn origin_key(url: &str) -> String {
+    let url = url.trim().to_lowercase().replace([':', '\\'], "/");
+    let url = url.rsplit_once('@').map_or(url.as_str(), |(_, rest)| rest);
+    let url = url.trim_end_matches('/').trim_end_matches(".git");
+    let parts: Vec<&str> = url.split('/').filter(|part| !part.is_empty()).collect();
+    parts[parts.len().saturating_sub(3)..].join("/")
+}
+
+fn skipped(name: &str) -> bool {
+    SKIPPED.contains(&name.to_lowercase().as_str())
+}
+
+/// A cloud file that is not on this PC: reading it would download it.
+#[cfg(windows)]
+fn is_remote(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
+    metadata.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+#[cfg(not(windows))]
+fn is_remote(_: &fs::Metadata) -> bool {
+    false
+}
+
+struct Found {
+    path: PathBuf,
+    size: i64,
+    modified: i64,
+    repo: Option<Arc<Repo>>,
+}
+
+fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Found {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |at| at.as_millis() as i64);
+    Found {
+        path,
+        size: metadata.len() as i64,
+        modified,
+        repo,
+    }
+}
+
+/// Visit every Markdown file below `root`. Returns the folders that could not be read: what the
+/// index knows below them is kept, so an unplugged drive never empties the list.
+fn walk(root: &Path, control: &Control, visit: &mut dyn FnMut(Found)) -> Vec<PathBuf> {
+    let mut unread = Vec::new();
+    let mut stack: Vec<(PathBuf, Option<Arc<Repo>>)> = vec![(root.to_path_buf(), None)];
+    let mut dirs = 0usize;
+    while let Some((dir, mut repo)) = stack.pop() {
+        dirs += 1;
+        if dirs.is_multiple_of(500) {
+            (control.pause)();
+        }
+        if control.stopped() {
+            break;
+        }
+        let entries: std::io::Result<Vec<_>> = fs::read_dir(&dir).and_then(Iterator::collect);
+        let Ok(entries) = entries else {
+            unread.push(dir);
+            continue;
+        };
+        // `DirEntry::metadata` costs no extra call on Windows and does not follow links.
+        let entries: Vec<_> = entries
+            .into_iter()
+            .filter_map(|entry| entry.metadata().ok().map(|metadata| (entry, metadata)))
+            .collect();
+        if let Some((_, marker)) = entries.iter().find(|(e, _)| e.file_name() == ".git") {
+            match git(&dir, marker.is_dir()) {
+                Git::LinkedWorktree if dir != root => continue,
+                Git::LinkedWorktree => repo = None,
+                Git::Repo(found) => repo = found,
+            }
+        }
+        for (entry, metadata) in entries {
+            if metadata.is_dir() {
+                if !skipped(&entry.file_name().to_string_lossy()) {
+                    stack.push((entry.path(), repo.clone()));
+                }
+            } else if metadata.is_file()
+                && is_markdown(Path::new(&entry.file_name()))
+                && !is_remote(&metadata)
+            {
+                visit(found(entry.path(), &metadata, repo.clone()));
+            }
+        }
+    }
+    unread
+}
+
+/// The rules of `walk` for one path reported by the OS: is it a document of one of `roots`?
+fn locate(path: &Path, roots: &[PathBuf]) -> Option<Found> {
+    if !is_markdown(path) {
+        return None;
+    }
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || is_remote(&metadata) {
+        return None;
+    }
+    let repo = roots.iter().find_map(|root| repo_below(root, path))?;
+    Some(found(path.to_path_buf(), &metadata, repo))
+}
+
+/// `None` when `walk(root)` would not reach `path`; otherwise the checkout it belongs to, if any.
+fn repo_below(root: &Path, path: &Path) -> Option<Option<Arc<Repo>>> {
+    let below = path.parent()?.strip_prefix(root).ok()?;
+    let (mut dir, mut repo) = (root.to_path_buf(), None);
+    let mut parts = below.components();
+    loop {
+        if let Ok(marker) = fs::symlink_metadata(dir.join(".git")) {
+            match git(&dir, marker.is_dir()) {
+                Git::LinkedWorktree if dir != root => return None,
+                Git::LinkedWorktree => repo = None,
+                Git::Repo(found) => repo = found,
+            }
+        }
+        let Some(part) = parts.next() else {
+            return Some(repo);
+        };
+        dir.push(part);
+        let linked = fs::symlink_metadata(&dir).map_or(true, |m| m.file_type().is_symlink());
+        if linked || skipped(&part.as_os_str().to_string_lossy()) {
+            return None;
+        }
+    }
+}
+
+/// A file the index knows, during one `sync`.
+struct Known {
+    id: i64,
+    size: i64,
+    modified: i64,
+    reached: bool,
+}
+
+/// Bring the index up to date with the folders. Only files whose size or time changed are read,
+/// newest first, so the documents that matter most are searchable within seconds. Returns how
+/// many files changed.
+pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result<usize> {
+    let mut known: HashMap<String, Known> = db
+        .prepare("SELECT key, id, size, modified FROM files")?
+        .query_map([], |row| {
+            let known = Known {
+                id: row.get(1)?,
+                size: row.get(2)?,
+                modified: row.get(3)?,
+                reached: false,
+            };
+            Ok((row.get(0)?, known))
+        })?
+        .collect::<Result<_>>()?;
+    let mut fresh: Vec<Found> = Vec::new();
+    let mut added = HashSet::new();
+    let mut unread: Vec<String> = Vec::new();
+    for root in roots {
+        let missed = walk(root, control, &mut |file| {
+            let key = seen_key(&file.path);
+            // Overlapping pinned folders reach one file twice.
+            let new = match known.get_mut(&key) {
+                Some(entry) => {
+                    let changed = entry.size != file.size || entry.modified != file.modified;
+                    !std::mem::replace(&mut entry.reached, true) && changed
+                }
+                None => added.insert(key),
+            };
+            if new {
+                fresh.push(file);
+            }
+        });
+        unread.extend(missed.iter().map(|dir| seen_key(dir)));
+    }
+    if control.stopped() {
+        return Ok(0);
+    }
+    let gone: Vec<i64> = known
+        .iter()
+        .filter(|(key, file)| {
+            !file.reached && !unread.iter().any(|dir| Path::new(key).starts_with(dir))
+        })
+        .map(|(_, file)| file.id)
+        .collect();
+    drop((known, added));
+    for batch in gone.chunks(BATCH * 10) {
+        let tx = db.transaction()?;
+        for id in batch {
+            forget(&tx, *id)?;
+        }
+        tx.commit()?;
+    }
+    fresh.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
+    let total = fresh.len();
+    (control.progress)(0, total);
+    for (n, batch) in fresh.chunks(BATCH).enumerate() {
+        if control.stopped() {
+            return Ok(0);
+        }
+        // Read outside the transaction: a slow disk must not hold the write lock.
+        let pages: Vec<_> = batch.iter().filter_map(|f| Some((f, read(f)?))).collect();
+        let tx = db.transaction()?;
+        for (file, page) in &pages {
+            store(&tx, file, page)?;
+        }
+        tx.commit()?;
+        (control.progress)(((n + 1) * BATCH).min(total), total);
+        (control.pause)();
+    }
+    if total > 2_000 {
+        db.execute_batch("INSERT INTO words(words) VALUES('optimize')")?;
+    }
+    // A reader may hold the log open; the next run truncates it then.
+    let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    db.execute_batch("PRAGMA shrink_memory")?;
+    Ok(total + gone.len())
+}
+
+/// Apply changes the OS reported. Returns how many files changed.
+pub fn touch(db: &mut Connection, paths: &HashSet<PathBuf>, roots: &[PathBuf]) -> Result<usize> {
+    let mut changed = 0;
+    for path in paths {
+        let known: Option<(i64, i64, i64)> = db
+            .query_row(
+                "SELECT id, size, modified FROM files WHERE key=?",
+                [seen_key(path)],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        match (locate(path, roots), known) {
+            (Some(file), Some((_, size, at))) if size == file.size && at == file.modified => {}
+            (Some(file), _) => {
+                let Some(page) = read(&file) else { continue };
+                let tx = db.transaction()?;
+                store(&tx, &file, &page)?;
+                tx.commit()?;
+                changed += 1;
+            }
+            // Gone for certain only when its folder is still there (not an unplugged drive).
+            (None, Some((id, ..))) if !path.exists() && path.parent().is_some_and(Path::is_dir) => {
+                let tx = db.transaction()?;
+                forget(&tx, id)?;
+                tx.commit()?;
+                changed += 1;
+            }
+            _ => {}
+        }
+    }
+    Ok(changed)
+}
+
+/// What one file contributes to the index.
+struct Page {
+    hash: [u8; 32],
+    title: String,
+    heads: String,
+    body: String,
+}
+
+fn read_bytes(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_TEXT)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// Search tolerates what the reader refuses: bad bytes become blanks instead of an error.
+fn decode(bytes: &[u8]) -> String {
+    let wide = |unit: fn([u8; 2]) -> u16| {
+        let units = bytes[2..].as_chunks::<2>().0.iter().map(|&pair| unit(pair));
+        String::from_utf16_lossy(&units.collect::<Vec<u16>>())
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+fn read(file: &Found) -> Option<Page> {
+    let bytes = read_bytes(&file.path)?;
+    let text = decode(&bytes);
+    let (mut title, mut heads, mut body) = (String::new(), String::new(), String::new());
+    for (line, heading) in lines(&text) {
+        match heading {
+            Some(heading) if title.is_empty() => title = heading.chars().take(200).collect(),
+            Some(heading) => {
+                heads.push_str(heading);
+                heads.push('\n');
+            }
+            None => {}
+        }
+        // An embedded picture is one endless meaningless word.
+        if !line.contains(";base64,") {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    Some(Page {
+        hash: Sha256::digest(&bytes).into(),
+        title,
+        heads,
+        body,
+    })
+}
+
+/// Every line, with its heading text when it is a `#` heading outside a code fence.
+fn lines(text: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let mut fenced = false;
+    text.lines().map(move |line| {
+        let start = line.trim_start();
+        if start.starts_with("```") || start.starts_with("~~~") {
+            fenced = !fenced;
+        }
+        let marks = line.bytes().take_while(|b| *b == b'#').count();
+        let heading = (!fenced && (1..=6).contains(&marks) && line[marks..].starts_with(' '))
+            .then(|| line[marks..].trim().trim_end_matches('#').trim_end());
+        (line, heading.filter(|heading| !heading.is_empty()))
+    })
+}
+
+/// The same file in two clones of a repository gets one number, any other file its own.
+fn twin(file: &Found) -> i64 {
+    let name = match &file.repo {
+        Some(repo) => {
+            let inside = file.path.strip_prefix(&repo.root).unwrap_or(&file.path);
+            format!("{}\n{}", repo.origin, seen_key(inside))
+        }
+        None => seen_key(&file.path),
+    };
+    let digest: [u8; 32] = Sha256::digest(name.as_bytes()).into();
+    i64::from_le_bytes(digest[..8].try_into().expect("eight bytes"))
+}
+
+fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
+    // A clock that runs ahead must not pin a document to the top of the list.
+    let changed = file.modified.min(now_ms() as i64);
+    let known: Option<i64> = db
+        .prepare_cached("SELECT id FROM docs WHERE hash=?")?
+        .query_row([&page.hash[..]], |row| row.get(0))
+        .optional()?;
+    let doc = match known {
+        // A copy, a fresh clone or a touched file is not a change of the document.
+        Some(doc) => {
+            db.prepare_cached("UPDATE docs SET changed=min(changed, ?2) WHERE id=?1")?
+                .execute([doc, changed])?;
+            doc
+        }
+        None => add(db, file, page, changed)?,
+    };
+    let key = seen_key(&file.path);
+    let before: Option<i64> = db
+        .prepare_cached("SELECT doc FROM files WHERE key=?")?
+        .query_row([&key], |row| row.get(0))
+        .optional()?;
+    db.prepare_cached(
+        "INSERT INTO files(key,path,size,modified,doc,twin) VALUES(?,?,?,?,?,?)
+         ON CONFLICT(key) DO UPDATE SET path=excluded.path, size=excluded.size,
+             modified=excluded.modified, doc=excluded.doc, twin=excluded.twin",
+    )?
+    .execute(params![
+        key,
+        file.path.to_string_lossy(),
+        file.size,
+        file.modified,
+        doc,
+        twin(file)
+    ])?;
+    match before {
+        Some(before) if before != doc => drop_unused(db, before),
+        _ => Ok(()),
+    }
+}
+
+fn add(db: &Connection, file: &Found, page: &Page, changed: i64) -> Result<i64> {
+    db.prepare_cached("INSERT INTO docs(hash,title,changed,report) VALUES(?,?,?,?)")?
+        .execute(params![
+            &page.hash[..],
+            page.title,
+            changed,
+            is_report(&file.path)
+        ])?;
+    let doc = db.last_insert_rowid();
+    let name = file.path.file_stem().unwrap_or_default().to_string_lossy();
+    let folder = file.path.parent().unwrap_or(Path::new(""));
+    let folders: Vec<_> = folder
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    let place = folders[folders.len().saturating_sub(5)..].join(" ");
+    db.prepare_cached("INSERT INTO words(rowid,name,title,heads,place,body) VALUES(?,?,?,?,?,?)")?
+        .execute(params![doc, name, page.title, page.heads, place, page.body])?;
+    Ok(doc)
+}
+
+fn forget(db: &Connection, file: i64) -> Result<()> {
+    let doc: i64 = db
+        .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc")?
+        .query_row([file], |row| row.get(0))?;
+    drop_unused(db, doc)
+}
+
+fn drop_unused(db: &Connection, doc: i64) -> Result<()> {
+    let gone = db
+        .prepare_cached(
+            "DELETE FROM docs WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM files WHERE doc=?1)",
+        )?
+        .execute([doc])?;
+    if gone > 0 {
+        db.prepare_cached("DELETE FROM words WHERE rowid=?")?
+            .execute([doc])?;
+    }
+    Ok(())
+}
+
+/// What agents write for a person to read: reports, plans, reviews and the like, by the words in
+/// the file name and its folder.
+pub fn is_report(path: &Path) -> bool {
+    #[rustfmt::skip]
+    const WORDS: [&str; 34] = [
+        "report", "reports", "plan", "plans", "handoff", "handoffs", "handover", "audit", "audits",
+        "review", "reviews", "summary", "summaries", "findings", "decision", "decisions", "adr",
+        "proposal", "proposals", "recommendation", "recommendations", "research", "analysis",
+        "spec", "specs", "design", "roadmap", "retro", "postmortem", "brief", "briefs", "strategy",
+        "investigation", "evaluation",
+    ];
+    let named = |text: &std::ffi::OsStr| {
+        text.to_string_lossy()
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| WORDS.contains(&word))
+    };
+    path.file_stem().is_some_and(named)
+        || path.parent().and_then(Path::file_name).is_some_and(named)
+}
+
+/// One document of the list or of a search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub path: PathBuf,
+    pub title: String,
+    /// When this text first appeared on this PC, not when a copy of it was made.
+    pub changed: u64,
+}
+
+const HIT: &str = "d.title, d.changed, f.path, f.twin
+    FROM docs d JOIN files f ON f.id=(SELECT min(id) FROM files WHERE doc=d.id)";
+
+fn hit(row: &rusqlite::Row) -> Result<(Hit, i64)> {
+    let hit = Hit {
+        title: row.get(0)?,
+        changed: row.get::<_, i64>(1)?.max(0) as u64,
+        path: row.get::<_, String>(2)?.into(),
+    };
+    Ok((hit, row.get(3)?))
+}
+
+/// Documents by the time their text last changed, newest first, each once. `keep` filters;
+/// `None` from it ends the list.
+pub fn newest(
+    db: &Connection,
+    reports_only: bool,
+    limit: usize,
+    mut keep: impl FnMut(&Hit) -> Option<bool>,
+) -> Result<Vec<Hit>> {
+    let filter = if reports_only { "WHERE d.report" } else { "" };
+    let mut query = db.prepare_cached(&format!(
+        "SELECT {HIT} {filter} ORDER BY d.changed DESC, d.id"
+    ))?;
+    let mut rows = query.query([])?;
+    let (mut hits, mut twins) = (Vec::new(), HashSet::new());
+    while hits.len() < limit {
+        let Some(row) = rows.next()? else { break };
+        let (hit, twin) = hit(row)?;
+        let Some(kept) = keep(&hit) else { break };
+        // An older version in another clone stays hidden even when the newest is filtered out.
+        if twins.insert(twin) && kept {
+            hits.push(hit);
+        }
+    }
+    Ok(hits)
+}
+
+/// Words too common to look for, unless nothing else was typed.
+const STOP: &str = " a an and are as at be but by can did do does for from had has have how i if in into is it its just me my not of on or our so than that the their them then there these they this to up was we were what when where which who why will with would you your about ";
+
+/// The typed text as terms: `"quoted words"` stay together, the last word may be unfinished.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Query {
+    terms: Vec<String>,
+    open_ended: bool,
+}
+
+impl Query {
+    pub fn parse(text: &str) -> Self {
+        let mut terms: Vec<(String, bool)> = Vec::new();
+        for (n, part) in text.split('"').enumerate() {
+            let words: Vec<String> = part
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+            if n % 2 == 1 && !words.is_empty() {
+                terms.push((words.join(" "), true));
+            } else {
+                terms.extend(words.into_iter().map(|word| (word, false)));
+            }
+        }
+        let mut open_ended = text.ends_with(char::is_alphanumeric)
+            && terms
+                .last()
+                .is_some_and(|(term, quoted)| !quoted && term.chars().count() >= 2);
+        let common =
+            |(term, quoted): &(String, bool)| !quoted && STOP.contains(&format!(" {term} "));
+        if !terms.iter().all(common) {
+            open_ended &= !terms.last().is_some_and(common);
+            terms.retain(|term| !common(term));
+        }
+        let terms = terms.into_iter().map(|(term, _)| term).take(32).collect();
+        Self { terms, open_ended }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    /// FTS5 syntax. Terms hold only letters, digits and single spaces, so quoting is enough.
+    fn expression(&self) -> String {
+        let mut parts: Vec<String> = self.terms.iter().map(|t| format!("\"{t}\"")).collect();
+        if self.open_ended {
+            if let Some(last) = parts.last_mut() {
+                last.push('*');
+            }
+        }
+        parts.join(" OR ")
+    }
+}
+
+/// The best matches first, each document once.
+pub fn find(db: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Words in the name and title count most, then headings, then folders and the text.
+    let mut statement = db.prepare_cached(&format!(
+        "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
+             FROM words WHERE words MATCH ?1 ORDER BY score LIMIT ?2)
+         SELECT {HIT} JOIN best b ON b.id=d.id ORDER BY b.score"
+    ))?;
+    let rows = statement.query_map(params![query.expression(), (limit * 3) as i64], hit)?;
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut twins: HashMap<i64, usize> = HashMap::new();
+    for row in rows {
+        let (hit, twin) = row?;
+        match twins.get(&twin) {
+            // Versions of one file in several clones: the newest, at the best rank.
+            Some(&at) if hits[at].changed < hit.changed => hits[at] = hit,
+            Some(_) => {}
+            None => {
+                twins.insert(twin, hits.len());
+                hits.push(hit);
+            }
+        }
+    }
+    hits.truncate(limit);
+    Ok(hits)
+}
+
+pub fn count(db: &Connection) -> Result<usize> {
+    db.query_row("SELECT count(*) FROM docs", [], |row| row.get::<_, i64>(0))
+        .map(|count| count as usize)
+}
+
+/// Everything that changed before this counts as read.
+pub fn baseline(db: &Connection) -> Result<u64> {
+    db.query_row("SELECT baseline FROM state", [], |row| row.get::<_, i64>(0))
+        .map(|at| at.max(0) as u64)
+}
+
+pub fn set_baseline(db: &Connection, at: u64) -> Result<()> {
+    db.execute("UPDATE state SET baseline=?", [at as i64])
+        .map(|_| ())
+}
+
+/// A word without its common endings ("plans", "planned"), roughly as the index stems.
+/// Used only to mark words in a snippet; the index does the finding.
+fn stem(word: &str) -> &str {
+    let without = |word: &'_ str, end: &str, least: usize| {
+        word.strip_suffix(end)
+            .filter(|rest| rest.chars().count() >= least)
+            .map(str::len)
+    };
+    let cut = ["ing", "ed", "s"]
+        .iter()
+        .find_map(|end| without(word, end, 3));
+    let word = &word[..cut.unwrap_or(word.len())];
+    // "cache", "caches" and "caching"; then "plan" and "planned".
+    let word = &word[..without(word, "e", 4).unwrap_or(word.len())];
+    let mut ends = word.char_indices().rev();
+    match (ends.next(), ends.next()) {
+        (Some((at, last)), Some((_, before))) if last == before && at > 2 => &word[..at],
+        _ => word,
+    }
+}
+
+/// Text cut into pieces; `true` marks a matched word.
+pub type Snippet = Vec<(String, bool)>;
+
+/// The line of a live file that holds the most of the query, with its matches marked.
+pub fn snippet(path: &Path, query: &Query) -> Option<Snippet> {
+    /// Characters shown, and how many of them may stand before the first match.
+    const SHOWN: usize = 180;
+    const LEAD: usize = 60;
+    let text = decode(&read_bytes(path)?);
+    let terms: Vec<&str> = query.terms.iter().flat_map(|t| t.split(' ')).collect();
+    let matched = |word: &str| {
+        let word = word.to_lowercase();
+        terms.iter().enumerate().position(|(n, term)| {
+            let unfinished = query.open_ended && n + 1 == terms.len();
+            (unfinished && word.starts_with(term)) || stem(&word) == stem(term)
+        })
+    };
+    let mut best: Option<(usize, &str)> = None;
+    let mut titled = false;
+    for (line, heading) in lines(&text) {
+        // The title is shown above the snippet already.
+        if heading.is_some() && !std::mem::replace(&mut titled, true) {
+            continue;
+        }
+        let words = line.split(|c: char| !c.is_alphanumeric());
+        let score = words.filter_map(matched).collect::<HashSet<_>>().len();
+        if score > best.map_or(0, |(score, _)| score) {
+            best = Some((score, line));
+            if score == terms.len() {
+                break;
+            }
+        }
+    }
+    let line = best?
+        .1
+        .trim_start_matches(['#', '>', '-', '*', '|', ' ', '\t'])
+        .trim_end();
+    // Each piece is a word and the one character after it.
+    let pieces = |text: &str| -> Vec<(String, String, bool)> {
+        text.split_inclusive(|c: char| !c.is_alphanumeric())
+            .map(|piece| {
+                let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
+                let hit = !word.is_empty() && matched(word).is_some();
+                (word.to_string(), piece[word.len()..].to_string(), hit)
+            })
+            .collect()
+    };
+    let all = pieces(line);
+    let length = |piece: &(String, String, bool)| piece.0.chars().count() + piece.1.chars().count();
+    let first = all.iter().position(|piece| piece.2).unwrap_or(0);
+    let (mut from, mut lead) = (first, 0);
+    while from > 0 && lead + length(&all[from - 1]) <= LEAD {
+        from -= 1;
+        lead += length(&all[from]);
+    }
+    let mut out: Snippet = Vec::new();
+    let mut push = |text: &str, hit: bool| match out.last_mut() {
+        _ if text.is_empty() => {}
+        Some((last, marked)) if *marked == hit => last.push_str(text),
+        _ => out.push((text.to_string(), hit)),
+    };
+    if from > 0 {
+        push("… ", false);
+    }
+    let mut shown = 0;
+    for piece in &all[from..] {
+        if shown > 0 && shown + length(piece) > SHOWN {
+            push("…", false);
+            break;
+        }
+        shown += length(piece);
+        // One endless word (a hash, a link) is cut too.
+        push(&piece.0.chars().take(SHOWN).collect::<String>(), piece.2);
+        push(&piece.1, false);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

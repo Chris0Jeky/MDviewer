@@ -157,7 +157,7 @@ test("Clear library asks first and empties every section", async ({ page }) => {
     await page.keyboard.press("Control+K");
     await page.getByRole("combobox", { name: "Search commands and files" }).fill("Clear library");
     await page.keyboard.press("Enter");
-    expect(await asked).toContain("No file is deleted.");
+    expect(await asked).toContain("None of your files is deleted.");
   };
   await clear("dismiss");
   await expect(recent.getByRole("listitem")).toHaveCount(2);
