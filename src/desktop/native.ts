@@ -50,6 +50,34 @@ export interface ProjectFile {
 }
 export interface ProjectScan { files: ProjectFile[]; truncated: boolean }
 
+/** The document index (src-tauri/src/commands/search.rs, docs/design/DOCUMENT_INDEX.md). */
+export type DocumentFilter = "reports" | "unread" | "all";
+export interface DocumentStatus {
+  on: boolean; indexing: boolean;
+  /** Changed files read so far, and how many there are (0 while the folders are walked). */ done: number; total: number;
+  /** Moves whenever the documents changed. */ version: number;
+  failed: boolean;
+}
+export interface DocumentHit {
+  /** A library id: opens with `library.open`. */ id: string;
+  name: string; title: string;
+  /** The pinned folder's name and the folder inside it; display only, like `path`. */ project: string; folder: string; path: string;
+  /** When its text last changed, Unix ms. */ changed: number;
+  mark: "new" | "changed" | "";
+}
+/** A line of text in pieces; `true` marks a matched word. */
+export type Snippet = Array<[string, boolean]>;
+export interface DocumentSearch {
+  /** `wake` starts the index for this run, or checks the folders again after a while. */
+  status(wake: boolean): Promise<DocumentStatus>;
+  /** Build the index, or delete it. */
+  turn(on: boolean): Promise<void>;
+  /** The newest documents, or the best matches when `text` has words (the filter is then ignored). */
+  documents(text: string, filter: DocumentFilter, limit: number): Promise<DocumentHit[]>;
+  snippets(ids: string[], text: string): Promise<Array<Snippet | null>>;
+  markRead(): Promise<void>;
+}
+
 /** A live-reload re-read (src-tauri/src/commands/reload.rs). */
 export type ReadResult =
   | { outcome: "unchanged" }
@@ -121,6 +149,8 @@ export interface Host {
     /** A template's text (A4): read-only; no binding, Recent entry, seen mark or library write. */
     readTemplate(id: string): Promise<{ name: string; text: string }>;
   };
+  /** One list and search over every pinned folder; absent where the host cannot index (the web). */
+  search?: DocumentSearch;
   /** Open a relative Markdown link or @import from the bound document `token`. */
   openRelative(token: string, href: string): Promise<OpenBatch>;
   /** Bytes of a local image referenced by the bound document `token` (typed, 20 MB cap). */

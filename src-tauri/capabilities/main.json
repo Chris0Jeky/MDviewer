@@ -38,6 +38,11 @@
     "allow-release-pdf",
     "allow-session-record",
     "allow-session-restore",
-    "allow-session-setting"
+    "allow-session-setting",
+    "allow-search-status",
+    "allow-search-turn",
+    "allow-search-documents",
+    "allow-search-snippets",
+    "allow-search-mark-read"
   ]
 }

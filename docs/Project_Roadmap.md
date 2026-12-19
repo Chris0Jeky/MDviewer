@@ -53,6 +53,10 @@ actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace re
 `.svg`/raster images, D8 containers, W2b, the context-aware weight table and PDF editing. Resume order:
 `ORCHESTRATOR.md` current checkpoint.
 
+**Documents panel (Windows, opt-in):** one list and one full-text search box over all pinned folders;
+contract, speed budget and the measured case against meaning-based search for now are in
+[Document index](design/DOCUMENT_INDEX.md).
+
 **#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Document contents remain in memory except explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
 primitive. [Save / Save As](design/FILE_LIFECYCLE.md) and [optional recovery](design/RECOVERY.md) designs merged
 in #209; optional recovery storage has not shipped (#197 parked).
