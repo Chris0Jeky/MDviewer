@@ -19,7 +19,8 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
 ## Rules
 
 1. **Nothing at launch.** The panel is a lazy chunk; the native side opens no file, starts no
-   thread and checks no folder until the panel is first shown in a run.
+   thread and checks no folder until the panel is first shown, or a project is pinned or unpinned, in
+   a run.
 2. **Background work gives way.** One thread at the lowest priority; above 85% total CPU it waits
    up to 1.5 s before each batch of 50 files. It is delayed, never stopped for good, so a PC that is
    always busy still gets a complete index.
@@ -28,7 +29,8 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    notices keep the index current; the folders are walked again when a project is pinned or unpinned, and
    when the panel is shown more than ten minutes after the last walk or after the OS lost notices.
 4. **Each document once.** Files with the same text are one document. Two clones of one repository
-   (same `origin`) show the newest version of each file, in the list and in a search. Of several
+   (same `origin`) show the newest version of each file, in the list and in a search; a copy outside those clones
+   stays listed whatever its version. Of several
    copies, one named or filed as a report stands for the document. Linked git worktrees, dependency, build,
    archive and backup folders, symbolic links and cloud files not on this PC are skipped. A folder
    the reader pins is always read, whatever its name.

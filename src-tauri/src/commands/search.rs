@@ -1,8 +1,8 @@
 //! Documents IPC: the list and the search box over every pinned project folder.
 //!
 //! Nothing here runs at launch. The index exists only after the reader turns it on, and the
-//! indexing thread starts when the Documents panel is first shown in a run. The webview gets
-//! display text and opaque library ids; it never sends a path.
+//! indexing thread starts when the Documents panel is first shown, or a project is pinned or
+//! unpinned, in a run. The webview gets display text and opaque library ids; it never sends a path.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

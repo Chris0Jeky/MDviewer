@@ -45,6 +45,14 @@ impl World {
     fn find(&self, text: &str) -> Vec<String> {
         names(&find(&self.db, &Query::parse(text), 20).unwrap())
     }
+    /// Is this lower-case word anywhere in the database file?
+    fn file_holds(&self, word: &str) -> bool {
+        let bytes = fs::read(self.dir.path().join("index.db")).unwrap();
+        bytes
+            .to_ascii_lowercase()
+            .windows(word.len())
+            .any(|part| part == word.as_bytes())
+    }
     fn newest(&self, reports: bool) -> Vec<String> {
         names(&newest(&self.db, reports, 100, |_| Some(true)).unwrap())
     }
@@ -209,18 +217,13 @@ fn an_unpinned_folder_leaves_no_words_or_names_in_the_file() {
         );
     }
     world.sync();
-    let file = world.dir.path().join("index.db");
-    let holds = |word: &str| {
-        let bytes = fs::read(&file).unwrap().to_ascii_lowercase();
-        bytes
-            .windows(word.len())
-            .any(|part| part == word.as_bytes())
-    };
-    assert!(holds("zanzibar") && holds("quokka") && holds("okapi"));
+    for word in ["zanzibar", "quokka", "okapi"] {
+        assert!(world.file_holds(word), "{word}");
+    }
     world.sync_roots(&[world.root().join("keep")]);
     assert_eq!(count(&world.db).unwrap(), 120);
     for word in ["zanzibar", "quokka", "okapi", "private"] {
-        assert!(!holds(word), "{word} is still in the file");
+        assert!(!world.file_holds(word), "{word} is still in the file");
     }
     assert_eq!(world.find("common ").len(), 20);
 }
@@ -263,10 +266,14 @@ fn an_interrupted_clean_up_is_finished_by_the_next_walk() {
     }
     world.sync();
     let roots = [world.root().join("keep")];
+    // Stopped between two steps of the clean-up.
     let stop = AtomicBool::new(false);
-    world.db.execute("UPDATE state SET leftover=1", []).unwrap();
-    stop.store(true, Ordering::Release);
-    sync(&mut world.db, &roots, &free(&stop)).unwrap();
+    let control = Control {
+        pause: &|| stop.store(true, Ordering::Release),
+        ..free(&stop)
+    };
+    sync(&mut world.db, &roots, &control).unwrap();
+    assert_eq!(world.newest(false), ["a.md"]);
     let leftover = |db: &Connection| -> bool {
         db.query_row("SELECT leftover FROM state", [], |row| row.get(0))
             .unwrap()
@@ -274,8 +281,59 @@ fn an_interrupted_clean_up_is_finished_by_the_next_walk() {
     assert!(leftover(&world.db));
     world.sync_roots(&roots);
     assert!(!leftover(&world.db));
-    let bytes = fs::read(world.dir.path().join("index.db")).unwrap();
-    assert!(!String::from_utf8_lossy(&bytes).contains("quokka"));
+    assert!(!world.file_holds("quokka"));
+}
+
+#[test]
+fn a_folder_emptied_before_it_is_unpinned_leaves_no_words_either() {
+    let mut world = World::new();
+    for n in 0..60 {
+        world.write(&format!("keep/{n}.md"), format!("# Keep {n}"), n);
+        world.write(&format!("private/{n}.md"), format!("# Quokka {n}"), n);
+    }
+    let roots = [world.root().join("keep"), world.root().join("private")];
+    world.sync_roots(&roots);
+    for n in 0..60 {
+        fs::remove_file(roots[1].join(format!("{n}.md"))).unwrap();
+    }
+    world.sync_roots(&roots);
+    world.sync_roots(&roots[..1]);
+    assert!(!world.file_holds("quokka"));
+}
+
+/// Renaming `A.md` to `a.md` and then deleting it reports one file under two spellings.
+#[test]
+fn one_deleted_file_under_two_spellings_is_removed_once() {
+    let mut world = World::new();
+    let path = world.write("Notes.md", "# A", 1);
+    world.write("b.md", "# B", 2);
+    world.sync();
+    fs::remove_file(&path).unwrap();
+    let paths = HashSet::from([path, world.root().join("notes.md")]);
+    let roots = [world.root()];
+    touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap();
+    assert_eq!(world.newest(false), ["b.md"]);
+}
+
+/// A file that equals an older version in one clone is still a document of its own place.
+#[test]
+fn a_copy_of_an_outdated_version_elsewhere_stays_listed() {
+    let mut world = World::new();
+    for clone in ["one", "two"] {
+        let config = "[remote \"origin\"]\n\turl = https://example.com/me/repo";
+        world.write(&format!("{clone}/.git/config"), config, 1);
+    }
+    world.write("one/skill.md", "# Skill\n\nold tulip", 5);
+    world.sync();
+    let copy = world.write("other/copy.md", "# Skill\n\nold tulip", 6);
+    world.write("two/skill.md", "# Skill\n\nnew tulip", 9);
+    world.sync();
+    let hits = find(&world.db, &Query::parse("old "), 20).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, copy);
+    let mut listed = world.newest(false);
+    listed.sort();
+    assert_eq!(listed, ["copy.md", "skill.md"]);
 }
 
 #[test]

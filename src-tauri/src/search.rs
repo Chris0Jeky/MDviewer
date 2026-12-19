@@ -85,6 +85,8 @@ pub fn open(file: &Path) -> Result<Connection> {
          CREATE INDEX files_doc ON files(doc);
          CREATE INDEX files_twin ON files(twin);
          CREATE TABLE state(baseline INTEGER NOT NULL,
+                            -- The folders at the last walk, one per line.
+                            roots TEXT NOT NULL DEFAULT '',
                             -- Words of an unpinned folder may still be in the file.
                             leftover INTEGER NOT NULL DEFAULT 0);
          CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
@@ -368,10 +370,14 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
         return Ok(0);
     }
     let pinned: Vec<String> = roots.iter().map(|root| seen_key(root)).collect();
-    let inside = |key: &String| pinned.iter().any(|root| Path::new(key).starts_with(root));
-    if !known.keys().all(inside) {
-        db.execute("UPDATE state SET leftover=1", [])?;
-    }
+    let before: String = db.query_row("SELECT roots FROM state", [], |row| row.get(0))?;
+    let unpinned = before
+        .lines()
+        .any(|root| !pinned.iter().any(|now| now == root));
+    db.execute(
+        "UPDATE state SET roots=?1, leftover=(leftover OR ?2)",
+        params![pinned.join("\n"), unpinned],
+    )?;
     let gone: Vec<i64> = known
         .iter()
         .filter(|(key, file)| {
@@ -456,7 +462,8 @@ pub fn touch(
         if control.stopped() {
             break;
         }
-        let (mut pages, mut gone) = (Vec::new(), Vec::new());
+        // A set: a file renamed only in case is reported under two spellings.
+        let (mut pages, mut gone) = (Vec::new(), HashSet::new());
         for path in batch {
             let known: Option<(i64, i64, i64)> = db
                 .prepare_cached("SELECT id, size, modified FROM files WHERE key=?")?
@@ -467,7 +474,9 @@ pub fn touch(
             match (locate(path, roots), known) {
                 (Some(file), Some((_, size, at))) if size == file.size && at == file.modified => {}
                 (Some(file), _) => pages.extend(read(&file.path).map(|page| (file, page))),
-                (None, Some((id, ..))) if left(path, roots) => gone.push(id),
+                (None, Some((id, ..))) if left(path, roots) => {
+                    gone.insert(id);
+                }
                 _ => {}
             }
         }
@@ -730,16 +739,22 @@ pub struct Hit {
     pub changed: u64,
 }
 
-const HIT: &str = "d.title, d.changed, f.path, f.twin
-    FROM docs d JOIN files f ON f.key=d.key";
+/// Each document once, at the file that stands for it. A file of which another clone has a newer
+/// version is outdated; a document with only outdated files is left out.
+const HIT: &str = "d.title, d.changed, f.path
+    FROM docs d JOIN files f ON f.id=(
+        SELECT id FROM (
+            SELECT m.id, m.key<>d.key AS other FROM files m WHERE m.doc=d.id AND NOT EXISTS(
+                SELECT 1 FROM files g JOIN docs e ON e.id=g.doc
+                WHERE g.twin=m.twin AND (e.changed, e.id)>(d.changed, d.id)))
+        ORDER BY other, id LIMIT 1)";
 
-fn hit(row: &rusqlite::Row) -> Result<(Hit, i64)> {
-    let hit = Hit {
+fn hit(row: &rusqlite::Row) -> Result<Hit> {
+    Ok(Hit {
         title: row.get(0)?,
         changed: row.get::<_, i64>(1)?.max(0) as u64,
         path: row.get::<_, String>(2)?.into(),
-    };
-    Ok((hit, row.get(3)?))
+    })
 }
 
 /// Documents by the time their text last changed, newest first, each once. `keep` filters;
@@ -755,14 +770,14 @@ pub fn newest(
         "SELECT {HIT} {filter} ORDER BY d.changed DESC, d.id"
     ))?;
     let mut rows = query.query([])?;
-    let (mut hits, mut twins) = (Vec::new(), HashSet::new());
+    let mut hits = Vec::new();
     while hits.len() < limit {
         let Some(row) = rows.next()? else { break };
-        let (hit, twin) = hit(row)?;
-        let Some(kept) = keep(&hit) else { break };
-        // An older version in another clone stays hidden even when the newest is filtered out.
-        if twins.insert(twin) && kept {
-            hits.push(hit);
+        let hit = hit(row)?;
+        match keep(&hit) {
+            Some(true) => hits.push(hit),
+            Some(false) => {}
+            None => break,
         }
     }
     Ok(hits)
@@ -832,27 +847,12 @@ pub fn find(db: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
     let mut statement = db.prepare_cached(&format!(
         "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
              FROM words WHERE words MATCH ?1 ORDER BY score LIMIT ?2)
-         SELECT {HIT} JOIN best b ON b.id=d.id
-         -- An older version in another clone stays hidden even when only it has the words.
-         WHERE NOT EXISTS(SELECT 1 FROM files g JOIN docs e ON e.id=g.doc
-                          WHERE g.twin=f.twin AND e.changed>d.changed)
-         ORDER BY b.score"
+         SELECT {HIT} JOIN best b ON b.id=d.id ORDER BY b.score"
     ))?;
-    let rows = statement.query_map(params![query.expression(), (limit * 3) as i64], hit)?;
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut twins: HashMap<i64, usize> = HashMap::new();
-    for row in rows {
-        let (hit, twin) = row?;
-        match twins.get(&twin) {
-            // Versions of one file in several clones: the newest, at the best rank.
-            Some(&at) if hits[at].changed < hit.changed => hits[at] = hit,
-            Some(_) => {}
-            None => {
-                twins.insert(twin, hits.len());
-                hits.push(hit);
-            }
-        }
-    }
+    // More than asked for: outdated versions among them drop out.
+    let mut hits: Vec<Hit> = statement
+        .query_map(params![query.expression(), (limit * 3) as i64], hit)?
+        .collect::<Result<_>>()?;
     hits.truncate(limit);
     Ok(hits)
 }
