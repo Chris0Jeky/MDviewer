@@ -1,0 +1,486 @@
+use super::*;
+use std::cell::RefCell;
+use std::time::{Instant, SystemTime};
+
+struct World {
+    dir: tempfile::TempDir,
+    db: Connection,
+}
+
+static NO_STOP: AtomicBool = AtomicBool::new(false);
+
+impl World {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("docs")).unwrap();
+        let db = open(&dir.path().join("index.db")).unwrap();
+        Self { dir, db }
+    }
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("docs")
+    }
+    /// Write a file whose time is `at` seconds after 2020.
+    fn write(&self, name: &str, text: impl AsRef<[u8]>, at: u64) -> PathBuf {
+        let path = self.root().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp(at))
+            .unwrap();
+        path
+    }
+    fn sync(&mut self) -> usize {
+        let roots = [self.root()];
+        self.sync_roots(&roots)
+    }
+    fn sync_roots(&mut self, roots: &[PathBuf]) -> usize {
+        sync(&mut self.db, roots, &free(&NO_STOP)).unwrap()
+    }
+    fn find(&self, text: &str) -> Vec<String> {
+        names(&find(&self.db, &Query::parse(text), 20).unwrap())
+    }
+    fn newest(&self, reports: bool) -> Vec<String> {
+        names(&newest(&self.db, reports, 100, |_| Some(true)).unwrap())
+    }
+}
+
+fn stamp(at: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_577_836_800 + at)
+}
+
+fn free(stop: &AtomicBool) -> Control<'_> {
+    Control {
+        stop,
+        progress: &|_, _| {},
+        pause: &|| {},
+    }
+}
+
+fn names(hits: &[Hit]) -> Vec<String> {
+    hits.iter()
+        .map(|hit| hit.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn finds_by_name_title_and_text_and_ranks_the_named_document_first() {
+    let mut world = World::new();
+    world.write("engine-choice.md", "# Picking a motor\n\nSome words.", 1);
+    world.write("notes.md", "# Notes\n\nThe engine choice was hard.", 2);
+    world.write("other.md", "# Other\n\nNothing here.", 3);
+    world.sync();
+    assert_eq!(
+        world.find("engine choice"),
+        ["engine-choice.md", "notes.md"]
+    );
+    assert_eq!(world.find("picking motors"), ["engine-choice.md"]);
+    // The last word may still be unfinished; a finished word must match whole.
+    assert_eq!(world.find("pick"), ["engine-choice.md"]);
+    assert_eq!(world.find("mot"), ["engine-choice.md"]);
+    assert!(world.find("mot ").is_empty());
+    assert_eq!(world.find("\"choice was\""), ["notes.md"]);
+    assert!(world.find("").is_empty());
+    assert!(world.find("\" * ( ) - ^ :").is_empty());
+}
+
+#[test]
+fn lists_newest_first_and_only_reports_when_asked() {
+    let mut world = World::new();
+    world.write("a-report.md", "# A", 1);
+    world.write("plans/b.md", "# B", 3);
+    world.write("readme.md", "# C", 2);
+    world.sync();
+    assert_eq!(world.newest(false), ["b.md", "readme.md", "a-report.md"]);
+    assert_eq!(world.newest(true), ["b.md", "a-report.md"]);
+}
+
+#[test]
+fn reads_only_changed_files_and_follows_edits_renames_and_deletions() {
+    let mut world = World::new();
+    let a = world.write("a.md", "# Alpha\n\nzebra", 1);
+    let b = world.write("b.md", "# Beta\n\ngiraffe", 2);
+    assert_eq!(world.sync(), 2);
+    assert_eq!(world.sync(), 0, "nothing changed, nothing is read");
+    world.write("a.md", "# Alpha\n\nantelope", 3);
+    fs::rename(&b, world.root().join("c.md")).unwrap();
+    assert_eq!(world.sync(), 3);
+    assert!(world.find("zebra").is_empty());
+    assert_eq!(world.find("antelope"), ["a.md"]);
+    assert_eq!(world.find("giraffe"), ["c.md"]);
+    fs::remove_file(a).unwrap();
+    world.sync();
+    assert!(world.find("antelope").is_empty());
+    assert_eq!(count(&world.db).unwrap(), 1);
+}
+
+#[test]
+fn a_touched_or_copied_file_is_not_a_changed_document() {
+    let mut world = World::new();
+    world.write("a.md", "# Same\n\ntext", 10);
+    world.write("later.md", "# Later", 20);
+    world.sync();
+    world.write("a.md", "# Same\n\ntext", 30);
+    world.write("copy/a.md", "# Same\n\ntext", 40);
+    world.sync();
+    assert_eq!(world.newest(false), ["later.md", "a.md"]);
+    assert_eq!(world.find("same text").len(), 1);
+}
+
+#[test]
+fn clones_of_one_repository_show_the_newest_version_once() {
+    let mut world = World::new();
+    let config =
+        |url: &str| format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {url}\n");
+    world.write(
+        "one/.git/config",
+        config("https://example.com/me/repo.git"),
+        1,
+    );
+    world.write("two/.git/config", config("git@example.com:me/repo"), 1);
+    world.write(
+        "three/.git/config",
+        config("https://example.com/me/else"),
+        1,
+    );
+    world.write("one/plan.md", "# Plan\n\nold tulip", 5);
+    let new = world.write("two/plan.md", "# Plan\n\nnew tulip", 9);
+    world.write("three/plan.md", "# Plan\n\nanother tulip", 7);
+    world.sync();
+    let hits = find(&world.db, &Query::parse("plan tulip "), 20).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().any(|hit| hit.path == new));
+    let list = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    assert_eq!((list.len(), &list[0].path), (2, &new));
+    assert_eq!(
+        origin_key("https://user:secret@example.com/me/repo.git/"),
+        "example.com/me/repo"
+    );
+}
+
+#[test]
+fn skips_copies_dependencies_and_archives_but_not_a_folder_pinned_on_purpose() {
+    let mut world = World::new();
+    world.write("keep.md", "# Keep", 1);
+    world.write(".claude/skill.md", "# Dot folders count", 1);
+    for dir in [
+        "node_modules/x",
+        "Target",
+        "archive",
+        ".claude/worktrees/x",
+        "dist",
+    ] {
+        world.write(&format!("{dir}/no.md"), format!("# No {dir}"), 1);
+    }
+    world.write("linked/.git", "gitdir: C:/repo/.git/worktrees/linked", 1);
+    world.write("linked/no.md", "# Worktree copy", 1);
+    world.write("module/.git", "gitdir: ../.git/modules/module", 1);
+    world.write("module/sub.md", "# Submodule", 1);
+    world.sync();
+    let mut listed = world.newest(false);
+    listed.sort();
+    assert_eq!(listed, ["keep.md", "skill.md", "sub.md"]);
+    let roots = [world.root().join("archive"), world.root().join("linked")];
+    world.sync_roots(&roots);
+    assert_eq!(world.newest(false), ["no.md", "no.md"]);
+}
+
+#[test]
+fn overlapping_and_unpinned_folders_are_handled_and_missing_ones_keep_their_documents() {
+    let mut world = World::new();
+    world.write("sub/a.md", "# A", 1);
+    world.write("b.md", "# B", 2);
+    let (root, sub) = (world.root(), world.root().join("sub"));
+    assert_eq!(world.sync_roots(&[root.clone(), sub.clone()]), 2);
+    assert_eq!(world.sync_roots(&[root, sub.clone()]), 0);
+    assert_eq!(world.sync_roots(std::slice::from_ref(&sub)), 1, "b.md left");
+    assert_eq!(world.newest(false), ["a.md"]);
+    // An unplugged drive looks like this.
+    fs::rename(&sub, world.root().join("elsewhere")).unwrap();
+    assert_eq!(world.sync_roots(&[sub]), 0);
+    assert_eq!(world.newest(false), ["a.md"]);
+}
+
+#[test]
+fn applies_single_changes_by_the_same_rules_as_the_walk() {
+    let mut world = World::new();
+    let a = world.write("a.md", "# A\n\nlemon", 1);
+    world.sync();
+    let roots = [world.root()];
+    world.write("a.md", "# A\n\nmelon", 2);
+    let paths = HashSet::from([
+        a.clone(),
+        world.write("new/b.md", "# B\n\ncherry", 3),
+        world.write("node_modules/c.md", "# C\n\ncherry", 3),
+        world.write("wt/d.md", "# D\n\ncherry", 3),
+        world.write("e.txt", "cherry", 3),
+        world.dir.path().join("outside.md"),
+    ]);
+    world.write("wt/.git", "gitdir: /r/.git/worktrees/wt", 3);
+    fs::write(world.dir.path().join("outside.md"), "cherry").unwrap();
+    assert_eq!(touch(&mut world.db, &paths, &roots).unwrap(), 2);
+    assert_eq!(touch(&mut world.db, &paths, &roots).unwrap(), 0);
+    assert_eq!(world.find("cherry"), ["b.md"]);
+    assert_eq!(world.find("melon"), ["a.md"]);
+    fs::remove_file(&a).unwrap();
+    assert_eq!(
+        touch(&mut world.db, &HashSet::from([a]), &roots).unwrap(),
+        1
+    );
+    assert!(world.find("melon").is_empty());
+}
+
+#[test]
+fn stopping_keeps_what_is_committed_and_removes_nothing() {
+    let mut world = World::new();
+    for n in 0..BATCH * 2 {
+        world.write(&format!("{n}.md"), format!("# Document {n}"), n as u64);
+    }
+    let stop = AtomicBool::new(false);
+    let seen = RefCell::new(Vec::new());
+    let control = Control {
+        stop: &stop,
+        progress: &|done, total| {
+            seen.borrow_mut().push((done, total));
+            stop.store(done > 0, Ordering::Release);
+        },
+        pause: &|| {},
+    };
+    let roots = [world.root()];
+    sync(&mut world.db, &roots, &control).unwrap();
+    assert_eq!(*seen.borrow(), [(0, BATCH * 2), (BATCH, BATCH * 2)]);
+    // The newest files went first.
+    assert_eq!(world.newest(false)[0], format!("{}.md", BATCH * 2 - 1));
+    assert_eq!(count(&world.db).unwrap(), BATCH);
+    sync(&mut world.db, &roots, &free(&stop)).unwrap();
+    assert_eq!(
+        count(&world.db).unwrap(),
+        BATCH,
+        "a stopped walk forgets nothing"
+    );
+    assert_eq!(world.sync(), BATCH);
+}
+
+#[test]
+fn reads_odd_files_and_stores_no_document_text() {
+    let mut world = World::new();
+    let wide: Vec<u8> = [0xff, 0xfe]
+        .into_iter()
+        .chain(
+            "# Wide\n\npelican"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        )
+        .collect();
+    world.write("wide.md", wide, 1);
+    world.write("bad.md", b"# Bad \xff\xfe bytes\n\nostrich", 2);
+    world.write("empty.md", "", 3);
+    world.write(
+        "fence.md",
+        "```\n# not a heading\n```\n# Real title ##\n",
+        4,
+    );
+    world.write(
+        "image.md",
+        "# I\n\n![x](data:image/png;base64,QUJD+marmot)",
+        5,
+    );
+    world.sync();
+    assert_eq!(world.find("pelican"), ["wide.md"]);
+    assert_eq!(world.find("ostrich"), ["bad.md"]);
+    assert!(world.find("marmot").is_empty());
+    let hits = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    assert!(hits.iter().any(|hit| hit.title == "Real title"));
+    world.write("secret.md", "# S\n\nUNUSUALWORD followed-by other", 6);
+    world.sync();
+    drop(world.db);
+    let bytes = fs::read(world.dir.path().join("index.db")).unwrap();
+    let stored = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(
+        !stored.contains("UNUSUALWORD"),
+        "words are folded, never the text"
+    );
+    assert!(!stored.contains("followed-by other"));
+}
+
+#[test]
+fn snippets_mark_the_matched_words_of_the_best_line() {
+    let world = World::new();
+    let path = world.write(
+        "a.md",
+        "# Plans for speed\n\nOne plan.\n\n- The planned index makes search fast, été included.\n",
+        1,
+    );
+    let show = |text: &str| {
+        snippet(&path, &Query::parse(text)).map(|pieces| {
+            pieces
+                .iter()
+                .map(|(text, hit)| {
+                    if *hit {
+                        format!("[{text}]")
+                    } else {
+                        text.clone()
+                    }
+                })
+                .collect::<String>()
+        })
+    };
+    let expected = "The [planned] index makes [search] fast, été included.";
+    assert_eq!(show("plans search ").as_deref(), Some(expected));
+    assert_eq!(show("ÉTÉ ").unwrap().matches('[').count(), 1);
+    assert_eq!(show("missing"), None);
+    let long = world.write(
+        "long.md",
+        format!("{}needle {}", "é ".repeat(300), "x".repeat(900)),
+        1,
+    );
+    let text: String = snippet(&long, &Query::parse("needle "))
+        .unwrap()
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert!(text.starts_with("… ") && text.contains("needle") && text.chars().count() < 260);
+}
+
+#[test]
+fn a_damaged_or_older_index_is_rebuilt_and_removal_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("index.db");
+    fs::write(
+        &file,
+        b"this is not a database, not even close to one".repeat(50),
+    )
+    .unwrap();
+    let db = open(&file).unwrap();
+    assert!(baseline(&db).unwrap() > 0);
+    set_baseline(&db, 42).unwrap();
+    drop(db);
+    let db = open(&file).unwrap();
+    assert_eq!(baseline(&db).unwrap(), 42, "a good index is kept");
+    db.pragma_update(None, "user_version", SCHEMA + 1).unwrap();
+    drop(db);
+    let db = open(&file).unwrap();
+    assert_ne!(baseline(&db).unwrap(), 42);
+    drop(db);
+    remove(&file).unwrap();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    remove(&file).unwrap();
+}
+
+#[test]
+fn query_terms_drop_common_words_unless_nothing_else_is_left() {
+    let terms = |text: &str| Query::parse(text).terms;
+    assert_eq!(
+        terms("what did we decide about the index"),
+        ["decide", "index"]
+    );
+    assert_eq!(terms("how to"), ["how", "to"]);
+    assert_eq!(terms("find \"to be\" here"), ["find", "to be", "here"]);
+    assert!(Query::parse("index").open_ended);
+    assert!(!Query::parse("index ").open_ended);
+    assert!(!Query::parse("index the").open_ended);
+}
+
+/// The speed budget (docs/design/DOCUMENT_INDEX.md), generous enough for a busy CI runner: 4,000
+/// documents are indexed in under 60 s, a search answers within 250 ms, an unchanged folder is
+/// checked in under 5 s and one edit lands in under 1 s.
+#[test]
+fn stays_within_the_speed_budget() {
+    const FILES: usize = 4_000;
+    let mut world = World::new();
+    let words: Vec<String> = (0..3_000)
+        .map(|n| format!("w{}", n * 7_919 % 3_001))
+        .collect();
+    for n in 0..FILES {
+        let body: Vec<&str> = (0..400)
+            .map(|k| words[(n * 31 + k * k) % words.len()].as_str())
+            .collect();
+        let path = world.root().join(format!("d{}/{n}.md", n % 40));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("# Document {n}\n\n{}", body.join(" "))).unwrap();
+    }
+    let timed = |limit: u64, what: &str, act: &mut dyn FnMut()| {
+        let start = Instant::now();
+        act();
+        let took = start.elapsed();
+        eprintln!("{what}: {took:?}");
+        assert!(took < Duration::from_millis(limit), "{what} took {took:?}");
+    };
+    timed(60_000, "first index", &mut || {
+        assert_eq!(world.sync(), FILES)
+    });
+    timed(5_000, "unchanged check", &mut || {
+        assert_eq!(world.sync(), 0)
+    });
+    timed(250, "search", &mut || {
+        assert!(!world.find("w12 w800 w2500 document").is_empty());
+    });
+    let edited = world.write("d1/1.md", "# Edited\n\nokapi", 5);
+    let roots = [world.root()];
+    timed(1_000, "one edit", &mut || {
+        touch(&mut world.db, &HashSet::from([edited.clone()]), &roots).unwrap();
+    });
+    assert_eq!(world.find("okapi"), ["1.md"]);
+}
+
+/// Run by hand on real folders; prints numbers only. `MDV_ROOTS` is a `;` list of folders,
+/// `MDV_DB` the index file, `MDV_ASK` an optional JSON array of `{q}`, `MDV_OUT` its answers.
+#[test]
+#[ignore = "measures the reader's own folders"]
+fn measure_real_folders() {
+    let var = |name: &str| std::env::var(name).ok();
+    let roots: Vec<PathBuf> = var("MDV_ROOTS")
+        .expect("MDV_ROOTS")
+        .split(';')
+        .map(PathBuf::from)
+        .collect();
+    let file = PathBuf::from(var("MDV_DB").expect("MDV_DB"));
+    let mut db = open(&file).unwrap();
+    let start = Instant::now();
+    let control = Control {
+        stop: &NO_STOP,
+        progress: &|done, total| {
+            if done % 2_000 == 0 {
+                eprintln!("{done}/{total} {:?}", start.elapsed());
+            }
+        },
+        pause: &|| {},
+    };
+    let changed = sync(&mut db, &roots, &control).unwrap();
+    eprintln!(
+        "sync: {changed} files, {} documents, {:?}",
+        count(&db).unwrap(),
+        start.elapsed()
+    );
+    let Some(ask) = var("MDV_ASK") else { return };
+    let ask: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(ask).unwrap()).unwrap();
+    let start = Instant::now();
+    let reader = open_reader(&file).unwrap();
+    eprintln!("open reader: {:?}", start.elapsed());
+    for round in ["cold", "warm"] {
+        let (mut times, mut answers) = (Vec::new(), Vec::new());
+        for question in &ask {
+            let start = Instant::now();
+            let query = Query::parse(question["q"].as_str().unwrap());
+            let hits = find(&reader, &query, 20).unwrap();
+            times.push(start.elapsed());
+            answers.push(hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>());
+        }
+        let first = times[0];
+        times.sort();
+        eprintln!(
+            "{round}: first {first:?}, median {:?}, 95% {:?}, slowest {:?}",
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times[times.len() - 1]
+        );
+        if let Some(out) = var("MDV_OUT") {
+            fs::write(out, serde_json::to_vec(&answers).unwrap()).unwrap();
+        }
+    }
+    let start = Instant::now();
+    let list = newest(&reader, true, 200, |_| Some(true)).unwrap();
+    eprintln!("newest {} reports: {:?}", list.len(), start.elapsed());
+}
