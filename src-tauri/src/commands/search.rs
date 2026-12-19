@@ -165,7 +165,7 @@ struct Work<'a> {
 }
 
 impl Work<'_> {
-    fn run(&self, file: &Path) -> search::Result<()> {
+    fn run(&self, file: &Path) -> rusqlite::Result<()> {
         let mut db = search::open(file)?;
         loop {
             let roots = (self.roots)();
@@ -178,7 +178,7 @@ impl Work<'_> {
         }
     }
 
-    fn check(&self, db: &mut Connection, roots: &[PathBuf]) -> search::Result<()> {
+    fn check(&self, db: &mut Connection, roots: &[PathBuf]) -> rusqlite::Result<()> {
         let progress = self.progress;
         progress.indexing.store(true, Ordering::Release);
         progress.total.store(0, Ordering::Release);
@@ -207,7 +207,7 @@ impl Work<'_> {
     }
 
     /// Apply reported changes until the folders must be walked again (`true`) or work ends.
-    fn follow(&self, db: &mut Connection, roots: &[PathBuf]) -> search::Result<bool> {
+    fn follow(&self, db: &mut Connection, roots: &[PathBuf]) -> rusqlite::Result<bool> {
         loop {
             let mut paths = HashSet::new();
             match self.receiver.recv() {
@@ -380,7 +380,7 @@ pub(crate) fn search_turn(app: AppHandle, on: bool) -> Result<(), String> {
 }
 
 /// Ask the index. A damaged file is reported, never repaired here: the indexer rebuilds it.
-fn ask<T>(app: &AppHandle, act: impl Fn(&Connection) -> search::Result<T>) -> Result<T, String> {
+fn ask<T>(app: &AppHandle, act: impl Fn(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
     let slot = &app.state::<DesktopState>().search;
     let mut reader = lock(&slot.reader);
     if reader.is_none() {
@@ -442,7 +442,7 @@ fn choose(
     filter: Filter,
     limit: usize,
     opened: &HashMap<String, u64>,
-) -> search::Result<Vec<(Hit, &'static str)>> {
+) -> rusqlite::Result<Vec<(Hit, &'static str)>> {
     let reading = Reading {
         opened: opened.clone(),
         baseline: search::baseline(db)?,

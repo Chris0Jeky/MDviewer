@@ -306,6 +306,23 @@ fn reads_odd_files_and_stores_no_document_text() {
 }
 
 #[test]
+fn word_forms_share_a_stem_and_different_words_do_not() {
+    for forms in [
+        &["plan", "plans", "planned", "planning"][..],
+        &["cache", "caches", "cached", "caching"],
+        &["index", "indexes", "indexed"],
+        &["call", "calls", "called"],
+        &["note", "notes"],
+    ] {
+        for form in forms {
+            assert_eq!(stem(form), stem(forms[0]), "{form}");
+        }
+    }
+    assert_ne!(stem("notes"), stem("not"));
+    assert_eq!(stem("été"), "été");
+}
+
+#[test]
 fn snippets_mark_the_matched_words_of_the_best_line() {
     let world = World::new();
     let path = world.write(

@@ -752,14 +752,24 @@ pub fn set_baseline(db: &Connection, at: u64) -> Result<()> {
 }
 
 /// A word without its common endings ("plans", "planned"), roughly as the index stems.
+/// Used only to mark words in a snippet; the index does the finding.
 fn stem(word: &str) -> &str {
-    ["ing", "ed", "es", "s"]
+    let without = |word: &'_ str, end: &str, least: usize| {
+        word.strip_suffix(end)
+            .filter(|rest| rest.chars().count() >= least)
+            .map(str::len)
+    };
+    let cut = ["ing", "ed", "s"]
         .iter()
-        .find_map(|end| {
-            word.strip_suffix(end)
-                .filter(|rest| rest.chars().count() >= 3)
-        })
-        .unwrap_or(word)
+        .find_map(|end| without(word, end, 3));
+    let word = &word[..cut.unwrap_or(word.len())];
+    // "cache", "caches" and "caching"; then "plan" and "planned".
+    let word = &word[..without(word, "e", 4).unwrap_or(word.len())];
+    let mut ends = word.char_indices().rev();
+    match (ends.next(), ends.next()) {
+        (Some((at, last)), Some((_, before))) if last == before && at > 2 => &word[..at],
+        _ => word,
+    }
 }
 
 /// Text cut into pieces; `true` marks a matched word.

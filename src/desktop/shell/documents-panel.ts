@@ -51,9 +51,11 @@ const timeOf = (at: number): string => new Intl.DateTimeFormat(undefined, { time
 
 const count = (n: number, one: string): string => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 
+/** Asked for before the panel is drawn or its state is known: kept until it can be done. */
+let focusWanted = false;
 let focusBox: (() => void) | null = null;
 /** Put the cursor in the search box (Ctrl+Shift+F). */
-export function focusDocuments(): void { focusBox?.(); }
+export function focusDocuments(): void { focusWanted = true; focusBox?.(); }
 
 export function mountDocuments(host: HTMLElement, search: DocumentSearch): () => void {
   const status = node("p", "shell-library-note");
@@ -242,6 +244,7 @@ export function mountDocuments(host: HTMLElement, search: DocumentSearch): () =>
       version = -1;
       results.replaceChildren();
       await look(true);
+      turnOn.disabled = false; // A disabled button cannot take focus.
       (next ? box : turnOn).focus();
     } catch (error) { fail(error); } finally { turnOn.disabled = false; }
   }
@@ -271,6 +274,7 @@ export function mountDocuments(host: HTMLElement, search: DocumentSearch): () =>
       if (closed) return;
       off.hidden = state.on;
       on.hidden = !state.on;
+      if (focusWanted) focusBox?.();
       if (state.on && wake) hasFolders = (await native.library.list()).projects.length > 0;
       tell(state);
       if (state.indexing) next = POLL_BUSY_MS;
@@ -292,10 +296,10 @@ export function mountDocuments(host: HTMLElement, search: DocumentSearch): () =>
   document.addEventListener("visibilitychange", wake);
   window.addEventListener("mdviewer:library-changed", forget);
   focusBox = () => {
-    if (!on.hidden) { box.focus(); box.select(); }
-    else if (!off.hidden) turnOn.focus();
-    // Just mounted: the state is still on its way.
-    else void look(true).then(() => (on.hidden ? turnOn : box).focus());
+    if (on.hidden && off.hidden) return; // Just mounted: `look` comes back here once it knows.
+    focusWanted = false;
+    if (on.hidden) turnOn.focus();
+    else { box.focus(); box.select(); }
   };
   return () => {
     closed = true;
