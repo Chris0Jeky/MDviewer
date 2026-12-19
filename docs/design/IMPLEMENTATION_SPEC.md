@@ -306,7 +306,7 @@ textarea; preview positions restore only after the corresponding identity render
 See `SESSION_NAVIGATION.md`, position/navigation units and both production
 `session-navigation.spec.ts` suites. This is session navigation, not persisted recents.
 
-Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory. Explicit user-selected saves/exports write their requested files without adding automatic/app-managed document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
+Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. The opt-in Windows document index `index.db` keeps paths, titles, times and a contentless word index, never the text (`DOCUMENT_INDEX.md`). Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory. Explicit user-selected saves/exports write their requested files without adding automatic/app-managed document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
 
 Worker activation and document reload are distinct. UpdatePrompt remains dismissible during activation; it recovers after failure or timeout. A cancelled reload can be retried without waiting for a second controllerchange. Dismissal removes owned listeners/timers and invalidates queued activation work. Plugin and native readiness converge idempotently; another tab's activation is not consent to reload this one.
 
@@ -544,6 +544,13 @@ rules over the IndexedDB handle store (`handle-store.ts`: handles and display me
 `session.restore` there queries permission only (never prompts), and browsers without File System
 Access register no Library tab or library command and open no database (`docs/design/WEB_HOST.md`,
 W5).
+
+Documents (Windows only): `native.search?` (`status(wake)`, `turn(on)`, `documents(text, filter,
+limit)`, `snippets(ids, text)`, `markRead()`) backs the panel `documents` and the command
+`view.documents` (`Mod+Shift+F`), both registered only when the host has it. The panel
+(`src/desktop/shell/documents-panel.ts`, lazy) asks nothing until it is shown. Contract, rules and
+speed budget: `DOCUMENT_INDEX.md`. Proof: `src-tauri/src/search_tests.rs`,
+`src-tauri/src/commands/search.rs` tests and `tests/desktop-e2e/documents.spec.ts`.
 
 Live reload: `native.onFilesChanged(tokens)` drives `followChange(token)` in
 `main.ts`. A clean document re-reads with `adopt: true, tail: true`; `ReadResult.changed`
