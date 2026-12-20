@@ -1,7 +1,8 @@
 # Optional desktop crash recovery design
 
-Status: **design reviewed and merged; native store (R1, `src-tauri/src/recovery.rs`) landed,
-unreachable from the app; nothing is persisted**. Issue
+Status: **R1 (native store), R2 (admission policy) and R3 (setting, notice and writer) landed: on
+Windows the app keeps copies of unsaved edits, on by default. Restore (R4) and the Windows
+crash/measurement gates (R5) remain**. Issue
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197), depending on the reviewed
 [file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05. Current
 documents, latest-close recovery and session positions remain memory-only.
@@ -16,27 +17,31 @@ restore) are in the [implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md), a dr
 
 ## User contract
 
-> **Owner decisions, 2026-12-20:** recovery is approved and **on by default**, with a
-> one-time notice instead of a consent prompt. The uninstaller asks whether to keep the
-> folder. Readable data kinds are included. Paths are still never stored, and the
-> seven-day reminder stays. Where a decision differs from the text below, the decision
-> wins; R3 rewrites this section. The decisions and the notice wording are in
-> [RECOVERY_IMPLEMENTATION_PLAN.md](RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20).
+Owner decisions, 2026-12-20 ([plan](RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20)),
+implemented in R3:
 
-Offer a Windows-only setting **Keep local recovery copies**, off by default. The
-description must say that enabling it writes unsaved document content and names
-to this Windows account's local application-data folder; those copies may remain
-after a crash and may be readable by the account, administrators or backup tools.
-Do not imply encryption or cloud sync. Settings persistence alone does not grant
-permission to start this writer. Web/PWA storage behavior remains unchanged.
+Offer a Windows-only setting **Keep recovery copies of unsaved edits**, **on by default** for new
+installs and upgrades, in the More menu and the command palette. Nobody is asked first: a
+one-time, non-modal notice appears the first time a document has unsaved edits, never blocks
+typing, and offers **Turn off** and **OK**. The notice and the setting use this wording:
+
+> MDviewer will save copies of your unsaved edits to this Windows account so you can get them
+> back after a crash. Anyone or anything that can read this account's files, including
+> administrators and backup tools, could read them. Nothing is sent anywhere.
+
+Do not imply encryption or cloud sync. While the setting is off, no recovery code runs and no
+document bytes are written. Recovery is on after any install unless the user turned it off; the
+uninstaller asks whether to delete the recovery folder or keep it, and says where it is if kept.
+Web/PWA storage behavior is unchanged: it stores no document content. Markdown, plain text and
+every readable data kind the editor can change are included; PDFs are not.
 
 The recovery writer only preserves recoverable edits. It does not save originals,
 clear dirty state, bind files, reopen arbitrary native paths, watch files or count
-as a successful Save. A recovered document is a fresh, unbound, dirty document;
-even if its former original still exists, saving it requires explicit Save As.
-Restore, Discard and Discard All must be keyboard accessible and clearly distinguish
-the recoverable snapshot from the on-disk original. Do not auto-open recovered
-content into an ordinary reader session without a user choice.
+as a successful Save. A recovered document is a fresh, unbound, dirty document, opened beside
+the reopened file as `name (recovered)`; even if its former original still exists, saving it
+requires explicit Save As. No path or path-derived token is stored. Restore, Discard and Discard
+All must be keyboard accessible and clearly distinguish the recoverable snapshot from the on-disk
+original. Do not auto-open recovered content into an ordinary reader session without a user choice.
 
 ## Bounded writer
 
@@ -76,7 +81,7 @@ snapshot generation and never writes a transient empty session over recoverable 
 
 | Event | Required behavior |
 | --- | --- |
-| Enable | Explain local storage, enable the native epoch, then snapshot existing recoverable edits within the bounds. |
+| Enable (default on; or turned on again) | Enable the native epoch, then snapshot existing recoverable edits within the bounds. The one-time notice explains local storage on the first unsaved edit. |
 | Disable | Revoke the epoch first, stop admissions, cancel/drain the current writer, delete committed and temporary recovery files, and verify deletion. A late writer cannot recreate them. If deletion fails, keep recovery disabled and offer Retry deletion with an honest warning. |
 | Successful Save | Remove recovery only for the exact source revision saved; newer edits remain recoverable. Do not treat Save Copy as Save. |
 | Explicit close/discard of unsaved document | After discard confirmation, remove its recovery in a committed manifest update and revoke pending snapshots for that identity. A crash during deletion must not silently resurrect dismissed content without explaining the incomplete cleanup. |
@@ -87,9 +92,9 @@ snapshot generation and never writes a transient empty session over recoverable 
 
 Use an enable/disable epoch plus session/document generations to reject stale
 async completions, including ones crossing a settings toggle or process restart.
-The on-disk enabled flag cannot outrun the revocation/cleanup ordering. An interrupted
-disable must resume deletion on next launch before any recovery admission. No
-background process continues after the app exits.
+The on-disk enabled flag cannot outrun the revocation/cleanup ordering: turning off persists
+"off, deleting" before any file is removed. An interrupted disable must resume deletion on next
+launch before any recovery admission. No background process continues after the app exits.
 
 Keep unresolved crash recoveries for **seven days from their last successful
 snapshot**, then offer explicit cleanup on the next launch. Do not silently expire
@@ -97,8 +102,8 @@ unreviewed content. The storage cap still applies: until the user restores/disca
 old data or disables recovery, new snapshotting may be paused with an explanation.
 This is a retention/reminder policy, not a promise of automatic secure erasure.
 Uninstall must state whether recovery data remains and provide a deliberate deletion
-choice; it must not leave the user guessing. Reinstallation cannot silently enable
-recovery from an old settings file.
+choice; it must not leave the user guessing. Because recovery is on by default, a reinstall
+keeps it on unless the user turned it off (owner decision 1).
 
 ## Trust and failure boundaries
 
@@ -120,18 +125,22 @@ the narrowly opted-in desktop exception, while retaining the default and web rul
 
 - [x] Review #196's identity/revision design first (#209). Recovery must never serialize its
       writable capabilities or change original-file behavior.
-- [ ] Pure generation/epoch and bounded-admission tests, with an old writer completing
-      after disable, discard, Save, Save Copy and reader/workspace transitions.
+- [x] Pure generation/epoch and bounded-admission tests, with an old writer completing
+      after disable, discard, Save, Save Copy and reader/workspace transitions
+      (`tests/recovery-policy.test.ts`, R2; `tests/recovery-writer.test.ts`, R3).
 - [ ] Real native filesystem fault injection: corrupt/truncated manifests and payloads,
       length/hash mismatch, unknown versions, reparse paths, disk full, denied deletion,
-      interruption before/after manifest commit, and restart during disable cleanup.
+      interruption before/after manifest commit, and restart during disable cleanup. Done in
+      Rust tests (`recovery_tests.rs`, R1; `commands/recovery.rs`, R3) except a real disk-full
+      run, which R5 covers on Windows.
 - [ ] Actual Windows two-process crash/restart tests with exact Unicode source bytes,
-      first-run off, opt-in, restore/discard, repeated restore, cleanup and uninstall.
+      first-run on with the notice, turning off, restore/discard, repeated restore, cleanup and
+      uninstall (R5).
 - [ ] Observe steady-state CPU, input latency, source-copy/retained memory and disk
       bytes on #202's workloads; preserve reader startup and use #169 for whole-process
       representative hardware acceptance.
-- [ ] Coordinate `AGENTS.md`, `CLAUDE.md`, implementation/native/privacy contracts,
-      agent index and Windows guide; exact-head CI and independent review.
+- [x] Coordinate `AGENTS.md`, `CLAUDE.md`, implementation/native/privacy contracts,
+      agent index and Windows guide (R3). Exact-head CI and independent review per PR.
 
-This reviewed design advances the storage/retention decision without adding disk persistence.
-Keep #197 open until the reviewed implementation and these checks are complete.
+R3 adds the disk persistence this contract describes. Keep #197 open until restore (R4) and the
+remaining checks above are complete.
