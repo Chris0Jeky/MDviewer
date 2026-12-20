@@ -22,9 +22,14 @@ use crate::library::{self, now_ms, seen_key};
 use crate::search::{self, Control, Hit, Query, Snippet};
 use crate::DesktopState;
 
-/// The folders are walked again when the panel is shown after this long: the OS can drop change
-/// notices (a busy tree, a renamed folder).
+/// The folders are walked again after this long while the panel is on screen, and when it is
+/// shown again: the OS can drop change notices (a busy tree, a renamed folder), and Windows does
+/// not always say so.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
+/// Words of removed or edited documents leave the file once the indexer has had nothing to do for
+/// `IDLE`, at most once per `TIDY_GAP`: a merge rewrites the whole word index.
+const IDLE: Duration = Duration::from_secs(30);
+const TIDY_GAP: Duration = Duration::from_secs(10 * 60);
 /// Changes are collected until it has been quiet this long, but never longer than `GATHER`.
 const QUIET: Duration = Duration::from_secs(2);
 const GATHER: Duration = Duration::from_secs(10);
@@ -112,6 +117,7 @@ fn start(slot: &SearchSlot, file: PathBuf, roots: impl Fn() -> Vec<PathBuf> + Se
                     stop: &stop,
                     checked: &checked,
                     progress: &progress,
+                    idle: IDLE,
                 };
                 let result = work.run(&file);
                 progress.indexing.store(false, Ordering::Release);
@@ -180,6 +186,8 @@ struct Work<'a> {
     stop: &'a AtomicBool,
     checked: &'a Mutex<Option<Instant>>,
     progress: &'a Arc<Progress>,
+    /// How long nothing must happen before the word index is tidied.
+    idle: Duration,
 }
 
 impl Work<'_> {
@@ -224,14 +232,38 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Apply reported changes until the folders must be walked again (`true`) or work ends.
+    /// Apply reported changes until the folders must be walked again (`true`) or work ends. Tidy
+    /// the word index when idle.
     fn follow(&self, db: &mut Connection, roots: &[PathBuf]) -> rusqlite::Result<bool> {
+        let mut tidy_after = Instant::now();
         loop {
             let mut paths = HashSet::new();
-            match self.receiver.recv() {
-                Ok(Message::Changed(path)) => paths.insert(path),
-                Ok(Message::Recheck) => return Ok(true),
-                Ok(Message::Stop) | Err(_) => return Ok(false),
+            let message = if search::is_tidy(db)? {
+                self.receiver.recv().ok()
+            } else {
+                let wait = self
+                    .idle
+                    .max(tidy_after.saturating_duration_since(Instant::now()));
+                match self.receiver.recv_timeout(wait) {
+                    Ok(message) => Some(message),
+                    Err(RecvTimeoutError::Disconnected) => None,
+                    Err(RecvTimeoutError::Timeout) => {
+                        let busy = Busy::default();
+                        let control = Control {
+                            stop: self.stop,
+                            progress: &|_, _| {},
+                            pause: &|| busy.give_way(self.stop),
+                        };
+                        search::tidy(db, &control)?;
+                        tidy_after = Instant::now() + TIDY_GAP;
+                        continue;
+                    }
+                }
+            };
+            match message {
+                Some(Message::Changed(path)) => paths.insert(path),
+                Some(Message::Recheck) => return Ok(true),
+                Some(Message::Stop) | None => return Ok(false),
             };
             let end = Instant::now() + GATHER;
             let mut recheck = false;
@@ -366,21 +398,31 @@ pub(crate) struct Status {
     failed: bool,
 }
 
+/// Walk the folders again when the last walk was `RECHECK` ago or the OS said it lost notices.
+/// The panel asks for the status every few seconds while it is on screen, and only then.
+fn recheck_if_due(slot: &SearchSlot, now: Instant) {
+    let worker = lock(&slot.worker);
+    let Some(worker) = worker.as_ref() else {
+        return;
+    };
+    let mut checked = lock(&worker.checked);
+    let missed = || slot.progress.missed.swap(false, Ordering::AcqRel);
+    if checked.is_some_and(|at| now.saturating_duration_since(at) > RECHECK || missed()) {
+        *checked = None;
+        let _ = worker.sender.send(Message::Recheck);
+    }
+}
+
 /// What the panel shows around the list. `wake` (the panel was just shown) starts the index for
-/// this run, or checks the folders again if that was a while ago.
+/// this run. Asked while the panel is on screen, it also walks the folders again when that is due.
 #[tauri::command(async)]
 pub(crate) fn search_status(app: AppHandle, state: State<'_, DesktopState>, wake: bool) -> Status {
     let file = index_file(&app).filter(|file| file.is_file());
-    if let (true, Some(file)) = (wake, &file) {
-        start_for(&app, file.clone());
-        if let Some(worker) = lock(&state.search.worker).as_ref() {
-            let checked = *lock(&worker.checked);
-            let missed = || state.search.progress.missed.swap(false, Ordering::AcqRel);
-            if checked.is_some_and(|at| at.elapsed() > RECHECK || missed()) {
-                *lock(&worker.checked) = None;
-                let _ = worker.sender.send(Message::Recheck);
-            }
+    if let Some(file) = &file {
+        if wake {
+            start_for(&app, file.clone());
         }
+        recheck_if_due(&state.search, Instant::now());
     }
     let progress = &state.search.progress;
     Status {
@@ -481,14 +523,23 @@ fn choose(
     filter: Filter,
     limit: usize,
     opened: &HashMap<String, u64>,
+    roots: &[PathBuf],
 ) -> rusqlite::Result<Vec<(Hit, &'static str)>> {
     let reading = Reading {
         opened: opened.clone(),
         baseline: search::baseline(db)?,
     };
+    // An unpinned folder stays in the index until the indexer next runs, which may be in a later
+    // run of the app: its documents are left out at once.
+    let roots: Vec<String> = roots.iter().map(|root| seen_key(root)).collect();
+    let pinned = |hit: &Hit| {
+        let key = seen_key(&hit.path);
+        roots.iter().any(|root| Path::new(&key).starts_with(root))
+    };
     let query = Query::parse(text);
     let hits = if text.trim().is_empty() {
         search::newest(db, filter == Filter::Reports, limit, |hit| match filter {
+            _ if !pinned(hit) => Some(false),
             // Newest first: nothing older than the baseline can be unread.
             Filter::Unread if hit.changed <= reading.baseline => None,
             Filter::Unread => Some(!reading.mark(hit).is_empty()),
@@ -496,7 +547,7 @@ fn choose(
         })?
     } else {
         // Every document counts in a search: the filters belong to the list.
-        search::find(db, &query, limit)?
+        search::find(db, &query, limit, pinned)?
     };
     Ok(hits
         .into_iter()
@@ -536,7 +587,7 @@ pub(crate) fn search_documents(
     let text: String = text.chars().take(MAX_QUERY).collect();
     let (opened, roots) = with_library(&app, |library| (library.opened(), library.project_paths()));
     let hits = ask(&app, |db| {
-        choose(db, &text, filter, limit.min(MAX_LIST), &opened)
+        choose(db, &text, filter, limit.min(MAX_LIST), &opened, &roots)
     })?;
     let ids = listed(&app, hits.iter().map(|(hit, _)| hit.path.as_path()));
     Ok(hits
@@ -672,13 +723,14 @@ mod tests {
                     stop,
                     checked,
                     progress,
+                    idle: IDLE,
                 }
                 .run(file)
             });
             wait("the first index", &|| lock(checked).is_some());
             let reader = search::open_reader(file).unwrap();
             let finds = |text: &str| {
-                !search::find(&reader, &Query::parse(text), 5)
+                !search::find(&reader, &Query::parse(text), 5, |_| true)
                     .unwrap()
                     .is_empty()
             };
@@ -722,6 +774,144 @@ mod tests {
             let left = std::fs::read_dir(dir.path()).unwrap().count();
             assert_eq!(left, 1, "only the documents are left");
         }
+    }
+
+    fn control(stop: &AtomicBool) -> Control<'_> {
+        Control {
+            stop,
+            progress: &|_, _| {},
+            pause: &|| {},
+        }
+    }
+
+    /// Whether `ready` came true within 30 seconds.
+    fn until(ready: &dyn Fn() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !ready() {
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    fn wait(what: &str, ready: &dyn Fn() -> bool) {
+        assert!(until(ready), "waited too long for {what}");
+    }
+
+    /// Issue #414: Windows does not always report lost change notices, so a panel that stays on
+    /// screen (it asks for the status every few seconds while visible) walks the folders again
+    /// on time alone.
+    #[test]
+    fn a_panel_on_screen_walks_the_folders_again_when_due() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("a.md"), "# First").unwrap();
+        let file = dir.path().join("index.db");
+        drop(search::open(&file).unwrap());
+        let slot = SearchSlot::default();
+        start(&slot, file.clone(), move || vec![docs.clone()]);
+        let checked = lock(&slot.worker).as_ref().unwrap().checked.clone();
+        wait("the first walk", &|| lock(&checked).is_some());
+        let first = lock(&checked).unwrap();
+        recheck_if_due(&slot, Instant::now());
+        assert_eq!(*lock(&checked), Some(first), "not due yet");
+        recheck_if_due(&slot, first + RECHECK + Duration::from_secs(1));
+        wait("the second walk", &|| {
+            lock(&checked).is_some_and(|at| at > first)
+        });
+        stop_and_delete(&slot, &file).unwrap();
+    }
+
+    /// Issue #414: words of a document deleted while the app runs leave the file once the
+    /// indexer has been idle for a moment, not only at the next unpinning.
+    #[test]
+    fn the_thread_tidies_the_word_index_once_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dunce(&std::fs::canonicalize(dir.path()).unwrap()).join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("a.md"), "# First\n\nkookaburra").unwrap();
+        std::fs::write(docs.join("b.md"), "# Second").unwrap();
+        let file = dir.path().join("index.db");
+        let holds = |word: &str| {
+            let bytes = std::fs::read(&file).unwrap().to_ascii_lowercase();
+            bytes
+                .windows(word.len())
+                .any(|part| part == word.as_bytes())
+        };
+        let (sender, receiver) = mpsc::channel();
+        let (stop, checked) = (AtomicBool::new(false), Mutex::new(None));
+        let progress = Arc::new(Progress::default());
+        std::thread::scope(|scope| {
+            let sender_for_work = sender.clone();
+            let (roots, file, stop, checked, progress) =
+                (vec![docs.clone()], &file, &stop, &checked, &progress);
+            let thread = scope.spawn(move || {
+                Work {
+                    roots: &|| roots.clone(),
+                    sender: sender_for_work,
+                    receiver,
+                    stop,
+                    checked,
+                    progress,
+                    idle: Duration::from_millis(300),
+                }
+                .run(file)
+            });
+            // Waits that fail stop the thread first, or the scope would wait for it for ever.
+            let indexed = until(&|| lock(checked).is_some()) && holds("kookaburra");
+            let reader = search::open_reader(file).unwrap();
+            std::fs::remove_file(docs.join("a.md")).unwrap();
+            let removed = indexed
+                && until(&|| {
+                    search::find(&reader, &Query::parse("kookaburra"), 5, |_| true)
+                        .unwrap()
+                        .is_empty()
+                });
+            drop(reader);
+            let tidied = removed && until(&|| !holds("kookaburra"));
+            stop.store(true, Ordering::Release);
+            sender.send(Message::Stop).unwrap();
+            thread.join().unwrap().unwrap();
+            assert!(indexed && removed, "indexed {indexed}, removed {removed}");
+            assert!(tidied, "kookaburra is still in the file");
+        });
+    }
+
+    /// Issue #414: right after unpinning (the indexer has not run yet, or the app closed), the
+    /// folder's documents are neither listed nor found.
+    #[test]
+    fn lists_and_finds_only_documents_of_folders_still_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, gone) = (dir.path().join("kept"), dir.path().join("gone"));
+        for (folder, name) in [(&kept, "one"), (&gone, "two")] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(
+                folder.join(format!("{name}.md")),
+                format!("# {name}\n\nshared"),
+            )
+            .unwrap();
+        }
+        let mut db = search::open(&dir.path().join("index.db")).unwrap();
+        let both = [kept.clone(), gone.clone()];
+        search::sync(&mut db, &both, &control(&AtomicBool::new(false))).unwrap();
+        let names = |text: &str, roots: &[PathBuf]| -> Vec<String> {
+            let mut names: Vec<String> = choose(&db, text, Filter::All, 10, &HashMap::new(), roots)
+                .unwrap()
+                .into_iter()
+                .map(|(hit, _)| hit.title)
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names("", &both), ["one", "two"]);
+        assert_eq!(names("shared", &both), ["one", "two"]);
+        let still = [kept.clone()];
+        assert_eq!(names("", &still), ["one"]);
+        assert_eq!(names("shared", &still), ["one"]);
+        assert!(names("", &[]).is_empty());
     }
 
     /// `\\?\C:\x` as `C:\x`.

@@ -43,6 +43,23 @@ impl Library {
     pub(crate) fn path_of(&self, id: &str) -> Option<PathBuf> {
         self.ids.path(id).map(Path::to_path_buf)
     }
+    /// The path of an id the reader can still reach: a library entry, or a file inside a pinned
+    /// project. Ids live as long as the app, so the files of an unpinned folder that a panel
+    /// listed would otherwise stay openable.
+    pub(crate) fn reachable(&self, id: &str) -> Option<PathBuf> {
+        let path = self.ids.path(id)?;
+        let store = &self.store;
+        let key = library::seen_key(path);
+        let entry = [&store.recent, &store.pinned_files, &store.projects]
+            .into_iter()
+            .flatten()
+            .any(|entry| library::seen_key(&entry.path) == key);
+        let inside = store
+            .projects
+            .iter()
+            .any(|project| Path::new(&key).starts_with(library::seen_key(&project.path)));
+        (entry || inside).then(|| path.to_path_buf())
+    }
     fn persist(&self) -> bool {
         match &self.file {
             // A failed write keeps the in-memory library; the next change retries.
@@ -274,7 +291,7 @@ pub(crate) async fn library_open(
 ) -> Result<OpenBatch, String> {
     let epoch = state.epoch();
     let started = clears();
-    let path = with_library(&app, |library| library.ids.path(&id).map(Path::to_path_buf))
+    let path = with_library(&app, |library| library.reachable(&id))
         .ok_or("This library entry is no longer available.")?;
     let mut reservation = crate::commands::pdf::reserve(crate::file_policy::count_pdf_paths(
         std::slice::from_ref(&path),
@@ -351,7 +368,7 @@ pub(crate) fn library_pin(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&token)
             .map(|binding| binding.path.clone()),
-        (None, Some(id)) => with_library(&app, |l| l.ids.path(&id).map(Path::to_path_buf)),
+        (None, Some(id)) => with_library(&app, |l| l.reachable(&id)),
         (None, None) => None,
     };
     match path {
@@ -680,6 +697,27 @@ mod tests {
         assert_eq!(folder_refusal(dir.path()), None);
         let unc = Path::new(r"\\server\share\project");
         assert!(folder_refusal(unc).is_some_and(|text| text.contains("Network folders")));
+    }
+
+    /// Issue #414: an id handed out for a file of a pinned folder stops opening once the folder
+    /// is unpinned; library entries themselves keep theirs.
+    #[test]
+    fn files_of_an_unpinned_folder_no_longer_open_by_their_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let (inside, recent) = (project.join("docs").join("a.md"), dir.path().join("b.md"));
+        let mut library = Library::load(None);
+        assert!(library.store.pin_project(&project, 1));
+        library.store.opened(&recent, 1);
+        let ids = [&inside, &recent, &project].map(|path| library.ids.id(path));
+        assert_eq!(library.reachable(&ids[0]), Some(inside.clone()));
+        assert_eq!(library.reachable(&ids[1]), Some(recent.clone()));
+        assert_eq!(library.reachable(&ids[2]), Some(project.clone()));
+        library.store.unpin(&project);
+        assert_eq!(library.reachable(&ids[0]), None);
+        assert_eq!(library.reachable(&ids[1]), Some(recent));
+        assert_eq!(library.reachable(&ids[2]), None);
+        assert_eq!(library.reachable("l999"), None);
     }
 
     fn fs_write(path: &Path, text: &str) {

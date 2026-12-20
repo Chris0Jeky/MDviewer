@@ -43,7 +43,7 @@ impl World {
         sync(&mut self.db, roots, &free(&NO_STOP)).unwrap()
     }
     fn find(&self, text: &str) -> Vec<String> {
-        names(&find(&self.db, &Query::parse(text), 20).unwrap())
+        names(&find(&self.db, &Query::parse(text), 20, |_| true).unwrap())
     }
     /// Is this lower-case word anywhere in the database file?
     fn file_holds(&self, word: &str) -> bool {
@@ -328,7 +328,7 @@ fn a_copy_of_an_outdated_version_elsewhere_stays_listed() {
     let copy = world.write("other/copy.md", "# Skill\n\nold tulip", 6);
     world.write("two/skill.md", "# Skill\n\nnew tulip", 9);
     world.sync();
-    let hits = find(&world.db, &Query::parse("old "), 20).unwrap();
+    let hits = find(&world.db, &Query::parse("old "), 20, |_| true).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, copy);
     let mut listed = world.newest(false);
@@ -356,7 +356,7 @@ fn clones_of_one_repository_show_the_newest_version_once() {
     let new = world.write("two/plan.md", "# Plan\n\nnew tulip", 9);
     world.write("three/plan.md", "# Plan\n\nanother tulip", 7);
     world.sync();
-    let hits = find(&world.db, &Query::parse("plan tulip "), 20).unwrap();
+    let hits = find(&world.db, &Query::parse("plan tulip "), 20, |_| true).unwrap();
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().any(|hit| hit.path == new));
     let list = newest(&world.db, false, 9, |_| Some(true)).unwrap();
@@ -663,6 +663,10 @@ fn stays_within_the_speed_budget() {
         .unwrap();
     });
     assert_eq!(world.find("okapi"), ["1.md"]);
+    // Off the budget (it waits until the indexer is idle), but it rewrites the word index.
+    timed(15_000, "tidy after the edit", &mut || {
+        assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    });
 }
 
 /// Run by hand on real folders; prints numbers only. `MDV_ROOTS` is a `;` list of folders,
@@ -704,7 +708,7 @@ fn measure_real_folders() {
         for question in &ask {
             let start = Instant::now();
             let query = Query::parse(question["q"].as_str().unwrap());
-            let hits = find(&reader, &query, 20).unwrap();
+            let hits = find(&reader, &query, 20, |_| true).unwrap();
             times.push(start.elapsed());
             answers.push(hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>());
         }
@@ -723,4 +727,149 @@ fn measure_real_folders() {
     let start = Instant::now();
     let list = newest(&reader, true, 200, |_| Some(true)).unwrap();
     eprintln!("newest {} reports: {:?}", list.len(), start.elapsed());
+}
+
+/// Issue #414: the words of an edited or deleted document must not stay in `index.db` until some
+/// later merge. A walk tidies them at once; changes the OS reported are tidied when idle.
+#[test]
+fn edited_and_deleted_documents_leave_no_words_in_the_file() {
+    let mut world = World::new();
+    // File names, titles and these words start with different letters: the index stores a word
+    // after the one before it as what differs, so a shared start would hide it from this check.
+    world.write("one.md", "# Alpha\n\nkookaburra", 1);
+    let two = world.write("two.md", "# Beta\n\nbandicoot", 2);
+    world.write("three.md", "# Gamma\n\ncommon", 3);
+    world.sync();
+    assert!(world.file_holds("kookaburra") && world.file_holds("bandicoot"));
+    world.write("one.md", "# Alpha\n\nantelope", 4);
+    fs::remove_file(&two).unwrap();
+    world.sync();
+    assert_eq!(world.find("antelope"), ["one.md"]);
+    for word in ["kookaburra", "bandicoot"] {
+        assert!(!world.file_holds(word), "{word} is still in the file");
+    }
+    // Reported by the OS one at a time: nothing is merged per change, everything once idle.
+    let four = world.write("four.md", "# Delta\n\nwombat", 5);
+    world.sync();
+    assert!(world.file_holds("wombat"));
+    fs::remove_file(&four).unwrap();
+    let (paths, roots) = (HashSet::from([four]), [world.root()]);
+    assert_eq!(
+        touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap(),
+        1
+    );
+    assert!(
+        tidy(&mut world.db, &free(&NO_STOP)).unwrap(),
+        "there was something to tidy"
+    );
+    assert!(!world.file_holds("wombat"), "wombat is still in the file");
+    assert!(
+        !tidy(&mut world.db, &free(&NO_STOP)).unwrap(),
+        "nothing left to tidy"
+    );
+    assert_eq!(world.find("common antelope").len(), 2);
+}
+
+/// Runs git with a fixed identity and time, and no settings of the machine it runs on.
+/// An empty file, so the settings of the machine the tests run on do not count.
+fn empty_config() -> PathBuf {
+    let path = std::env::temp_dir().join("mdviewer-search-tests.gitconfig");
+    fs::write(&path, "").unwrap();
+    path
+}
+
+/// `date` is the time of commits; without it, git uses the clock, as a checkout does.
+fn git(dir: &Path, date: Option<&str>, args: &[&str]) -> String {
+    let mut command = std::process::Command::new("git");
+    if let Some(date) = date {
+        command
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date);
+    }
+    let out = command
+        .current_dir(dir)
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(["-c", "init.defaultBranch=main", "-c", "gc.auto=0"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", empty_config())
+        .output()
+        .expect("git runs (the clone tests need it)");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn set_time(path: &Path, at: SystemTime) {
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// Issue #414: git gives every file it checks out the time of the checkout, so a clone made
+/// today of an older commit must not stand for the document over a clone that holds a newer text.
+#[test]
+fn a_fresh_clone_of_older_text_does_not_hide_the_newest_version() {
+    let mut world = World::new();
+    let origin = world.dir.path().join("origin");
+    fs::create_dir(&origin).unwrap();
+    git(&origin, Some("2020-06-01T00:00:00Z"), &["init", "-q"]);
+    fs::write(origin.join("plan.md"), "# Plan\n\nold tulip").unwrap();
+    git(&origin, Some("2020-06-01T00:00:00Z"), &["add", "plan.md"]);
+    git(
+        &origin,
+        Some("2020-06-01T00:00:00Z"),
+        &["commit", "-qm", "one"],
+    );
+    let older = git(
+        &origin,
+        Some("2020-06-01T00:00:00Z"),
+        &["rev-parse", "HEAD"],
+    );
+    fs::write(origin.join("plan.md"), "# Plan\n\nnew tulip").unwrap();
+    git(
+        &origin,
+        Some("2021-06-01T00:00:00Z"),
+        &["commit", "-qam", "two"],
+    );
+    let june_2021: i64 = 1_622_505_600_000;
+    // A commit stored as a file of its own, and one in a pack, as a fresh clone has it.
+    assert_eq!(head(&origin).map(|head| head.commit), Some(june_2021));
+    git(&origin, None, &["repack", "-adq"]);
+    git(&origin, None, &["pack-refs", "--all"]);
+    assert!(!origin.join(".git/refs/heads/main").exists());
+    assert_eq!(head(&origin).map(|head| head.commit), Some(june_2021));
+    let origin_text = origin.to_string_lossy().into_owned();
+    git(&world.root(), None, &["clone", "-q", &origin_text, "one"]);
+    // Cloned long ago: its checkout and its file are as old as the newer commit.
+    set_time(&world.root().join("one/plan.md"), stamp(60_000_000));
+    git(&world.root(), None, &["clone", "-q", &origin_text, "two"]);
+    let two = world.root().join("two");
+    git(&two, None, &["checkout", "-q", &older]);
+    world.sync();
+    let shown = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert!(
+        shown[0].path.starts_with(world.root().join("one")),
+        "{shown:?}"
+    );
+    assert_eq!(world.find("tulip"), ["plan.md"]);
+    assert!(
+        world.find("old ").is_empty(),
+        "the clone of the older commit is hidden"
+    );
+    // An edit made after the checkout is newer than any commit.
+    let edited = two.join("plan.md");
+    fs::write(&edited, "# Plan\n\nnewest tulip").unwrap();
+    set_time(&edited, SystemTime::now() + Duration::from_secs(120));
+    world.sync();
+    let shown = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    assert_eq!((shown.len(), &shown[0].path), (1, &edited));
 }
