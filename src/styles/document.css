@@ -697,6 +697,18 @@
   }
 }
 
+/* A numbered equation's tag sits flush with the block's right edge, and KaTeX's Safari strut
+ * in it (an empty 2px `.vlist-s` cell after a -2px margin) reached ~2px past that edge, so
+ * every numbered equation painted a scrollbar (#429). The strut holds no ink; dropping it
+ * and its margin keeps the number exactly where it was. */
+.doc .katex-display .katex-tag .vlist-t2 {
+  margin-right: 0;
+}
+
+.doc .katex-display .katex-tag .vlist-s {
+  display: none;
+}
+
 /* Failed math. `tagKatexErrors` (math.ts) guarantees this class on BOTH of KaTeX's
  * failure shapes — the parse-error span and the silently red-coloured unknown
  * control sequence — so the affordance is uniform and never keys off the error hex.
