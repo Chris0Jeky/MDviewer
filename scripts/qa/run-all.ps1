@@ -1,42 +1,60 @@
 param([string]$Exe)
 # Runs every native UI Automation check against one built exe, on copies of the invented
-# fixtures in native-check/. Follows docs/WINDOWS_DESKTOP.md, "Protect the owner's state":
-# moves the owner's library.json and Documents index files aside before launching so no owner
-# session is restored, and puts their exact bytes back afterwards. Never touches owner documents.
+# fixtures in native-check/. Follows docs/WINDOWS_DESKTOP.md, "Protect the owner's state": it runs
+# only in the separate Windows QA account (marked by %USERPROFILE%\mdviewer-qa-account.txt) and
+# refuses anywhere else. It never moves, copies or deletes app data outside that account. In the
+# QA account the app data is QA state: it is cleared before and after the run so no earlier
+# session is restored. Exit codes: 0 done, 3 an mdviewer is running, 4 an old run left the
+# owner's state in the temp folder, 5 not the QA account, 6 QA state could not be cleared.
 $S = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appData = Join-Path $env:LOCALAPPDATA 'dev.chris0jeky.mdviewer'
 $stateNames = @('library.json', 'index.db', 'index.db-wal', 'index.db-shm')
+$marker = Join-Path $env:USERPROFILE 'mdviewer-qa-account.txt'
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
+
+# Older versions of this script moved the owner's library aside into the temp folder. If one was
+# interrupted, those bytes are the owner's only copy: report them and touch nothing.
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) 'mdviewer-qa-native'
-New-Item -ItemType Directory -Force $tempRoot | Out-Null
-$keepDir = Join-Path $tempRoot 'owner-state.before-run'
-$legacyKeep = Join-Path $tempRoot 'library.before-run.json'
-if ((Test-Path $keepDir) -or (Test-Path $legacyKeep)) {
-  # An earlier run could not restore because the app stayed open (or it was interrupted).
-  # Never overwrite its backup with QA-generated state: refuse until the owner restores it.
+$legacy = @((Join-Path $tempRoot 'owner-state.before-run'), (Join-Path $tempRoot 'library.before-run.json'))
+foreach ($path in $legacy) {
+  if (-not (Test-Path $path)) { continue }
+  if ((Test-Path $path -PathType Container) -and -not (Get-ChildItem $path -Force)) {
+    # An empty backup folder holds nothing of the owner's; it must not block every later run.
+    Remove-Item $path -Force -ErrorAction Stop
+    continue
+  }
   'OUTSTANDING_BACKUP'
-  "An earlier run left the owner's state backup at $keepDir (or $legacyKeep); close the app, move those files back to $appData, then run again."
+  "An earlier version of this script left the owner's state at $path. Close MDviewer, move those files back to $appData by hand, then delete $path."
   exit 4
 }
-New-Item -ItemType Directory -Force $keepDir | Out-Null
-$moved = @{}
-$absent = @{}
-$work = Join-Path $tempRoot 'native-run'
-function Doc($n) { return (Join-Path $work $n) }
 
-try {
+if (-not (Test-Path $marker -PathType Leaf)) {
+  'NOT_QA_ACCOUNT'
+  "Native checks run only in the separate Windows QA account (docs/WINDOWS_DESKTOP.md, section Protect the owner's state; ACTION_ITEMS.md AI-14). $marker is missing, so this is not that account. Nothing was launched or changed."
+  exit 5
+}
+
+# QA state only (this is the QA account): clear it so no earlier run's session is restored.
+function Clear-QaState {
+  $ok = $true
   foreach ($name in $stateNames) {
     $live = Join-Path $appData $name
-    if (Test-Path $live) {
-      $hash = (Get-FileHash $live -Algorithm SHA256).Hash
-      # Record a file only once it has really moved: the restore deletes whatever is live
-      # under a recorded name before putting the backup back.
-      Move-Item $live (Join-Path $keepDir $name) -ErrorAction Stop
-      $moved[$name] = $hash
-    } else { $absent[$name] = $true }
+    if (-not (Test-Path $live)) { continue }
+    try { Remove-Item $live -Force -ErrorAction Stop }
+    catch { Write-Host "${name}: could not be cleared: $($_.Exception.Message)"; $ok = $false }
   }
+  return $ok
+}
+if (-not (Clear-QaState)) { 'QA_STATE_NOT_CLEARED'; exit 6 }
+
+New-Item -ItemType Directory -Force $tempRoot | Out-Null
+$work = Join-Path $tempRoot 'native-run'
+function Doc($n) { return (Join-Path $work $n) }
+$exitCode = 0
+
+try {
   Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-  Copy-Item (Join-Path $S 'native-check') $work -Recurse
+  Copy-Item (Join-Path $S 'native-check') $work -Recurse -ErrorAction Stop
   '=== writeback lf.md';       & "$S\writeback-check.ps1" -Exe $Exe -Doc (Doc 'lf.md')
   '=== writeback crlf.md';     & "$S\writeback-check.ps1" -Exe $Exe -Doc (Doc 'crlf.md')
   '=== writeback run-card.md'; & "$S\writeback-check.ps1" -Exe $Exe -Doc (Doc 'run-card.md')
@@ -61,26 +79,16 @@ try {
 } finally {
   Start-Sleep -Seconds 2
   if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) {
-    'owner state: NOT restored, the app is running'
-    "owner state backup kept at $keepDir"
+    # A run that leaves the app open has not finished cleanly; the next run would restore its tabs.
+    'QA state: NOT cleared, the app is still running'
+    $exitCode = 6
+  } elseif (-not (Clear-QaState)) {
+    'QA_STATE_NOT_CLEARED'
+    $exitCode = 6
   } else {
-    foreach ($name in $stateNames) {
-      $live = Join-Path $appData $name
-      $kept = Join-Path $keepDir $name
-      if ($moved.ContainsKey($name)) {
-        if (Test-Path $live) { Remove-Item $live -Force }
-        Move-Item $kept $live
-        if ((Get-FileHash $live -Algorithm SHA256).Hash -eq $moved[$name]) {
-          "${name}: restored to its bytes from before this run"
-        } else { "${name}: HASH MISMATCH after restore" }
-      } elseif ($absent.ContainsKey($name) -and (Test-Path $live)) {
-        Remove-Item $live -Force
-        "${name}: removed (created by this run)"
-      }
-    }
-    if (Get-ChildItem $keepDir -Force) { "owner state backup NOT empty, kept at $keepDir" }
-    else { Remove-Item $keepDir -Force }
-    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    'QA state: cleared'
   }
+  Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
   "still_running=$([bool](Get-Process -Name mdviewer -ErrorAction SilentlyContinue))"
 }
+exit $exitCode
