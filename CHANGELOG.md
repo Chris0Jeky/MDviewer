@@ -9,8 +9,8 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 ## [1.0.0] — unreleased
 
-Prepared 2026-12-20 from `main` at `7978607`. Covers everything since the first commit
-(2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
+Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `7e63cbc`.
+Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
 
 ### Page-safe PDFs (the core)
 
@@ -89,7 +89,10 @@ Prepared 2026-12-20 from `main` at `7978607`. Covers everything since the first 
 - **Library**: recent files, pinned files and pinned project folders, agent files grouped, and
   marks for files changed since you last read them [#264, #290, #320, #389].
 - **Documents** panel (`Ctrl+Shift+F`): one list of the Markdown in all pinned folders and a word
-  search across them. Off until turned on; the index holds no document text [#413].
+  search across them. Off until turned on; the index holds no copy of the document text [#413].
+  Edited and deleted documents leave the index promptly, the newest copy of a document in several
+  clones is the one listed, the list rechecks while it stays open, and an unpinned folder drops
+  out at once [#420].
 - **Read PDFs** in their own tab: pages drawn on demand, text selection, Find, outline,
   thumbnails, zoom and password prompts. PDF scripts and launch actions never run [#322, #344, #392].
 - **PDF pages**: reorder, rotate, delete, duplicate, insert blank pages, images or pages from other
@@ -113,6 +116,12 @@ Prepared 2026-12-20 from `main` at `7978607`. Covers everything since the first 
 - HTML shown sanitized; common source-code files as one highlighted block; `.diff`/`.patch` as
   per-file sections with line counts; XML as an element tree; `.srt`/`.vtt` subtitles as a cue
   timeline with a Problems list [#347, #400, #403].
+- Jupyter notebooks (`.ipynb`, v3 and v4): Markdown cells render, code cells are highlighted with
+  their execution count, and outputs show as text or checked raster images. Nothing in a notebook
+  ever runs [#404].
+- Config files (`.env`, `.ini`, `.properties`, `.conf`) as key/value tables with their sections.
+  Values that look like secrets (passwords, tokens, keys, `user:pass@` URLs) stay masked until
+  clicked and stay out of the PDF [#419].
 
 ### Actionable Markdown
 
@@ -147,3 +156,6 @@ Prepared 2026-12-20 from `main` at `7978607`. Covers everything since the first 
 - `npm start` builds and serves the app locally; deploys are a manual, reviewed promotion of a
   tested build [#116, #117, #126].
 - Many dependency updates through Dependabot, each qualified against the PDF tests.
+- The native clippy gate passes on Linux as well as Windows [#418]. The agent safety hooks
+  validate their input, redact failure details and scope their exceptions more tightly
+  [#408, #409, #410, #411, #412].

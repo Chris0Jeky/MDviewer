@@ -1,8 +1,8 @@
 # MDviewer 1.0 — release notes (draft)
 
-> **Draft, not published.** Prepared 2026-12-20 from `main` at `7978607`. No tag, GitHub release
-> or deployment exists for 1.0 yet. The owner tags and publishes after the Windows build in
-> [`RELEASE_CHECKLIST_v1.0.md`](RELEASE_CHECKLIST_v1.0.md) passes. Full list of changes:
+> **Draft, not published.** Prepared 2026-12-20 from `main` at `7978607` and brought up to date
+> with `main` at `7e63cbc`. No tag, GitHub release or deployment exists for 1.0 yet. The owner
+> tags and publishes after the Windows build in [`RELEASE_CHECKLIST_v1.0.md`](RELEASE_CHECKLIST_v1.0.md) passes. Full list of changes:
 > [`CHANGELOG.md`](../CHANGELOG.md).
 
 MDviewer is a local Markdown reader and editor with a paginated PDF preview. Its promise is simple:
@@ -21,9 +21,12 @@ numbered release. It brings the web app and the Windows app to one version.
   files follow edits made by other programs.
 - **One place for your notes.** On Windows, the **Library** keeps recent and pinned files and
   project folders. The **Documents** panel (`Ctrl+Shift+F`, off until you turn it on) lists the
-  Markdown of every pinned folder and searches all of it. The index holds no document text.
+  Markdown of every pinned folder and searches all of it. The index keeps no copy of your text
+  (see Privacy for exactly what it holds).
 - **More than Markdown.** JSON, JSON Lines, YAML, TOML, CSV/TSV, plain text, HTML, source code,
-  diffs, XML and subtitles open as readable views. Edit and Save keep the raw text byte for byte.
+  diffs, XML, subtitles, Jupyter notebooks and config files open as readable views. Edit and Save
+  keep the raw text byte for byte. Notebooks never run, and secret-looking config values stay
+  masked until clicked.
 - **PDFs too (Windows).** Read PDFs with text selection, Find, outline and thumbnails. Reorder,
   rotate, delete, insert and extract pages, then **Save a copy**. Scripts inside a PDF never run.
 - **Clickable Markdown.** Task boxes and simple fields in the reader write a small, checked edit
