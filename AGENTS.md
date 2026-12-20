@@ -107,10 +107,14 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   ready-for-review PRs after relevant local checks (draft only while the work is still being written; never merged from draft). A PR is aged once an independent adversarial review has
   examined its latest head, exact-head CI has completed green, every comment is triaged, and the
   head has aged at least three minutes (global law 3f). The repository is T2 with push and merge free
-  (`.agent-harness/tier.json`, owner decision 2026-10-15); merging is not deploying (AI-9). Actionable findings require finding → commit
+  (`.agent-harness/tier.json`, owner decision 2026-10-15). Every merge to `main` deploys the web app automatically (owner decision 2026-12-20; `docs/DEPLOYMENT.md`). Actionable findings require finding → commit
   evidence, while informational/bot notices require an explicit non-finding triage. Any head change
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
-- Deploy: `.github/workflows/deploy.yml` is `workflow_dispatch` only, and merging is not deploying. Every native launch,
+- Deploy: `.github/workflows/deploy.yml` runs on every push to `main`, docs-only ones included. It builds, runs the
+  Chromium E2E suite on those bytes and uploads them to Cloudflare Pages (owner decision 2026-12-20), unless `main`
+  has moved on by then: only the head commit uploads (`scripts/deploy-is-head.sh`), and the newer push's own run
+  deploys it. While the `production` environment has a required reviewer, each upload waits for that approval.
+  A merge to `main` is therefore a public web release; review it as one, and confirm its Deploy run went green. A manual dispatch, with `dry_run=true` for other refs, still works. Every native launch,
   install, upgrade or uninstall on the owner's PC follows the one rule in `docs/WINDOWS_DESKTOP.md`, "Protect the
   owner's state" (no running `mdviewer`, invented files only, and every launch, install, upgrade or uninstall in
   Windows Sandbox, a VM or the separate Windows QA account, never on the owner's account; the owner's app data is

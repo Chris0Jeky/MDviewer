@@ -93,6 +93,9 @@ test("a keyboard-only walk reaches the bar, tabs, menu, panel and palette and re
   // Panel: Ctrl+B opens it; its tabs take focus by Tab; Ctrl+B closes it again.
   await page.keyboard.press("Control+b");
   await expect(page.locator("#shell-panel")).toBeVisible();
+  // The panel loads on first use and only then moves focus to its selected tab: wait for that,
+  // or an arrow key pressed while the panel is still loading lands nowhere.
+  await expect(page.locator('#shell-panel [role=tab][aria-selected="true"]')).toBeFocused();
   // With a file host the Library tab comes first (as on Windows); the next tab is the Outline.
   if (onBrowserHost()) await page.keyboard.press("ArrowRight");
   await expect(page.locator("#reader-outline a")).toHaveCount(2);
