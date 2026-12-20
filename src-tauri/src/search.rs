@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result};
@@ -140,6 +140,8 @@ struct Repo {
     root: PathBuf,
     origin: String,
     head: Option<Head>,
+    /// What git's index says of its Markdown files; read when first needed.
+    staged: OnceLock<Option<Arc<Staged>>>,
 }
 
 enum Git {
@@ -174,6 +176,8 @@ struct Head {
     /// Milliseconds since 1970, like file times.
     commit: i64,
     moved: i64,
+    /// Bytes in an object name: 20, or 32 in a SHA-256 repository.
+    hash: usize,
 }
 
 /// A checkout writes its files before it records the move, which keeps whole seconds only.
@@ -191,7 +195,99 @@ fn head(dir: &Path) -> Option<Head> {
     Some(Head {
         commit: signed_at(&text, "committer ")?,
         moved: last_move(&git)?,
+        hash: commit.len() / 2,
     })
+}
+
+/// The time (seconds and nanoseconds) and size git's index recorded for each Markdown file it
+/// tracks, by its path inside the checkout with `/`. Git records them when it writes or stages a
+/// file, so a file whose time and size still match was not changed since.
+type Staged = HashMap<String, (u32, u32, u32)>;
+
+/// A large repository's index runs to megabytes.
+const MAX_INDEX: u64 = 64 << 20;
+
+/// The index of the checkout at `root`, read once for each version of the file: a run of change
+/// notices must not read it again for every file.
+fn staged(root: &Path, hash: usize) -> Option<Arc<Staged>> {
+    type Cache = Mutex<HashMap<PathBuf, (u64, std::time::SystemTime, Arc<Staged>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let file = root.join(".git").join("index");
+    let metadata = fs::symlink_metadata(&file).ok()?;
+    let stamp = (metadata.len(), metadata.modified().ok()?);
+    let cache = CACHE.get_or_init(Default::default);
+    let known = cache.lock().ok()?.get(root).cloned();
+    if let Some((size, at, staged)) = known {
+        if (size, at) == stamp {
+            return Some(staged);
+        }
+    }
+    let staged = Arc::new(read_index(&git_bytes(&file, 0, MAX_INDEX)?, hash)?);
+    let mut cache = cache.lock().ok()?;
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(root.to_path_buf(), (stamp.0, stamp.1, staged.clone()));
+    Some(staged)
+}
+
+/// Git's index file, versions 2 to 4: a header, then for each file its stat data, object name,
+/// flags and path.
+fn read_index(bytes: &[u8], hash: usize) -> Option<Staged> {
+    let number = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    if bytes.get(..4)? != b"DIRC" {
+        return None;
+    }
+    let version = number(4)?;
+    if !(2..=4).contains(&version) {
+        return None;
+    }
+    let mut files = Staged::new();
+    let (mut at, mut previous) = (12, Vec::new());
+    for _ in 0..number(8)? {
+        let start = at;
+        let (seconds, nanos, size) = (number(at + 8)?, number(at + 12)?, number(at + 36)?);
+        at += 40 + hash;
+        let flags = u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+        at += 2;
+        if version >= 3 && flags & 0x4000 != 0 {
+            at += 2;
+        }
+        let end = at + bytes.get(at..)?.iter().position(|b| *b == 0)?;
+        let name = if version == 4 {
+            // How many bytes of the previous path to drop, then the rest of this one.
+            let mut byte = *bytes.get(at)?;
+            let (mut drop, mut used) = (u64::from(byte & 0x7f), 1);
+            while byte & 0x80 != 0 {
+                byte = *bytes.get(at + used)?;
+                drop = (drop + 1).checked_shl(7)? | u64::from(byte & 0x7f);
+                used += 1;
+            }
+            let end = at + used + bytes.get(at + used..)?.iter().position(|b| *b == 0)?;
+            let keep = previous.len().checked_sub(usize::try_from(drop).ok()?)?;
+            let mut name = previous[..keep].to_vec();
+            name.extend_from_slice(&bytes[at + used..end]);
+            at = end + 1;
+            name
+        } else {
+            // Padded with NULs to a multiple of eight bytes.
+            let name = bytes[at..end].to_vec();
+            at = start + ((end - start + 8) & !7);
+            name
+        };
+        // Stage 0: not part of a merge conflict.
+        if flags & 0x3000 == 0 {
+            if let Ok(text) = std::str::from_utf8(&name) {
+                if is_markdown(Path::new(text)) {
+                    files.insert(text.to_string(), (seconds, nanos, size));
+                }
+            }
+        }
+        previous = name;
+    }
+    Some(files)
 }
 
 /// A full object name in hex, in lower case.
@@ -374,6 +470,7 @@ fn git(dir: &Path, marker_is_dir: bool) -> Git {
             root: dir.to_path_buf(),
             origin,
             head: head(dir),
+            staged: OnceLock::new(),
         })
     }))
 }
@@ -815,9 +912,36 @@ fn lines(text: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
 /// nobody changed since, the time of its commit (or its own, if older); otherwise its own time.
 fn version(file: &Found) -> i64 {
     let at = file.modified.min(now_ms() as i64);
-    match file.repo.as_ref().and_then(|repo| repo.head) {
-        Some(head) if file.modified <= head.moved + CHECKOUT_SLACK => head.commit.min(at),
-        _ => at,
+    let Some((repo, head)) = file.repo.as_ref().and_then(|r| Some((r, r.head?))) else {
+        return at;
+    };
+    // Staged later than the last checkout: newer than its commit.
+    if file.modified > head.moved + CHECKOUT_SLACK {
+        return at;
+    }
+    let staged = repo.staged.get_or_init(|| staged(&repo.root, head.hash));
+    let inside = file.path.strip_prefix(&repo.root).ok().map(|inside| {
+        let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
+    });
+    let recorded = staged
+        .as_ref()
+        .zip(inside)
+        .and_then(|(staged, inside)| staged.get(&inside).copied());
+    // Git keeps the size in 32 bits, and some builds keep whole seconds only.
+    let unchanged = recorded.is_some_and(|(seconds, nanos, size)| {
+        let written = i64::from(seconds) * 1_000 + i64::from(nanos / 1_000_000);
+        size == file.size as u32
+            && if nanos == 0 {
+                file.modified.div_euclid(1_000) == i64::from(seconds)
+            } else {
+                file.modified == written
+            }
+    });
+    if unchanged {
+        head.commit.min(at)
+    } else {
+        at
     }
 }
 
@@ -982,16 +1106,52 @@ pub struct Hit {
     pub changed: u64,
 }
 
-/// Each document once, at the file that stands for it. A file of which another clone has a newer
-/// version is outdated; a document with only outdated files is left out. Newer is by `version`,
-/// not by the document's `changed`: a fresh clone of older text has new files.
+/// Each document once, at the file that stands for it, among the files inside the pinned folders
+/// `:pins` names (all files when it is NULL). A file of which another clone has a newer version is
+/// outdated; a document with only outdated files is left out. Newer is by `version`, not by the
+/// document's `changed`: a fresh clone of older text has new files.
 const HIT: &str = "d.title, d.changed, f.path
     FROM docs d JOIN files f ON f.id=(
         SELECT id FROM (
-            SELECT m.id, m.key<>d.key AS other FROM files m WHERE m.doc=d.id AND NOT EXISTS(
+            SELECT m.id, m.key<>d.key AS other FROM files m
+            WHERE m.doc=d.id AND (PINNED m) AND NOT EXISTS(
                 SELECT 1 FROM files g
-                WHERE g.twin=m.twin AND g.doc<>m.doc AND (g.version, g.doc)>(m.version, m.doc)))
+                WHERE g.twin=m.twin AND g.doc<>m.doc AND (PINNED g)
+                    AND (g.version, g.doc)>(m.version, m.doc)))
         ORDER BY other, id LIMIT 1)";
+
+/// `PINNED x`: the file `x` is inside one of the folders `:pins` names, a JSON list of `seen_key`
+/// prefixes that end in a separator.
+fn pinned_sql(sql: &str) -> String {
+    let mut out = sql.to_string();
+    for alias in ["m", "g"] {
+        out = out.replace(
+            &format!("PINNED {alias}"),
+            &format!(
+                ":pins IS NULL OR EXISTS(SELECT 1 FROM json_each(:pins) p
+                     WHERE substr({alias}.key, 1, length(p.value))=p.value)"
+            ),
+        );
+    }
+    out
+}
+
+/// The pinned folders as `:pins`: `None` lists every file of the index.
+fn pins_param(pins: Option<&[PathBuf]>) -> Option<String> {
+    pins.map(|roots| {
+        let prefixes: Vec<String> = roots
+            .iter()
+            .map(|root| {
+                let mut key = seen_key(root);
+                if !key.ends_with(std::path::is_separator) {
+                    key.push(std::path::MAIN_SEPARATOR);
+                }
+                key
+            })
+            .collect();
+        serde_json::to_string(&prefixes).expect("a list of strings")
+    })
+}
 
 fn hit(row: &rusqlite::Row) -> Result<Hit> {
     Ok(Hit {
@@ -1001,19 +1161,20 @@ fn hit(row: &rusqlite::Row) -> Result<Hit> {
     })
 }
 
-/// Documents by the time their text last changed, newest first, each once. `keep` filters;
-/// `None` from it ends the list.
+/// Documents by the time their text last changed, newest first, each once, of those with a file in
+/// `pins` (`None`: all). `keep` filters; `None` from it ends the list.
 pub fn newest(
     db: &Connection,
     reports_only: bool,
     limit: usize,
+    pins: Option<&[PathBuf]>,
     mut keep: impl FnMut(&Hit) -> Option<bool>,
 ) -> Result<Vec<Hit>> {
     let filter = if reports_only { "WHERE d.report" } else { "" };
-    let mut query = db.prepare_cached(&format!(
+    let mut query = db.prepare_cached(&pinned_sql(&format!(
         "SELECT {HIT} {filter} ORDER BY d.changed DESC, d.id"
-    ))?;
-    let mut rows = query.query([])?;
+    )))?;
+    let mut rows = query.query(rusqlite::named_params! {":pins": pins_param(pins)})?;
     let mut hits = Vec::new();
     while hits.len() < limit {
         let Some(row) = rows.next()? else { break };
@@ -1082,34 +1243,37 @@ impl Query {
     }
 }
 
-/// The best matches first, each document once, of those `keep` accepts.
+/// The best matches first, each document once, of those with a file in `pins` (`None`: all).
 pub fn find(
     db: &Connection,
     query: &Query,
     limit: usize,
-    keep: impl Fn(&Hit) -> bool,
+    pins: Option<&[PathBuf]>,
 ) -> Result<Vec<Hit>> {
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    // Words in the name and title count most, then headings, then folders and the text.
-    let mut statement = db.prepare_cached(&format!(
+    // Words in the name and title count most, then headings, then folders and the text. Documents
+    // outside the pins are left out before the best are chosen, so they take no place among them.
+    let mut statement = db.prepare_cached(&pinned_sql(&format!(
         "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
-             FROM words WHERE words MATCH ?1 ORDER BY score LIMIT ?2)
+             FROM words WHERE words MATCH :query
+                 AND EXISTS(SELECT 1 FROM files m WHERE m.doc=words.rowid AND (PINNED m))
+             ORDER BY score LIMIT :limit)
          SELECT {HIT} JOIN best b ON b.id=d.id ORDER BY b.score"
-    ))?;
+    )))?;
     // More than asked for: outdated versions among them drop out.
-    let rows = statement.query_map(params![query.expression(), (limit * 3) as i64], hit)?;
-    let mut hits = Vec::new();
-    for hit in rows {
-        let hit = hit?;
-        if hits.len() == limit {
-            break;
-        }
-        if keep(&hit) {
-            hits.push(hit);
-        }
-    }
+    let mut hits: Vec<Hit> = statement
+        .query_map(
+            rusqlite::named_params! {
+                ":query": query.expression(),
+                ":limit": (limit * 3) as i64,
+                ":pins": pins_param(pins),
+            },
+            hit,
+        )?
+        .collect::<Result<_>>()?;
+    hits.truncate(limit);
     Ok(hits)
 }
 

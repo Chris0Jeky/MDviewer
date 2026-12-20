@@ -43,7 +43,7 @@ impl World {
         sync(&mut self.db, roots, &free(&NO_STOP)).unwrap()
     }
     fn find(&self, text: &str) -> Vec<String> {
-        names(&find(&self.db, &Query::parse(text), 20, |_| true).unwrap())
+        names(&find(&self.db, &Query::parse(text), 20, None).unwrap())
     }
     /// Is this lower-case word anywhere in the database file?
     fn file_holds(&self, word: &str) -> bool {
@@ -54,7 +54,7 @@ impl World {
             .any(|part| part == word.as_bytes())
     }
     fn newest(&self, reports: bool) -> Vec<String> {
-        names(&newest(&self.db, reports, 100, |_| Some(true)).unwrap())
+        names(&newest(&self.db, reports, 100, None, |_| Some(true)).unwrap())
     }
 }
 
@@ -328,7 +328,7 @@ fn a_copy_of_an_outdated_version_elsewhere_stays_listed() {
     let copy = world.write("other/copy.md", "# Skill\n\nold tulip", 6);
     world.write("two/skill.md", "# Skill\n\nnew tulip", 9);
     world.sync();
-    let hits = find(&world.db, &Query::parse("old "), 20, |_| true).unwrap();
+    let hits = find(&world.db, &Query::parse("old "), 20, None).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, copy);
     let mut listed = world.newest(false);
@@ -356,10 +356,10 @@ fn clones_of_one_repository_show_the_newest_version_once() {
     let new = world.write("two/plan.md", "# Plan\n\nnew tulip", 9);
     world.write("three/plan.md", "# Plan\n\nanother tulip", 7);
     world.sync();
-    let hits = find(&world.db, &Query::parse("plan tulip "), 20, |_| true).unwrap();
+    let hits = find(&world.db, &Query::parse("plan tulip "), 20, None).unwrap();
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().any(|hit| hit.path == new));
-    let list = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    let list = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert_eq!((list.len(), &list[0].path), (2, &new));
     assert!(
         world.find("old ").is_empty(),
@@ -508,7 +508,7 @@ fn reads_odd_files_and_stores_no_document_text() {
     assert_eq!(world.find("pelican"), ["wide.md"]);
     assert_eq!(world.find("ostrich"), ["bad.md"]);
     assert!(world.find("marmot").is_empty());
-    let hits = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    let hits = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert!(hits.iter().any(|hit| hit.title == "Real title"));
     world.write("secret.md", "# S\n\nUNUSUALWORD followed-by other", 6);
     world.sync();
@@ -708,7 +708,7 @@ fn measure_real_folders() {
         for question in &ask {
             let start = Instant::now();
             let query = Query::parse(question["q"].as_str().unwrap());
-            let hits = find(&reader, &query, 20, |_| true).unwrap();
+            let hits = find(&reader, &query, 20, None).unwrap();
             times.push(start.elapsed());
             answers.push(hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>());
         }
@@ -725,7 +725,7 @@ fn measure_real_folders() {
         }
     }
     let start = Instant::now();
-    let list = newest(&reader, true, 200, |_| Some(true)).unwrap();
+    let list = newest(&reader, true, 200, None, |_| Some(true)).unwrap();
     eprintln!("newest {} reports: {:?}", list.len(), start.elapsed());
 }
 
@@ -845,6 +845,44 @@ fn a_fresh_clone_of_older_text_does_not_hide_the_newest_version() {
     git(&origin, None, &["repack", "-adq"]);
     git(&origin, None, &["pack-refs", "--all"]);
     assert!(!origin.join(".git/refs/heads/main").exists());
+    // Git's index, in its plain and its compressed form (version 4).
+    let staging = world.dir.path().join("staging");
+    fs::create_dir_all(staging.join("docs/notes")).unwrap();
+    git(&staging, None, &["init", "-q"]);
+    let files = [
+        ("docs/notes/a.md", "a"),
+        ("docs/notes/ab.md", "ab"),
+        ("readme.md", "abc"),
+        ("x.txt", "x"),
+    ];
+    for (name, text) in files {
+        fs::write(staging.join(name), text).unwrap();
+    }
+    git(&staging, None, &["add", "."]);
+    for version in ["2", "4"] {
+        git(
+            &staging,
+            None,
+            &["update-index", "--index-version", version],
+        );
+        let index = fs::read(staging.join(".git/index")).unwrap();
+        let mut sizes: Vec<_> = read_index(&index, 20)
+            .unwrap()
+            .into_iter()
+            .map(|(name, entry)| (name, entry.2))
+            .collect();
+        sizes.sort();
+        let want = [
+            ("docs/notes/a.md", 1),
+            ("docs/notes/ab.md", 2),
+            ("readme.md", 3),
+        ];
+        assert_eq!(
+            sizes,
+            want.map(|(name, size)| (name.to_string(), size)),
+            "version {version}"
+        );
+    }
     assert_eq!(head(&origin).map(|head| head.commit), Some(june_2021));
     let origin_text = origin.to_string_lossy().into_owned();
     git(&world.root(), None, &["clone", "-q", &origin_text, "one"]);
@@ -854,7 +892,7 @@ fn a_fresh_clone_of_older_text_does_not_hide_the_newest_version() {
     let two = world.root().join("two");
     git(&two, None, &["checkout", "-q", &older]);
     world.sync();
-    let shown = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    let shown = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert_eq!(shown.len(), 1);
     assert!(
         shown[0].path.starts_with(world.root().join("one")),
@@ -865,11 +903,11 @@ fn a_fresh_clone_of_older_text_does_not_hide_the_newest_version() {
         world.find("old ").is_empty(),
         "the clone of the older commit is hidden"
     );
-    // An edit made after the checkout is newer than any commit.
+    // An edit made right after the checkout, at a time git could have written the file, is newer
+    // than any commit: git's index shows that git did not write it.
     let edited = two.join("plan.md");
     fs::write(&edited, "# Plan\n\nnewest tulip").unwrap();
-    set_time(&edited, SystemTime::now() + Duration::from_secs(120));
     world.sync();
-    let shown = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    let shown = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert_eq!((shown.len(), &shown[0].path), (1, &edited));
 }

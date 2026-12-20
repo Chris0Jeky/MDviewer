@@ -32,9 +32,10 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    lost notice (its notice buffer can overflow without a signal), so the walk on time is what catches up.
 4. **Each document once.** Files with the same text are one document. Two clones of one repository
    (same `origin`) show the newest version of each file, in the list and in a search; a copy outside those clones
-   stays listed whatever its version. Git dates every file it writes by the checkout, so a file not
-   changed since the clone's last checkout counts as written when its commit was made; an edit made
-   after that counts by its own time. Of several
+   stays listed whatever its version. Git dates every file it writes by the checkout, so a file git
+   wrote and nobody changed since (its time and size still match git's index, and it is not newer
+   than the clone's last checkout) counts as written when its commit was made; any other file counts
+   by its own time. Of several
    copies, one named or filed as a report stands for the document. Linked git worktrees, dependency, build,
    archive and backup folders, symbolic links and cloud files not on this PC are skipped. A folder
    the reader pins is always read, whatever its name.
@@ -48,8 +49,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    So it is off by default and deleted by Turn off and Clear library. The words of an edited or
    deleted document stay in the file until the word index is merged: at the end of every walk, and
    once the indexer has had nothing to do for 30 seconds (at most once every ten minutes, because a
-   merge rewrites the whole index). Unpinning a folder leaves its documents out of the list and the
-   search at once and removes their words at the walk it starts.
+   merge rewrites the whole index). Unpinning a folder leaves its files out of the list and the
+   search at once (another pinned copy then stands for a document) and removes their words at the
+   walk it starts.
 6. **The webview sends no path.** Results carry opaque library ids and open through
    `library_open`. An id opens only while its file is a library entry or inside a pinned folder.
    Titles, names and snippets reach the page through `textContent`.
@@ -103,8 +105,9 @@ changed file, because it writes a segment per commit.
 ## Known limits
 
 - A clone whose log of checkouts is empty (logs turned off, or emptied by `git gc` when its checkout
-  has not moved for 90 days), or whose commit is stored as a change to another object, is compared by
-  file times, so a fresh checkout of older text there can still stand for the document.
+  has not moved for 90 days), whose index cannot be read, or whose commit is stored as a change to
+  another object, is compared by file times, so a fresh checkout of older text there can still stand
+  for the document. A change staged before the clone's last checkout counts as that commit's text.
 - A linked worktree is not listed unless it is pinned itself, so a document that exists only there is not found, and a
   checkout that is behind its remote shows its older text.
 - The OS refuses to eject a removable drive while a pinned folder on it is being watched.

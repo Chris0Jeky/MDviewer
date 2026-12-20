@@ -530,24 +530,25 @@ fn choose(
         baseline: search::baseline(db)?,
     };
     // An unpinned folder stays in the index until the indexer next runs, which may be in a later
-    // run of the app: its documents are left out at once.
-    let roots: Vec<String> = roots.iter().map(|root| seen_key(root)).collect();
-    let pinned = |hit: &Hit| {
-        let key = seen_key(&hit.path);
-        roots.iter().any(|root| Path::new(&key).starts_with(root))
-    };
+    // run of the app: its files are left out at once, and another copy stands for the document.
+    let pins = Some(roots);
     let query = Query::parse(text);
     let hits = if text.trim().is_empty() {
-        search::newest(db, filter == Filter::Reports, limit, |hit| match filter {
-            _ if !pinned(hit) => Some(false),
-            // Newest first: nothing older than the baseline can be unread.
-            Filter::Unread if hit.changed <= reading.baseline => None,
-            Filter::Unread => Some(!reading.mark(hit).is_empty()),
-            _ => Some(true),
-        })?
+        search::newest(
+            db,
+            filter == Filter::Reports,
+            limit,
+            pins,
+            |hit| match filter {
+                // Newest first: nothing older than the baseline can be unread.
+                Filter::Unread if hit.changed <= reading.baseline => None,
+                Filter::Unread => Some(!reading.mark(hit).is_empty()),
+                _ => Some(true),
+            },
+        )?
     } else {
         // Every document counts in a search: the filters belong to the list.
-        search::find(db, &query, limit, pinned)?
+        search::find(db, &query, limit, pins)?
     };
     Ok(hits
         .into_iter()
@@ -730,7 +731,7 @@ mod tests {
             wait("the first index", &|| lock(checked).is_some());
             let reader = search::open_reader(file).unwrap();
             let finds = |text: &str| {
-                !search::find(&reader, &Query::parse(text), 5, |_| true)
+                !search::find(&reader, &Query::parse(text), 5, None)
                     .unwrap()
                     .is_empty()
             };
@@ -866,7 +867,7 @@ mod tests {
             std::fs::remove_file(docs.join("a.md")).unwrap();
             let removed = indexed
                 && until(&|| {
-                    search::find(&reader, &Query::parse("kookaburra"), 5, |_| true)
+                    search::find(&reader, &Query::parse("kookaburra"), 5, None)
                         .unwrap()
                         .is_empty()
                 });
@@ -894,6 +895,20 @@ mod tests {
             )
             .unwrap();
         }
+        // One text in both folders: the copy that stands for it is in the folder to be unpinned.
+        let set = |path: &Path, at: u64| {
+            std::fs::write(path, "# copied\n\nshared").unwrap();
+            let at = std::time::UNIX_EPOCH + Duration::from_secs(at);
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        set(&gone.join("copied.md"), 2_000_000_000);
+        set(&kept.join("copied.md"), 1_000_000_000);
+        // More matches in the folder to be unpinned than a search looks at.
+        for n in 0..40 {
+            std::fs::write(gone.join(format!("zebu{n}.md")), format!("# zebu {n}")).unwrap();
+        }
+        std::fs::write(kept.join("note.md"), "# note\n\nOne zebu.").unwrap();
         let mut db = search::open(&dir.path().join("index.db")).unwrap();
         let both = [kept.clone(), gone.clone()];
         search::sync(&mut db, &both, &control(&AtomicBool::new(false))).unwrap();
@@ -906,11 +921,11 @@ mod tests {
             names.sort();
             names
         };
-        assert_eq!(names("", &both), ["one", "two"]);
-        assert_eq!(names("shared", &both), ["one", "two"]);
+        assert_eq!(names("shared", &both), ["copied", "one", "two"]);
         let still = [kept.clone()];
-        assert_eq!(names("", &still), ["one"]);
-        assert_eq!(names("shared", &still), ["one"]);
+        assert_eq!(names("", &still), ["copied", "note", "one"]);
+        assert_eq!(names("shared", &still), ["copied", "one"]);
+        assert_eq!(names("zebu", &still), ["note"]);
         assert!(names("", &[]).is_empty());
     }
 
