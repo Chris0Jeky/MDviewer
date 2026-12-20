@@ -161,6 +161,30 @@ A box is ticked in #169 only when every one of its rows passed.
 Not verified (no agent can check it; owner decision 2026-11-13 not to be asked): a physical
 printer; the quality of real Narrator speech.
 
+## #302 — Close during a slow start (Windows)
+
+Charter (30 min), in the separate Windows QA account only: on the newest green Windows build, measure how long
+a close takes when it arrives in the first 500 ms of a launch, while the webview is still starting. Measure as
+[#297](https://github.com/Chris0Jeky/MDviewer/pull/297) did: from process start, PowerShell 5.1 with UI Automation
+polling every 50 ms; send the close (WM_CLOSE to the main window, or the window's Close through UI Automation)
+and time until the process has exited. Invented files only.
+
+Why it matters: since #305 the page registers its close handler first, so a close during start-up still checks
+unsaved work and saves the session. While that handler is registered, the host waits for the page to answer a
+close, so start-up work that keeps the page busy could delay it. The owner once saw over 2 s; #297 measured
+under 100 ms every time.
+
+| # | Step | Strongest check | Coverage | Latest result |
+| --- | --- | --- | --- | --- |
+| 1 | Cold launch with no file, close at 100, 300 and 500 ms after process start (5 runs each) | none in CI | none | not run |
+| 2 | Launch with a large invented Markdown file (the corpus's 600-line checklist), close at the same times | none in CI | none | not run |
+| 3 | Launch with "Reopen last session" on and several invented files in the session, close at the same times | none in CI | none | not run |
+| 4 | Dark theme (`AppsUseLightTheme` 0): no white frame before the first content | `startup_background_uses_light_only_for_value_one` (Rust, #304) | partial (the colour choice, not the paint) | not run |
+
+Pass: every close exits in under 1 s and no white frame shows (the #302 acceptance). A close slower than 1 s
+reopens #302 with the timings, the scenario and the build; the fix then belongs to the Core lane and must keep
+#305's unsaved-work check.
+
 ## Planned charters (features not shipped yet)
 
 Each runs on the first green build after its lane reports the merge and names the PR.
