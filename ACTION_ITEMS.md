@@ -42,6 +42,13 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## Current State (snapshot)
 
+- **2026-12-20 (owner Q&A)** — The owner confirmed **AI-9 is done** (`production` set up; merges go live with no approval step, as intended) and
+  decided **1.0 ships unsigned** (#169 signing). Crash recovery R3
+  ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) passed two independent reviews and merged as `4b02379`; no
+  Windows release is cut with R3 unless R4 (restore) is in it. The inbox question on search by meaning was
+  answered **"Start it now"** in chat; the agent-hq decision record still needs that answer (this list is
+  generated from it). **OPEN owner items: AI-14** (create the QA account; until then no native check runs on
+  your own account). Delegated, not accepted: as below.
 - **2026-12-20 (release workflow)** — the 1.0 preparation
   [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) is merged (merge commit `f685cc7`), not tagged or released. The release
   workflow is now `docs/RELEASE.md` with the template `docs/RELEASE_CHECKLIST.md`. The owner-state rule lives only in
@@ -364,10 +371,6 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## OPEN items
 
-- **#169 (signing box) — Decide code-signing and distribution policy before a public release.** PARKED
-  until a public release is planned. Owner decision only; agents prepare the options when asked.
-  Track it in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
-
 - **AI-14 — Create a separate Windows account for agent QA (one-time).** Added 2026-12-20 (release-workflow
   review of [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) and #417). Agents never launch, install or
   uninstall MDviewer on your own Windows account, and never move, copy or delete your
@@ -386,26 +389,6 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
   4. Create `C:\Users\Public\mdviewer-qa\` for the builds agents test, so that account can read them.
   5. When you want a native check, sign in to that account and start the agent session there (agents cannot
      act in it from your own session). Reply "AI-14 is done" once steps 1 to 4 are in place.
-
-- **AI-9 — Harden the `production` environment before the first live automated deploy.**
-  `.github/workflows/deploy.yml` has only run as `dry_run`. The old PR #116 path
-  created an **unprotected** `production` environment; PR #126 now isolates dry runs
-  from environments/credentials and transfers the exact tested artifact. Real dry
-  acceptance passed on 2026-10-02 (runs 37075799089 and 37076144920), with live jobs
-  skipped, no pending approvals or new production records. The in-workflow main-only
-  guard is not a control (a dispatch runs the workflow file from its own branch), so the
-  environment settings are what keep the Cloudflare token off other branches. Full
-  steps: docs/DEPLOYMENT.md "Automated deploy".
-  1. GitHub → Settings → Environments → `production` (create it if absent).
-  2. Deployment branches and tags → Selected branches → add `main` only.
-  3. Required reviewers → add yourself (live runs wait; the separate dry job has no environment).
-  4. Environment secrets → add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-     If you already added them as repository secrets, delete those copies.
-  5. Actions → Deploy → Run workflow on a reviewed branch or `main` with `dry_run=true`;
-     confirm it goes green without production approval or a new deployment record.
-     Then run once live from `main`, approve, and run the live smoke in
-     docs/DEPLOYMENT.md.
-  6. Reply "AI-9 is done" (or report what failed).
 
 ## Delegated to agent QA (owner decision 2026-11-13)
 
@@ -597,6 +580,16 @@ says when a delegated item closes.
 
 
 ## Completed log
+
+- **AI-9 — Harden the `production` environment before the first live automated deploy** — DONE
+  2026-12-20. The owner confirmed in chat that `production` is set up (main only, the two Cloudflare
+  secrets). Every merge to `main` now deploys (#445) with **no required reviewer**: the owner confirmed
+  that going live on merge is intended, as `docs/DEPLOYMENT.md` says. First such deploy: run
+  50672511599 for `4b02379` (#446), uploaded 19 s after its tests passed, success.
+
+- **#169 (signing box) — Code-signing and distribution policy** — DECIDED 2026-12-20. The owner chose to
+  ship 1.0 unsigned: the release notes document the SmartScreen unknown-publisher prompt, and signing is
+  revisited if it gets in real users' way. The #169 hands-on boxes stay delegated to agent QA.
 
 - **AI-5 — Enable mechanical merge protection for `main`** — DONE 2026-07-24. User confirmed the
   relaxed solo-owner profile: PR + exact named checks + conversation resolution, zero required
