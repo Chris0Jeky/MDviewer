@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import type { Page } from "@playwright/test";
 import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
 

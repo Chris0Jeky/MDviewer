@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
 
 test("Find keyboard navigation retains query focus and replacements keep native undo/redo", async ({ page }) => {

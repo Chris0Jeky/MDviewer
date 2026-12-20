@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import { loadMarkdownIntoApp } from "../helpers/pagedDom";
 
 // Native undo is a browser contract: jsdom cannot establish these guarantees.

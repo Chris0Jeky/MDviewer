@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import { placeSource } from "../helpers/sourcePosition";
 import { loadFilesIntoApp, waitForPagination } from "../helpers/pagedDom";
 

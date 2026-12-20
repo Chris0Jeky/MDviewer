@@ -1,4 +1,5 @@
-import { test, expect, type Frame, type Page } from "@playwright/test";
+import { expect, type Frame, type Page } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import { writeFile } from "node:fs/promises";
 import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
 import { placeSource } from "../helpers/sourcePosition";
@@ -126,7 +127,9 @@ for (const layout of layouts) {
       expect(await sourcePosition(page)).toEqual(before);
       expect(await focusPreserved()).toBe(true);
       releaseRest();
-      await downloaded;
+      // Wait for the file itself, not only the event: Firefox closing a context with a download
+      // still being written hung teardown for 60 s on a Windows runner (#363).
+      await (await downloaded).path();
       await expect(strip).toHaveAttribute("data-phase", "download-requested");
       await expect(live).toHaveText("PDF download requested.");
       await expect(page.locator(".export-secondary")).toBeEnabled();
@@ -174,7 +177,7 @@ test("failed PDF capture exposes failure and a successful retry clears it", asyn
   await page.unroute("**/assets/*.css");
   const downloaded = page.waitForEvent("download");
   await page.evaluate(() => { void window.__mdviewer!.exportPdf(); });
-  await downloaded;
+  await (await downloaded).path(); // the file, not only the event (#363)
   await expect(page.locator("#app > #export-status > #export-status-live")).toHaveText("PDF download requested.");
   await expect(page.locator("#error-card")).toBeHidden();
   await expect(page.locator(".export-secondary")).toBeEnabled();

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
 
 test.beforeEach(async ({ browser, browserName }, info) => {
