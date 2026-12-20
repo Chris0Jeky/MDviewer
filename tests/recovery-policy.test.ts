@@ -354,6 +354,25 @@ const TRANSITIONS: Row[] = [
       expect(h.write().carried).toEqual([]);
     },
   },
+  {
+    transition: "rewrite writes one generation with the same content, and nothing while off or exiting",
+    plan: "Plan, Restore UX: damaged entries are discarded by a generation without them",
+    run(h) {
+      h.policy.rewrite();
+      expect(h.policy.next()).toEqual({ kind: "off" });
+      h.policy.enable();
+      h.policy.discovered([{ recoveryId: "old1", bytes: 5 }]);
+      expect(h.policy.next()).toEqual({ kind: "idle" });
+      h.policy.rewrite();
+      const ticket = h.write();
+      expect(ticket.carried).toEqual(["old1"]);
+      expect(ticket.documents).toEqual([]);
+      expect(h.policy.next()).toEqual({ kind: "idle" });
+      h.policy.cleanExit();
+      h.policy.rewrite();
+      expect(h.policy.next()).toEqual({ kind: "off" });
+    },
+  },
   // --- clean exit ----------------------------------------------------------------------
   {
     transition: "clean exit drops this run's documents and carries undecided entries",

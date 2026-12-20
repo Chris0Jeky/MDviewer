@@ -29,6 +29,18 @@ export interface RecoveryOffer extends RecoveryEntryMeta {
   old: boolean;
 }
 
+/**
+ * The name a restored copy opens under (owner decision 3): `notes.md` → `notes (recovered).md`, keeping the
+ * extension so a data file opens as its kind; a name that is only an extension gets `Untitled`; an
+ * already-recovered name is kept as it is.
+ */
+export function recoveredName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  const [base, ext] = dot >= 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  if (base.endsWith(" (recovered)")) return name;
+  return `${base || "Untitled"} (recovered)${ext}`;
+}
+
 /** Entries older than this since their last snapshot are flagged (owner decision 4). */
 export const RECOVERY_REMINDER_MS = 7 * 24 * 60 * 60 * 1000;
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RecoveryWriter, utf8Length, type RecoveryCondition, type RecoveryDocument } from "../src/desktop/recovery/writer";
+import { RecoveryWriter, recoveredName, utf8Length, type RecoveryCondition, type RecoveryDocument } from "../src/desktop/recovery/writer";
 import type { RecoveryCommitResult, RecoveryHost, RecoveryStageDocument, RecoveryStageResult, RecoveryStatus } from "../src/desktop/native";
 
 /**
@@ -461,6 +461,14 @@ describe("recovery writer (R3)", () => {
       await t.writer.finalize();
       expect(latest(t.host)).toEqual({ documents: [], carried: ["old1", "new1"] });
     });
+  });
+
+  it("names a restored copy beside its original, keeping the extension", () => {
+    expect(recoveredName("notes.md")).toBe("notes (recovered).md");
+    expect(recoveredName("data.v2.json")).toBe("data.v2 (recovered).json");
+    expect(recoveredName("README")).toBe("README (recovered)");
+    expect(recoveredName(".md")).toBe("Untitled (recovered).md");
+    expect(recoveredName("notes (recovered).md")).toBe("notes (recovered).md");
   });
 
   it("counts UTF-8 bytes the way the native store does", () => {

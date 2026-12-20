@@ -28,7 +28,7 @@ import { mountSelectionCopy } from "./reader/copy";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
 import { setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
-import { RecoveryWriter, type RecoveryCondition } from "./recovery/writer";
+import { RecoveryWriter, recoveredName, type RecoveryCondition } from "./recovery/writer";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
 import { downloadMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
@@ -213,13 +213,6 @@ recoveredAnnounce.className = "recovered-work-announce";
 recoveredAnnounce.setAttribute("role", "status");
 recoveredAnnounce.setAttribute("aria-atomic", "true");
 document.body.append(recoveredWork, recoveredAnnounce);
-/** `notes.md` → `notes (recovered).md`, keeping the extension so the copy opens as the same kind. */
-function recoveredName(name: string): string {
-  const dot = name.lastIndexOf(".");
-  const [base, ext] = dot >= 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  if (base.endsWith(" (recovered)")) return name;
-  return `${base || "Untitled"} (recovered)${ext}`; // `.md` alone keeps its kind: `Untitled (recovered).md`
-}
 function recoveredWhen(ms: number): string {
   const when = new Date(ms);
   const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -285,7 +278,8 @@ function renderRecoveredWork(): void {
     note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `;
     note.append(button("Discard", "recovered-work-discard-damaged", `Discard ${damaged === 1 ? "the copy" : "the copies"} that could not be read`, () => {
       recoveryWriter?.discardDamaged();
-      recoveredAnnounce.textContent = "Unreadable copies discarded.";
+      // Removed by the next generation written (a refused write is reported as a pause).
+      recoveredAnnounce.textContent = "Unreadable copies will be removed the next time recovery saves.";
     }));
     parts.push(note);
   }
