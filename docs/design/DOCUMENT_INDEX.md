@@ -49,9 +49,10 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    So it is off by default and deleted by Turn off and Clear library. The words of an edited or
    deleted document stay in the file until the word index is merged: at the end of every walk, and
    once the indexer has had nothing to do for 30 seconds (at most once every ten minutes, because a
-   merge rewrites the whole index). Unpinning a folder leaves its files out of the list and the
-   search at once (another pinned copy then stands for a document) and removes their words at the
-   walk it starts.
+   merge rewrites the whole index). The merged index replaces the old one only once no search
+   holds an older view of it; until then the next merge tries again. Unpinning a folder leaves its
+   files out of the list and the search at once (another pinned copy then stands for a document)
+   and removes their words at the walk it starts.
 6. **The webview sends no path.** Results carry opaque library ids and open through
    `library_open`. An id opens only while its file is a library entry or inside a pinned folder.
    Titles, names and snippets reach the page through `textContent`.
@@ -108,6 +109,12 @@ changed file, because it writes a segment per commit.
   has not moved for 90 days), whose index cannot be read, or whose commit is stored as a change to
   another object, is compared by file times, so a fresh checkout of older text there can still stand
   for the document. A change staged before the clone's last checkout counts as that commit's text.
+- A clone's files count by the time of its current commit, not of the last commit that changed each
+  file. Of two clones that went separate ways, one that kept an older version of a file but committed
+  something else later counts as newer for that file.
+- Until the walk that unpinning starts has run, a document whose name and folders were taken from a
+  copy in the unpinned folder is still found by those words; it is shown at its copy in a pinned
+  folder.
 - A linked worktree is not listed unless it is pinned itself, so a document that exists only there is not found, and a
   checkout that is behind its remote shows its older text.
 - The OS refuses to eject a removable drive while a pinned folder on it is being watched.

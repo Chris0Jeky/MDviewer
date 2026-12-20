@@ -206,6 +206,10 @@ type Staged = HashMap<String, (u32, u32, u32)>;
 
 /// A large repository's index runs to megabytes.
 const MAX_INDEX: u64 = 64 << 20;
+/// A path git would never write, and how much of the index's paths are kept: an index whose
+/// compressed paths (version 4) would expand beyond these is not used, and file times decide.
+const MAX_PATH: usize = 4_096;
+const MAX_KEPT: usize = 16 << 20;
 
 /// The index of the checkout at `root`, read once for each version of the file: a run of change
 /// notices must not read it again for every file.
@@ -245,7 +249,7 @@ fn read_index(bytes: &[u8], hash: usize) -> Option<Staged> {
         return None;
     }
     let mut files = Staged::new();
-    let (mut at, mut previous) = (12, Vec::new());
+    let (mut at, mut previous, mut kept) = (12, Vec::new(), 0);
     for _ in 0..number(8)? {
         let start = at;
         let (seconds, nanos, size) = (number(at + 8)?, number(at + 12)?, number(at + 36)?);
@@ -262,11 +266,14 @@ fn read_index(bytes: &[u8], hash: usize) -> Option<Staged> {
             let (mut drop, mut used) = (u64::from(byte & 0x7f), 1);
             while byte & 0x80 != 0 {
                 byte = *bytes.get(at + used)?;
-                drop = (drop + 1).checked_shl(7)? | u64::from(byte & 0x7f);
+                drop = drop.checked_add(1)?.checked_shl(7)? | u64::from(byte & 0x7f);
                 used += 1;
             }
             let end = at + used + bytes.get(at + used..)?.iter().position(|b| *b == 0)?;
             let keep = previous.len().checked_sub(usize::try_from(drop).ok()?)?;
+            if keep + (end - at - used) > MAX_PATH {
+                return None;
+            }
             let mut name = previous[..keep].to_vec();
             name.extend_from_slice(&bytes[at + used..end]);
             at = end + 1;
@@ -281,6 +288,10 @@ fn read_index(bytes: &[u8], hash: usize) -> Option<Staged> {
         if flags & 0x3000 == 0 {
             if let Ok(text) = std::str::from_utf8(&name) {
                 if is_markdown(Path::new(text)) {
+                    kept += text.len();
+                    if kept > MAX_KEPT {
+                        return None;
+                    }
                     files.insert(text.to_string(), (seconds, nanos, size));
                 }
             }
@@ -340,12 +351,14 @@ fn packed_object(objects: &Path, name: &str) -> Option<Vec<u8>> {
         .map(|at| u8::from_str_radix(&name[at..at + 2], 16).ok())
         .collect::<Option<_>>()?;
     let packs = objects.join("pack");
+    // A repository that is repacked now and then holds a few packs: a folder of thousands is
+    // not looked through.
     let indexes = fs::read_dir(packs)
         .ok()?
+        .take(1_024)
         .flatten()
         .map(|entry| entry.path());
     let mut indexes = indexes.filter(|path| path.extension().is_some_and(|end| end == "idx"));
-    // A repository that is repacked now and then holds a few packs.
     indexes.by_ref().take(64).find_map(|index| {
         let offset = pack_offset(&index, &id)?;
         pack_commit(&index.with_extension("pack"), offset)
@@ -718,14 +731,19 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
     }
     tidy(db, control)?;
     // A reader may hold the log open; the next run truncates it then.
-    checkpoint(db);
+    let _ = checkpoint(db);
     db.execute_batch("PRAGMA shrink_memory")?;
     Ok(total + gone.len())
 }
 
 /// Write the log into the file, so what was removed is gone from both.
-fn checkpoint(db: &Connection) {
-    let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+/// `false` when a reader's snapshot kept part of the log, which then still holds what was removed.
+fn checkpoint(db: &Connection) -> bool {
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        let (busy, log, done): (i64, i64, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        Ok(busy == 0 && log == done)
+    })
+    .unwrap_or(false)
 }
 
 /// Words of removed or rewritten documents stay in the file until the word index is merged.
@@ -736,7 +754,10 @@ pub fn tidy(db: &mut Connection, control: &Control) -> Result<bool> {
         return Ok(false);
     }
     merge(db, control)?;
-    if !control.stopped() {
+    // Until the log is written into the file and emptied, it still holds the removed words: a
+    // search holding a snapshot leaves the index untidy, and the next tidy tries again (merging
+    // a merged index costs next to nothing).
+    if !control.stopped() && checkpoint(db) {
         db.execute("UPDATE state SET leftover=0", [])?;
         checkpoint(db);
     }

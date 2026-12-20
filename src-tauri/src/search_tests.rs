@@ -907,7 +907,72 @@ fn a_fresh_clone_of_older_text_does_not_hide_the_newest_version() {
     // than any commit: git's index shows that git did not write it.
     let edited = two.join("plan.md");
     fs::write(&edited, "# Plan\n\nnewest tulip").unwrap();
+    // Dated before the checkout was recorded, so only git's index can tell.
+    set_time(&edited, SystemTime::now() - Duration::from_secs(120));
     world.sync();
     let shown = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert_eq!((shown.len(), &shown[0].path), (1, &edited));
+}
+
+/// A removed word is gone only once the log is written into the file: a search holding a
+/// snapshot of the log keeps the index untidy until it ends, and the next tidy finishes.
+#[test]
+fn a_search_holding_a_snapshot_keeps_the_index_untidy_until_it_ends() {
+    let mut world = World::new();
+    world.db.busy_timeout(Duration::from_millis(100)).unwrap();
+    world.write("one.md", "# Alpha\n\nkookaburra", 1);
+    world.write("two.md", "# Beta\n\ncommon", 2);
+    world.sync();
+    let reader = open_reader(&world.dir.path().join("index.db")).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let listed: i64 = reader
+        .query_row("SELECT count(*) FROM docs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(listed, 2);
+    world.write("one.md", "# Alpha\n\nantelope", 3);
+    world.sync();
+    assert!(
+        !is_tidy(&world.db).unwrap(),
+        "the log still holds the removed word"
+    );
+    reader.execute_batch("COMMIT").unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(is_tidy(&world.db).unwrap());
+    assert!(
+        !world.file_holds("kookaburra"),
+        "kookaburra is still in the file"
+    );
+    let log = world.dir.path().join("index.db-wal");
+    assert_eq!(fs::metadata(log).map_or(0, |log| log.len()), 0);
+}
+
+/// An index of compressed paths (version 4) can name one long path again and again; it is not
+/// kept beyond a bound, and file times decide instead.
+#[test]
+fn a_git_index_that_expands_too_far_is_not_used() {
+    let index = |names: &[(u8, &str)]| {
+        let mut bytes = b"DIRC".to_vec();
+        bytes.extend(4u32.to_be_bytes());
+        bytes.extend((names.len() as u32).to_be_bytes());
+        for (drop, rest) in names {
+            bytes.extend([0; 40 + 20]);
+            bytes.extend(0xfffu16.to_be_bytes());
+            bytes.push(*drop);
+            bytes.extend(rest.as_bytes());
+            bytes.push(0);
+        }
+        bytes
+    };
+    let long = format!("{}a.md", "x".repeat(4_000));
+    let small = read_index(&index(&[(0, &long), (4, "b.md")]), 20).unwrap();
+    assert_eq!(small.len(), 2);
+    let many: Vec<(u8, &str)> = std::iter::once((0, long.as_str()))
+        .chain(std::iter::repeat_n((4, "b.md"), 5_000))
+        .collect();
+    assert!(read_index(&index(&many), 20).is_none(), "16 MB of paths");
+    let longer = format!("{}a.md", "x".repeat(4_100));
+    assert!(
+        read_index(&index(&[(0, &longer)]), 20).is_none(),
+        "one path past 4 KB"
+    );
 }
