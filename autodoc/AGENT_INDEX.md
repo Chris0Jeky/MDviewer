@@ -110,7 +110,8 @@ interface PaginatedFlow extends PagedFlow { recoveredSplits?: string[] } // set 
 class PaginationIncompleteError extends Error {} // thrown after teardown; App shows the fatal state
 auditPagination(source: ParentNode, host: HTMLElement): PaginationProblem | null;
 
-// src/paginate/shrinkToFit.ts (afterParsed, in order)
+// src/paginate/shrinkToFit.ts (afterParsed, in order; the hook is async)
+fitWideMath(content: ParentNode, area: PageArea): Promise<void>; // over-wide .katex-display -> zoom, data-mdv-math-fit
 recordSourceHeights(content: ParentNode, area: PageArea): void; // in-context, batched
 shrinkToFit(content: ParentNode, area: PageArea): void;          // Tier 3
 markOverTallSplittable(content: ParentNode, area: PageArea): void; // Tier 4 -> data-mdv-splittable
