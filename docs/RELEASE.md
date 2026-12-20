@@ -2,8 +2,9 @@
 
 How an MDviewer release is prepared, who does each step, what proof each step needs and when that
 proof goes stale. The step-by-step build list is the maintained template
-[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). Merging is not deploying (AI-9), and no agent tags,
-publishes a GitHub release or dispatches a deploy.
+[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). Every merge to `main` that changes the app deploys the web app
+automatically (owner decision 2026-12-20; `docs/DEPLOYMENT.md`). No agent tags, publishes a GitHub
+release or dispatches a deploy by hand.
 
 This workflow was written from the 1.0 preparation
 ([#416](https://github.com/Chris0Jeky/MDviewer/pull/416)). What went wrong there, and the fix here:

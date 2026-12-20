@@ -81,7 +81,7 @@ else { 'NOT_QA_ACCOUNT: stop; this is not the QA account' }
 - [ ] Tag the merge commit `vX.Y.Z` and push the tag.
 - [ ] Create the GitHub release from `docs/RELEASE_NOTES_vX.Y.md` (remove the draft banner). Attach the
       installer, the portable ZIP and the SHA-256 list.
-- [ ] Web: deploying to the live site is a separate, manual `deploy.yml` dispatch, behind **AI-9** in
-      `ACTION_ITEMS.md` while it is open.
+- [ ] Web: the merge to `main` already deployed the live site (`deploy.yml` runs on every push to `main`).
+      Confirm that run is green and smoke the live URL (`docs/DEPLOYMENT.md`).
 - [ ] After release: in `CHANGELOG.md`, change `[X.Y.Z] — unreleased` to the release date; update the
       `ACTION_ITEMS.md` snapshot and `ORCHESTRATOR.md`.

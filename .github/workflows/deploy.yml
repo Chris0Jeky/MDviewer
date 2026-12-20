@@ -1,10 +1,18 @@
 name: Deploy (Pages direct upload)
 
-# Manual promotion only. Build once, prove those bytes in Chromium, then pass
-# the immutable artifact to either the credential-free dry job or production.
-# AI-9 holds the first live automated deploy until the operator configures
-# production reviewers, main-only branches and environment-scoped credentials.
+# Every push to main promotes automatically (owner decision 2026-12-20); a manual
+# dispatch still works, with dry_run for other refs. Build once, prove those bytes
+# in Chromium, then pass the immutable artifact to either the credential-free dry
+# job or production. The production environment allows main only and holds the
+# Cloudflare credentials (docs/DEPLOYMENT.md "Automated deploy").
 on:
+  push:
+    branches: [main]
+    # Pages serves only the built app: docs-only merges change no shipped byte.
+    paths-ignore:
+      - "docs/**"
+      - "autodoc/**"
+      - "*.md"
   workflow_dispatch:
     inputs:
       dry_run:

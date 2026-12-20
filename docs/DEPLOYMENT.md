@@ -86,8 +86,11 @@ Git-integrated Pages project and plan the URL or custom-domain migration explici
 
 ### Automated deploy (MD1)
 
-`.github/workflows/deploy.yml` is the reviewed CI-compatible direct-upload path. It is
-deliberately manual-only. Live uploads run from `main`; a dry run can verify a reviewed branch
+`.github/workflows/deploy.yml` is the reviewed CI-compatible direct-upload path. Since the
+owner decision of 2026-12-20 it runs on **every push to `main`** except docs-only changes
+(`docs/**`, `autodoc/**`, root `*.md`), and the live job uploads without an approval step. The
+`production` environment still allows `main` only and holds the Cloudflare credentials as
+environment secrets. A manual dispatch still works. Live uploads run from `main`; a dry run can verify a reviewed branch
 before merge (`gh workflow run deploy.yml --ref <reviewed-branch> -f dry_run=true`). Both paths
 use Node 24, install with strict engine checks, run `agent:check`, build once and run the full Chromium E2E suite against that production
 bundle. `scripts/deployment-artifact.mjs` records a sorted file/SHA-256 inventory before E2E,
@@ -135,8 +138,10 @@ One-time operator setup (the credentials gate stays human — never commit these
      in-workflow "Refuse non-main refs" step can be edited away on any branch. It
      binds only while `main` itself stays protected (merge protection, AI-5): a
      workflow pushed straight to `main` passes the policy.
-   - Required reviewers → yourself, so a live dispatch waits for your approval (the
-     promotion gate). The separate dry job uses no environment and does not wait.
+   - Required reviewers → **none** for automatic deploys (owner decision 2026-12-20). With a
+     reviewer set, every merge to `main` waits for that person's approval before it goes live.
+     Add yourself back to restore that promotion gate. The separate dry job uses no
+     environment and never waits.
    - Environment secrets → add `CLOUDFLARE_API_TOKEN` (the token) and
      `CLOUDFLARE_ACCOUNT_ID` (Manage Account → Account ID). Keep them out of
      repository secrets: those are readable by a workflow on any branch, which the
