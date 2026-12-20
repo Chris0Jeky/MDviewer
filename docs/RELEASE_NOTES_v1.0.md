@@ -2,7 +2,8 @@
 
 > **Draft, not published.** Prepared 2026-12-20 from `main` at `7978607` and brought up to date
 > with `main` at `7e63cbc`. No tag, GitHub release or deployment exists for 1.0 yet. The owner
-> tags and publishes after the Windows build in [`RELEASE_CHECKLIST_v1.0.md`](RELEASE_CHECKLIST_v1.0.md) passes. Full list of changes:
+> tags and publishes after the Windows build in
+> [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) passes for 1.0.0. Full list of changes:
 > [`CHANGELOG.md`](../CHANGELOG.md).
 
 MDviewer is a local Markdown reader and editor with a paginated PDF preview. Its promise is simple:

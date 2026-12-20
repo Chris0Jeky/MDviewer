@@ -5,6 +5,14 @@ installer build, the tag and the release. Nothing below has been tagged, publish
 Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
 [`CHANGELOG.md`](../CHANGELOG.md).
 
+> **For the 1.0 build itself, follow the template.** This file is the record of the 1.0
+> preparation in [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) and of its Linux proof.
+> Its sections 1 to 5 predate the release workflow ([`RELEASE.md`](RELEASE.md)) and the one
+> owner-state rule: the native smoke below does not say which account runs it, and the QA-account
+> guard tests and the QA app-data reset are missing. Build, check and install 1.0 from
+> [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) with `X.Y.Z` = `1.0.0` and 0.2.0 as the previous
+> release. If the two lists disagree, the template wins.
+
 ## 1. Before building
 
 - [ ] The 1.0 preparation PR is merged into `main` with a merge commit, and its exact-head CI and
@@ -99,6 +107,27 @@ branch.
 The Playwright runs used the container's preinstalled Chromium build (1243) through a scratch
 config override, because the locked `@playwright/test` expects build 1259. No repository file was
 changed for that. CI installs the matching browser.
+
+### Refreshed on `main` after #416
+
+Ubuntu container, Node 24.22.3, Rust 1.99.1, 2026-12-20. JavaScript checks at `6b13967` (`main` at
+`7e63cbc` plus the changelog, dependency and test commits of the refresh PR); the Rust checks at
+`7e63cbc` (no Rust file changed after it).
+
+| Check | Result |
+| --- | --- |
+| `npm run agent:check` | Pass — 129 files, 2048 unit tests |
+| `npm run build` | Pass |
+| Playwright Chromium e2e against the production bundle, including `nocutoff.spec.ts` | Pass — 209 passed, 5 skipped (the opt-in perf ladder) |
+| `npm run desktop:build:web` + `npm run desktop:licenses` | Pass — 263 native packages noticed; `SOURCE.txt` names the built commit |
+| Desktop reader browser suite (`tests/desktop-e2e`, Chromium) | Pass — 124 passed |
+| `cargo fmt --check` | Pass |
+| `cargo clippy --all-targets --locked -- -D warnings` | Pass on Linux too, since [#418](https://github.com/Chris0Jeky/MDviewer/pull/418) |
+| `cargo test --release --locked` | Pass — 139 passed, 2 ignored; Windows-only tests not compiled |
+| `npm audit` | 0 vulnerabilities after the refresh PR's dependency pins. The one remaining Dependabot alert (glib, Rust) is in the Linux GTK stack only and is not built for Windows (`docs/agentic/failure_ledger.jsonl`) |
+
+The Playwright runs again used the preinstalled Chromium build 1243 through a scratch config
+override, as above.
 
 ## What could not be checked on Linux
 
