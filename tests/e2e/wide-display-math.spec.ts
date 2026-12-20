@@ -289,3 +289,29 @@ test("several wide equations in one table are fitted together, and numbered envi
   expect(measured.numbered, "a short numbered equation is not zoomed").toBe("");
   expect(measured.aligned, "a short aligned block is not zoomed").toBe("");
 });
+
+test("a tall table of wide equations is fitted within the layout budget (#424 review)", async ({ page }) => {
+  // Moving one equation a step at a time cost a layout per row each round, so a reference
+  // table of a few dozen wide equations ran out of budget and was left entirely unzoomed.
+  const rows = Array.from({ length: 50 }, (_, row) => `| R${row} | $$Q_{${row}} = ${terms} + ${terms}${" + y".repeat(row % 5)}$$ |`);
+  const doc = ["| Name | Equation |", "| --- | --- |", ...rows, ""].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-tall-table.md");
+  await waitForPagination(page);
+
+  const measured = await page.evaluate(() => {
+    const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();
+    const tables = Array.from(document.querySelectorAll<HTMLElement>("#paged-output table"));
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display"));
+    return {
+      tablesOver: tables.map((table) => table.getBoundingClientRect().right - column.right),
+      zooms: blocks.map((block) => Number(block.style.zoom || "1")),
+    };
+  });
+  expect(measured.zooms.length, "every row's equation is drawn").toBeGreaterThanOrEqual(50);
+  for (const over of measured.tablesOver) expect(over, "the table stays on the page").toBeLessThanOrEqual(1);
+  for (const zoom of measured.zooms) {
+    expect(zoom, "each equation is fitted").toBeLessThan(1);
+    expect(zoom, "and still readable").toBeGreaterThan(0.1);
+  }
+});

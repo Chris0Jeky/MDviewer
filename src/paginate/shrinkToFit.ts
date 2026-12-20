@@ -53,7 +53,7 @@ const MATH_PIECES = ".katex-html > .katex-base, .katex-html > .base";
 const MATH_TAG = ".katex-html > .katex-tag, .katex-html > .tag";
 /** KaTeX's own overflow (a numbered environment's tag markup leaves ~2 px at every zoom). */
 const STRUCTURAL_OVERFLOW_PX = 3;
-/** Layout budget for fitting one table's equations together. */
+/** Layout budget (rounds) for fitting one table's equations together; equal-width ones step in one round. */
 const MAX_TABLE_FIT_STEPS = 300;
 
 /**
@@ -178,7 +178,7 @@ function fittedMathScale(probe: HTMLElement): number {
 /**
  * The zooms that fit a table's display math: the whole (outermost) table must fit its
  * container, and each equation its cell and its `\tag`. All of the table's equations are fitted
- * together in one clone, the widest first, because any other wide one holds the table open;
+ * together in one clone, the widest first (every one wider than the target width in the same round), because any other wide one holds the table open;
  * if even the floor is not enough (the rest of the table is too wide), they are left unzoomed.
  */
 function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: PageArea): number[] {
@@ -200,25 +200,28 @@ function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: 
     const fits = (): boolean => over() <= 0.5 && maths.every((math, index) => mathFits(math, scales[index]!));
     for (let attempt = 0; attempt < MAX_TABLE_FIT_STEPS && !fits(); attempt++) {
       const overrun = over();
-      // The widest shrinkable equation narrows the table soonest; with the table fitting,
-      // the next one that still clashes with its tag or cell.
-      let pick = -1;
-      let pickWidth = -1;
-      maths.forEach((math, index) => {
-        if (scales[index]! <= MIN_MATH_SCALE) return;
+      const widths = maths.map((math) => {
         const ink = inkExtent(math);
-        const width = ink ? ink.right - ink.left : 0;
-        if (overrun > 0.5 ? width > pickWidth : pick < 0 && !mathFits(math, scales[index]!)) {
-          pick = index;
-          pickWidth = width;
-        }
+        return ink ? ink.right - ink.left : 0;
       });
-      if (pick < 0) return unzoomed;
-      // At most 10% a step: the overrun may be shared with other wide equations (one row), and
-      // taking all of it from one would crush it; widest-first then evens them out.
-      const ratio = overrun > 0.5 && pickWidth > overrun ? Math.min(0.98, Math.max(0.9, (pickWidth - overrun) / pickWidth)) : overrun > 0.5 ? 0.9 : 0.98;
-      scales[pick] = Math.max(MIN_MATH_SCALE, Math.floor(scales[pick]! * ratio * 1000) / 1000);
-      maths[pick]!.style.zoom = String(scales[pick]);
+      const shrinkable = (index: number): boolean => scales[index]! > MIN_MATH_SCALE && widths[index]! > 0;
+      // While the table over-runs, every equation drawn wider than the widest less the overrun
+      // steps toward that width together (one alone leaves its column as wide, so a tall column
+      // would cost a layout per row); with the table fitting, every one still clashing with its
+      // tag or cell.
+      const widest = Math.max(0, ...widths.filter((_, index) => shrinkable(index)));
+      const target = widest - overrun;
+      const picks = maths
+        .map((_, index) => index)
+        .filter((index) => shrinkable(index) && (overrun > 0.5 ? widths[index]! > target : !mathFits(maths[index]!, scales[index]!)));
+      if (picks.length === 0) return unzoomed;
+      for (const pick of picks) {
+        // At most 10% a step: the overrun may be shared by equations in one row, and taking
+        // all of it from each would crush them; the next rounds even them out.
+        const ratio = overrun > 0.5 ? Math.min(0.98, Math.max(0.9, target / widths[pick]!)) : 0.98;
+        scales[pick] = Math.max(MIN_MATH_SCALE, Math.floor(scales[pick]! * ratio * 1000) / 1000);
+        maths[pick]!.style.zoom = String(scales[pick]);
+      }
     }
     return fits() ? scales : unzoomed;
   } finally {
