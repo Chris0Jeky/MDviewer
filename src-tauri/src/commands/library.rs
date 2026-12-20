@@ -388,16 +388,30 @@ pub(crate) fn library_unpin(app: AppHandle, id: String) -> Result<(), String> {
     let Some(path) = with_library(&app, |l| l.path_of(&id)) else {
         return Ok(());
     };
+    unpin_then(
+        |act| mutate(&app, |store, _| act(store)),
+        &path,
+        || crate::commands::search::projects_changed(&app),
+    )
+    .map(|_| ())
+}
+
+/// Unpin `path` through `mutate`, then tell the document index only if a project went: a pinned
+/// file is not one of its folders, so the indexer is left alone (#414).
+fn unpin_then<T>(
+    mutate: impl FnOnce(&mut dyn FnMut(&mut Store) -> bool) -> T,
+    path: &Path,
+    folders_changed: impl FnOnce(),
+) -> T {
     let mut project = false;
-    let unpinned = mutate(&app, |store, _| {
-        project = store.unpin(&path);
+    let unpinned = mutate(&mut |store| {
+        project = store.unpin(path);
         true
     });
-    // A pinned file is not a folder of the document index: leave the indexer alone (#414).
     if project {
-        crate::commands::search::projects_changed(&app);
+        folders_changed();
     }
-    unpinned.map(|_| ())
+    unpinned
 }
 
 #[tauri::command]
@@ -627,6 +641,22 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unpinning_a_project_tells_the_document_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, project) = (dir.path().join("note.md"), dir.path().join("work"));
+        let mut store = Store::default();
+        store.pin_file(&file, 1);
+        store.pin_project(&project, 1);
+        let mut told = 0;
+        let mut unpin =
+            |path: &Path, told: &mut i32| unpin_then(|act| act(&mut store), path, || *told += 1);
+        assert!(unpin(&file, &mut told));
+        assert_eq!(told, 0, "a pinned file is not a folder of the index");
+        assert!(unpin(&project, &mut told));
+        assert_eq!(told, 1, "the index walks its folders again");
+    }
 
     #[test]
     fn reading_a_template_leaves_the_library_untouched() {

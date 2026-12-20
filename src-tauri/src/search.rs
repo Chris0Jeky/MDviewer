@@ -20,7 +20,11 @@ use sha2::{Digest, Sha256};
 use crate::library::{is_markdown, now_ms, seen_key};
 
 /// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
-const SCHEMA: i64 = 2;
+/// An index of the version before is migrated instead (`open`), keeping what was read.
+const SCHEMA: i64 = 3;
+/// Version 2 hashed only the first `MAX_TEXT` bytes, so its hashes of longer files differ from
+/// the hashes of the same text now: those files are read again at the next walk.
+const PREFIX_HASHED: i64 = 2;
 /// Only this much of a file is indexed. Longer Markdown is generated output.
 const MAX_TEXT: u64 = 2_000_000;
 /// The content hash covers this much of a file, so an edit past `MAX_TEXT` still marks the
@@ -69,6 +73,18 @@ pub fn open(file: &Path) -> Result<Connection> {
     };
     let mut db = match connect() {
         Ok((db, SCHEMA)) => return Ok(db),
+        Ok((mut db, PREFIX_HASHED)) => {
+            let tx = write(&mut db)?;
+            // No file has this time, so the walk reads them again. Their documents keep the
+            // time their text changed, so what was read stays read.
+            tx.execute(
+                "UPDATE files SET modified=-1 WHERE size>=?",
+                [MAX_TEXT as i64],
+            )?;
+            tx.pragma_update(None, "user_version", SCHEMA)?;
+            tx.commit()?;
+            return Ok(db);
+        }
         Ok((db, 0)) => db,
         Err(error) if !is_damaged(&error) => return Err(error),
         // Everything in it can be derived again.

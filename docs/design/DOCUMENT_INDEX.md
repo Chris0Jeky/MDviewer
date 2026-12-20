@@ -62,7 +62,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    folder between the checkout's `.git` and the file is a link or junction.
    Titles, names and snippets reach the page through `textContent`.
 7. **Derived and disposable.** When the indexer opens the file, it is deleted and rebuilt if SQLite
-   reports it as damaged or not a database, or if it was written for another schema version. Damage
+   reports it as damaged or not a database, or if it was written for another schema version. The
+   exception is the version before, whose hashes covered only a file's first 2 MB: its files of
+   2 MB or more are read again at the next walk, and what was read stays read. Damage
    found later, while listing or searching, is reported and not repaired; turning the list off and on
    rebuilds it. A rebuild counts everything as read. The indexer's writes take the write lock when
    they begin, so **Mark all as read** waits for a batch and never stops the indexer. A thread that

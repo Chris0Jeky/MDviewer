@@ -1244,3 +1244,30 @@ fn an_edit_past_the_indexed_part_changes_the_document() {
     world.sync();
     assert_eq!(changed(&world), after);
 }
+
+#[test]
+fn an_index_of_prefix_hashes_reads_its_long_files_again() {
+    let mut world = World::new();
+    let mut text = b"# Long\n\n".to_vec();
+    text.resize(MAX_TEXT as usize + 100_000, b'a');
+    world.write("long.md", &text, 5);
+    world.sync();
+    // As version 2 left it: the hash of the first 2 MB only.
+    let prefix: [u8; 32] = Sha256::digest(&text[..MAX_TEXT as usize]).into();
+    world
+        .db
+        .execute("UPDATE docs SET hash=?", [&prefix[..]])
+        .unwrap();
+    world
+        .db
+        .pragma_update(None, "user_version", PREFIX_HASHED)
+        .unwrap();
+    let before = newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0].changed;
+    world.db = open(&world.dir.path().join("index.db")).unwrap();
+    // An identical copy is the same document, and the text did not change.
+    world.write("copy.md", &text, 6);
+    world.sync();
+    let hits = newest(&world.db, false, 5, None, |_| Some(true)).unwrap();
+    assert_eq!(hits.len(), 1, "one document, not two");
+    assert_eq!(hits[0].changed, before, "reading it again is not a change");
+}

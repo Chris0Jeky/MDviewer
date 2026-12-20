@@ -458,10 +458,16 @@ pub(crate) async fn save_document(
     .map_err(|_| "The save could not complete. Your text is still open.".to_string())?;
     // The reader's own write is not news: the Documents panel must not mark it Changed (#414).
     // Recorded as opened now, after the write, as Save As does.
-    if let SaveResult::Saved { path, .. } = &result {
-        crate::commands::library::remember(&app, [PathBuf::from(path)], epoch);
-    }
+    crate::commands::library::remember(&app, written(&result), epoch);
     Ok(result)
+}
+
+/// The file a save wrote, if it wrote one.
+fn written(result: &SaveResult) -> Option<PathBuf> {
+    match result {
+        SaveResult::Saved { path, .. } => Some(PathBuf::from(path)),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -976,5 +982,30 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod written_tests {
+    use super::*;
+
+    /// Issue #414: only a written file is recorded as opened, so the panel does not call the
+    /// reader's own save Changed.
+    #[test]
+    fn only_a_save_that_wrote_names_its_file() {
+        let saved = SaveResult::Saved {
+            token: None,
+            generation: 1,
+            name: "plan.md".into(),
+            path: "C:\\work\\plan.md".into(),
+            dir: "C:\\work".into(),
+            encoding: "utf-8",
+            eol: "lf",
+        };
+        assert_eq!(written(&saved), Some(PathBuf::from("C:\\work\\plan.md")));
+        assert_eq!(written(&SaveResult::Canceled), None);
+        assert_eq!(written(&SaveResult::Conflict { reason: "changed" }), None);
+        assert_eq!(written(&SaveResult::MixedLineEndings), None);
+        assert_eq!(written(&SaveResult::Failed { code: "busy" }), None);
     }
 }
