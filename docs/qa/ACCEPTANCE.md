@@ -173,5 +173,9 @@ Each runs on the first green build after its lane reports the merge and names th
 - **AI-12 PDF (P1 to P4):** invented PDFs only (generated, or public-domain samples); open, read,
   select text, page operations, annotations other readers show, edited text stays text; untouched
   pages keep their bytes; no PDF script or action runs.
+- **Documents panel (Windows):** pin a folder of invented projects (two clones of one repository, a
+  linked worktree, an archive folder), turn the list on, and check: newest first, copies listed once,
+  New and Changed marks follow opening and editing, search finds a word in the body, the app stays
+  responsive while indexing, Turn off and Clear library leave no `index.db*`, keyboard and Narrator.
 - **AI-13 new readable kinds (D7, D8) and local HTML pages:** one invented file per kind; readable
   view, Edit shows raw, an unedited save keeps the bytes, the large-file budget holds.
