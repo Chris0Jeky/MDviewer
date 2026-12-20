@@ -14,11 +14,14 @@ pub struct Snapshot {
     pub len: u64,
 }
 
+// Only the Windows implementation constructs these; other targets keep the types for callers.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 pub enum ReplaceOutcome {
     Replaced(Snapshot),
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictKind {
     Changed,
@@ -27,6 +30,7 @@ pub enum ConflictKind {
     Locked,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     Open,
@@ -38,6 +42,7 @@ pub enum Stage {
     Cleanup,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 pub enum ReplaceError {
     Conflict(ConflictKind),

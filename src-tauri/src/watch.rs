@@ -266,12 +266,12 @@ impl FileWatch {
         *running = None;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn watched_dirs(&self) -> usize {
         lock(&self.targets).dirs.len()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn started(&self) -> bool {
         lock(&self.running).is_some()
     }

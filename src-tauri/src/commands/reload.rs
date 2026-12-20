@@ -338,6 +338,7 @@ pub(crate) async fn read_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use crate::commands::save::save_bound;
     use crate::file_policy::{read_batch, Eol};
 

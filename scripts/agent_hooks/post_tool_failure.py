@@ -63,8 +63,13 @@ def main() -> int:
     except Exception:
         return 0
 
+    if not isinstance(payload, dict):
+        return 0
+
     tool = str(payload.get("tool_name", "unknown"))
     tool_input = payload.get("tool_input") or {}
+    if not isinstance(tool_input, dict):
+        tool_input = {}
     response = payload.get("tool_response") or payload.get("error") or {}
 
     target = (
@@ -74,7 +79,7 @@ def main() -> int:
         or ""
     )
     if isinstance(response, dict):
-        failure = response.get("error") or response.get("message") or json.dumps(response)[:MAX_FIELD]
+        failure = response.get("error") or response.get("message") or json.dumps(response)
     else:
         failure = str(response)
 
