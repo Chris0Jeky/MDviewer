@@ -26,14 +26,11 @@ no artifact retained**), *fail* (issue linked), *not run*, *not verified* (as ab
   chat and agent JSONL transcripts, JSON, YAML with two documents, TOML, CSV, TSV, a log, an empty
   file) plus a rich file with local images, Mermaid and math above task lists
   ([make_corpus.py](make_corpus.py), [make_rich.py](make_rich.py)). Never read, copy or screenshot the owner's documents.
-- **Owner state (Windows):** before a launch, stop if any `mdviewer` process runs (it is the
-  owner's). `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json` also holds the owner's remembered
-  session, which the app reopens at start-up, so a copy alone is not enough: **move** it aside so the
-  app starts with no session, and put the exact bytes back after the app closes. (The 2026-11-13 pass
-  only copied it, so one owner tab was restored on screen; its contents were not read, and it is
-  cropped out of every screenshot.) Crop the tab strip out of screenshots anyway.
-- **Install, uninstall, file associations:** only in Windows Sandbox, a virtual machine or a separate
-  Windows account, never on the owner's account; otherwise *not run*.
+- **Owner state (Windows):** follow [`WINDOWS_DESKTOP.md`, "Protect the owner's state"](../WINDOWS_DESKTOP.md#protect-the-owners-state),
+  the one rule for launches, installs, upgrades and uninstalls on the owner's PC. (The 2026-11-13 pass
+  only copied `library.json`, so one owner tab was restored on screen; its contents were not read, and it
+  is cropped out of every screenshot. That is why the rule moves the files aside.) Crop the tab strip out
+  of screenshots anyway.
 - **Live site:** read-only, in a real visible browser session (the Pulseboard SDK is inert under
   automation, on other origins and while the page is hidden). Never deploy (AI-9).
 - **Findings:** one issue per finding, labelled `qa`, with build SHA, exact steps, expected, actual

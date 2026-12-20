@@ -110,9 +110,10 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   (`.agent-harness/tier.json`, owner decision 2026-10-15); merging is not deploying (AI-9). Actionable findings require finding → commit
   evidence, while informational/bot notices require an explicit non-finding triage. Any head change
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
-- Deploy: `.github/workflows/deploy.yml` is `workflow_dispatch` only, and merging is not deploying. Never launch the
-  native app without backing up its `library.json` and checking that no `mdviewer` process is running (the app is
-  single-instance; a running one is the owner's), and restore those exact bytes afterwards; open only invented files. See `docs/WINDOWS_DESKTOP.md`, "Protect the owner's state".
+- Deploy: `.github/workflows/deploy.yml` is `workflow_dispatch` only, and merging is not deploying. Every native launch,
+  install, upgrade or uninstall on the owner's PC follows the one rule in `docs/WINDOWS_DESKTOP.md`, "Protect the
+  owner's state" (no running `mdviewer`, invented files only, install-type checks never on the owner's account,
+  the owner's app data put back byte for byte; AI-14 is the owner's pending choice). Release preparation: `docs/RELEASE.md`.
 - Questions: ask only true blockers, batched; otherwise proceed with a recorded assumption. See `docs/agentic/QUESTION_PROTOCOL.md`.
 - Failures: never skip a finding as "non-blocking"; fix now or seed a tracked follow-up. See `docs/agentic/FAILURE_LEDGER.md`.
 - Review/merge gates: correctness (no-slice holds), CI/tests green, a post-merge agent QA acceptance
