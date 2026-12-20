@@ -215,9 +215,10 @@ export function auditPagination(source: ParentNode, host: HTMLElement): Paginati
       return { problem: `page ${index + 1} is empty`, atomicId: next ? atomicIdOf(next) : null };
     }
     for (const el of page.querySelectorAll<HTMLElement>("[data-ref]")) {
-      if (!hasOwnText(el)) continue;
       const last = lastPageOf.get(el.dataset.ref!);
-      if (last !== undefined && last < contentPage - 1) {
+      // A fragment with no text of its own (a list item carried across a page of split code)
+      // still shows the element continues here; only text can repeat.
+      if (hasOwnText(el) && last !== undefined && last < contentPage - 1) {
         return { problem: `content repeats on page ${index + 1}`, atomicId: atomicIdOf(el) };
       }
       lastPageOf.set(el.dataset.ref!, contentPage);
