@@ -321,3 +321,26 @@ export function splitAtomicOffenders(snapshot: PagedSnapshot, tolerancePx = 2): 
 
   return offenders;
 }
+
+/**
+ * Every Tier 3 shrunk block (`data-shrunk`) at any depth, not only the outermost stamped
+ * atomic, that Paged.js laid out on more than one page. Shrinking promises the block fits
+ * one page, so a fragment on a second page is a slice. Paged.js keeps an element's
+ * `data-ref` on every fragment, so fragments are grouped by it.
+ */
+export async function splitShrunkOffenders(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const sheets = Array.from(document.querySelectorAll("#paged-output .pagedjs_page"));
+    const byRef = new Map<string, { tag: string; pages: Set<number> }>();
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("#paged-output [data-shrunk]"))) {
+      const ref = el.dataset.ref ?? "";
+      const entry = byRef.get(ref) ?? { tag: el.tagName.toLowerCase(), pages: new Set<number>() };
+      entry.pages.add(sheets.indexOf(el.closest(".pagedjs_page")!));
+      if (el.hasAttribute("data-split-from") || el.hasAttribute("data-split-to")) entry.pages.add(-1);
+      byRef.set(ref, entry);
+    }
+    return Array.from(byRef, ([ref, { tag, pages }]) => ({ ref, tag, pages: [...pages].sort((a, b) => a - b) }))
+      .filter(({ pages }) => pages.length > 1)
+      .map(({ ref, tag, pages }) => `${tag} ${ref}: shrunk to fit one page but laid out on pages ${pages.filter((p) => p >= 0).map((p) => p + 1).join(",")}`);
+  });
+}
