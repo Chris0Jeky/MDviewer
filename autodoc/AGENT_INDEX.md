@@ -119,6 +119,7 @@ markOverTallSplittable(content: ParentNode, area: PageArea): void; // Tier 4 -> 
 
 // src/paginate/handler.ts (filter hook)
 restoreDisplayedElements(content: ParentNode): void; // undo Paged.js marking inline-styled elements hidden
+indexSourceRefs(parsed: ParentNode): void; // afterParsed, last: fill Paged.js's source indexOfRefs (#202)
 
 // src/export/markdown.ts
 markdownFilename(name: string): string;

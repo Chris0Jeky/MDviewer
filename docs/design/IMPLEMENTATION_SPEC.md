@@ -89,6 +89,7 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 **Paged.js 0.4.3 internals to recheck before any upgrade (#242).** `pagedjs` is pinned to the exact release (`tests/pagedjs-pin.test.ts`). Pagination relies on:
 
 - `modules/filters/undisplayed.js` `removable()` marking every inline-styled element `data-undisplayed`; `restoreDisplayedElements` undoes it and depends on the handler's `filter` hook running after `UndisplayedFilter`. The marks are read by `displayedElementAfter` / `displayedElementBefore` (`utils/dom.js`).
+- `utils/dom.js` `findRef` reading `doc.indexOfRefs` before its `querySelector("[data-ref='…']")` fallback; `indexSourceRefs` (end of the handler's `afterParsed`) fills the source's map with the first element per ref so break-token lookups stop scanning the source (#202). It relies on nothing restructuring the source after `afterParsed`; `tests/source-ref-index.test.ts` pins the lookup.
 - The column-gap math in `chunker/layout.js` (an unscaled `column-gap` added to scaled rects), which is why `paginate` lays out at `--preview-zoom: 1`.
 - `layout.js` reading the computed `break-inside`, which Tier 4's `data-mdv-splittable` relies on.
 - `utils/hook.js` `trigger` collecting promise-returning hooks with `Promise.all`, and `chunker.js` awaiting the `afterParsed` trigger before laying out: `fitWideMath` is async (it waits for KaTeX's fonts), so if either stops awaiting, every later tier runs before the fit.
