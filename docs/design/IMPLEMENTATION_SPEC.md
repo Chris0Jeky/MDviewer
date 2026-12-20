@@ -564,8 +564,10 @@ Restore reads the entry natively (`recovery_read`, verified like every read; a d
 never opened), opens it as a new unsaved, unbound document named `name (recovered).ext` (reader:
 `docs.reader.append` with `dirty`; workspace: `store.add` without a baseline), then
 `adoptRestored` keeps the entry on disk under the same id until that document is saved or
-discarded. Discard and Discard all leave entries out of the next generation; Later hides the panel
-and keeps them; the palette command `recovery.review` shows it again.
+discarded. A Restore claims its entry while the text is read and opens nothing that was
+discarded, restored or turned off meanwhile. Discard and Discard all leave entries out of the next
+generation; the damaged entries' Discard (`discardDamaged`, policy `rewrite`) writes one without
+them; Later hides the panel and keeps them; the palette command `recovery.review` shows it again.
 
 Library (S4 native half): `native.library.*` lists, scans and opens entries by opaque id;
 `src/desktop/library.ts` `openLibraryEntry(id)` is the panel's seam into the entry's normal

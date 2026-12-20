@@ -216,8 +216,9 @@ document.body.append(recoveredWork, recoveredAnnounce);
 /** `notes.md` → `notes (recovered).md`, keeping the extension so the copy opens as the same kind. */
 function recoveredName(name: string): string {
   const dot = name.lastIndexOf(".");
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  return base.endsWith(" (recovered)") ? name : `${base} (recovered)${ext}`;
+  const [base, ext] = dot >= 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  if (base.endsWith(" (recovered)")) return name;
+  return `${base || "Untitled"} (recovered)${ext}`; // `.md` alone keeps its kind: `Untitled (recovered).md`
 }
 function recoveredWhen(ms: number): string {
   const when = new Date(ms);
@@ -281,7 +282,11 @@ function renderRecoveredWork(): void {
   if (damaged) {
     const note = document.createElement("p");
     note.className = "recovered-work-damaged";
-    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. ${damaged === 1 ? "It is" : "They are"} removed the next time recovery saves.`;
+    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `;
+    note.append(button("Discard", "recovered-work-discard-damaged", `Discard ${damaged === 1 ? "the copy" : "the copies"} that could not be read`, () => {
+      recoveryWriter?.discardDamaged();
+      recoveredAnnounce.textContent = "Unreadable copies discarded.";
+    }));
     parts.push(note);
   }
   const actions = document.createElement("div");
@@ -311,8 +316,15 @@ async function restoreRecovered(id: string): Promise<void> {
   const writer = recoveryWriter;
   if (!writer) return;
   if (changingMode || nativeSaveBusy || app?.exportState.busy) { report("Wait for the current action to finish, then choose Restore again."); return; }
-  const read = await writer.readOffer(id);
-  if (!read) { report("This recovered copy could not be read, so it was not opened. You can discard it."); return; }
+  if (restoring.has(id)) return; // a second click while the first Restore reads
+  restoring.add(id);
+  let read: { name: string; text: string } | null;
+  try { read = await writer.readOffer(id); } finally { restoring.delete(id); }
+  if (!read) {
+    // Discarded, restored or turned off meanwhile: nothing to say. Otherwise it could not be read.
+    if (writer.isOffered(id)) report("This recovered copy could not be read, so it was not opened. You can discard it.");
+    return;
+  }
   if (changingMode || nativeSaveBusy || app?.exportState.busy) { report("Wait for the current action to finish, then choose Restore again."); return; }
   const doc = { name: recoveredName(read.name), text: read.text };
   let key: string | undefined;
@@ -332,7 +344,10 @@ async function restoreRecovered(id: string): Promise<void> {
   recoveredAnnounce.textContent = `${doc.name} restored as a new unsaved document.`;
   syncDocuments();
   if (!app) await render();
+  // The last decision hid the panel before the render showed the document: focus it now.
+  if (recoveredWork.hidden && (!document.activeElement || document.activeElement === document.body)) focusAfterRecoveredWork();
 }
+const restoring = new Set<string>();
 const RECOVERY_DELETION_FAILED = "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.";
 /** Recovery states are never silent: a pause or a failed deletion is reported. */
 function reportRecovery(condition: RecoveryCondition): void {

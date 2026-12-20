@@ -58,7 +58,7 @@ test("Discard all clears the panel by keyboard and returns focus to the document
   const panel = page.getByRole("region", { name: "Recovered work" });
   await expect(panel).toBeVisible({ timeout: 30_000 });
   // After a single Discard, focus stays in the panel on the next row's Restore.
-  await panel.getByRole("button", { name: "Discard plan.md" }).focus();
+  await panel.getByRole("button", { name: "Discard plan.md", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(panel.getByRole("button", { name: "Restore notes.md" })).toBeFocused();
   await expect(page.locator(".recovered-work-announce")).toHaveText("plan.md discarded.");
@@ -72,6 +72,30 @@ test("Discard all clears the panel by keyboard and returns focus to the document
   await expect(panel).toBeHidden();
   // No document is open: focus goes to the start's first action.
   await expect(page.getByRole("button", { name: "New document", exact: true })).toBeFocused();
+  await expect.poll(() => published(page), { timeout: 10_000 }).toEqual({ documents: [], carried: [] });
+});
+
+test("after the last Restore from the empty start, focus is on the restored document", async ({ page }) => {
+  const now = Date.now();
+  await installFakeHost(page, { recovery: { noticeSeen: true, entries: [crashed(now).entries[1]!] } });
+  await page.goto("/desktop.html");
+  const panel = page.getByRole("region", { name: "Recovered work" });
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await panel.getByRole("button", { name: "Restore notes.md" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#reader-document h1")).toHaveText("Notes");
+  await expect(page.locator("#reader-document")).toBeFocused();
+});
+
+test("unreadable copies can be discarded, which writes a generation without them", async ({ page }) => {
+  await installFakeHost(page, { recovery: { noticeSeen: true, damaged: 2 } });
+  await page.goto("/desktop.html");
+  const panel = page.getByRole("region", { name: "Recovered work" });
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toContainText("2 copies could not be read and will not be opened.");
+  await panel.getByRole("button", { name: "Discard the copies that could not be read" }).click();
+  await expect(panel).toBeHidden();
   await expect.poll(() => published(page), { timeout: 10_000 }).toEqual({ documents: [], carried: [] });
 });
 

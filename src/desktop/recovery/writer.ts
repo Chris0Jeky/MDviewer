@@ -91,6 +91,8 @@ export class RecoveryWriter {
   private readonly policy: RecoveryPolicy;
   private offerList: RecoveryOffer[] = [];
   private damagedCount = 0;
+  /** Offers whose text is being read for Restore: a second Restore of one is refused. */
+  private readonly reading = new Set<string>();
 
   private status: RecoveryStatus | null = null;
   private condition: RecoveryCondition = { kind: "off" };
@@ -137,13 +139,23 @@ export class RecoveryWriter {
    * and then calls {@link adoptRestored}; `null` if it can no longer be read.
    */
   async readOffer(id: string): Promise<{ name: string; text: string } | null> {
-    if (!this.policyOn() || !this.offerList.some(offer => offer.id === id)) return null;
+    if (!this.isOffered(id) || this.reading.has(id)) return null;
+    this.reading.add(id);
     try {
       const read = await this.host.read(id);
+      // Discarded, restored or turned off while it was read: never open it.
+      if (!this.isOffered(id)) return null;
       return read && typeof read.text === "string" ? read : null;
     } catch {
       return null;
+    } finally {
+      this.reading.delete(id);
     }
+  }
+
+  /** Whether `id` is still an undecided entry (offered, not restored or discarded). */
+  isOffered(id: string): boolean {
+    return this.policyOn() && this.offerList.some(offer => offer.id === id) && this.policy.undecided().includes(id);
   }
 
   /**
@@ -152,9 +164,22 @@ export class RecoveryWriter {
    */
   adoptRestored(id: string, doc: { key: string; text: string }): void {
     if (!this.policyOn()) return;
-    this.policy.restored(id, doc.key);
-    this.seen.set(doc.key, { text: doc.text, dirty: true });
+    // Only an entry still undecided is adopted as it is on disk; any other document is left to
+    // reconcile, which admits it as new unsaved work, so it is never left unprotected.
+    if (this.policy.undecided().includes(id)) {
+      this.policy.restored(id, doc.key);
+      this.seen.set(doc.key, { text: doc.text, dirty: true });
+    }
     this.dropOffers(new Set([id]));
+  }
+
+  /** Discard the damaged entries found at launch: the next generation leaves them out. */
+  discardDamaged(): void {
+    if (!this.policyOn() || this.damagedCount === 0) return;
+    this.damagedCount = 0;
+    this.policy.rewrite();
+    this.onOffers();
+    this.decide();
   }
 
   /** Discard one offered entry: the next generation leaves it out. */

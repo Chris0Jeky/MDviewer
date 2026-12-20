@@ -31,6 +31,8 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
     commitHold: null as Promise<void> | null,
     closed: false,
     reads: [] as string[],
+    /** While set, `read` waits for it: a Restore whose read is still in flight. */
+    readHold: null as Promise<void> | null,
     /** What `read` returns per entry id (the text on disk). */
     texts: new Map<string, { name: string; text: string }>(),
     commitResult: null as RecoveryCommitResult | null,
@@ -70,6 +72,7 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
       },
       read: async (id: string): Promise<{ name: string; text: string } | null> => {
         host.reads.push(id);
+        if (host.readHold) await host.readHold;
         return host.texts.get(id) ?? null;
       },
     } satisfies RecoveryHost,
@@ -411,6 +414,45 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.offers).toEqual([]);
       expect(await t.writer.readOffer("new1")).toBeNull();
       expect(t.host.reads).toEqual([]);
+    });
+
+    it("reads an entry once for a double Restore, and opens nothing discarded while it was read", async () => {
+      const t = setup(crashed(Date.now()));
+      t.host.texts.set("new1", { name: "new.md", text: "x" });
+      await t.writer.start();
+      let release = (): void => {};
+      t.host.readHold = new Promise<void>(resolve => { release = resolve; });
+      const first = t.writer.readOffer("new1");
+      expect(await t.writer.readOffer("new1")).toBeNull(); // the second click while the first reads
+      t.writer.discard("new1"); // Discard wins the race
+      release();
+      expect(await first).toBeNull();
+      expect(t.host.reads).toEqual(["new1"]);
+      expect(t.writer.isOffered("new1")).toBe(false);
+    });
+
+    it("never leaves a document unprotected when its entry was no longer undecided", async () => {
+      const t = setup(crashed(Date.now()));
+      await t.writer.start();
+      t.writer.discard("new1");
+      // A document opened anyway is admitted as new unsaved work under a fresh id.
+      t.open.docs = [{ key: "k9", name: "new (recovered).md", text: "late", dirty: true }];
+      t.writer.adoptRestored("new1", { key: "k9", text: "late" });
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      const written = latest(t.host)!;
+      expect(written.documents.map(doc => doc.text)).toEqual(["late"]);
+      expect(written.documents[0]!.id).not.toBe("new1");
+    });
+
+    it("discards the damaged entries by writing a generation without them", async () => {
+      const t = setup(crashed(Date.now()));
+      await t.writer.start();
+      expect(t.host.published).toEqual([]);
+      t.writer.discardDamaged();
+      expect(t.writer.damaged).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(latest(t.host)).toEqual({ documents: [], carried: ["old1", "new1"] });
     });
 
     it("keeps offers undecided across a clean exit", async () => {

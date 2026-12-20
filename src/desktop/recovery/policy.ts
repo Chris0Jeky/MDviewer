@@ -235,6 +235,15 @@ export class RecoveryPolicy {
     this.markChanged();
   }
 
+  /**
+   * Write a generation although nothing open changed: the user discarded the damaged entries
+   * found at launch, which the next generation leaves out (and the store then collects).
+   */
+  rewrite(): void {
+    if (!this.enabled || this.exiting) return;
+    this.markChanged();
+  }
+
   /** Retry after a failed write (disk full, access denied). */
   resume(): void {
     this.writeFailed = false;
