@@ -105,9 +105,16 @@ and record its own commit/tree/checksums instead of carrying forward old evidenc
   they enter the implementation queue. The existing reader outline is not pending.
 - **P4 output options:** additional paper sizes/orientations and custom user themes
   remain deferred. Preserve the existing A4/Letter and screen/print separation.
-- **File integration:** linked local images, file watching and shell/Explorer preview
-  integration remain outside the current bounded host contract. Introduce a scoped
-  issue and capability design before changing that boundary.
+- **File integration:** shell/Explorer preview integration remains outside the current
+  bounded host contract. Introduce a scoped issue and capability design before changing
+  that boundary. File watching of open, bound files has shipped. Linked local images
+  have shipped in the reader and the paginated workspace under one scoped capability,
+  the existing `read_asset`: it takes an open document's token and a relative `src`,
+  resolves against that document's own folder (`../` may climb, never to a drive root,
+  UNC or device path, and never through a new link or junction), reads only typed
+  images up to 20 MB, and answers with stable error codes. The workspace reuses it
+  through the shared `src/desktop/localImages.ts` loader; no new command or wider
+  access was added.
 - **Canonical origin (MD2):** hostname selection/ownership is still a product/hosting
   decision. Only then update canonical metadata and base-path acceptance. The
   existing Pages deployment and AI-9 runbook remain authoritative.

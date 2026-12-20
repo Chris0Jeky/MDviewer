@@ -109,6 +109,13 @@ export interface ExportState {
   pdf: PdfExportStatus;
 }
 
+/**
+ * Points a document's inert `img[data-local-src]` images under `root` at readable URLs before
+ * pagination measures them (the Windows workspace: src/desktop/localImages.ts). Must stop touching
+ * `root` once `stale()` is true, and must not throw: an image it cannot load keeps its alt text.
+ */
+export type LocalImageFill = (docId: string, root: ParentNode, stale: () => boolean) => Promise<void>;
+
 export class App {
   settings: Settings;
   store: DocStore;
@@ -149,6 +156,8 @@ export class App {
   private visiblePreviewId: string | null = null;
   private currentPane: Pane = "empty";
   private editorDocumentId: string | null = null;
+  /** Fills local images in the pagination source before it is measured; null in the browser app. */
+  private localImages: LocalImageFill | null = null;
 
   private constructor(root: HTMLElement) {
     this.root = root;
@@ -164,9 +173,11 @@ export class App {
     canRestoreDocument?: RestoreAdmission;
     createDocument?: () => void;
     layoutInitiallyOpen?: boolean;
+    localImages?: LocalImageFill;
   } = {}): App {
     const app = new App(root);
     app.filePicker = options.openFilePicker ?? null;
+    app.localImages = options.localImages ?? null;
     app.buildShell(options.canRestoreDocument, options.createDocument, options.layoutInitiallyOpen);
     app.applyThemeAttributes();
     app.applyViewMode();
@@ -654,6 +665,13 @@ export class App {
 
       // Stable source identities make cross-page clone/split verification honest.
       stampAtomicBlocks(source);
+
+      // 4b — a host that can read a document's local images (the Windows workspace) points the
+      //      inert data-local-src images at them, so step 5 measures the images the pages show.
+      if (this.localImages) {
+        await this.localImages(doc.id, source, stale);
+        if (stale()) return;
+      }
 
       // 5 — fonts + images settle so heights are final
       await awaitFontsAndImages(source);

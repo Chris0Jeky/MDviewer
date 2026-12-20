@@ -212,8 +212,11 @@ browser-picker/drop imports ask before rendering; native reads remain hard-bound
 Editing a document can increase its size; returning to reading reports any exceeded
 session limit and keeps the editing workspace intact so you can save or close files.
 
-Linked local images and remote images are blocked by the shared sanitizer. Embedded
-raster images work. An open, bound file is watched: a change made by another program reloads it, or offers a reload when
+Remote images are blocked by the shared sanitizer. Embedded raster images work, and so do
+local images a document references by a relative path (PNG, JPEG, GIF, WebP, SVG as an
+image, 20 MB each): the app reads them from the document's own folder, in the reader and
+in the Export PDF workspace alike, so the PDF holds what the reader shows. A new or copied
+document with no file of its own shows none. An open, bound file is watched: a change made by another program reloads it, or offers a reload when
 you have unsaved edits. There is no Explorer preview handler or shell extension.
 
 ## Build on Windows

@@ -20,6 +20,7 @@ import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { setLibraryOpener } from "./library";
 import { renderReaderDocument } from "./render";
+import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
 import { patchDocument } from "./reader/patch";
 import type { EditorController, SplitterController } from "./edit";
@@ -69,6 +70,8 @@ const pdfShown = (): boolean => !app && !!pdfs.active && !docs.reader.activeId;
 const isPdfTab = (id: string): boolean => pdfs.tabs.some(tab => tab.id === id);
 let app: App | null = null;
 let detachWorkspace: (() => void) | null = null;
+/** The workspace's local images; its pages show these blob URLs until the workspace closes. */
+let workspaceImages: LocalImages | null = null;
 let changingMode = false;
 let generation = 0;
 let renderGeneration = 0;
@@ -444,7 +447,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
     // Text first: the document is readable, navigable and scrollable from this point;
     // code and diagrams upgrade in place afterwards.
     const show = (from: HTMLElement): void => {
-      // Patching keeps the loaded images (imageCache); a full render releases them.
+      // Patching keeps the loaded images (readerImages); a full render releases them.
       if (patching) outline.replaceChildren();
       else releaseImages();
       // Through the patcher even on a full render (into the emptied reader), so every block gets
@@ -917,8 +920,17 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
     // App's canonical IDs must not collide with authored IDs in the reading DOM.
     content.replaceChildren();
     renderedReaderId = null;
+    // The paginated pages show the same local images as the reader, through the same host read
+    // and scope (localImages.ts); a document without a file (New) has no folder to read from.
+    const images = new LocalImages((token, src) => native.readAsset(token, src));
+    workspaceImages = images;
+    const localImages = native.available ? (docId: string, root: ParentNode, stale: () => boolean): Promise<void> => {
+      const token = docs.baselines.get(docId)?.binding?.token;
+      return token ? images.fill(root, token, stale) : Promise.resolve();
+    } : undefined;
     const mounted = startWorkspace(appRoot, () => { void open(); }, canRestoreDocument, () => createDocument(),
-      native.available ? { save: () => { void saveDocument(false); }, saveAs: () => { void saveDocument(true); } } : undefined);
+      native.available ? { save: () => { void saveDocument(false); }, saveAs: () => { void saveDocument(true); } } : undefined,
+      localImages);
     app = mounted.app;
     docs.adoptReaderInto(app);
     if (revealEditor && app.settings.viewMode === "preview") app.updateSettings({ viewMode: "editor" });
@@ -944,6 +956,7 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
     const failure = `Could not open the editing workspace: ${errorText(error)}`;
     report(failure);
     if (!app) {
+      workspaceImages?.release(); workspaceImages = null;
       workspace.hidden = true; shell.hidden = false; document.body.classList.remove("desktop-editing");
       void render([failure]);
     }
@@ -984,6 +997,7 @@ async function returnToReader(): Promise<void> {
     }
     detachWorkspace?.(); detachWorkspace = null;
     app.destroy(); app = null;
+    workspaceImages?.release(); workspaceImages = null; // its pages are gone
     docs.returnToReader(next);
     appRoot.replaceChildren();
     workspace.hidden = true; shell.hidden = false;
@@ -1751,47 +1765,12 @@ async function grantAndFollow(offer: FolderOffer): Promise<void> {
 }
 
 // Local images: the sanitizer keeps a relative src inert as data-local-src; the
-// host reads it (typed, 20 MB cap) relative to this document's own folder.
-const imageUrls: string[] = [];
-/** Loaded local images by source, until the next full render: block patches reuse them. */
-const imageCache = new Map<string, string | null>();
-let imageBytesHeld = 0;
-const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-};
-function releaseImages(): void {
-  imageCache.clear();
-  imageBytesHeld = 0;
-  for (const url of imageUrls.splice(0)) URL.revokeObjectURL(url);
-}
-// Bound what one document can make the reader hold: distinct images and bytes.
-const MAX_LOCAL_IMAGES = 100;
-const MAX_LOCAL_IMAGE_BYTES = 200 * 1024 * 1024;
+// host reads it (typed, 20 MB cap) relative to this document's own folder (localImages.ts).
+/** Loaded local images, until the next full render: block patches reuse them. */
+const readerImages = new LocalImages((token, src) => native.readAsset(token, src));
+function releaseImages(): void { readerImages.release(); }
 async function loadLocalImages(root: HTMLElement, token: string, current: number): Promise<void> {
-  const loaded = imageCache;
-  for (const image of root.querySelectorAll<HTMLImageElement>("img[data-local-src]")) {
-    if (image.src.startsWith("blob:")) continue; // kept by a block patch, already loaded
-    const src = image.dataset.localSrc!;
-    const type = IMAGE_TYPES[src.split(/[?#]/, 1)[0]!.split(".").pop()?.toLowerCase() ?? ""];
-    if (!type) continue;
-    if (!loaded.has(src)) {
-      if (loaded.size >= MAX_LOCAL_IMAGES || imageBytesHeld >= MAX_LOCAL_IMAGE_BYTES) {
-        image.alt ||= `${src} was not loaded: this document shows too many local images`;
-        continue;
-      }
-      try {
-        const bytes = await native.readAsset(token, src);
-        if (current !== renderGeneration) return; // A newer render owns the DOM now.
-        imageBytesHeld += bytes.byteLength;
-        const url = URL.createObjectURL(new Blob([bytes], { type }));
-        imageUrls.push(url);
-        loaded.set(src, url);
-      } catch { loaded.set(src, null); }
-    }
-    const url = loaded.get(src);
-    if (url) image.src = url;
-    else image.alt ||= `${src} could not be loaded`;
-  }
+  await readerImages.fill(root, token, () => current !== renderGeneration);
 }
 
 /**
@@ -1799,12 +1778,13 @@ async function loadLocalImages(root: HTMLElement, token: string, current: number
  * load: a full render releases the failure cache and reloads them against the current grants.
  */
 function refreshLocalImages(): void {
+  // The workspace retries its failed images on its next render.
+  workspaceImages?.forgetFailures();
   if (app || changingMode) return;
   const doc = docs.reader.active;
   if (!doc?.binding || renderedReaderId !== doc.id) return;
-  const images = [...content.querySelectorAll<HTMLImageElement>("img[data-local-src]")];
-  if (!images.some(image => !image.src.startsWith("blob:"))) return;
-  for (const [src, url] of imageCache) if (!url) imageCache.delete(src);
+  if (!LocalImages.hasUnloaded(content)) return;
+  readerImages.forgetFailures();
   void render();
 }
 window.addEventListener("mdviewer:library-changed", () => {

@@ -379,8 +379,10 @@ generation, tail)`; `appended` tail for `.log`/`.jsonl`/`.ndjson` after a prefix
 digest check), frontend `byToken`/`byKey`/`markDisk`/`applyReload`/`applyAppend` and
 `main.ts` `followChange`/`reloadFromDisk`; tests `tests/desktop-live-reload.test.ts`
 and `reload.rs` (including the ignored `measure_busy_log_reload`). Links/images: `src-tauri/src/{assets.rs,commands/links.rs}`, `main.ts`
-`followRelativeLink`/`loadLocalImages`/back-forward, sanitizer `data-local-src`; tests
-`tests/desktop-links.test.ts`. Library: `src-tauri/src/{library.rs,commands/library.rs}`,
+`followRelativeLink`/`loadLocalImages`/back-forward, sanitizer `data-local-src`; the shared image
+loader `src/desktop/localImages.ts` (`LocalImages`), which the workspace also passes to `App.init` as
+`localImages` (`LocalImageFill`, run before `awaitFontsAndImages`); tests
+`tests/desktop-links.test.ts`, `tests/desktop-local-images.test.ts`, `tests/desktop-e2e/workspace-images.spec.ts`. Library: `src-tauri/src/{library.rs,commands/library.rs}`,
 `src/desktop/library.ts` (`openLibraryEntry`), `native.library.*`; tests in `library.rs` and
 `tests/desktop-library.test.ts`. `src/desktop/commands.ts` `registerCommand({id, title, keys?, enabled?, run})`
 is the single action registry: `installShortcuts(window, active)` dispatches `Mod+…`
