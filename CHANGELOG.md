@@ -1,0 +1,149 @@
+# Changelog
+
+All notable changes to MDviewer, grouped by what a reader or writer would notice. Numbers in
+brackets are the pull requests that delivered each change on `main`. Dependency updates, CI and
+agent-tooling changes are summarised at the end, not listed one by one.
+
+The web app and the Windows app share one version from 1.0.0 on. Before that, the web app's
+`package.json` said 0.1.0 and the Windows app's manifests said 0.2.0; no version was tagged.
+
+## [1.0.0] — unreleased
+
+Prepared 2026-12-20 from `main` at `7978607`. Covers everything since the first commit
+(2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
+
+### Page-safe PDFs (the core)
+
+- Markdown becomes a paginated A4 or US Letter preview. Code blocks, figures, tables and callouts
+  stay on one page when they fit. A block taller than a page degrades on purpose: tables repeat
+  their header, then a slight shrink-to-fit (at most 1.15× a page), then a clean split.
+- Two exports from the same pages: **Print / Save as PDF** (vector, selectable text) and
+  **Download PDF** (raster fallback). The PDF is always dark-on-white, whatever the screen theme.
+- Long list items and checklists break like paragraphs instead of leaving half-empty pages; inline
+  and fenced code no longer hyphenate [#99, #259].
+- Nothing is dropped or hidden when a block cannot stay whole [#237]; a text-level completeness
+  audit, footnote pages and a pinned Paged.js version keep pagination stable [#350].
+- Download PDF draws shrunk blocks where the preview does, including nested ones, and can be
+  cancelled [#261, #352]. Its resolution no longer depends on preview zoom [#89], and its scale is
+  bounded [#154].
+- Footnotes sit at the foot of the page that cites them and keep their numbers in the PDF
+  [#84, #160]. SVG diagrams, the table of contents and task boxes paint correctly in the raster
+  PDF [#157].
+- Page furniture: margins, body font and size, running header, page numbers, title page and code
+  line numbers. Running headers with quotes, backslashes or line breaks no longer break the page
+  CSS [#103, #145, #153].
+- Both PDF paths work offline once the app's assets are cached, and refuse cleanly when required
+  CSS or fonts are missing [#114, #178].
+
+### Rendering
+
+- Syntax highlighting (Shiki, six light/dark theme families), math (KaTeX), diagrams (Mermaid 12),
+  footnotes, an automatic or author-placed table of contents, task lists and `:::note`-style
+  callouts.
+- GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) render as
+  callouts [#375].
+- Heading links work with non-Latin headings across the reader, the TOC and the PDF [#351], and a
+  TOC entry links the heading it names even past a same-text smaller heading [#376].
+- Front matter shows as a Properties card and stays out of the PDF [#221].
+- Unknown fence languages fall back to plain text with a warning [#161, #177]; grammars load only
+  when a document needs them [#162, #172].
+
+### Web app
+
+- A split workspace: syntax-coloured source beside the live paginated preview, with Markdown,
+  Split and Preview views and a draggable, keyboard-operable divider [#36].
+- Installable and usable offline as a PWA, with an update prompt that never swaps the app under an
+  open document [#48].
+- **Open Markdown** (`Ctrl/Cmd+O`) and **Save Markdown** (`Ctrl/Cmd+S`) [#88]; undo the latest
+  document close in the tab [#91].
+- Phones: the welcome actions stay reachable and the toolbar is a single-row strip [#86, #101]. The
+  browser's theme colour follows the screen theme [#102].
+- Very large documents have a measured budget: a soft confirm at 250 kB and a hard refusal at
+  25 MB, including pastes into the editor [#110, #118].
+- A late file read no longer steals focus from a newer document [#139]; unreadable files are
+  reported as unreadable, not as the wrong type [#122].
+- The companion shell also runs in Chromium browsers (`desktop.html`): open and Save over the File
+  System Access API, follow open files, granted folders, and a Library and session kept across
+  reloads (handles and names only, never content) [#323, #355, #357, #359, #402].
+
+### Windows app (preview)
+
+- A continuous Markdown reader in its own window, with a heading outline, text size, light, dark
+  and sepia themes, multiple open documents and Explorer file opening. The editor and the PDF
+  workspace load only when used [#158].
+- A slim bar with tabs, a More menu, a command palette, a side panel and a status line [#260].
+- **Edit** (`Ctrl+E`): the source beside the live document, patched as you type [#271]. **New**
+  (`Ctrl+N`) starts a blank note [#183]; **New from template…** fills `{{placeholders}}` from a
+  pinned project's `templates/` folder [#286, #295].
+- **Find and Replace** in the source, with the current match kept visible [#188, #191];
+  **Format** for bold, italic, code, headings, links and lists with native Undo [#211].
+- Session positions and keyboard document navigation (`Alt+Shift+P/N/D`) [#212].
+- **Save** (`Ctrl+S`) writes back to the file in its own encoding and line endings and never
+  overwrites outside changes; **Save As** (`Ctrl+Shift+S`) binds the document to a new file
+  [#226, #231, #331, #394].
+- Open files follow changes on disk, with a non-modal bar when you have unsaved edits; busy
+  append-only logs are tail-read [#233, #311, #330, #332, #396].
+- Reopen the last session's files on launch (paths only; can be turned off) [#241, #336].
+- Relative links between Markdown files, `@path` imports, local images next to a document, and
+  Back/Forward (`Alt+Left/Right`) [#239, #283, #377].
+- **Library**: recent files, pinned files and pinned project folders, agent files grouped, and
+  marks for files changed since you last read them [#264, #290, #320, #389].
+- **Documents** panel (`Ctrl+Shift+F`): one list of the Markdown in all pinned folders and a word
+  search across them. Off until turned on; the index holds no document text [#413].
+- **Read PDFs** in their own tab: pages drawn on demand, text selection, Find, outline,
+  thumbnails, zoom and password prompts. PDF scripts and launch actions never run [#322, #344, #392].
+- **PDF pages**: reorder, rotate, delete, duplicate, insert blank pages, images or pages from other
+  PDFs, extract, undo/redo and **Save a copy** [#356].
+- Start-up paints in the theme colour, the native window follows the screen theme, and switching
+  back to a tab takes about 50 ms [#294, #297, #391].
+- Writing space is larger by default, and editor controls appear only once the workspace is ready
+  [#187, #192]. PDF progress and save outcomes stay visible in every layout [#180, #210].
+- Reader write-backs keep the view still; Undo is on `Ctrl+Z`, and focus returns when its notice
+  closes [#345, #388].
+
+### Readable data files
+
+- JSON, JSON Lines and plain text open as a readable document (overview, tables, sections) while
+  Edit and Save keep the raw text byte for byte [#269, #270, #272, #280].
+- A conversation lens for chat and agent transcripts [#273].
+- YAML (including multi-document), TOML, CSV and TSV [#281, #284, #288, #326, #387].
+- Copy a value, a path or a subtree, and save a readable view as Markdown [#289, #316].
+- A readability pass; wide tables scroll inside their box; collapsed tool calls still export
+  [#293, #349].
+- HTML shown sanitized; common source-code files as one highlighted block; `.diff`/`.patch` as
+  per-file sections with line counts; XML as an element tree; `.srt`/`.vtt` subtitles as a cue
+  timeline with a Problems list [#347, #400, #403].
+
+### Actionable Markdown
+
+- Task boxes, choices, fields and chips in the reader can be clicked, and each click writes a
+  byte-exact, conflict-checked line patch back to the file, with Undo [#244, #252, #263, #268,
+  #378, #398].
+- An embeddable `<mdviewer-reader>` element (`npm run embed:build`) that reports the same patches
+  to its host page and never writes anywhere itself [#318].
+
+### Privacy and security
+
+- Documents never leave the device. Every rendered fragment is sanitized; automatic remote
+  resources are stripped, and Mermaid output is sanitized again [#28, #143, #148].
+- The public site sends only content-free usage data (closed choices, size buckets and counts),
+  behind a one-line Beta bar with Choose and OK. Global Privacy Control and Do Not Track turn it all
+  off. It sends no JavaScript error reports, because an error message could quote a document
+  [#105, #107, #109, #112, #123, #124]. Local runs and the Windows app send nothing.
+- Settings are validated when loaded and when changed [#141, #152].
+- The Windows host refuses device names and alternate-data-stream names, and bounds native PDF
+  reads [#314, #392].
+
+### Licence
+
+- GPL-3.0-only from 2026-08-12. Versions published before that date stay available under their MIT
+  grant [#46]. Builds carry the GPL text, a corresponding-source notice and third-party licences.
+
+### Developer-facing
+
+- Node 24 is the supported floor (Node 20 dropped) [#64, #159]. CI covers typecheck, lint, unit
+  tests, the production build, Chromium e2e with the no-cutoff test, Firefox authoring, the
+  browser host, and a Windows build with a native smoke of the real executable.
+- `npm start` builds and serves the app locally; deploys are a manual, reviewed promotion of a
+  tested build [#116, #117, #126].
+- Many dependency updates through Dependabot, each qualified against the PDF tests.

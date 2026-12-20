@@ -1,6 +1,6 @@
 [package]
 name = "mdviewer-desktop"
-version = "0.2.0"
+version = "1.0.0"
 description = "A local Markdown reader with MDviewer's page-safe PDF workspace"
 authors = ["MDviewer contributors"]
 license = "GPL-3.0-only"
