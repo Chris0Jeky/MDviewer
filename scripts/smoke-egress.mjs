@@ -61,6 +61,12 @@ try {
     .locator("#paged-output .pagedjs_page")
     .first()
     .waitFor({ state: "attached", timeout: 90_000 });
+  // The first sheet appears before pagination settles; export only once nothing advertises an
+  // in-flight pagination (the same wait as tests/helpers/pagedDom.ts waitForPagination).
+  await page.waitForFunction(() => !document.querySelector(".is-paginating"), undefined, {
+    timeout: 90_000,
+    polling: 100,
+  });
 
   // Vector export over the real sheets (print dialog stubbed, like the e2e spec).
   await page.evaluate(() => {
@@ -92,7 +98,11 @@ try {
       console.error("smoke:egress: raster download was not a PDF: %s", download.suggestedFilename());
       process.exit(1);
     }
-    await page.locator("#status-live").getByText(/pdf downloaded/i).waitFor({ timeout: 30_000 });
+    // The export status region announces the finished download (tests/e2e/export-status.spec.ts).
+    await page
+      .locator("#export-status-live")
+      .getByText("PDF download requested.")
+      .waitFor({ state: "attached", timeout: 30_000 });
   }
 
   // Let any late/timing-driven request fire before judging.
