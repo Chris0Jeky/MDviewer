@@ -41,7 +41,9 @@ export interface FakeSeed {
    * Crash recovery (#197): answer the recovery commands like `commands/recovery.rs`. Unseeded, they
    * answer `null` (as every unknown command does), and the shell's recovery writer stays inert.
    */
-  recovery?: { enabled?: boolean; noticeSeen?: boolean; entries?: Array<{ id: string; bytes: number; snapshotMs: number }> };
+  recovery?: { enabled?: boolean; noticeSeen?: boolean; damaged?: number;
+    /** Undecided entries on disk at launch; `text` is what `recovery_read` returns for each. */
+    entries?: Array<{ id: string; name: string; bytes: number; snapshotMs: number; text?: string }> };
 }
 export interface FakeRecovery {
   enabled: boolean;
@@ -95,7 +97,9 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     let stageSequence = 0;
     const recoveryStatus = () => ({
       enabled: fake.recovery.enabled, state: fake.recovery.enabled ? "ready" : "off", epoch: fake.recovery.epoch,
-      noticeSeen: fake.recovery.noticeSeen, persisted: true, entries: fake.recovery.enabled ? (seed.recovery?.entries ?? []) : [], damaged: 0,
+      noticeSeen: fake.recovery.noticeSeen, persisted: true,
+      entries: fake.recovery.enabled ? (seed.recovery?.entries ?? []).map(({ id, name, bytes, snapshotMs }) => ({ id, name, bytes, snapshotMs })) : [],
+      damaged: fake.recovery.enabled ? seed.recovery?.damaged ?? 0 : 0,
     });
     const recoveryHandlers: Record<string, (args: Record<string, unknown>) => unknown> = seed.recovery ? {
       recovery_status: () => recoveryStatus(),
@@ -106,6 +110,10 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         return recoveryStatus();
       },
       recovery_notice_seen: () => { fake.recovery.noticeSeen = true; return true; },
+      recovery_read: ({ id }) => {
+        const entry = fake.recovery.enabled ? seed.recovery?.entries?.find(candidate => candidate.id === id) : undefined;
+        return entry?.text === undefined ? null : { name: entry.name, text: entry.text };
+      },
       recovery_stage: ({ epoch, documents, carried }) => {
         if (!fake.recovery.enabled) return { outcome: "refused", code: "off" };
         if (epoch !== fake.recovery.epoch) return { outcome: "refused", code: "stale" };

@@ -84,6 +84,7 @@ const recoveryWriter: RecoveryWriter | null = native.recovery ? new RecoveryWrit
   list: () => (changingMode ? null : docs.list().docs.flatMap(doc => doc.key ? [{ key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty }] : [])),
   onCondition: condition => reportRecovery(condition),
   onNotice: () => showRecoveryNotice(),
+  onOffers: () => renderRecoveredWork(),
 }) : null;
 let generation = 0;
 let renderGeneration = 0;
@@ -195,6 +196,137 @@ async function answerRecoveryNotice(turnOff: boolean): Promise<void> {
   if (!recoveryWriter) return;
   await recoveryWriter.answerNotice(turnOff);
   if (turnOff) report(recoveryWriter.current.kind === "deletion-failed" ? RECOVERY_DELETION_FAILED : "Recovery copies are off. None are kept.");
+}
+/*
+ * Recovered work (#197 R4, RECOVERY_IMPLEMENTATION_PLAN.md "Restore UX"): a non-modal panel that offers the undecided
+ * entries from an earlier crash. Restore opens a copy as a new unsaved, unbound document; Discard and Discard all drop
+ * entries. The announcement is always mounted beside the panel, never inside a hidden row
+ * (DOCUMENT_RECOVERY_ACCESSIBILITY.md). Nothing expires: entries over seven days old are only flagged.
+ */
+const RECOVERY_LIMIT = "Recovery keeps your edits up to the last copy, usually a few seconds before a crash. It is not a backup of the file.";
+const recoveredWork = document.createElement("section");
+recoveredWork.className = "recovered-work";
+recoveredWork.setAttribute("aria-labelledby", "recovered-work-title");
+recoveredWork.hidden = true;
+const recoveredAnnounce = document.createElement("span");
+recoveredAnnounce.className = "recovered-work-announce";
+recoveredAnnounce.setAttribute("role", "status");
+recoveredAnnounce.setAttribute("aria-atomic", "true");
+document.body.append(recoveredWork, recoveredAnnounce);
+/** `notes.md` → `notes (recovered).md`, keeping the extension so the copy opens as the same kind. */
+function recoveredName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  return base.endsWith(" (recovered)") ? name : `${base} (recovered)${ext}`;
+}
+function recoveredWhen(ms: number): string {
+  const when = new Date(ms);
+  const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
+}
+function recoveredSize(bytes: number): string {
+  return bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+function renderRecoveredWork(): void {
+  const writer = recoveryWriter;
+  const offers = writer?.offers ?? [];
+  const damaged = writer?.damaged ?? 0;
+  const hadFocus = recoveredWork.contains(document.activeElement);
+  if (!offers.length && !damaged) {
+    recoveredWork.hidden = true;
+    recoveredWork.replaceChildren();
+    if (hadFocus) (workspace.hidden ? content : returnButton)?.focus({ preventScroll: true });
+    return;
+  }
+  const button = (label: string, className: string, name: string, run: () => void): HTMLButtonElement => {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = className;
+    control.textContent = label;
+    control.setAttribute("aria-label", name);
+    control.addEventListener("click", run);
+    return control;
+  };
+  const title = document.createElement("h2");
+  title.id = "recovered-work-title";
+  title.textContent = "Recovered work";
+  const intro = document.createElement("p");
+  intro.className = "recovered-work-intro";
+  intro.textContent = offers.length
+    ? `MDviewer closed without saving ${offers.length === 1 ? "this document" : `these ${offers.length} documents`}. ${RECOVERY_LIMIT}`
+    : RECOVERY_LIMIT;
+  const list = document.createElement("ul");
+  list.className = "recovered-work-list";
+  for (const offer of offers) {
+    const row = document.createElement("li");
+    row.dataset.recoveryId = offer.id;
+    const name = document.createElement("span");
+    name.className = "recovered-work-name";
+    name.textContent = offer.name;
+    const detail = document.createElement("span");
+    detail.className = "recovered-work-detail";
+    detail.textContent = `Unsaved edits from ${recoveredWhen(offer.snapshotMs)}, ${recoveredSize(offer.bytes)}${offer.old ? ". Over a week old" : ""}`;
+    if (offer.old) row.classList.add("recovered-work-old");
+    row.append(name, detail,
+      button("Restore", "recovered-work-restore", `Restore ${offer.name}`, () => { void restoreRecovered(offer.id); }),
+      button("Discard", "recovered-work-discard", `Discard ${offer.name}`, () => { decideRecovered(offer.id, offer.name); }));
+    list.append(row);
+  }
+  const parts: Node[] = [title, intro, list];
+  if (damaged) {
+    const note = document.createElement("p");
+    note.className = "recovered-work-damaged";
+    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. ${damaged === 1 ? "It is" : "They are"} removed the next time recovery saves.`;
+    parts.push(note);
+  }
+  const actions = document.createElement("div");
+  actions.className = "recovered-work-actions";
+  if (offers.length > 1) actions.append(button("Discard all", "recovered-work-discard-all", "Discard all recovered documents", () => { decideRecovered(null, ""); }));
+  actions.append(button(offers.length ? "Later" : "Close", "recovered-work-later", offers.length ? "Decide later; the copies are kept" : "Close", () => { hideRecoveredWork(); }));
+  parts.push(actions);
+  recoveredWork.replaceChildren(...parts);
+  recoveredWork.hidden = false;
+  // Keep keyboard users in the panel after a decision: the next row's Restore, else the panel's last action.
+  if (hadFocus) (recoveredWork.querySelector<HTMLButtonElement>(".recovered-work-restore") ?? actions.querySelector<HTMLButtonElement>("button"))?.focus();
+}
+/** Later: hide the panel for this run; the entries stay undecided and are offered again at the next launch. */
+function hideRecoveredWork(): void {
+  const hadFocus = recoveredWork.contains(document.activeElement);
+  recoveredWork.hidden = true;
+  recoveredWork.replaceChildren();
+  recoveredAnnounce.textContent = "Recovered work kept for later.";
+  if (hadFocus) (workspace.hidden ? content : returnButton)?.focus({ preventScroll: true });
+}
+function decideRecovered(id: string | null, name: string): void {
+  if (!recoveryWriter) return;
+  if (id === null) recoveryWriter.discardAll(); else recoveryWriter.discard(id);
+  recoveredAnnounce.textContent = id === null ? "All recovered documents discarded." : `${name} discarded.`;
+}
+async function restoreRecovered(id: string): Promise<void> {
+  const writer = recoveryWriter;
+  if (!writer) return;
+  if (changingMode || nativeSaveBusy || app?.exportState.busy) { report("Wait for the current action to finish, then choose Restore again."); return; }
+  const read = await writer.readOffer(id);
+  if (!read) { report("This recovered copy could not be read, so it was not opened. You can discard it."); return; }
+  if (changingMode || nativeSaveBusy || app?.exportState.busy) { report("Wait for the current action to finish, then choose Restore again."); return; }
+  const doc = { name: recoveredName(read.name), text: read.text };
+  let key: string | undefined;
+  if (app) {
+    if (!canRestoreDocument(doc)) return;
+    ++generation;
+    // No baseline: the copy is unsaved work, so closing asks and Save goes through Save As.
+    const added = app.store.add(doc.name, doc.text);
+    key = docs.list().docs.find(open => open.id === added.id)?.key;
+  } else {
+    const errors = docs.reader.append([{ ...doc, dirty: true }]);
+    if (errors.length) { report(errors.join(" ")); return; }
+    ++generation;
+    key = docs.reader.active?.key;
+  }
+  if (key) writer.adoptRestored(id, { key, text: doc.text });
+  recoveredAnnounce.textContent = `${doc.name} restored as a new unsaved document.`;
+  syncDocuments();
+  if (!app) await render();
 }
 const RECOVERY_DELETION_FAILED = "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.";
 /** Recovery states are never silent: a pause or a failed deletion is reported. */
@@ -1936,6 +2068,8 @@ if (native.available) {
       } });
     registerCommand({ id: "recovery.retry", title: "Retry recovery copies", enabled: () => writer.current.kind === "paused",
       run: () => writer.retry() });
+    registerCommand({ id: "recovery.review", title: "Show recovered work", enabled: () => writer.offers.length > 0 || writer.damaged > 0,
+      run: () => { renderRecoveredWork(); recoveredWork.querySelector<HTMLButtonElement>("button")?.focus(); } });
   }
   registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {

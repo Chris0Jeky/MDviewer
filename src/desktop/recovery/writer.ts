@@ -14,7 +14,7 @@
  * off nothing here runs and nothing is written; turning it off deletes every copy natively.
  */
 import { RecoveryPolicy, type RecoveryTicket } from "./policy";
-import type { RecoveryHost, RecoveryStatus } from "../native";
+import type { RecoveryEntryMeta, RecoveryHost, RecoveryStatus } from "../native";
 
 export interface RecoveryDocument {
   key: string;
@@ -22,6 +22,15 @@ export interface RecoveryDocument {
   text: string;
   dirty: boolean;
 }
+
+/** An undecided entry from an earlier crash, offered by the Recovered work panel (R4). */
+export interface RecoveryOffer extends RecoveryEntryMeta {
+  /** Last snapshot more than seven days ago: flagged with an offer to discard, never expired. */
+  old: boolean;
+}
+
+/** Entries older than this since their last snapshot are flagged (owner decision 4). */
+export const RECOVERY_REMINDER_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What the shell shows: `paused` and `deletion-failed` are visible states, never silent. */
 export type RecoveryCondition =
@@ -42,6 +51,8 @@ export interface RecoveryWriterOptions {
   onCondition?: (condition: RecoveryCondition) => void;
   /** Called once, the first time a document has unsaved edits while the notice is unanswered. */
   onNotice?: () => void;
+  /** Called whenever the undecided entries (offers) or the damaged count change. */
+  onOffers?: () => void;
 }
 
 /** Reconcile after this much quiet, and at least this often while edits keep coming. */
@@ -76,7 +87,10 @@ export class RecoveryWriter {
   private readonly clearTimer: (handle: unknown) => void;
   private readonly onCondition: (condition: RecoveryCondition) => void;
   private readonly onNotice: () => void;
+  private readonly onOffers: () => void;
   private readonly policy: RecoveryPolicy;
+  private offerList: RecoveryOffer[] = [];
+  private damagedCount = 0;
 
   private status: RecoveryStatus | null = null;
   private condition: RecoveryCondition = { kind: "off" };
@@ -95,6 +109,7 @@ export class RecoveryWriter {
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.onCondition = options.onCondition ?? (() => {});
     this.onNotice = options.onNotice ?? (() => {});
+    this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId });
   }
 
@@ -105,6 +120,74 @@ export class RecoveryWriter {
 
   get current(): RecoveryCondition {
     return this.condition;
+  }
+
+  /** Undecided entries from an earlier crash, oldest snapshot first. */
+  get offers(): readonly RecoveryOffer[] {
+    return this.offerList;
+  }
+
+  /** Entries found damaged at launch: never opened, and dropped by the next generation. */
+  get damaged(): number {
+    return this.damagedCount;
+  }
+
+  /**
+   * Read an offered entry's text for Restore. The caller opens it as a new unsaved document
+   * and then calls {@link adoptRestored}; `null` if it can no longer be read.
+   */
+  async readOffer(id: string): Promise<{ name: string; text: string } | null> {
+    if (!this.policyOn() || !this.offerList.some(offer => offer.id === id)) return null;
+    try {
+      const read = await this.host.read(id);
+      return read && typeof read.text === "string" ? read : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The offered entry now lives in the open document `key`: it stays on disk under the same
+   * id until that document is saved or discarded, so a second crash during review loses nothing.
+   */
+  adoptRestored(id: string, doc: { key: string; text: string }): void {
+    if (!this.policyOn()) return;
+    this.policy.restored(id, doc.key);
+    this.seen.set(doc.key, { text: doc.text, dirty: true });
+    this.dropOffers(new Set([id]));
+  }
+
+  /** Discard one offered entry: the next generation leaves it out. */
+  discard(id: string): void {
+    if (!this.policyOn()) return;
+    this.policy.discardCarried(id);
+    this.dropOffers(new Set([id]));
+    this.decide();
+  }
+
+  /** Discard every offered entry. */
+  discardAll(): void {
+    if (!this.policyOn()) return;
+    this.policy.discardAllCarried();
+    this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
+    this.decide();
+  }
+
+  private dropOffers(ids: ReadonlySet<string>): void {
+    const before = this.offerList.length;
+    this.offerList = this.offerList.filter(offer => !ids.has(offer.id));
+    if (this.offerList.length !== before) this.onOffers();
+  }
+
+  private setOffers(entries: readonly RecoveryEntryMeta[], damaged: number): void {
+    const undecided = new Set(this.policy.undecided());
+    const now = this.now();
+    this.offerList = entries
+      .filter(entry => undecided.has(entry.id))
+      .map(entry => ({ ...entry, old: now - entry.snapshotMs > RECOVERY_REMINDER_MS }))
+      .sort((a, b) => a.snapshotMs - b.snapshotMs);
+    this.damagedCount = damaged;
+    this.onOffers();
   }
 
   /** Read the setting and the folder; when on, admit the dirty documents and carry earlier entries. */
@@ -168,6 +251,7 @@ export class RecoveryWriter {
       this.policy.disable();
       this.seen.clear();
       this.cancelTimers();
+      this.setOffers([], 0);
       this.setCondition(status.state === "deletion-failed" ? { kind: "deletion-failed" } : { kind: "off" });
       return;
     }
@@ -185,6 +269,7 @@ export class RecoveryWriter {
     for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
     this.policy.discovered(status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })));
+    this.setOffers(status.entries, status.damaged);
     this.setCondition({ kind: "on" });
     this.maybeNotice(open);
     this.decide();

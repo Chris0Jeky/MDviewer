@@ -38,6 +38,7 @@ fn main() {
             "recovery_notice_seen",
             "recovery_stage",
             "recovery_commit",
+            "recovery_read",
         ]),
     ))
     .expect("failed to prepare the desktop application");

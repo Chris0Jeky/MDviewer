@@ -85,7 +85,7 @@ export const tauriHost: Host = {
     setting: (restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }> =>
       invoke("session_setting", { restore }),
   },
-  /** Crash recovery (#197): the folder stays native; only ids, sizes and times come back. */
+  /** Crash recovery (#197): the folder stays native; ids, names, sizes and times come back, and one entry's text on Restore. */
   recovery: {
     status: (): Promise<RecoveryStatus> => invoke("recovery_status"),
     set: (enabled: boolean): Promise<RecoveryStatus> => invoke("recovery_set", { enabled }),
@@ -93,6 +93,7 @@ export const tauriHost: Host = {
     stage: (epoch: number, documents: RecoveryStageDocument[], carried: string[], last = false): Promise<RecoveryStageResult> =>
       invoke("recovery_stage", { epoch, documents, carried, last }),
     commit: (stage: number, publish: boolean): Promise<RecoveryCommitResult> => invoke("recovery_commit", { stage, publish }),
+    read: (id: string): Promise<{ name: string; text: string } | null> => invoke("recovery_read", { id }),
   },
   /** Changed files arrive as capability tokens only, never paths or contents. */
   onFilesChanged: (callback: (tokens: string[]) => void): Promise<() => void> =>

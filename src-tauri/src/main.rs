@@ -226,7 +226,8 @@ fn main() {
             commands::recovery::recovery_set,
             commands::recovery::recovery_notice_seen,
             commands::recovery::recovery_stage,
-            commands::recovery::recovery_commit
+            commands::recovery::recovery_commit,
+            commands::recovery::recovery_read
         ])
         .setup(|app| {
             let emitter = app.handle().clone();
