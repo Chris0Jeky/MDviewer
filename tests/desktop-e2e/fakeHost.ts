@@ -33,6 +33,8 @@ export interface FakeSeed {
   documents?: { on?: boolean; hits: FakeHit[]; lines?: Record<string, Array<[string, boolean]>> };
   /** Native window background IPC: delay or reject the window/webview colour call. */
   background?: { delayMs?: number; fail?: boolean | "window" | "webview"; failOnce?: boolean };
+  /** Local images as base64, by relative src for any open document, or by `token|src` for one file's folder. */
+  assets?: Record<string, string>;
   /** Emit `mdviewer:files-changed` when a patch writes, as the native watcher can before the reply (#345). */
   watch?: boolean;
 }
@@ -195,6 +197,11 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         const found = Object.entries(seed.pdfs ?? {}).find(([id]) => id.padEnd(32, "0") === token);
         if (!found) throw new Error("revoked");
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
+      },
+      read_asset: ({ token, src }) => {
+        const found = seed.assets?.[`${token as string}|${src as string}`] ?? seed.assets?.[src as string];
+        if (!found) throw new Error("not-found");
+        return Uint8Array.from(atob(found), c => c.charCodeAt(0)).buffer;
       },
       "plugin:window|set_background_color": () => setBackground("window"),
       "plugin:webview|set_webview_background_color": () => setBackground("webview"),

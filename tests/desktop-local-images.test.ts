@@ -1,0 +1,94 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocalImages, localImageType } from "../src/desktop/localImages";
+
+// The one loader the reader and the paginated workspace share (S6): it reads only typed relative
+// images, through the host's scoped read, and bounds what one owner holds.
+let created = 0;
+const revoked: string[] = [];
+beforeEach(() => {
+  created = 0;
+  revoked.length = 0;
+  vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:image-${++created}`);
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(url => { revoked.push(url); });
+});
+afterEach(() => vi.restoreAllMocks());
+
+function page(...sources: string[]): HTMLElement {
+  const root = document.createElement("div");
+  for (const src of sources) {
+    const image = document.createElement("img");
+    image.dataset.localSrc = src;
+    root.append(image);
+  }
+  return root;
+}
+const images = (root: HTMLElement) => [...root.querySelectorAll("img")];
+
+describe("LocalImages", () => {
+  it("reads typed images once per document and reference, and leaves other files inert", async () => {
+    const read = vi.fn(async () => new ArrayBuffer(4));
+    const loader = new LocalImages(read);
+    const root = page("a.png", "notes.txt", "a.png", "b.svg?v=1");
+    await loader.fill(root, "doc1");
+    expect(read.mock.calls).toEqual([["doc1", "a.png"], ["doc1", "b.svg?v=1"]]);
+    expect(images(root).map(image => image.getAttribute("src"))).toEqual(["blob:image-1", null, "blob:image-1", "blob:image-2"]);
+    await loader.fill(page("a.png"), "doc2"); // another document's folder is another read
+    expect(read).toHaveBeenLastCalledWith("doc2", "a.png");
+    expect(localImageType("photo.JPEG#x")).toBe("image/jpeg");
+    expect(localImageType("script.js")).toBeUndefined();
+  });
+
+  it("remembers a failed read until failures are forgotten, and explains it in the alt text", async () => {
+    const read = vi.fn(async () => { throw new Error("not-found"); });
+    const loader = new LocalImages(read);
+    const root = page("gone.png");
+    await loader.fill(root, "doc");
+    await loader.fill(root, "doc");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(images(root)[0]!.alt).toBe("gone.png could not be loaded");
+    expect(LocalImages.hasUnloaded(root)).toBe(true);
+    loader.forgetFailures();
+    await loader.fill(root, "doc");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("caps how many images one owner holds", async () => {
+    const loader = new LocalImages(async () => new ArrayBuffer(1), 2);
+    const root = page("1.png", "2.png", "3.png");
+    await loader.fill(root, "doc");
+    expect(images(root).map(image => image.getAttribute("src"))).toEqual(["blob:image-1", "blob:image-2", null]);
+    expect(images(root)[2]!.alt).toBe("3.png was not loaded: this document shows too many local images");
+  });
+
+  it("caps the bytes one owner holds, never overshooting with the last image", async () => {
+    const read = vi.fn(async () => new ArrayBuffer(6));
+    const loader = new LocalImages(read, 100, 10);
+    const root = page("1.png", "2.png");
+    await loader.fill(root, "doc");
+    // 6 + 6 would pass the 10-byte budget: the second is refused after its read, before any URL.
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(images(root).map(image => image.getAttribute("src"))).toEqual(["blob:image-1", null]);
+    expect(images(root)[1]!.alt).toBe("2.png was not loaded: this document shows too many local images");
+    expect(created).toBe(1);
+    // An image that still fits the rest of the budget loads.
+    read.mockResolvedValueOnce(new ArrayBuffer(4));
+    await loader.fill(page("3.png"), "doc");
+    expect(created).toBe(2);
+  });
+
+  it("stops touching the page once a newer render owns it", async () => {
+    let stale = false;
+    const loader = new LocalImages(async () => { stale = true; return new ArrayBuffer(1); });
+    const root = page("1.png", "2.png");
+    await loader.fill(root, "doc", () => stale);
+    expect(images(root).every(image => !image.hasAttribute("src"))).toBe(true);
+    expect(created).toBe(0);
+  });
+
+  it("revokes every URL it made on release", async () => {
+    const loader = new LocalImages(async () => new ArrayBuffer(1));
+    await loader.fill(page("1.png", "2.png"), "doc");
+    loader.release();
+    expect(revoked).toEqual(["blob:image-1", "blob:image-2"]);
+  });
+});

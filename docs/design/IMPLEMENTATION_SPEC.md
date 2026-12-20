@@ -521,10 +521,21 @@ modes and Save As, while `completeSave()` applies a `saved` completion only to t
 Links and images (S6 native half): `src/render/sanitize.ts` keeps a relative image `src` as an
 inert `data-local-src` without counting it as blocked, so a kept local image raises no security
 warning; only scheme or leading-slash image references are removed and counted. The desktop
-reader fills those through `native.readAsset` as blob URLs (revoked on the next render).
+reader fills those through `native.readAsset` as blob URLs (revoked on the next render), using the
+shared loader `src/desktop/localImages.ts` (`LocalImages`: typed images only, 100 images and
+200 MB held per owner, a failed read remembered until a folder grant).
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
-reached by links or the picker. The paginated workspace does not load local images yet.
+reached by links or the picker. The paginated workspace loads the same local images through its
+own `LocalImages`, passed to `App.init` as `localImages(docId, root, stale)`: `runPipeline` calls
+it after `stampAtomicBlocks` and before `awaitFontsAndImages`, so pagination measures the loaded
+images and the PDF holds what the reader shows. It maps the App doc id to that document's own
+binding token and calls the same `read_asset`, so it has no wider file access than the reader;
+a document with no file of its own (a new one, say) shows none. Its URLs are revoked when
+the workspace closes. A Save As that moves a workspace document to another folder calls
+`App.invalidateRender()` (drop the completed render, schedule a new one), so the pages and any
+export use the new folder's images. Proof: `tests/desktop-e2e/workspace-images.spec.ts`,
+`tests/desktop-local-images.test.ts`.
 
 Session restore (S7): after the first launch drain, `native.session.restore()` reopens the last
 session's bound files (focus stays with launch files; unreopenable files are summarised in one
@@ -882,7 +893,7 @@ the existing `Settings.splitRatio`; below 760 px they stack and the divider hide
 shows as an accent line on the editor header (forced colours keep the outline), and the header
 does not repeat the file name. While Edit is open, an actionable control changes the open text
 (saved with the document) instead of writing the file, so it cannot race the typing; patch
-renders reuse loaded local images (`imageCache`). More menu items check enablement at click
+renders reuse loaded local images (the reader's `LocalImages`). More menu items check enablement at click
 time. New in the reader opens a blank note in Edit. Without the host (web build),
 Ctrl+S in the reader saves a Markdown copy. Proof: `tests/desktop-e2e/edit.spec.ts`
 (patching keeps the highlighted block, undo across a toggle, Find and Ctrl+B in the source,

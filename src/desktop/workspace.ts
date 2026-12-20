@@ -4,18 +4,18 @@ import "../styles/editor.css";
 import "../styles/preview.css";
 import "../styles/workspace.css";
 import "../styles/print.css";
-import { App } from "../app/App";
+import { App, type LocalImageFill } from "../app/App";
 import type { RestoreAdmission } from "../ui/DocumentRecovery";
 import { mountDocumentShortcuts } from "../ui/DocumentShortcuts";
 
 export interface OwnedSaveCommands { save: () => void; saveAs: () => void }
 
 export function startWorkspace(root: HTMLElement, openFilePicker: () => void, canRestoreDocument: RestoreAdmission,
-  createDocument: () => void, ownedSave?: OwnedSaveCommands): { app: App; detachShortcuts: () => void } {
+  createDocument: () => void, ownedSave?: OwnedSaveCommands, localImages?: LocalImageFill): { app: App; detachShortcuts: () => void } {
   // The desktop host keeps one bounded input adapter alive across both modes.
   const app = App.init(root, {
     inputHandlers: false, openFilePicker, canRestoreDocument, createDocument,
-    layoutInitiallyOpen: false,
+    layoutInitiallyOpen: false, ...(localImages ? { localImages } : {}),
   });
   if (ownedSave) addOwnedSaveButtons(root, ownedSave);
   const detachShortcuts = mountDocumentShortcuts(root, { ownedSave: !!ownedSave });
