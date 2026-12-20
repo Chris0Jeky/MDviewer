@@ -662,11 +662,23 @@ function redactSecretSegments(line: string): RedactedLine {
   // a long token with no separator backtracked quadratically.
   const isKeyChar = (char: string): boolean => !isSpace(char) && char !== ":" && char !== "=";
   const isBlank = (char: string): boolean => char === " " || char === "\t";
+  // Value secrets (URL userinfo, webhook paths, connection-string passwords) are found on the
+  // whole raw line first, and no key token may start or end inside one: a password fragment
+  // such as `hunter2-token=` would otherwise read as a "token" key and cut the line before the
+  // `@`, so the URL masking of the kept prefix never saw a complete URL.
+  const spans = secretSpans(line);
+  let spanIndex = 0;
   let at = 0;
   while (at < line.length) {
     if (!isKeyChar(line.charAt(at))) { at++; continue; }
     const start = at;
     while (at < line.length && isKeyChar(line.charAt(at))) at++;
+    while (spanIndex < spans.length && spans[spanIndex]![1] <= start) spanIndex++;
+    const span = spans[spanIndex];
+    if (span && span[0] < at) {
+      at = Math.max(at, span[1]);
+      continue;
+    }
     const token = line.slice(start, at);
     // The separator: `[ \t]*[=:][ \t]*`, or else `[ \t]+`.
     let after = at;
@@ -728,16 +740,21 @@ function redactStructuredFallbackLine(line: string, format: Format): string {
 function propertiesLogicalLines(lines: readonly string[]): Array<{ text: string; count: number }> {
   const groups: Array<{ text: string; count: number }> = [];
   for (let index = 0; index < lines.length; index++) {
-    let text = lines[index]!;
+    let current = lines[index]!;
+    const parts: string[] = [];
     let count = 1;
-    // A comment line never continues.
-    const comment = /^[ \t\f]*[#!]/.test(text);
-    while (!comment && trailingBackslashes(text) % 2 === 1 && index + 1 < lines.length) {
+    // A comment line never continues. Parity is checked on each physical line (as the parser
+    // does) and the pieces are joined once: re-slicing and rescanning the joined text was
+    // quadratic in the number of continued lines.
+    const comment = /^[ \t\f]*[#!]/.test(current);
+    while (!comment && trailingBackslashes(current) % 2 === 1 && index + 1 < lines.length) {
+      parts.push(current.slice(0, -1));
       index++;
       count++;
-      text = text.slice(0, -1) + lines[index]!.replace(/^[ \t\f]+/, "");
+      current = lines[index]!.replace(/^[ \t\f]+/, "");
     }
-    groups.push({ text, count });
+    parts.push(current);
+    groups.push({ text: parts.join(""), count });
   }
   return groups;
 }
@@ -755,7 +772,10 @@ function redactFallback(text: string, format: Format): string {
       const redacted = redactStructuredFallbackLine(group.text, format);
       if (group.count === 1) {
         out.push(redacted);
-      } else if (redacted !== maskValueSecrets(group.text)) {
+      } else if (redacted !== group.text) {
+        // Anything masked on the joined line (a continued secret key, or a URL password split
+        // across lines) is shown from the joined line: masking the physical lines one by one
+        // would miss what only the join reveals.
         out.push(redacted);
         for (let index = 1; index < group.count; index++) out.push("[redacted]");
       } else {

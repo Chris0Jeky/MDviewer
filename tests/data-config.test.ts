@@ -490,6 +490,10 @@ describe("config file readable view (D7)", () => {
       ["one fallback token", "a.properties", size => `${"a".repeat(size)}\\uZZZZ`],
       ["many schemes", "a.conf", size => `x = ${"a://".repeat(size / 4)}`],
       ["webhook-like path", ".env", size => `X=hooks.slack.com/${"a".repeat(size)}`],
+      // Joining continuations by re-slicing the joined text copied it once per line.
+      ["continued .properties lines", "a.properties", size => `${"a\\\n".repeat(Math.floor(size / 3))}\\uZZZZ`],
+      // A trailing run checked on the joined text grew by two backslashes per line.
+      ["backslash-only continuation lines", "a.properties", size => `${"\\\\\\\n".repeat(Math.floor(size / 4))}\\uZZZZ`],
     ];
     for (const [label, fileName, make] of cases) {
       const time = (size: number): number => {
@@ -522,9 +526,14 @@ describe("config file readable view (D7)", () => {
     leaks(beside, ["dGhpcyBzZWNyZXQ", "hunter2"]);
 
     // A continued .properties key is still a password in the fallback (a bad escape forces it).
-    const continued = toReadable("pass\\\n    word=hunter2\\uZZZZ\nother=1\n", "config", { fileName: "a.properties" });
-    expect(continued.problems.length).toBeGreaterThan(0);
+    // No valid line, so the redacted fallback is what is shown (a valid line would bypass it).
+    const continued = toReadable("pass\\\n    word=hunter2\\uZZZZ\n", "config", { fileName: "a.properties" });
+    expect(continued.markdown).toContain("invalid document");
     leaks(continued, ["hunter2"]);
+    // A URL password split by a continuation is masked on the joined line, not per physical line.
+    const splitUrl = toReadable("url=https://user:hunter\\\n2@host\\uZZZZ\n", "config", { fileName: "a.properties" });
+    expect(splitUrl.markdown).toContain("invalid document");
+    leaks(splitUrl, ["hunter", "user:"]);
     // A continued comment line stays a comment; the next line is read on its own.
     const comment = toReadable("# note \\\npassword=hunter2\\uZZZZ\n", "config", { fileName: "a.properties" });
     leaks(comment, ["hunter2"]);
@@ -537,6 +546,11 @@ describe("config file readable view (D7)", () => {
     expect(urlView.markdown).toContain("invalid document");
     leaks(urlView, ["pa/ss", "p?ss", "p#ss", "p@ss", "u:p"]);
     expect(urlView.markdown).toContain("postgres://<redacted>@db.example/app");
+    // A password fragment that looks like `key=` must not end the URL early: the segment scan
+    // used to cut at `hunter2-token=` (a "token" key) before the `@`, so URL masking never ran.
+    const fragment = toReadable("BAD URL=https://user:hunter2-token=abc@host\n", "config", { fileName: ".env" });
+    expect(fragment.markdown).toContain("invalid document");
+    leaks(fragment, ["hunter2", "abc@"]);
   });
 
   it("masks more secret names and secret-bearing values (#419 review)", () => {
