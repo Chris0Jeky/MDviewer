@@ -1,6 +1,7 @@
 # Optional desktop crash recovery design
 
-Status: **design reviewed and merged; default-off implementation not started**. Issue
+Status: **design reviewed and merged; native store (R1, `src-tauri/src/recovery.rs`) landed,
+unreachable from the app; nothing is persisted**. Issue
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197), depending on the reviewed
 [file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05. Current
 documents, latest-close recovery and session positions remain memory-only.

@@ -6,6 +6,8 @@ mod export_policy;
 mod file_policy;
 mod library;
 mod linepatch;
+// Crash-recovery store (R1, #197): exercised only by `cargo test`; no command reaches it yet.
+mod recovery;
 mod registry;
 mod replace;
 mod search;
