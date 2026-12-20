@@ -46,6 +46,11 @@ const DISPLAY_MATH_SELECTOR = ".katex-display";
 const MATH_FONT_WAIT_MS = 3000;
 /** Smallest zoom tried (1:1000). An equation that overflows even at this scale is left unzoomed. */
 const MIN_MATH_SCALE = 0.001;
+/** Space kept between a fitted equation and its `\tag` label, in ems of the equation's type. */
+const TAG_GAP_EM = 0.5;
+/** KaTeX's pieces of an equation (the sanitizer prefixes its classes with `katex-`). */
+const MATH_PIECES = ".katex-html > .katex-base, .katex-html > .base";
+const MATH_TAG = ".katex-html > .katex-tag, .katex-html > .tag";
 
 /**
  * Display math wider than the column is zoomed to the column width before layout. An
@@ -61,11 +66,15 @@ const MIN_MATH_SCALE = 0.001;
  * these equations use, and measured only once those have loaded.
  */
 export async function fitWideMath(content: ParentNode, area: PageArea): Promise<void> {
-  const blocks = Array.from(content.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR)).filter(
+  const all = Array.from(content.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR)).filter(
     (el) => !el.parentElement?.closest(DISPLAY_MATH_SELECTOR),
   );
-  if (blocks.length === 0) return;
-  const { probes, detach } = attachProbes(blocks, area);
+  if (all.length === 0) return;
+  // A cell shares the width with its table's other columns, which a probe of the cell's own
+  // ancestors leaves out (it would get the whole column), so math in a table is fitted against
+  // a clone of its whole table, below.
+  const blocks = all.filter((el) => !el.closest("table"));
+  const { probes, detach } = attachProbes(all, area);
   let scales: number[];
   try {
     for (const { probe } of probes) probe.getBoundingClientRect();
@@ -79,16 +88,81 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
       ]);
       clearTimeout(timer);
     }
-    scales = probes.map(({ probe }) => fittedMathScale(probe));
+    scales = probes.map(({ probe }, index) => (blocks.includes(all[index]!) ? fittedMathScale(probe) : 1));
   } finally {
     detach();
   }
-  blocks.forEach((el, index) => {
-    const scale = scales[index]!;
-    if (scale >= 1) return;
-    el.style.zoom = String(scale);
-    el.setAttribute(ATTRS.mathFit, scale.toFixed(3));
-  });
+  all.forEach((el, index) => applyMathScale(el, scales[index]!));
+  // In document order, one table clone at a time, so each clone carries the zoom already
+  // given to earlier equations in the same table.
+  for (const el of all) {
+    const table = el.closest("table");
+    if (table) applyMathScale(el, fittedTableMathScale(table, el, area));
+  }
+}
+
+function applyMathScale(el: HTMLElement, scale: number): void {
+  if (scale >= 1) return;
+  el.style.zoom = String(scale);
+  el.setAttribute(ATTRS.mathFit, scale.toFixed(3));
+}
+
+/** Whether a laid-out equation keeps clear of its `\tag` label (true when it has none). */
+function clearOfTag(block: HTMLElement, scale: number): boolean {
+  const tag = block.querySelector<HTMLElement>(MATH_TAG);
+  if (!tag) return true;
+  const pieces = Array.from(block.querySelectorAll(MATH_PIECES));
+  if (pieces.length === 0) return true;
+  const right = Math.max(...pieces.map((piece) => piece.getBoundingClientRect().right));
+  // Computed lengths are unzoomed; the gap is laid out at the block's zoom.
+  const gap = (parseFloat(getComputedStyle(block).fontSize) || 16) * TAG_GAP_EM * scale;
+  return right + gap <= tag.getBoundingClientRect().left;
+}
+
+/**
+ * The zoom that fits display math in a table cell: the whole table must fit its container,
+ * so the equation is stepped down until the cloned table does, or left unzoomed when even
+ * the floor is not enough (the other columns alone are too wide). Also keeps a `\tag` clear.
+ */
+function fittedTableMathScale(table: HTMLElement, block: HTMLElement, area: PageArea): number {
+  // The path from the table to the block, to find the block's twin in the clone.
+  const path: number[] = [];
+  for (let node: Element = block; node !== table; node = node.parentElement!) {
+    path.unshift(Array.prototype.indexOf.call(node.parentElement!.children, node));
+  }
+  const { probes, detach } = attachProbes([table], area);
+  try {
+    const probeTable = probes[0]!.probe;
+    let probe: Element = probeTable;
+    for (const index of path) probe = probe.children[index]!;
+    const math = probe as HTMLElement;
+    const container = probeTable.parentElement!;
+    let scale = 1;
+    const fits = (): boolean => {
+      math.style.zoom = scale < 1 ? String(scale) : "";
+      return (
+        probeTable.getBoundingClientRect().right <= container.getBoundingClientRect().right &&
+        math.scrollWidth <= math.clientWidth &&
+        clearOfTag(math, scale)
+      );
+    };
+    if (fits()) return 1;
+    let lastOver = Infinity;
+    for (let attempt = 0; attempt < 400 && scale > MIN_MATH_SCALE; attempt++) {
+      // The table narrows with the equation's column; step in proportion to the overrun.
+      const over = probeTable.getBoundingClientRect().right - container.getBoundingClientRect().right;
+      // Shrinking the equation no longer narrows the table: something else makes it too wide.
+      if (over > 0 && over >= lastOver) return 1;
+      lastOver = over > 0 ? over : Infinity;
+      const width = math.getBoundingClientRect().width;
+      const ratio = over > 0 && width > over ? (width - over) / width : 0.98;
+      scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * Math.min(ratio, 0.98) * 1000) / 1000);
+      if (fits()) return scale;
+    }
+    return 1;
+  } finally {
+    detach();
+  }
 }
 
 /**
@@ -99,14 +173,15 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
  */
 function fittedMathScale(probe: HTMLElement): number {
   const box = probe.clientWidth;
-  // Any overflow at all paints a scrollbar on screen, so there is no tolerance here.
-  if (!(box > 0) || probe.scrollWidth <= box) return 1;
-  let scale = Math.floor((box / probe.scrollWidth) * 1000) / 1000;
+  // Any overflow at all paints a scrollbar on screen, so there is no tolerance here; a
+  // `\tag` label (absolutely placed at the right edge) must also stay clear of the body.
+  if (!(box > 0) || (probe.scrollWidth <= box && clearOfTag(probe, 1))) return 1;
+  let scale = Math.min(1, Math.floor((box / probe.scrollWidth) * 1000) / 1000);
   // Both widths are in the probe's own (unzoomed) units. Any overflow at all would paint a
   // scrollbar on screen (`overflow-x: auto`), so the zoomed equation must fit exactly.
   const overflows = (): boolean => {
     probe.style.zoom = String(scale);
-    return probe.scrollWidth > probe.clientWidth;
+    return probe.scrollWidth > probe.clientWidth || !clearOfTag(probe, scale);
   };
   for (let attempt = 0; attempt < 6 && scale > MIN_MATH_SCALE && overflows(); attempt++) {
     scale = Math.floor(scale * (probe.clientWidth / probe.scrollWidth) * 1000) / 1000;

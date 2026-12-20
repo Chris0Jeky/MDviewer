@@ -148,3 +148,87 @@ test("Download PDF draws a fitted equation as wide as the preview and keeps the 
   const [afterPreview, afterRaster] = await Promise.all([inkIn(page, preview, bands.after), inkIn(page, raster, bands.after)]);
   expect(Math.abs(afterRaster.top - afterPreview.top), "the paragraph after the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
 });
+
+test("wide math in a table cell fits the page and a \\tag label stays clear of a fitted equation (#424)", async ({ page }) => {
+  // A cell shares the width with the other columns, which the first fit ignored: it zoomed
+  // the equation to the whole column, so the table still ran past the page. A `\tag` label sits
+  // at the right edge of the block, so a body fitted exactly to the column ran under it.
+  const doc = [
+    "| Name | Equation |",
+    "| --- | --- |",
+    `| The sum of all the terms we care about | $$S = ${terms}$$ |`,
+    "",
+    "$$",
+    `T = ${terms} \\tag{1}`,
+    "$$",
+    "",
+  ].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-cases.md");
+  await waitForPagination(page);
+
+  const measured = await page.evaluate(() => {
+    const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();
+    const right = (el: Element) =>
+      Math.max(...Array.from(el.querySelectorAll(".katex-html > .katex-base, .katex-html > .base")).map((piece) => piece.getBoundingClientRect().right));
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display"));
+    const cell = blocks.find((block) => block.closest("td"))!;
+    const tagged = blocks.find((block) => block.querySelector(".katex-tag, .tag"))!;
+    const tag = tagged.querySelector(".katex-tag, .tag")!.getBoundingClientRect();
+    return {
+      tableOver: document.querySelector("#paged-output table")!.getBoundingClientRect().right - column.right,
+      cellZoom: cell.style.zoom,
+      cellOverflow: cell.scrollWidth - cell.clientWidth,
+      cellRight: right(cell) - column.right,
+      taggedZoom: tagged.style.zoom,
+      tagGap: tag.left - right(tagged),
+    };
+  });
+  expect(Number(measured.cellZoom), "the equation in the cell is fitted").toBeGreaterThan(0);
+  expect(measured.tableOver, "the table stays on the page").toBeLessThanOrEqual(1);
+  expect(measured.cellRight, "the equation in the cell stays on the page").toBeLessThanOrEqual(1);
+  expect(measured.cellOverflow).toBe(0);
+  expect(Number(measured.taggedZoom), "the tagged equation is fitted").toBeGreaterThan(0);
+  expect(measured.tagGap, "the body ends before its tag").toBeGreaterThan(0);
+});
+
+test("Download PDF keeps a table with a fitted equation laid out as the preview draws it (#424)", async ({ page }) => {
+  // The capture drew the equation at its unscaled layout width under a scale transform. A table
+  // cell sizes itself from that width, so the equation column took the sheet and the other
+  // column collapsed to a word per line, pushing everything after the table down the page.
+  test.setTimeout(240_000);
+  const doc = [
+    "| Name | Equation |",
+    "| --- | --- |",
+    `| The sum of all the terms we care about | $$S = ${terms}$$ |`,
+    "",
+    "Between.",
+    "",
+  ].join("\n");
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-table.md");
+  await waitForPagination(page);
+
+  const bands = await page.evaluate(() => {
+    const sheet = document.querySelector(".pagedjs_page")!.getBoundingClientRect();
+    const v = (rect: DOMRect) => ({ v0: (rect.top - sheet.top) / sheet.height, v1: (rect.bottom - sheet.top) / sheet.height });
+    const math = document.querySelector<HTMLElement>("#paged-output td [data-mdv-math-fit] .katex")!.getBoundingClientRect();
+    const between = Array.from(document.querySelectorAll("#paged-output p")).find((p) => p.textContent === "Between.")!;
+    return { math: v(math), between: v(between.getBoundingClientRect()) };
+  });
+  const preview = await page.locator(".pagedjs_page").first().screenshot();
+
+  const downloading = page.waitForEvent("download", { timeout: 200_000 });
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const path = test.info().outputPath("wide-math-table.pdf");
+  await (await downloading).saveAs(path);
+  const raster = readRasterPdf(await readFile(path))[0]!.png;
+
+  const [betweenPreview, betweenRaster] = await Promise.all([inkIn(page, preview, bands.between), inkIn(page, raster, bands.between)]);
+  expect(betweenPreview.top, "the preview draws the paragraph after the table").toBeGreaterThanOrEqual(0);
+  expect(Math.abs(betweenRaster.top - betweenPreview.top), "the paragraph after the table").toBeLessThanOrEqual(EDGE_TOLERANCE);
+  const [mathPreview, mathRaster] = await Promise.all([inkIn(page, preview, bands.math), inkIn(page, raster, bands.math)]);
+  expect(Math.abs(mathRaster.left - mathPreview.left), "left edge of the equation in its cell").toBeLessThanOrEqual(EDGE_TOLERANCE);
+  expect((mathRaster.right - mathRaster.left) / (mathPreview.right - mathPreview.left), "the cell equation's width").toBeGreaterThan(0.95);
+});
