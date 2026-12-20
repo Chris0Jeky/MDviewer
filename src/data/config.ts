@@ -18,7 +18,9 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * unquoted ` #` comments. `.properties` follows Java's line continuations (odd trailing
  * backslashes), `=/:/space` separators and escapes (including `\uXXXX`). INI/conf accept
  * `[section]` headings, comments and `=`, `:` or whitespace separators; values stay literal.
- * Values containing a connection URL with userinfo (`scheme://user:pass@host`) are masked too.
+ * Values holding a secret of their own (URL userinfo, a webhook path, a connection-string
+ * password; see `secretSpans`) are masked too. Problem messages never quote the line. Every
+ * scan over keys and values is linear, so a long key or value cannot stall the reader.
  */
 
 const MAX_PROBLEMS = 100;
@@ -55,6 +57,7 @@ const SECRET_TOKENS = new Set([
   "secret", "token", "credential", "credentials", "auth", "authorization", "authorisation",
   "cookie", "cookies", "bearer", "jwt", "csrf", "xsrf", "dsn",
   "sessionid", "apikey", "accesskey", "privatekey", "secretkey", "clientsecret",
+  "requirepass", "masterauth", "psk", "pat", "webhook",
 ]);
 /** `*_KEY` names whose other tokens describe public or structural keys, not secret material. */
 const SAFE_KEY_QUALIFIERS = new Set([
@@ -63,12 +66,30 @@ const SAFE_KEY_QUALIFIERS = new Set([
   "length", "size", "description", "comment",
 ]);
 
+const isUpper = (char: string): boolean => char >= "A" && char <= "Z";
+const isLowerOrDigit = (char: string): boolean => (char >= "a" && char <= "z") || (char >= "0" && char <= "9");
+
+/**
+ * `apiKey` → `api_Key`, `HTTPToken` → `HTTP_Token`, in one pass: a regex over an uppercase run
+ * (`/([A-Z]+)([A-Z][a-z])/`) backtracks quadratically on a long key.
+ */
+function splitCamel(key: string): string {
+  let out = "";
+  for (let index = 0; index < key.length; index++) {
+    const char = key.charAt(index);
+    if (index > 0 && isUpper(char)) {
+      const before = key.charAt(index - 1);
+      const after = key.charAt(index + 1);
+      if (isLowerOrDigit(before) || (isUpper(before) && after >= "a" && after <= "z")) out += "_";
+    }
+    out += char;
+  }
+  return out;
+}
+
 /** Secret-bearing key names, matched on lower-case tokens (camelCase is split first). */
 function isSecretKey(key: string): boolean {
-  const normalized = key
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-    .toLowerCase();
+  const normalized = splitCamel(key).toLowerCase();
   const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
   if (tokens.some((token, index) => token === "session" && tokens[index + 1] === "id")) return true;
   for (const token of tokens) {
@@ -87,14 +108,114 @@ function isSecretKey(key: string): boolean {
   return false;
 }
 
-/** A connection URL with userinfo (`scheme://user:pass@host`) carries credentials in its value. */
-function hasUrlCredentials(value: string): boolean {
-  return /[a-z][a-z0-9+.-]*:\/\/[^/\s?#@]+@/i.test(value);
+const isSpace = (char: string): boolean => /\s/u.test(char);
+const isSchemeChar = (char: string): boolean =>
+  (char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || (char >= "0" && char <= "9") || char === "+" || char === "." || char === "-";
+const isLetter = (char: string): boolean => (char >= "a" && char <= "z") || (char >= "A" && char <= "Z");
+
+/** `word` (lower-case ASCII) at `at`, ignoring ASCII case. */
+function wordAt(text: string, at: number, word: string): boolean {
+  if (at + word.length > text.length) return false;
+  for (let index = 0; index < word.length; index++) {
+    if (text.charAt(at + index).toLowerCase() !== word.charAt(index)) return false;
+  }
+  return true;
 }
 
-/** Mask credentials in any URL found in raw text, without touching query-string `@` signs. */
-function maskUrlCredentials(text: string): string {
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s?#@]+@/gi, "$1<redacted>@");
+/** Where a webhook URL's secret path starts, after one of these hosts and paths. */
+const WEBHOOK_PREFIXES = ["hooks.slack.com/", "discord.com/api/webhooks/", "discordapp.com/api/webhooks/"];
+/** Connection-string fields whose value is a password (`Server=x;Password=y`). */
+const CONNECTION_PASSWORDS = ["password", "pwd"];
+
+/**
+ * Spans of `text` that hold secrets inside a value, sorted and disjoint: the userinfo of a URL
+ * (`scheme://user:pass@host`, up to the last `@` before the host, so a password holding `/`, `?`,
+ * `#` or `@` is covered), the path of a Slack or Discord webhook, and a connection-string
+ * `Password=`/`Pwd=` field. Every scan moves forward or stays inside one `://` segment, so the
+ * work is linear in the text (regexes over a long run without `://` backtracked quadratically).
+ */
+function secretSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  // URL userinfo. Each "://" owns the text up to the next "://" or whitespace.
+  let scheme = text.indexOf("://");
+  while (scheme >= 0) {
+    const next = text.indexOf("://", scheme + 3);
+    let run = scheme;
+    while (run > 0 && isSchemeChar(text.charAt(run - 1))) run--;
+    while (run < scheme && !isLetter(text.charAt(run))) run++;
+    if (run < scheme) {
+      const start = scheme + 3;
+      let end = start;
+      let at = -1;
+      let firstStop = -1;
+      let firstColon = -1;
+      const limit = next < 0 ? text.length : next;
+      while (end < limit && !isSpace(text.charAt(end))) {
+        const char = text.charAt(end);
+        if (char === "@") at = end;
+        else if (char === ":" && firstColon < 0) firstColon = end;
+        else if ((char === "/" || char === "?" || char === "#") && firstStop < 0) firstStop = end;
+        end++;
+      }
+      // A `/`, `?` or `#` before any `:` starts the path: an `@` after it is in the path or
+      // query (`host/a?mail=x@y`), not userinfo.
+      const userinfo = at > start && (firstStop < 0 || firstStop > at || (firstColon >= 0 && firstColon < firstStop));
+      if (userinfo) spans.push([start, at]);
+    }
+    scheme = next;
+  }
+  scan: for (let index = 0; index < text.length; index++) {
+    for (const prefix of WEBHOOK_PREFIXES) {
+      if (!wordAt(text, index, prefix)) continue;
+      const start = index + prefix.length;
+      let end = start;
+      while (end < text.length && !isSpace(text.charAt(end)) && text.charAt(end) !== '"' && text.charAt(end) !== "'") end++;
+      if (end > start) spans.push([start, end]);
+      index = end;
+      continue scan;
+    }
+    const before = index === 0 ? " " : text.charAt(index - 1);
+    if (!(isSpace(before) || before === ";" || before === '"' || before === "'")) continue;
+    for (const field of CONNECTION_PASSWORDS) {
+      if (!wordAt(text, index, field)) continue;
+      let equals = index + field.length;
+      while (equals < text.length && (text.charAt(equals) === " " || text.charAt(equals) === "\t")) equals++;
+      if (text.charAt(equals) !== "=") continue;
+      let start = equals + 1;
+      while (start < text.length && (text.charAt(start) === " " || text.charAt(start) === "\t")) start++;
+      let end = start;
+      while (end < text.length && text.charAt(end) !== ";" && text.charAt(end) !== "\n") end++;
+      if (end > start) spans.push([start, end]);
+      index = end;
+      continue scan;
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+    else merged.push([span[0], span[1]]);
+  }
+  return merged;
+}
+
+/** A value that holds a secret of its own (URL userinfo, a webhook path, a connection-string password). */
+function hasValueSecret(value: string): boolean {
+  return secretSpans(value).length > 0;
+}
+
+/** Mask the secrets `secretSpans` finds in raw text. */
+function maskValueSecrets(text: string): string {
+  const spans = secretSpans(text);
+  if (!spans.length) return text;
+  let out = "";
+  let at = 0;
+  for (const [start, end] of spans) {
+    out += `${text.slice(at, start)}<redacted>`;
+    at = end;
+  }
+  return out + text.slice(at);
 }
 
 type EnvValue = { value: string } | { error: string; column: number; lineDelta?: number };
@@ -477,7 +598,8 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
         continue;
       }
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-        addProblem(`Invalid variable name "${key.slice(0, 80)}".`, lineNumber, offset + 1);
+        // Not echoed: everything before the first `=` may hold a secret (`API_TOKEN: abc=`).
+        addProblem("Invalid variable name: use letters, digits and underscores, not starting with a digit.", lineNumber, offset + 1);
         continue;
       }
       let valueAt = separator + 1;
@@ -518,7 +640,7 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
   return finish();
 }
 
-interface RedactedLine { text: string; quote?: string; continuation?: boolean }
+interface RedactedLine { text: string; quote?: string }
 
 function unclosedEnvQuote(rest: string): string | undefined {
   if (!rest.startsWith('"') && !rest.startsWith("'")) return undefined;
@@ -530,39 +652,48 @@ function unclosedEnvQuote(rest: string): string | undefined {
  * Redact any secret-looking key/value segment in a raw line: the key token before `=`, `:` or
  * whitespace is checked with `isSecretKey` anywhere in the line (comments and malformed keys
  * included), and a value that continues an unclosed quote is reported so later lines follow.
+ * The line is read raw (so a quote or `\` is seen as written) and only the output is masked
+ * with `maskValueSecrets`.
  */
-function redactSecretSegments(safeLine: string): RedactedLine {
+function redactSecretSegments(line: string): RedactedLine {
   // Take the whole non-space key token before `=`, `:` or whitespace so quoted, parenthesised
   // or punctuated malformed keys (`"PASSWORD"=`, `(PASSWORD)=`, `PASSWORD! =`) still match;
-  // isSecretKey normalises the token by splitting on punctuation.
-  const pattern = /([^\s:=]+)([ \t]*[=:][ \t]*|[ \t]+)/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(safeLine)) !== null) {
-    if (!isSecretKey(match[1]!)) continue;
-    const rest = safeLine.slice(pattern.lastIndex);
-    if (rest.trim() === "") return { text: safeLine };
-    const text = `${safeLine.slice(0, pattern.lastIndex)}<redacted>`;
+  // isSecretKey normalises the token by splitting on punctuation. A forward scan: a regex over
+  // a long token with no separator backtracked quadratically.
+  const isKeyChar = (char: string): boolean => !isSpace(char) && char !== ":" && char !== "=";
+  const isBlank = (char: string): boolean => char === " " || char === "\t";
+  let at = 0;
+  while (at < line.length) {
+    if (!isKeyChar(line.charAt(at))) { at++; continue; }
+    const start = at;
+    while (at < line.length && isKeyChar(line.charAt(at))) at++;
+    const token = line.slice(start, at);
+    // The separator: `[ \t]*[=:][ \t]*`, or else `[ \t]+`.
+    let after = at;
+    while (after < line.length && isBlank(line.charAt(after))) after++;
+    if (line.charAt(after) === "=" || line.charAt(after) === ":") {
+      after++;
+      while (after < line.length && isBlank(line.charAt(after))) after++;
+    } else if (after === at) {
+      continue;
+    }
+    if (!isSecretKey(token)) { at = after; continue; }
+    const rest = line.slice(after);
+    if (rest.trim() === "") break;
+    const text = `${maskValueSecrets(line.slice(0, after))}<redacted>`;
     const quote = unclosedEnvQuote(rest);
     return quote ? { text, quote } : { text };
   }
-  return { text: safeLine };
+  return { text: maskValueSecrets(line) };
 }
 
-function redactEnvFallbackLine(line: string): RedactedLine {
-  return redactSecretSegments(maskUrlCredentials(line));
-}
-
-function redactStructuredFallbackLine(line: string, format: Format): RedactedLine {
+/** One logical line of an INI, conf or properties file (properties continuations joined). */
+function redactStructuredFallbackLine(line: string, format: Format): string {
   const leading = /^[ \t\f]*/.exec(line)![0];
-  const safe = maskUrlCredentials(line);
-  const body = safe.slice(leading.length);
-  if (!body) return { text: line };
-  if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) {
-    return { text: redactSecretSegments(safe).text };
-  }
-  if (body.startsWith("[") && body.trimEnd().endsWith("]")) {
-    return { text: redactSecretSegments(safe).text };
-  }
+  const body = line.slice(leading.length);
+  if (!body) return line;
+  if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) return redactSecretSegments(line).text;
+  if (body.startsWith("[") && body.trimEnd().endsWith("]")) return redactSecretSegments(line).text;
   let at = 0;
   while (at < body.length) {
     const char = body.charAt(at);
@@ -570,7 +701,7 @@ function redactStructuredFallbackLine(line: string, format: Format): RedactedLin
     if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
     at++;
   }
-  if (at >= body.length) return { text: safe };
+  if (at >= body.length) return maskValueSecrets(line);
   const separator = body.charAt(at);
   let valueStart: number;
   if (separator === "=" || separator === ":") {
@@ -578,44 +709,75 @@ function redactStructuredFallbackLine(line: string, format: Format): RedactedLin
   } else {
     let next = at;
     while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
-    if (next >= body.length) return { text: safe };
+    if (next >= body.length) return maskValueSecrets(line);
     valueStart = body.charAt(next) === "=" || body.charAt(next) === ":" ? next + 1 : next;
   }
   const keyRaw = body.slice(0, at);
   const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
-  const rawValue = body.slice(valueStart);
-  const continuation = format === "Properties" && trailingBackslashes(body) % 2 === 1;
   if (isSecretKey(key)) {
-    const space = /^[ \t\f]*/.exec(rawValue)![0];
-    const text = `${leading}${body.slice(0, valueStart)}${space}<redacted>`;
-    return continuation ? { text, continuation: true } : { text };
+    const space = /^[ \t\f]*/.exec(body.slice(valueStart))![0];
+    return `${leading}${maskValueSecrets(body.slice(0, valueStart))}${space}<redacted>`;
   }
-  const generic = redactSecretSegments(safe);
-  if (generic.text !== safe) return continuation ? { text: generic.text, continuation: true } : { text: generic.text };
-  return { text: safe };
+  return redactSecretSegments(line).text;
+}
+
+/**
+ * Physical lines grouped into `.properties` logical lines: a line ending in an odd number of
+ * backslashes continues on the next, whose leading whitespace is dropped (as Java reads it).
+ */
+function propertiesLogicalLines(lines: readonly string[]): Array<{ text: string; count: number }> {
+  const groups: Array<{ text: string; count: number }> = [];
+  for (let index = 0; index < lines.length; index++) {
+    let text = lines[index]!;
+    let count = 1;
+    // A comment line never continues.
+    const comment = /^[ \t\f]*[#!]/.test(text);
+    while (!comment && trailingBackslashes(text) % 2 === 1 && index + 1 < lines.length) {
+      index++;
+      count++;
+      text = text.slice(0, -1) + lines[index]!.replace(/^[ \t\f]+/, "");
+    }
+    groups.push({ text, count });
+  }
+  return groups;
 }
 
 /** Raw text for an invalid document, with secret-looking values and quoted continuations redacted. */
 function redactFallback(text: string, format: Format): string {
   const lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
+  if (format === "Properties") {
+    // Keys are tested on the joined line, so `pass\` + `word=…` is still a password.
+    let at = 0;
+    for (const group of propertiesLogicalLines(lines)) {
+      const physical = lines.slice(at, at + group.count);
+      at += group.count;
+      const redacted = redactStructuredFallbackLine(group.text, format);
+      if (group.count === 1) {
+        out.push(redacted);
+      } else if (redacted !== maskValueSecrets(group.text)) {
+        out.push(redacted);
+        for (let index = 1; index < group.count; index++) out.push("[redacted]");
+      } else {
+        for (const line of physical) out.push(maskValueSecrets(line));
+      }
+    }
+    return out.join("\n");
+  }
   let activeQuote: string | null = null;
-  let continuation = false;
   for (const line of lines) {
     if (activeQuote) {
       out.push("[redacted]");
       if (envQuoteClose(line, activeQuote, 0) >= 0) activeQuote = null;
       continue;
     }
-    if (continuation) {
-      out.push("[redacted]");
-      continuation = trailingBackslashes(line) % 2 === 1;
+    if (format !== "ENV") {
+      out.push(redactStructuredFallbackLine(line, format));
       continue;
     }
-    const redacted = format === "ENV" ? redactEnvFallbackLine(line) : redactStructuredFallbackLine(line, format);
+    const redacted = redactSecretSegments(line);
     out.push(redacted.text);
     if (redacted.quote) activeQuote = redacted.quote;
-    if (redacted.continuation) continuation = true;
   }
   return out.join("\n");
 }
@@ -623,7 +785,7 @@ function redactFallback(text: string, format: Format): string {
 function valueCell(entry: Entry): string {
   if (entry.value === "") return "(empty)";
   const escaped = cellText(entry.value);
-  if (!isSecretKey(entry.key) && !hasUrlCredentials(entry.value)) return escaped;
+  if (!isSecretKey(entry.key) && !hasValueSecret(entry.value)) return escaped;
   return `<details><summary>Show value</summary>${escaped}</details>`;
 }
 

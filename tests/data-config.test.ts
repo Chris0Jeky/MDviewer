@@ -250,7 +250,7 @@ describe("config file readable view (D7)", () => {
     const view = toReadable(source, "config", { fileName: ".env" });
     expect(view.problems).toEqual([
       { message: "Expected KEY=VALUE.", line: 2, column: 1 },
-      { message: "Invalid variable name \"1BAD\".", line: 3, column: 1 },
+      { message: "Invalid variable name: use letters, digits and underscores, not starting with a digit.", line: 3, column: 1 },
       { message: "Key name is missing.", line: 5, column: 1 },
     ]);
     expect(view.markdown).toContain(`ENV \u00b7 ${sizeOf(source)} \u00b7 2 entries \u00b7 3 not valid`);
@@ -261,7 +261,7 @@ describe("config file readable view (D7)", () => {
     const problems = [...root.querySelectorAll("ul li")].map(node => node.textContent);
     expect(problems).toEqual([
       "Line 2, column 1: Expected KEY=VALUE.",
-      "Line 3, column 1: Invalid variable name \"1BAD\".",
+      "Line 3, column 1: Invalid variable name: use letters, digits and underscores, not starting with a digit.",
       "Line 5, column 1: Key name is missing.",
     ]);
 
@@ -475,5 +475,98 @@ describe("config file readable view (D7)", () => {
     expect(view.problems).toEqual([]);
     const rows = tableRows(rendered(view.markdown))[0]!;
     expect(rows.map(row => [row.key, row.value])).toEqual([["PORT", "value"]]);
+  });
+
+  it("stays linear on 1 MB hostile keys, values and fallback tokens (#419 review)", () => {
+    // Each input defeated a backtracking regex: an uppercase run (camelCase split), a letter run
+    // with no `://` (URL credentials) and a token with no separator (fallback key scan). Timing
+    // 256 KB against 1 MB keeps the check independent of runner speed: linear work grows about
+    // 4x, quadratic 16x.
+    const cases: Array<[string, string, (size: number) => string]> = [
+      ["uppercase .env key", ".env", size => `${"A".repeat(size)}=1`],
+      ["uppercase .ini key", "a.ini", size => `${"A".repeat(size)} = 1`],
+      ["letters without :// in a value", ".env", size => `X=${"a".repeat(size)}`],
+      ["invalid .env key falls back", ".env", size => `1${"a".repeat(size)}`],
+      ["one fallback token", "a.properties", size => `${"a".repeat(size)}\\uZZZZ`],
+      ["many schemes", "a.conf", size => `x = ${"a://".repeat(size / 4)}`],
+      ["webhook-like path", ".env", size => `X=hooks.slack.com/${"a".repeat(size)}`],
+    ];
+    for (const [label, fileName, make] of cases) {
+      const time = (size: number): number => {
+        const text = make(size);
+        const started = performance.now();
+        toReadable(text, "config", { fileName });
+        return performance.now() - started;
+      };
+      time(16 * 1024);
+      const small = time(256 * 1024);
+      const large = time(1024 * 1024);
+      const note = `${label}: 256 KB ${Math.round(small)} ms, 1 MB ${Math.round(large)} ms`;
+      expect(large / Math.max(small, 1), note).toBeLessThan(8);
+      expect(large, note).toBeLessThan(5000);
+    }
+  }, 120_000);
+
+  it("never echoes a secret in problems or the fallback (#419 review)", () => {
+    const leaks = (view: { markdown: string; problems: unknown }, secrets: string[]): void => {
+      const all = `${view.markdown}\n${JSON.stringify(view.problems)}`;
+      for (const secret of secrets) expect(all, secret).not.toContain(secret);
+    };
+    // Everything before the first `=` became the "key" of an invalid name, and was echoed.
+    const env = "API_TOKEN: dGhpcyBzZWNyZXQ=\nPASSWORD hunter2=extra\n";
+    const fallback = toReadable(env, "config", { fileName: ".env" });
+    expect(fallback.problems.length).toBeGreaterThan(0);
+    leaks(fallback, ["dGhpcyBzZWNyZXQ", "hunter2"]);
+    const beside = toReadable(`OK=1\n${env}`, "config", { fileName: ".env" });
+    expect(beside.markdown).toContain("## Problems");
+    leaks(beside, ["dGhpcyBzZWNyZXQ", "hunter2"]);
+
+    // A continued .properties key is still a password in the fallback (a bad escape forces it).
+    const continued = toReadable("pass\\\n    word=hunter2\\uZZZZ\nother=1\n", "config", { fileName: "a.properties" });
+    expect(continued.problems.length).toBeGreaterThan(0);
+    leaks(continued, ["hunter2"]);
+    // A continued comment line stays a comment; the next line is read on its own.
+    const comment = toReadable("# note \\\npassword=hunter2\\uZZZZ\n", "config", { fileName: "a.properties" });
+    leaks(comment, ["hunter2"]);
+    expect(comment.markdown).toContain("# note");
+
+    // URL passwords holding `/`, `?`, `#` or `@`, in the fallback (no valid name, so all raw).
+    const urls = "1A=postgres://u:pa/ss@db.example/app\n1B=redis://u:p?ss@cache.example\n" +
+      "1C=amqp://u:p#ss@mq.example\n1D=mongodb://u:p@ss@db.example\n";
+    const urlView = toReadable(urls, "config", { fileName: ".env" });
+    expect(urlView.markdown).toContain("invalid document");
+    leaks(urlView, ["pa/ss", "p?ss", "p#ss", "p@ss", "u:p"]);
+    expect(urlView.markdown).toContain("postgres://<redacted>@db.example/app");
+  });
+
+  it("masks more secret names and secret-bearing values (#419 review)", () => {
+    const source = [
+      "requirepass = r1", "masterauth = m1", "psk = p1", "GITHUB_PAT = g1",
+      "hook = https://hooks.slack.com/services/T000/B000/XXXXSECRET",
+      "conn = Server=db;User Id=app;Password=conn-secret;Database=x",
+      "db = postgres://u:pa/ss@db.example/app",
+      "mail = https://host.example/path?mail=a@b.example",
+      "port = 8080",
+    ].join("\n");
+    const rows = tableRows(rendered(toReadable(source, "config", { fileName: "a.conf" }).markdown))[0]!;
+    expect(rows.filter(row => row.masked).map(row => row.key)).toEqual([
+      "requirepass", "masterauth", "psk", "GITHUB_PAT", "hook", "conn", "db",
+    ]);
+    // An `@` in a query string is not userinfo.
+    expect(rows.find(row => row.key === "mail")?.masked).toBe(false);
+    // In raw fallback text (no valid name), only the secret part of a value is masked.
+    const raw = [
+      "1hook=https://hooks.slack.com/services/T000/B000/XXXXSECRET",
+      "1conn=Server=db;User Id=app;Password=conn-secret;Database=x",
+      "1mail=https://host.example/path?mail=a@b.example",
+    ].join("\n");
+    const fallback = toReadable(raw, "config", { fileName: ".env" }).markdown;
+    expect(fallback).toContain("invalid document");
+    expect(fallback).not.toContain("XXXXSECRET");
+    expect(fallback).not.toContain("conn-secret");
+    // A secret-looking key hides the rest of its line; what comes before it stays readable.
+    expect(fallback).toContain("1conn=Server=db;User Id=app;Password=<redacted>");
+    expect(fallback).toContain("https://hooks.slack.com/<redacted>");
+    expect(fallback).toContain("mail=a@b.example");
   });
 });
