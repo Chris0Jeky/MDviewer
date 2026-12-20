@@ -5,6 +5,10 @@
  * drop / file plumbing lives in the App + input layer; this card only renders
  * the affordances and invokes the supplied callbacks.
  *
+ * The wording follows the view mode (#421): with the source pane shown it invites
+ * typing there; in Preview, where the source pane is hidden, it offers "Start
+ * writing", which opens the editor and focuses it.
+ *
  * The element names below are the ones preview.css actually styles
  * (`.empty-card` wrapping `.empty-icon` / `.empty-title` / `.empty-sub` /
  * `.empty-actions` / `.empty-hint`). They are not in dom.ts CLASSES, so the
@@ -13,21 +17,37 @@
  */
 
 import { IDS, el } from "../app/dom";
+import type { ViewMode } from "../app/settings";
 
 export interface EmptyStateController {
+  /** Match the wording and actions to the view mode: Preview hides the source pane. */
+  setViewMode(mode: ViewMode): void;
   destroy(): void;
 }
+
+const COPY = {
+  source: {
+    title: "Drop a Markdown file, or start typing",
+    sub: "Write in the source pane and this preview repaginates as you type.",
+  },
+  preview: {
+    title: "Drop a Markdown file, or start writing",
+    sub: "Preview shows only the pages. Start writing to open the editor beside them.",
+  },
+} as const;
 
 /**
  * Mount the empty-state card into `root`.
  *
  * @param onChoose invoked when the user activates "Choose file…"
  * @param onSample invoked when the user activates "Try a sample document"
+ * @param onWrite invoked when the user activates "Start writing" (Preview only)
  */
 export function mountEmptyState(
   root: HTMLElement,
   onChoose: () => void,
   onSample: () => void,
+  onWrite: () => void = () => {},
 ): EmptyStateController {
   const headingId = "empty-state-heading";
 
@@ -45,13 +65,13 @@ export function mountEmptyState(
   const heading = el(
     "h1",
     { id: headingId, class: "empty-title" },
-    "Drop a Markdown file, or start typing",
+    COPY.source.title,
   );
 
   const subline = el(
     "p",
     { class: "empty-sub" },
-    "Write in the source pane and this preview repaginates as you type.",
+    COPY.source.sub,
   );
 
   const chooseBtn = el(
@@ -76,7 +96,19 @@ export function mountEmptyState(
   );
   sampleLink.addEventListener("click", () => onSample());
 
-  const actions = el("div", { class: "empty-actions" }, chooseBtn, sampleLink);
+  const writeBtn = el(
+    "button",
+    {
+      type: "button",
+      class: "empty-sample empty-write",
+      title: "Open the editor beside the preview and start a new document",
+      hidden: true,
+    },
+    "Start writing",
+  );
+  writeBtn.addEventListener("click", () => onWrite());
+
+  const actions = el("div", { class: "empty-actions" }, chooseBtn, writeBtn, sampleLink);
 
   const helper = el(
     "p",
@@ -89,6 +121,12 @@ export function mountEmptyState(
   root.append(card);
 
   return {
+    setViewMode(mode: ViewMode): void {
+      const copy = mode === "preview" ? COPY.preview : COPY.source;
+      heading.textContent = copy.title;
+      subline.textContent = copy.sub;
+      writeBtn.hidden = mode !== "preview";
+    },
     destroy(): void {
       card.remove();
     },

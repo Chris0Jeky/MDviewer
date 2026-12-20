@@ -58,6 +58,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   document close in the tab [#91].
 - Phones: the welcome actions stay reachable and the toolbar is a single-row strip [#86, #101]. The
   browser's theme colour follows the screen theme [#102].
+- With nothing open, Preview no longer points at the hidden source pane: it offers **Start writing**,
+  which opens the editor beside the pages [#427].
 - Very large documents have a measured budget: a soft confirm at 250 kB and a hard refusal at
   25 MB, including pastes into the editor [#110, #118].
 - A late file read no longer steals focus from a newer document [#139]; unreadable files are

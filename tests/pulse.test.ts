@@ -123,6 +123,7 @@ function appFixture() {
     splitter: { sync: vi.fn() },
     workspaceEl: document.createElement("div"),
     banner: { fatal: vi.fn(), clear: vi.fn(), clearFatal: vi.fn(), warn: vi.fn(), offer: vi.fn() }, emptyEl: document.createElement("div"),
+    emptyState: { setViewMode: vi.fn(), destroy: vi.fn() },
   });
   store.on("change", () => app.scheduleRender("content"));
   return { app, store, scheduler };
