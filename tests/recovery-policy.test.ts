@@ -217,9 +217,54 @@ const TRANSITIONS: Row[] = [
       h.at(1_000);
       const inFlight = h.policy.begin()!;
       h.policy.saved("a", "saved");
-      expect(h.policy.complete(inFlight, "ok")).toBe("committed");
+      // The snapshot holds the saved document: it must not be published at all.
+      expect(h.policy.complete(inFlight, "ok")).toBe("stale");
       expect(h.policy.recoveryIdOf("a")).toBeUndefined();
       expect(h.keys(h.write())).toEqual([]);
+    },
+  },
+  {
+    transition: "a close during a write revokes that snapshot",
+    plan: "RECOVERY.md lifetime: close/discard removes the entry and revokes pending snapshots for that identity",
+    run(h) {
+      h.policy.enable();
+      h.policy.changed("a", DIRTY);
+      h.policy.changed("b", DIRTY);
+      h.at(1_000);
+      const inFlight = h.policy.begin()!;
+      h.policy.closed("a");
+      expect(h.policy.complete(inFlight, "ok")).toBe("stale");
+      // The replacement waits only for idle after the close, not the 5 s minimum, because
+      // the superseded generation was never committed.
+      expect(h.policy.next()).toEqual({ kind: "wait", at: 2_000 });
+      expect(h.keys(h.write())).toEqual(["b"]);
+    },
+  },
+  {
+    transition: "discarding a carried entry during a write revokes that snapshot",
+    plan: "Plan, Restore UX: Discard removes the entry; a generation still listing it is not published",
+    run(h) {
+      h.policy.enable();
+      h.policy.discovered([{ recoveryId: "old1", bytes: 5 }]);
+      h.policy.changed("a", DIRTY);
+      h.at(1_000);
+      const inFlight = h.policy.begin()!;
+      h.policy.discardCarried("old1");
+      expect(h.policy.complete(inFlight, "ok")).toBe("stale");
+      expect(h.write().carried).toEqual([]);
+    },
+  },
+  {
+    transition: "an edit during a write does not revoke it",
+    plan: "Coalescing: the older text is still unsaved work; the next generation replaces it",
+    run(h) {
+      h.policy.enable();
+      h.policy.changed("a", DIRTY);
+      h.at(1_000);
+      const inFlight = h.policy.begin()!;
+      h.policy.changed("a", { dirty: true, bytes: 12 });
+      expect(h.policy.complete(inFlight, "ok")).toBe("committed");
+      expect(h.write().documents[0]!.generation).toBe(2);
     },
   },
   // --- close and Undo Close -------------------------------------------------------------
@@ -343,6 +388,42 @@ const TRANSITIONS: Row[] = [
       const final = h.policy.cleanExit()!;
       expect(final.documents).toEqual([]);
       expect(final.carried).toEqual([]);
+    },
+  },
+  {
+    transition: "clean exit supersedes a generation in flight (it finishes last)",
+    plan: "Plan, Clean exit: the final generation is the last one committed; an older one never lands after it",
+    run(h) {
+      h.policy.enable();
+      h.policy.changed("a", DIRTY);
+      h.at(1_000);
+      const inFlight = h.policy.begin()!;
+      // No save or close revoked `a` here: only the final ticket supersedes it.
+      const final = h.policy.cleanExit()!;
+      expect(final.documents).toEqual([]);
+      expect(h.policy.complete(final, "ok")).toBe("committed");
+      expect(h.policy.complete(inFlight, "ok")).toBe("stale");
+      expect(h.policy.begin()).toBeNull();
+    },
+  },
+  {
+    transition: "clean exit supersedes a generation in flight (it finishes first)",
+    plan: "Plan, Clean exit: the final generation is the last one committed",
+    run(h) {
+      h.policy.enable();
+      h.policy.changed("a", DIRTY);
+      h.at(1_000);
+      const inFlight = h.policy.begin()!;
+      const final = h.policy.cleanExit()!;
+      expect(h.policy.complete(inFlight, "ok")).toBe("stale");
+      expect(h.policy.complete(final, "ok")).toBe("committed");
+    },
+  },
+  {
+    transition: "clean exit while disabled does nothing",
+    plan: "RECOVERY.md: no recovery work while disabled",
+    run({ policy }) {
+      expect(policy.cleanExit()).toBeNull();
     },
   },
   // --- failure and capacity ------------------------------------------------------------

@@ -5,7 +5,9 @@
  * decides which documents belong in the next recovery generation and when that
  * generation is due. A later slice (R3) owns the native writer, the setting and the
  * consent; it asks `next()` when to call `begin()`, copies the listed documents' text,
- * writes the generation, and reports back with `complete()`.
+ * writes the generation's temporary payloads, and then asks `complete()` whether to
+ * publish the manifest. Only `committed` publishes; any other answer deletes the
+ * temporaries and leaves the previous generation as the one enumerated.
  *
  * Time comes from an injected clock and recovery ids from an injected generator, so
  * every transition is deterministic under test.
@@ -67,6 +69,13 @@ export type RecoveryDecision =
   | { kind: "wait"; at: number }
   | { kind: "due" };
 
+/**
+ * `committed`: publish this generation's manifest now. `paused`: the write failed.
+ * `stale`: do not publish; delete its temporaries. A ticket is stale when recovery was
+ * turned off or on again since `begin()`, when a document or carried entry in it was
+ * saved, closed or discarded while it was being written (the next generation, already
+ * pending, replaces it), or when the clean-exit generation was issued after it.
+ */
 export type CompleteResult = "committed" | "paused" | "stale";
 
 interface Tracked {
@@ -96,6 +105,8 @@ export class RecoveryPolicy {
   private exiting = false;
   private writeFailed = false;
   private inFlight: RecoveryTicket | null = null;
+  /** Recovery ids saved, closed or discarded while `inFlight` was being written. */
+  private readonly revoked = new Set<string>();
 
   private readonly docs = new Map<string, Tracked>();
   private readonly carried = new Map<string, Carried>();
@@ -146,6 +157,7 @@ export class RecoveryPolicy {
     this.enabled = false;
     this.epoch += 1;
     this.inFlight = null;
+    this.revoked.clear();
     this.docs.clear();
     this.carried.clear();
     this.pending = false;
@@ -210,12 +222,15 @@ export class RecoveryPolicy {
   /** The user discarded one undecided carried entry. */
   discardCarried(recoveryId: string): void {
     if (!this.enabled || this.exiting) return;
-    if (this.carried.delete(recoveryId)) this.markChanged();
+    if (!this.carried.delete(recoveryId)) return;
+    this.revoke(recoveryId);
+    this.markChanged();
   }
 
   /** The user chose Discard all. */
   discardAllCarried(): void {
     if (!this.enabled || this.exiting || this.carried.size === 0) return;
+    for (const recoveryId of this.carried.keys()) this.revoke(recoveryId);
     this.carried.clear();
     this.markChanged();
   }
@@ -247,10 +262,22 @@ export class RecoveryPolicy {
     return ticket;
   }
 
-  /** The writer finished a generation. */
+  /**
+   * The writer finished a generation's payloads (`ok`) or could not (`failed`). Call it
+   * before publishing the manifest: the answer says whether to publish.
+   */
   complete(ticket: RecoveryTicket, outcome: "ok" | "failed"): CompleteResult {
-    if (this.inFlight?.seq === ticket.seq) this.inFlight = null;
+    let revoked = false;
+    if (this.inFlight?.seq === ticket.seq) {
+      this.inFlight = null;
+      revoked =
+        ticket.documents.some((doc) => this.revoked.has(doc.recoveryId)) ||
+        ticket.carried.some((recoveryId) => this.revoked.has(recoveryId));
+      this.revoked.clear();
+    }
     if (ticket.epoch !== this.epoch) return "stale";
+    // The final generation superseded every earlier one, whatever order they finish in.
+    if (this.exiting && !ticket.final) return "stale";
     if (ticket.final) return outcome === "ok" ? "committed" : "paused";
     if (outcome === "failed") {
       this.writeFailed = true;
@@ -258,6 +285,9 @@ export class RecoveryPolicy {
       this.markChanged(ticket.at);
       return "paused";
     }
+    // The removal is already pending (untrack marked it), and with no commit here the
+    // 5 s minimum still counts from the previous committed generation.
+    if (revoked) return "stale";
     this.lastCommitAt = ticket.at;
     return "committed";
   }
@@ -266,7 +296,9 @@ export class RecoveryPolicy {
    * The process is ending normally: the exit guard has made every open document saved or
    * discarded. The final generation drops this run's documents (restored ones included,
    * since they follow their open document) and carries undecided entries unchanged.
-   * Nothing is admitted afterwards.
+   * Nothing is admitted afterwards. The final ticket supersedes a generation still in
+   * flight: that one completes `stale`, so it can never land after the final one and
+   * bring this run's documents back.
    */
   cleanExit(): RecoveryTicket | null {
     if (!this.enabled || this.exiting) return null;
@@ -300,7 +332,15 @@ export class RecoveryPolicy {
   }
 
   private untrack(key: string): void {
-    if (this.docs.delete(key)) this.markChanged();
+    const doc = this.docs.get(key);
+    if (!doc) return;
+    this.docs.delete(key);
+    this.revoke(doc.recoveryId);
+    this.markChanged();
+  }
+
+  private revoke(recoveryId: string): void {
+    if (this.inFlight) this.revoked.add(recoveryId);
   }
 
   private markChanged(at = this.now()): void {
