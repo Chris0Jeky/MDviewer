@@ -436,9 +436,11 @@ impl Drop for Busy<'_> {
 
 #[tauri::command]
 pub(crate) async fn save_document(
+    app: AppHandle,
     state: State<'_, DesktopState>,
     request: Request<'_>,
 ) -> Result<SaveResult, String> {
+    let epoch = state.epoch();
     let body = parse(&request)?;
     let Some(token) = body.token else {
         return Ok(failed("revoked"));
@@ -449,11 +451,17 @@ pub(crate) async fn save_document(
     let text = body.text.to_owned();
     let (generation, accept_lf) = (body.generation, body.accept_lf);
     let registry = state.registry.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         save_bound(&registry, &token, generation, &text, accept_lf)
     })
     .await
-    .map_err(|_| "The save could not complete. Your text is still open.".into())
+    .map_err(|_| "The save could not complete. Your text is still open.".to_string())?;
+    // The reader's own write is not news: the Documents panel must not mark it Changed (#414).
+    // Recorded as opened now, after the write, as Save As does.
+    if let SaveResult::Saved { path, .. } = &result {
+        crate::commands::library::remember(&app, [PathBuf::from(path)], epoch);
+    }
+    Ok(result)
 }
 
 #[tauri::command]

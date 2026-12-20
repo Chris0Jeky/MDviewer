@@ -388,11 +388,15 @@ pub(crate) fn library_unpin(app: AppHandle, id: String) -> Result<(), String> {
     let Some(path) = with_library(&app, |l| l.path_of(&id)) else {
         return Ok(());
     };
+    let mut project = false;
     let unpinned = mutate(&app, |store, _| {
-        store.unpin(&path);
+        project = store.unpin(&path);
         true
     });
-    crate::commands::search::projects_changed(&app);
+    // A pinned file is not a folder of the document index: leave the indexer alone (#414).
+    if project {
+        crate::commands::search::projects_changed(&app);
+    }
     unpinned.map(|_| ())
 }
 
@@ -672,6 +676,36 @@ mod tests {
         assert!(file.exists());
     }
 
+    /// Issue #414: Clear library forgets the read marks and pinned folders, makes the listed ids
+    /// unopenable, and deletes the document index with its indexer (`library_clear` does both).
+    #[test]
+    fn clear_library_forgets_the_documents_panel_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        let note = docs.join("a.md");
+        fs_write(&note, "# A");
+        let index = dir.path().join("index.db");
+        drop(crate::search::open(&index).unwrap());
+        let mut library = Library::load(Some(dir.path().join("library.json")));
+        assert!(library.store.pin_project(&docs, 1));
+        library.store.mark_seen(&note, 2);
+        let id = library.ids.id(&note);
+        assert_eq!(library.reachable(&id), Some(note.clone()));
+        let slot = crate::commands::search::SearchSlot::default();
+        let roots = library.project_paths();
+        crate::commands::search::start(&slot, index.clone(), move || roots.clone());
+        library.clear().unwrap();
+        crate::commands::search::stop_and_delete(&slot, &index).unwrap();
+        assert!(library.opened().is_empty() && library.project_paths().is_empty());
+        assert_eq!(library.reachable(&id), None);
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with("index.db"))
+            .collect();
+        assert!(left.is_empty(), "index files left: {left:?}");
+    }
+
     #[test]
     fn clear_wins_over_an_open_that_started_before_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -720,7 +754,7 @@ mod tests {
         assert_eq!(library.reachable(&ids[0]), Some(inside.clone()));
         assert_eq!(library.reachable(&ids[1]), Some(recent.clone()));
         assert_eq!(library.reachable(&ids[2]), Some(project.clone()));
-        library.store.unpin(&project);
+        assert!(library.store.unpin(&project), "a project was unpinned");
         assert_eq!(library.reachable(&ids[0]), None);
         assert_eq!(library.reachable(&ids[1]), Some(recent));
         assert_eq!(library.reachable(&ids[2]), None);

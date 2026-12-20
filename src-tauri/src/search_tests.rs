@@ -1179,3 +1179,68 @@ fn an_index_that_could_not_be_read_is_tried_again() {
     let staged = staged_in(&cache, STAGED_BUDGET, &repo, 20).unwrap();
     assert!(staged.contains_key("readme.md"));
 }
+
+/// Issue #414: the indexer's writes hold the write lock from their start, so "Mark all as read"
+/// (a write from the panel's connection) waits for a batch instead of making it fail half-way.
+#[test]
+fn an_indexer_write_holds_the_lock_from_its_start() {
+    let mut w = World::new();
+    let file = w.dir.path().join("index.db");
+    let panel = open_reader(&file).unwrap();
+    panel.busy_timeout(Duration::ZERO).unwrap();
+    let tx = write(&mut w.db).unwrap();
+    let refused = set_baseline(&panel, 1).unwrap_err();
+    assert_eq!(
+        refused.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy),
+        "the panel's write must wait for the indexer's batch"
+    );
+    tx.commit().unwrap();
+    set_baseline(&panel, 1).unwrap();
+}
+
+/// Issue #414: a clone pointed at another repository (its `origin` changed) stops hiding that
+/// repository's documents at the next walk, although none of its files changed.
+#[test]
+fn a_changed_origin_is_noticed_at_the_next_walk() {
+    let mut world = World::new();
+    let config =
+        |url: &str| format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {url}\n");
+    world.write("one/.git/config", config("https://example.com/me/repo"), 1);
+    world.write("two/.git/config", config("https://example.com/me/repo"), 1);
+    world.write("one/plan.md", "# Plan\n\nold tulip", 5);
+    world.write("two/plan.md", "# Plan\n\nnew tulip", 9);
+    world.sync();
+    assert_eq!(
+        world.newest(false),
+        ["plan.md"],
+        "one repository: the newest only"
+    );
+    world.write("one/.git/config", config("https://example.com/me/fork"), 1);
+    world.sync();
+    assert_eq!(world.newest(false).len(), 2, "two repositories now");
+    assert_eq!(world.find("old "), ["plan.md"]);
+}
+
+/// Issue #414: only the first 2 MB are indexed, but an edit past them is still a change of the
+/// document, so the panel can mark it Changed.
+#[test]
+fn an_edit_past_the_indexed_part_changes_the_document() {
+    let mut world = World::new();
+    let mut text = b"# Long\n\n".to_vec();
+    text.resize(MAX_TEXT as usize + 100_000, b'a');
+    world.write("long.md", &text, 5);
+    world.sync();
+    let changed =
+        |world: &World| newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0].changed;
+    let before = changed(&world);
+    *text.last_mut().unwrap() = b'b';
+    world.write("long.md", &text, 9);
+    world.sync();
+    assert!(changed(&world) > before, "the edit past 2 MB is a change");
+    // A touch alone (same bytes, newer time) still is not.
+    let after = changed(&world);
+    world.write("long.md", &text, 20);
+    world.sync();
+    assert_eq!(changed(&world), after);
+}
