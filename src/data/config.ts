@@ -676,6 +676,20 @@ function redactSecretSegments(line: string): RedactedLine {
     while (spanIndex < spans.length && spans[spanIndex]![1] <= start) spanIndex++;
     const span = spans[spanIndex];
     if (span && span[0] < at) {
+      // A secret-looking key inside or across a span (`.../services/x;TOKEN="..."`, where the
+      // webhook path stops at the quote) still owns the value after the span: redact from the
+      // span's start to the end of the line rather than skipping past it.
+      if (isSecretKey(line.slice(start, at))) {
+        let after = at;
+        while (after < line.length && isBlank(line.charAt(after))) after++;
+        if (line.charAt(after) === "=" || line.charAt(after) === ":") {
+          after++;
+          while (after < line.length && isBlank(line.charAt(after))) after++;
+        }
+        const text = `${maskValueSecrets(line.slice(0, span[0]))}<redacted>`;
+        const quote = unclosedEnvQuote(line.slice(after));
+        return quote ? { text, quote } : { text };
+      }
       at = Math.max(at, span[1]);
       continue;
     }

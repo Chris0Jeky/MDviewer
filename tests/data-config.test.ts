@@ -551,6 +551,11 @@ describe("config file readable view (D7)", () => {
     const fragment = toReadable("BAD URL=https://user:hunter2-token=abc@host\n", "config", { fileName: ".env" });
     expect(fragment.markdown).toContain("invalid document");
     leaks(fragment, ["hunter2", "abc@"]);
+    // A secret key inside a value-secret span: the webhook path stops at the quote, so skipping
+    // the overlapping `TOKEN` key left `"hunter2"` after the span in clear.
+    const inSpan = toReadable('BAD URL=https://hooks.slack.com/services/x;TOKEN="hunter2"\n', "config", { fileName: ".env" });
+    expect(inSpan.markdown).toContain("invalid document");
+    leaks(inSpan, ["hunter2"]);
   });
 
   it("masks more secret names and secret-bearing values (#419 review)", () => {
