@@ -39,8 +39,9 @@ Rules these scripts follow, and any new one must:
   follow it. Deletes name their paths literally, and the temp work folder is removed with
   `[IO.Directory]::Delete`, which never follows a link inside it. Every fixture is checked
   (`Get-StagingProblem`) before it is copied, and the copies once more before any is opened: a link
-  or folder among them, or a work folder behind a link, exits 6 (`REPARSE_POINT`) with no fixture
-  opened, whether found before the run or mid-run.
+  or folder among them, or a work folder behind a link, exits 6 (`REPARSE_POINT`). Found before
+  any fixture opens: exit 6, nothing opened. Found only at cleanup: exit 6, the work folder is not
+  deleted.
 - Extra arguments to `run-all.ps1` name more fixtures to open: plain file names of ordinary files
   inside `native-check/` only, never paths, junctions or links. Anything else fails that check.
 - `run-all.ps1` exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed
