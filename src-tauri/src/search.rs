@@ -240,7 +240,7 @@ const MIN_COST: usize = 4_096;
 
 /// One index as last read: the file's size and time then, its cost, when it was last used, and
 /// what it said. `None` too is kept, so a damaged or oversized index is not read again for every
-/// file while it stays the same.
+/// file while it stays the same; a file that could not be read is not kept.
 struct Parsed {
     stamp: (u64, std::time::SystemTime),
     cost: usize,
@@ -270,6 +270,20 @@ fn global_cache() -> &'static ParsedCache {
 /// The index of the checkout at `root`, read once for each version of the file: a run of change
 /// notices must not read it again for every file. An entry over `budget` is not kept.
 fn staged_in(cache: &ParsedCache, budget: usize, root: &Path, hash: usize) -> Option<Arc<Staged>> {
+    staged_read(cache, budget, root, hash, &|file| {
+        git_bytes(file, 0, MAX_INDEX)
+    })
+}
+
+/// `staged_in` with the file read by `read`. A file that could not be read (locked by git a
+/// moment, a link) is not remembered: only what was read and refused is.
+fn staged_read(
+    cache: &ParsedCache,
+    budget: usize,
+    root: &Path,
+    hash: usize,
+    read: &dyn Fn(&Path) -> Option<Vec<u8>>,
+) -> Option<Arc<Staged>> {
     let file = root.join(".git").join("index");
     let metadata = fs::symlink_metadata(&file).ok()?;
     let stamp = (metadata.len(), metadata.modified().ok()?);
@@ -287,9 +301,7 @@ fn staged_in(cache: &ParsedCache, budget: usize, root: &Path, hash: usize) -> Op
         }
         state.reads += 1;
     }
-    let staged = git_bytes(&file, 0, MAX_INDEX)
-        .and_then(|bytes| read_index(&bytes, hash))
-        .map(Arc::new);
+    let staged = read_index(&read(&file)?, hash).map(Arc::new);
     let size = staged.as_ref().map_or(0, |staged| {
         staged.keys().map(|name| name.len() + 64).sum::<usize>()
     });

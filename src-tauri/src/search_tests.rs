@@ -1158,3 +1158,24 @@ fn interleaved_files_of_several_checkouts_read_each_index_once() {
         );
     }
 }
+
+/// An index that could not be read a moment (git held it locked) is read again next time; only
+/// an index that was read and refused is remembered.
+#[test]
+fn an_index_that_could_not_be_read_is_tried_again() {
+    let world = World::new();
+    let repo = world.root().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, None, &["init", "-q"]);
+    fs::write(repo.join("readme.md"), "# R").unwrap();
+    git(&repo, None, &["add", "readme.md"]);
+    let cache = ParsedCache::default();
+    let locked = |_: &Path| None;
+    assert!(staged_read(&cache, STAGED_BUDGET, &repo, 20, &locked).is_none());
+    assert!(
+        cache.state.lock().unwrap().parsed.is_empty(),
+        "nothing remembered"
+    );
+    let staged = staged_in(&cache, STAGED_BUDGET, &repo, 20).unwrap();
+    assert!(staged.contains_key("readme.md"));
+}
