@@ -137,19 +137,21 @@ function clearOfTag(block: HTMLElement, scale: number): boolean {
 }
 
 /**
- * Whether a laid-out display-math block fits: its pieces end inside the block, its `\tag` is
- * clear, and it does not overflow (beyond KaTeX's own few structural pixels when tagged). A numbered environment's
- * tag markup leaves ~2 px of overflow at every zoom, so a strict `scrollWidth` test would
- * shrink even `E = mc^2` to nothing; the pieces show where the equation is really drawn.
+ * Whether a laid-out display-math block fits. Untagged: it does not overflow at all. Tagged:
+ * its pieces end inside the block, its `\tag` is clear, and it overflows no more than KaTeX's
+ * own few structural pixels. A numbered environment's tag markup leaves ~2 px of overflow at
+ * every zoom, so a strict `scrollWidth` test would shrink even `E = mc^2` to nothing; the
+ * pieces show where the equation is really drawn.
  */
 function mathFits(block: HTMLElement, scale: number): boolean {
+  // Untagged: any overflow at all paints a scrollbar on screen, and none means nothing is
+  // drawn outside the block, so the overflow alone decides (the pieces' rects can sit a
+  // fraction of a pixel past the box with nothing clipped, depending on the fonts).
+  if (!block.querySelector(MATH_TAG)) return block.scrollWidth <= block.clientWidth;
   const ink = inkExtent(block);
   if (!ink) return true;
   const box = block.getBoundingClientRect();
-  // Only tag markup leaves structural overflow; an untagged block must not overflow at all,
-  // or it paints a scrollbar on screen.
-  const slack = block.querySelector(MATH_TAG) ? STRUCTURAL_OVERFLOW_PX : 0;
-  return ink.right <= box.right + 0.5 && block.scrollWidth - block.clientWidth <= slack && clearOfTag(block, scale);
+  return ink.right <= box.right + 0.5 && block.scrollWidth - block.clientWidth <= STRUCTURAL_OVERFLOW_PX && clearOfTag(block, scale);
 }
 
 /**
@@ -171,10 +173,11 @@ function fittedMathScale(probe: HTMLElement): number {
     // allows, so the equation still spans its column), or the overflow onto the box; a tag
     // clash alone steps down 2%.
     const tagged = probe.querySelector(MATH_TAG) !== null;
-    const overflow = probe.scrollWidth - probe.clientWidth > (tagged ? STRUCTURAL_OVERFLOW_PX : 0);
-    const ratio = ink.right > box.right + 0.5
-      ? box.width / (ink.right - box.left)
-      : overflow ? probe.clientWidth / probe.scrollWidth : 0.98;
+    const ratio = !tagged
+      ? probe.clientWidth / probe.scrollWidth
+      : ink.right > box.right + 0.5
+        ? box.width / (ink.right - box.left)
+        : probe.scrollWidth - probe.clientWidth > STRUCTURAL_OVERFLOW_PX ? probe.clientWidth / probe.scrollWidth : 0.98;
     scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * ratio * 1000) / 1000);
   }
   while (scale > MIN_MATH_SCALE && !fits()) scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * 0.98 * 1000) / 1000);
