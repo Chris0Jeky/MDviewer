@@ -185,7 +185,7 @@ export interface RenderScheduler {
  * already superseded while it waited is dropped rather than executed.
  */
 export function createRenderScheduler(
-  run: (reason: RenderReason) => Promise<void>,
+  run: (reason: RenderReason, superseded: () => boolean) => Promise<void>,
 ): RenderScheduler {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: RenderReason = "settings";
@@ -205,7 +205,11 @@ export function createRenderScheduler(
       // A newer request was queued while this one waited for the lock — its render
       // subsumes this one, so running it would only paginate the same text twice.
       if (id !== group.queued) return;
-      await run(reasonToRun);
+      // Runs never overlap, so a render cannot learn of a newer request from its own token:
+      // it is superseded once a newer run is queued or waiting out its debounce in this
+      // batch (#242). A request after an export's fence is a new batch, so it never
+      // cancels the preparation render the export waits for.
+      await run(reasonToRun, () => id !== group.queued || (timer !== undefined && batch === group));
     });
     // The chain must stay resolvable: if one run rejects, the renders queued behind it
     // still have to happen. The rejection is not swallowed — it is handed to whoever
