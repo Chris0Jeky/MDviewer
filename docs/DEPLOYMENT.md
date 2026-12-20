@@ -88,7 +88,8 @@ Git-integrated Pages project and plan the URL or custom-domain migration explici
 
 `.github/workflows/deploy.yml` is the reviewed CI-compatible direct-upload path. Since the
 owner decision of 2026-12-20 it runs on **every push to `main`** except docs-only changes
-(`docs/**`, `autodoc/**`, root `*.md`), and the live job uploads without an approval step. The
+(`docs/**`, `autodoc/**`, root `*.md`; the shipped licence notices `THIRD_PARTY_NOTICES.md` and
+`docs/licenses/**` still deploy), and the live job uploads without an approval step. The
 `production` environment still allows `main` only and holds the Cloudflare credentials as
 environment secrets. A manual dispatch still works. Live uploads run from `main`; a dry run can verify a reviewed branch
 before merge (`gh workflow run deploy.yml --ref <reviewed-branch> -f dry_run=true`). Both paths

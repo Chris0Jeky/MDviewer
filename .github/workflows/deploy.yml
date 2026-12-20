@@ -8,11 +8,16 @@ name: Deploy (Pages direct upload)
 on:
   push:
     branches: [main]
-    # Pages serves only the built app: docs-only merges change no shipped byte.
-    paths-ignore:
-      - "docs/**"
-      - "autodoc/**"
-      - "*.md"
+    # Docs-only merges change no shipped byte, so they do not deploy. The last matching
+    # pattern wins: the licence notices the build copies into dist/
+    # (scripts/generate-license-bundle.mjs) are re-included after the docs exclusions.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!autodoc/**"
+      - "!*.md"
+      - "docs/licenses/**"
+      - "THIRD_PARTY_NOTICES.md"
   workflow_dispatch:
     inputs:
       dry_run:

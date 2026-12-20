@@ -14,12 +14,27 @@ interface Job {
 
 const workflow = parse(readFileSync(".github/workflows/deploy.yml", "utf8")) as {
   on: {
-    push?: { branches?: string[]; "paths-ignore"?: string[] };
+    push?: { branches?: string[]; paths?: string[] };
     workflow_dispatch?: { inputs?: Record<string, unknown> };
   };
   concurrency: { group: string; "cancel-in-progress": boolean };
   jobs: Record<string, Job>;
 };
+
+/** GitHub's `paths` rule for the globs used here: the last matching pattern wins. */
+function deploys(file: string): boolean {
+  let included = false;
+  for (const raw of workflow.on.push?.paths ?? []) {
+    const negated = raw.startsWith("!");
+    const glob = negated ? raw.slice(1) : raw;
+    const source = glob
+      .split("**")
+      .map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*"))
+      .join(".*");
+    if (new RegExp(`^${source}$`).test(file)) included = !negated;
+  }
+  return included;
+}
 
 function liveJob(): Job {
   const live = Object.values(workflow.jobs).find((job) => job.environment === "production");
@@ -32,9 +47,21 @@ describe("deploy workflow (automatic promotion from main)", () => {
     expect(workflow.on.push?.branches).toEqual(["main"]);
   });
 
-  it("skips only paths that never ship in the Pages build", () => {
-    for (const pattern of workflow.on.push?.["paths-ignore"] ?? []) {
-      expect(["docs/**", "autodoc/**", "*.md"]).toContain(pattern);
+  it("skips docs-only pushes but deploys every file the build ships", () => {
+    // Every repo file under docs/ or at the root that a build script reads.
+    const script = readFileSync("scripts/generate-license-bundle.mjs", "utf8");
+    const shippedInputs = [...script.matchAll(/join\(repoRoot, ((?:"[^"]+",? ?)+)\)/g)].map((m) =>
+      [...m[1]!.matchAll(/"([^"]+)"/g)].map((part) => part[1]).join("/"),
+    );
+    expect(shippedInputs).toEqual(
+      expect.arrayContaining(["THIRD_PARTY_NOTICES.md", "docs/licenses/PDFIUM_THIRD_PARTY_NOTICES.txt"]),
+    );
+    for (const file of shippedInputs) expect(deploys(file), file).toBe(true);
+    for (const file of ["src/app/App.ts", "package.json", ".github/workflows/deploy.yml"]) {
+      expect(deploys(file), file).toBe(true);
+    }
+    for (const file of ["docs/design/RECOVERY.md", "autodoc/AGENT_INDEX.md", "README.md", "CHANGELOG.md"]) {
+      expect(deploys(file), file).toBe(false);
     }
   });
 
