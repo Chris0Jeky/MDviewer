@@ -52,7 +52,7 @@ PROTECTED_DENY = [
      "reset moves/discards commits"),
     (re.compile(r"\bgit\s+checkout\b[^\n]*--\s", re.I),
      "checkout -- <path> discards working-tree changes"),
-    (re.compile(r"\bgit\s+restore\b(?![^\n]*--staged\b)", re.I),
+    (re.compile(r"\bgit\s+restore\b(?![^\n;&|]*--staged\b)", re.I),
      "restore discards working-tree changes"),
     (re.compile(r"\bgit\s+commit\b[^\n]*--amend", re.I),
      "amend rewrites the last commit"),
