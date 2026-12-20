@@ -579,15 +579,20 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
   if (!source.includes("[") || !source.includes("]")) return lines.slice();
   const blockTokens: Token[] = [];
   BOUNDARY_PARSER.block.parse(source, BOUNDARY_PARSER, {}, blockTokens);
-  const definitions = blockTokens.filter(token => token.type === "reference_definition");
   const defined = new Map<string, string>();
-  for (const token of definitions) {
+  // Footnote labels are matched exactly (markdown-it-footnote does not normalize them) and are
+  // never shown: a call renders as its number, so renaming them per cell changes nothing visible.
+  const footnotes = new Map<string, string>();
+  for (const token of blockTokens) {
     const label = (token.meta as { label?: unknown } | null)?.label;
-    if (typeof label === "string" && !defined.has(label)) {
+    if (typeof label !== "string") continue;
+    if (token.type === "reference_definition" && !defined.has(label)) {
       defined.set(label, `mdviewer-ref-${prefix}${defined.size}`);
+    } else if (token.type === "footnote_reference_open" && !footnotes.has(label)) {
+      footnotes.set(label, `mdviewer-fn-${prefix}${footnotes.size}`);
     }
   }
-  if (!defined.size) return lines.slice();
+  if (!defined.size && !footnotes.size) return lines.slice();
 
   const lineStarts = [0];
   for (let index = 0; index < source.length; index++) {
@@ -651,10 +656,20 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
   pairs.sort((a, b) => a.open - b.open || a.close - b.close);
   const pairsByOpen = new Map<number, BracketPair>();
   for (const pair of pairs) if (!pairsByOpen.has(pair.open)) pairsByOpen.set(pair.open, pair);
-  let suppressedEnd = -1;
+  // Only a link's label or destination is skipped, never its text: link text is parsed inline,
+  // so a reference image inside it (`[![alt][img]](url)`) still needs its label rewritten.
+  // Pairs come in order of their opening bracket, so a range that ends before one never matters again.
+  let skipped: TextRange[] = [];
+  const skip = (start: number, end: number): void => { skipped.push({ start, end }); };
+  const footnoteCall = (pair: BracketPair): void => {
+    const text = source.slice(pair.open + 1, pair.close);
+    const synthetic = text.startsWith("^") ? footnotes.get(text.slice(1)) : undefined;
+    if (synthetic && !/[ \n]/.test(text)) edits.push({ start: pair.open + 2, end: pair.close, text: synthetic });
+  };
   for (const pair of pairs) {
-    if (pair.open <= suppressedEnd) continue;
-    if (pair.inlineEnd > 0) { suppressedEnd = pair.inlineEnd - 1; continue; }
+    skipped = skipped.filter(range => range.end >= pair.open);
+    if (skipped.some(range => pair.open >= range.start)) continue;
+    if (pair.inlineEnd > 0) { skip(pair.close + 1, pair.inlineEnd - 1); continue; }
     const text = source.slice(pair.open + 1, pair.close);
     const labelPair = source[pair.close + 1] === "[" ? pairsByOpen.get(pair.close + 1) : undefined;
     if (labelPair) {
@@ -663,22 +678,21 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
         const synthetic = defined.get(referenceKey(text));
         if (synthetic) {
           edits.push({ start: labelPair.open + 1, end: labelPair.close, text: synthetic });
-          suppressedEnd = labelPair.close;
-        }
+          skip(labelPair.open, labelPair.close);
+        } else footnoteCall(pair);
         continue;
       }
       const synthetic = defined.get(referenceKey(rawLabel));
       if (synthetic) {
         edits.push({ start: labelPair.open + 1, end: labelPair.close, text: synthetic });
-        suppressedEnd = labelPair.close;
-      }
+        skip(labelPair.open, labelPair.close);
+      } else footnoteCall(pair);
       continue;
     }
     const synthetic = defined.get(referenceKey(text));
     if (synthetic) {
       edits.push({ start: pair.close + 1, end: pair.close + 1, text: `[${synthetic}]` });
-      suppressedEnd = pair.close;
-    }
+    } else footnoteCall(pair);
   }
   if (!edits.length) return lines.slice();
   edits.sort((a, b) => a.start - b.start || a.end - b.end);

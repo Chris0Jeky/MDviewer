@@ -630,4 +630,48 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect([...nestedRoot.querySelectorAll("pre")].map(node => (node.textContent ?? "").trim())).toEqual(["const x = 1"]);
     expect(textOf(nestedRoot)).toContain("after fence");
   });
+
+  it("keeps reference images inside links and footnote labels local to their cell", () => {
+    const notebook = (cells: object[]) => JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } }, cells,
+    });
+    const markdown = (source: string) => ({ cell_type: "markdown", source });
+    const png = `data:image/png;base64,${PNG_B64}`;
+
+    // A reference image nested in an inline link or a reference link keeps its definition.
+    const images = toReadable(notebook([
+      markdown(`[![plot][img]](https://example.com)\n\n[img]: ${png}`),
+      markdown(`[![chart][img]][site]\n\n[img]: ${png}\n[site]: https://site.example`),
+    ]), "notebook", { fileName: "images.ipynb" });
+    const imagesRoot = rendered(images.markdown);
+    const linked = [...imagesRoot.querySelectorAll("a")].filter(node => node.querySelector("img")).map(node => [
+      node.getAttribute("href"), node.querySelector("img")?.getAttribute("alt") ?? null,
+    ]);
+    expect(linked).toEqual([["https://example.com", "plot"], ["https://site.example", "chart"]]);
+    expect(textOf(imagesRoot)).not.toContain("[img]");
+    expect(images.markdown).not.toContain("https://example.com)[mdviewer");
+
+    // Cells that reuse a footnote label keep their own notes, and a definition stays in its cell.
+    const notes = toReadable(notebook([
+      markdown("First[^1] and [^1]\n\n[^1]: first explanation"),
+      markdown("Second[^1], not `[^1]`\n\n[^1]: second explanation"),
+    ]), "notebook", { fileName: "notes.ipynb" });
+    const notesRoot = rendered(notes.markdown);
+    const items = [...notesRoot.querySelectorAll(".footnotes li")].map(node => textOf(node).replace(/\s*↩.*$/su, "").trim());
+    expect(items).toEqual(["first explanation", "second explanation"]);
+    expect(notesRoot.querySelectorAll("sup.footnote-ref")).toHaveLength(3);
+    expect([...notesRoot.querySelectorAll("code")].map(node => node.textContent)).toEqual(["[^1]"]);
+    expect(textOf(notesRoot)).not.toContain("mdviewer-fn");
+
+    // A details block cut by maxLines closes before the truncation notice.
+    const cut = toReadable(notebook([
+      markdown("<details>\n<summary>More</summary>\nline one\nline two\nline three\n</details>"),
+      markdown("never shown"),
+    ]), "notebook", { fileName: "cut.ipynb", maxLines: 3 });
+    const cutRoot = rendered(cut.markdown);
+    expect(cut.truncated).toBe(true);
+    expect(cutRoot.querySelector("details")?.textContent).toContain("line one");
+    expect(cutRoot.querySelector("details")?.textContent).not.toContain("Showing");
+    expect(textOf(cutRoot)).toContain("Showing 3 of");
+  });
 });
