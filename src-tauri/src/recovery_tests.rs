@@ -59,7 +59,13 @@ fn a_generation_round_trips_exact_bytes() {
         ],
     )
     .unwrap();
-    assert_eq!(generation, 1);
+    assert_eq!(
+        generation,
+        Written {
+            generation: 1,
+            leftovers: vec![]
+        }
+    );
     let found = enumerate(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 1 });
     assert!(found.damaged.is_empty());
@@ -86,7 +92,9 @@ fn a_new_generation_replaces_the_old_one_and_its_files() {
     )
     .unwrap();
     assert_eq!(
-        write_generation(&lock, &[entry("a", "a.md", b"edited")]).unwrap(),
+        write_generation(&lock, &[entry("a", "a.md", b"edited")])
+            .unwrap()
+            .generation,
         2
     );
     let found = enumerate(&dir).unwrap();
@@ -246,6 +254,38 @@ fn a_missing_payload_is_reported() {
 }
 
 #[test]
+fn a_damaged_payload_still_counts_against_the_read_bound() {
+    // A manifest naming one large payload under several ids with wrong digests must not
+    // make enumeration read the generation bound once per entry.
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let big = vec![b'z'; 13_000_000];
+    write_generation(
+        &lock,
+        &[entry("a", "a.md", &big), entry("b", "b.md", b"small")],
+    )
+    .unwrap();
+    let mut value = manifest_json(&dir);
+    let mut copy = value["entries"][0].clone();
+    copy["id"] = serde_json::json!("c");
+    value["entries"][0]["sha256"] = serde_json::json!(hex(&Sha256::digest(b"wrong")));
+    value["entries"].as_array_mut().unwrap().push(copy);
+    write_manifest_json(&dir, &value);
+    let found = enumerate(&dir).unwrap();
+    assert_eq!(ids(&found), ["b"]);
+    let damage: Vec<(&str, &Damage)> = found
+        .damaged
+        .iter()
+        .map(|item| (item.id.as_str(), &item.damage))
+        .collect();
+    // "a" reserved 13,000,000 bytes before its digest failed, so "c" no longer fits.
+    assert_eq!(
+        damage,
+        [("a", &Damage::DigestMismatch), ("c", &Damage::OverBound)]
+    );
+}
+
+#[test]
 fn a_generation_over_a_bound_is_refused_and_the_previous_one_kept() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
@@ -340,7 +380,7 @@ fn snapshots_are_never_deleted_on_age() {
     assert_eq!(found.entries[0].snapshot_ms, 0);
     assert_eq!(found.entries[0].source, b"from 1970");
     // Collecting after a write removes only unreferenced files, never an entry by its age.
-    collect_garbage(&lock).unwrap();
+    assert!(collect_garbage(&lock).is_empty());
     assert_eq!(ids(&enumerate(&dir).unwrap()), ["old"]);
 }
 
@@ -479,6 +519,34 @@ mod links {
         ));
         assert_eq!(fs::read(target.join("precious.txt")).unwrap(), b"keep me");
         assert_eq!(ids(&enumerate(&dir).unwrap()), ["a"]);
+    }
+
+    #[test]
+    fn a_held_old_payload_does_not_turn_a_published_write_into_an_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let old = manifest_json(&dir)["entries"][0]["file"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join(&old))
+            .unwrap();
+        let written = write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        assert_eq!(written.generation, 2);
+        assert_eq!(written.leftovers, [old.clone()]);
+        assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"new");
+        drop(held);
+        // The next write collects it.
+        assert!(write_generation(&lock, &[entry("a", "a.md", b"newer")])
+            .unwrap()
+            .leftovers
+            .is_empty());
+        assert!(!dir.join(&old).exists());
     }
 
     #[test]

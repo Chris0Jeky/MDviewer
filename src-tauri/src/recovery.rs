@@ -187,17 +187,30 @@ impl RecoveryLock {
     }
 }
 
+/// A published generation, and the files of earlier ones that could not be removed yet.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Written {
+    pub generation: u64,
+    /// Unreferenced files left behind (held open, say). They still count against the disk
+    /// cap and the next write or [`delete_all`] tries again; the caller can report them.
+    pub leftovers: Vec<String>,
+}
+
 /// Write a new generation and publish it atomically, then remove the files the previous one
-/// used. Every bound is checked before anything is written; on a refusal or an error the
-/// previous generation stays the one [`enumerate`] returns.
+/// used. Every bound is checked before anything is written. An error means the previous
+/// generation is still the one [`enumerate`] returns; once the manifest is published the
+/// result is `Ok`, and cleanup that could not finish is reported in [`Written::leftovers`].
 pub fn write_generation(
     lock: &RecoveryLock,
     entries: &[EntryInput<'_>],
-) -> Result<u64, RecoveryError> {
+) -> Result<Written, RecoveryError> {
     let staged = stage_payloads(lock, entries)?;
     let generation = publish_manifest(lock, staged)?;
-    collect_garbage(lock)?;
-    Ok(generation)
+    let leftovers = collect_garbage(lock);
+    Ok(Written {
+        generation,
+        leftovers,
+    })
 }
 
 /// A generation whose payloads are written and flushed but not yet published.
@@ -305,9 +318,10 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
     Ok(manifest.generation)
 }
 
-/// Remove payloads the published manifest does not name and leftover manifest temporaries.
-/// Only this store's own file names are touched; a link is never followed.
-fn collect_garbage(lock: &RecoveryLock) -> Result<(), RecoveryError> {
+/// Remove payloads the published manifest does not name and leftover manifest temporaries,
+/// returning the names that could not be removed (or every name, if the directory could not
+/// be listed). Only this store's own file names are touched; a link is never followed.
+fn collect_garbage(lock: &RecoveryLock) -> Vec<String> {
     let dir = lock.dir();
     let keep: HashSet<String> = match read_manifest(dir) {
         (ManifestState::Valid { .. }, Some(manifest)) => manifest
@@ -316,27 +330,31 @@ fn collect_garbage(lock: &RecoveryLock) -> Result<(), RecoveryError> {
             .map(|entry| entry.file)
             .collect(),
         // Without a readable manifest nothing is known to be unreferenced: keep everything.
-        _ => return Ok(()),
+        _ => return Vec::new(),
     };
-    for item in fs::read_dir(dir)? {
-        let item = item?;
+    let Ok(listing) = fs::read_dir(dir) else {
+        return vec![dir.display().to_string()];
+    };
+    let mut leftovers = Vec::new();
+    for item in listing.filter_map(Result::ok) {
         let name = item.file_name().to_string_lossy().into_owned();
         let ours = valid_payload_name(&name) || name.starts_with(TEMP_PREFIX);
         if !ours || keep.contains(&name) {
             continue;
         }
-        let metadata = fs::symlink_metadata(item.path())?;
-        if is_link(&metadata) || !metadata.is_file() {
-            continue;
+        match fs::symlink_metadata(item.path()) {
+            Ok(metadata) if is_link(&metadata) || !metadata.is_file() => continue,
+            Ok(_) if fs::remove_file(item.path()).is_ok() => {}
+            _ => leftovers.push(name),
         }
-        fs::remove_file(item.path())?;
     }
-    Ok(())
+    leftovers.sort();
+    leftovers
 }
 
 /// Read the published generation. Nothing in the directory is trusted: the manifest is read
 /// up to [`MAX_MANIFEST_BYTES`], each payload up to its declared length (itself bounded by
-/// [`MAX_GENERATION_BYTES`] across the generation), and links are refused. A damaged entry is
+/// [`MAX_GENERATION_BYTES`] across the generation, damaged ones included), and links are refused. A damaged entry is
 /// listed in `damaged`; the others still enumerate.
 pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
     refuse_linked_dir(dir)?;
@@ -382,13 +400,15 @@ pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
             result.damaged.push(damaged(Damage::OverBound));
             continue;
         }
+        // Reserved before reading: a payload that turns out damaged still counts, so a
+        // manifest can never make one enumeration read past the generation bound in total.
+        budget -= entry.length;
         match read_payload(&dir.join(&entry.file), entry.length) {
             Ok(source) => {
                 if hex(&Sha256::digest(&source)) != entry.sha256 {
                     result.damaged.push(damaged(Damage::DigestMismatch));
                     continue;
                 }
-                budget -= entry.length;
                 result.entries.push(RecoveredEntry {
                     id: entry.id.clone(),
                     name: entry.name.clone(),
