@@ -11,16 +11,12 @@ Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
       Windows Desktop runs are green.
 - [ ] `main` after the merge is green in **CI** and **Windows Desktop**. Note the merge commit SHA;
       every step below uses it.
-- [ ] **Protect the owner's state** ([`WINDOWS_DESKTOP.md`](WINDOWS_DESKTOP.md)). Default: run
-      every launch, install and upgrade in sections 2 to 4 under a **separate Windows account**
-      that has never run MDviewer, so the owner's app data is never touched. Fallback, only if no
-      second account is available: no `mdviewer` process is running (if one is, it is the owner's:
-      stop), record the SHA-256 of every file under `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\`, then
-      **move the whole folder** aside, including `library.json`, the `index.db*` files and the
-      WebView2 profile (`EBWebView`, which holds local storage and settings). Do not copy: anything
-      left in place can restore the owner's last session and reopen real documents. With the
-      fallback, run **Restore** (section 5, first item) whenever you stop, for any reason,
-      including a failed step, before the app is launched normally again.
+- [ ] **Protect the owner's state** ([`WINDOWS_DESKTOP.md`](WINDOWS_DESKTOP.md)): run every
+      launch, install, upgrade and uninstall in sections 2 to 4 under a **separate Windows account**
+      that has never run MDviewer. The owner's account and its
+      `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder (library, index and the WebView2 profile)
+      are never opened, moved or deleted. If no second account is available, stop here and ask
+      the owner; do not move his app data aside instead.
 - [ ] Toolchain: Node 24 (`^24.15.0`), Rust 1.99.1 (`src-tauri/rust-toolchain.toml`, with
       rustfmt and clippy), the Microsoft C++ build tools, WebView2, PowerShell 7 and Windows
       PowerShell 5.1.
@@ -61,24 +57,20 @@ Run from the repository root unless a step says `src-tauri`.
 ## 4. Install, upgrade and uninstall (agent QA on a Windows desktop; charters in `docs/qa/ACCEPTANCE.md`)
 
 - [ ] Upgrade **over a 0.2.0 install**, using an **invented** library only. With the owner's files
-      kept away (section 1), run 0.2.0, open and pin a few invented files, and close it so its
+      untouched (section 1), run 0.2.0, open and pin a few invented files, and close it so its
       `library.json` holds an invented session. Then install 1.0.0 over it (same identifier
       `dev.chris0jeky.mdviewer`). That invented library and the Reopen-last-session setting
       survive, and Apps & features shows one MDviewer at 1.0.0.
-- [ ] A clean install on an account without MDviewer: `.md`/`.markdown` appear under **Open
-      with**, and WebView2 is fetched if missing.
+- [ ] Uninstall, confirm the test account's app list has no MDviewer, then a clean install of
+      1.0.0: `.md`/`.markdown` appear under **Open with**, and WebView2 is fetched if missing.
 - [ ] `SOURCE.txt` next to the installed app names the merge commit.
 - [ ] Open an invented `.md`, a data file and a PDF; Edit, Save and Save As; Export PDF; print.
 - [ ] Uninstall removes the app and its file association, and leaves user documents alone.
 - [ ] SmartScreen shows the unknown-publisher prompt for the unsigned installer. Expected until the
       signing decision in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
 
-## 5. Restore and release (owner only)
+## 5. Release (owner only)
 
-- [ ] **Restore** (fallback path only; run it whenever you stop, failure included): with no
-      `mdviewer` process running, delete the invented app-data folder, move the owner's whole
-      folder back, and compare every file's SHA-256 with section 1. With a separate account there
-      is nothing to restore.
 - [ ] Tag the merge commit `v1.0.0` and push the tag.
 - [ ] Create the GitHub release from `docs/RELEASE_NOTES_v1.0.md` (remove the draft banner). Attach
       the installer, the portable ZIP and the SHA-256 list.
