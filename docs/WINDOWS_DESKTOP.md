@@ -98,7 +98,11 @@ says so the first time you have unsaved edits; choose **Turn off** or **OK**. Sw
 **More** (**Keep recovery copies of unsaved edits**) or the command palette. Turning it off deletes
 every copy and checks that they are gone. Closing MDviewer normally keeps none of this run's copies;
 copies are a few seconds behind your typing, are not a backup of the file, and do not replace
-saving. Offering the copies back after a crash comes in a later update (R4).
+saving. After a crash, the next start shows **Recovered work**: each copy with its name, time and
+size. **Restore** opens it as a new unsaved document named like `notes (recovered).md` (save it
+with Save As), **Discard** and **Discard all** delete copies, and **Later** keeps them for the next
+start (or run **Show recovered work** from the command palette). Copies older than a week are
+marked, never deleted on their own.
 
 The library remembers recent files and lets you pin files and project folders. A pinned
 project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
@@ -353,7 +357,8 @@ inside the app, not with these scripts.
 record the remaining improvements and product decisions. Native file saving
 ([#196](https://github.com/Chris0Jeky/MDviewer/issues/196)) is implemented. Crash recovery
 ([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) keeps copies of unsaved edits (above);
-restore after a crash (R4), measured overhead and two-process crash tests (R5) remain.
+it offers them back after a crash (R4); measured overhead, two-process crash tests and the
+uninstaller prompt (R5) remain.
 
 See [the design](design/WINDOWS_READER.md) and [native host contract](../src-tauri/README.md)
 for implementation details.

@@ -10,7 +10,7 @@ A local-first Markdown reader/editor and paginated PDF workspace for the web and
 
 The approved runtime-network exception is the Pulseboard SDK 3.3 (`public/pulseboard.js`, locked by `observatory.lock.json`, active only on the production origin), and product code reaches it only through `src/app/pulse.ts`, whose events carry closed enums, size buckets and page counts; error events are shielded from it (`installErrorShield`). Document text, file names, titles, headings, document URLs and export contents never reach it (`tests/pulse.test.ts`). Any other runtime request or telemetry still needs an owner decision.
 
-[Future work](../FUTURE_WORK.md) and [#195](https://github.com/Chris0Jeky/MDviewer/issues/195) index proposed scopes. Save/Save As ownership [#196](https://github.com/Chris0Jeky/MDviewer/issues/196) is implemented on Windows (§14, `docs/design/FILE_LIFECYCLE.md`); crash recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) writes copies of unsaved edits on Windows (R1-R3; restore UX is R4).
+[Future work](../FUTURE_WORK.md) and [#195](https://github.com/Chris0Jeky/MDviewer/issues/195) index proposed scopes. Save/Save As ownership [#196](https://github.com/Chris0Jeky/MDviewer/issues/196) is implemented on Windows (§14, `docs/design/FILE_LIFECYCLE.md`); crash recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) writes copies of unsaved edits on Windows and offers them back after a crash (R1-R4).
 
 The product invariant remains page-break-safe output: keep normal-size code blocks, figures, tables and callouts intact; use the foundation's explicit graceful-split/shrink/forced-split tiers for genuinely oversize content. Both PDF paths consume the same prepared page DOM.
 
@@ -554,7 +554,20 @@ entries. The setting is on by default (`library.json` `recovery_off` unset); the
 `#reader-recovery` and the palette command `recovery.toggle` switch it, and off deletes the folder
 and verifies it (`commands/recovery.rs`). A one-time, non-modal `.recovery-notice` (Turn off / OK)
 appears on the first unsaved edit while the notice is unanswered. Paused and failed-deletion
-states are reported, and `recovery.retry` resumes after a failed write. Restore UX is R4.
+states are reported, and `recovery.retry` resumes after a failed write.
+
+Recovered work (#197, R4): after `start()`, undecided entries from an earlier crash
+(`RecoveryWriter.offers`, oldest first, `old` past seven days, never expired) and the damaged
+count drive a non-modal `section.recovered-work` (labelled "Recovered work", below the shell menus,
+hidden from print) with an always-mounted `.recovered-work-announce[role=status]` beside it.
+Restore reads the entry natively (`recovery_read`, verified like every read; a damaged entry is
+never opened), opens it as a new unsaved, unbound document named `name (recovered).ext` (reader:
+`docs.reader.append` with `dirty`; workspace: `store.add` without a baseline), then
+`adoptRestored` keeps the entry on disk under the same id until that document is saved or
+discarded. A Restore claims its entry while the text is read and opens nothing that was
+discarded, restored or turned off meanwhile. Discard and Discard all leave entries out of the next
+generation; the damaged entries' Discard (`discardDamaged`, policy `rewrite`) writes one without
+them; Later hides the panel and keeps them; the palette command `recovery.review` shows it again.
 
 Library (S4 native half): `native.library.*` lists, scans and opens entries by opaque id;
 `src/desktop/library.ts` `openLibraryEntry(id)` is the panel's seam into the entry's normal

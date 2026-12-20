@@ -59,6 +59,8 @@ struct Flags {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EntryMeta {
     id: String,
+    /// The display name the webview gave when it was written (never a path).
+    name: String,
     bytes: u64,
     snapshot_ms: u64,
 }
@@ -79,6 +81,14 @@ pub(crate) struct RecoveryStatus {
     /// Undecided entries already on disk (from an earlier run): ids, sizes and times only.
     entries: Vec<EntryMeta>,
     damaged: usize,
+}
+
+/// One undecided entry's text, for Restore (R4).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecoveredText {
+    name: String,
+    text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,6 +208,7 @@ fn settle(
                 .iter()
                 .map(|entry| EntryMeta {
                     id: entry.id.clone(),
+                    name: entry.name.clone(),
                     bytes: entry.source.len() as u64,
                     snapshot_ms: entry.snapshot_ms,
                 })
@@ -326,6 +337,23 @@ fn stage_documents(
     }
 }
 
+/// Read one entry of the published generation, verified like every read (R1 `enumerate`).
+/// Nothing while recovery is off or the folder is not ours; `None` for an unknown, damaged
+/// or non-UTF-8 entry, which is never opened.
+fn read_entry(inner: &Inner, flags: Flags, id: &str) -> Option<RecoveredText> {
+    if flags.off || flags.deleting {
+        return None;
+    }
+    let lock = inner.lock.as_ref()?;
+    let found = recovery::enumerate(lock.dir()).ok()?;
+    let entry = found.entries.into_iter().find(|entry| entry.id == id)?;
+    let text = String::from_utf8(entry.source).ok()?;
+    Some(RecoveredText {
+        name: entry.name,
+        text,
+    })
+}
+
 fn commit_stage(inner: &mut Inner, stage: u64, publish: bool) -> CommitResult {
     let Some(pending) = inner.staged.take() else {
         return CommitResult::Stale;
@@ -435,6 +463,19 @@ pub(crate) async fn recovery_stage(
                 last.unwrap_or(false),
             )
         })
+    })
+    .await
+}
+
+/// The text of one undecided entry, for Restore. The entry stays on disk until the restored
+/// document is saved or discarded (the policy keeps it under the same id).
+#[tauri::command]
+pub(crate) async fn recovery_read(
+    app: AppHandle,
+    id: String,
+) -> Result<Option<RecoveredText>, String> {
+    blocking(app, move |app| {
+        with_slot(app, |inner| read_entry(inner, read_flags(app), &id))
     })
     .await
 }
@@ -558,10 +599,55 @@ mod tests {
             status.entries,
             [EntryMeta {
                 id: "a".into(),
+                name: "a.md".into(),
                 bytes: 7,
                 snapshot_ms: 7
             }]
         );
+    }
+
+    #[test]
+    fn restore_reads_an_entry_back_exactly_and_nothing_while_off() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "caf\u{e9}\r\n"), doc("b", "two")], &[]);
+        world.inner = Inner::default();
+        world.status();
+        assert_eq!(
+            read_entry(&world.inner, world.flags, "a"),
+            Some(RecoveredText {
+                name: "a.md".into(),
+                text: "caf\u{e9}\r\n".into()
+            })
+        );
+        assert_eq!(read_entry(&world.inner, world.flags, "missing"), None);
+        // Not ours (no lock) or turned off: nothing is read.
+        assert_eq!(read_entry(&Inner::default(), world.flags, "a"), None);
+        world.set(false);
+        assert_eq!(read_entry(&world.inner, world.flags, "a"), None);
+    }
+
+    #[test]
+    fn restore_never_opens_a_damaged_entry() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "intact"), doc("b", "will be damaged")], &[]);
+        // Corrupt b's payload in place: same length, different bytes, so its digest fails.
+        let mut corrupted = false;
+        for path in fs::read_dir(&world.dir).unwrap().map(|e| e.unwrap().path()) {
+            if path.extension().is_some_and(|x| x == "bin")
+                && fs::read(&path).unwrap() == b"will be damaged"
+            {
+                fs::write(&path, b"WILL BE DAMAGED").unwrap();
+                corrupted = true;
+            }
+        }
+        assert!(corrupted);
+        world.inner = Inner::default();
+        let status = world.status();
+        assert_eq!(status.damaged, 1);
+        assert_eq!(read_entry(&world.inner, world.flags, "b"), None);
+        assert!(read_entry(&world.inner, world.flags, "a").is_some());
     }
 
     #[test]

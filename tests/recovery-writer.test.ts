@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RecoveryWriter, utf8Length, type RecoveryCondition, type RecoveryDocument } from "../src/desktop/recovery/writer";
+import { RecoveryWriter, recoveredName, utf8Length, type RecoveryCondition, type RecoveryDocument } from "../src/desktop/recovery/writer";
 import type { RecoveryCommitResult, RecoveryHost, RecoveryStageDocument, RecoveryStageResult, RecoveryStatus } from "../src/desktop/native";
 
 /**
@@ -30,6 +30,11 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
     /** While set, publishing an ordinary stage waits for it. */
     commitHold: null as Promise<void> | null,
     closed: false,
+    reads: [] as string[],
+    /** While set, `read` waits for it: a Restore whose read is still in flight. */
+    readHold: null as Promise<void> | null,
+    /** What `read` returns per entry id (the text on disk). */
+    texts: new Map<string, { name: string; text: string }>(),
     commitResult: null as RecoveryCommitResult | null,
     api: {
       status: async (): Promise<RecoveryStatus> => ({ ...status }),
@@ -64,6 +69,11 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
         if (host.commitResult) return host.commitResult;
         host.published.push(generation);
         return { outcome: "published", leftovers: 0 };
+      },
+      read: async (id: string): Promise<{ name: string; text: string } | null> => {
+        host.reads.push(id);
+        if (host.readHold) await host.readHold;
+        return host.texts.get(id) ?? null;
       },
     } satisfies RecoveryHost,
   };
@@ -145,7 +155,7 @@ describe("recovery writer (R3)", () => {
   });
 
   it("carries undecided entries from an earlier run unchanged", async () => {
-    const t = setup({ entries: [{ id: "crash1", bytes: 12, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "new", dirty: true }]);
+    const t = setup({ entries: [{ id: "crash1", name: "old.md", bytes: 12, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "new", dirty: true }]);
     await t.writer.start();
     await vi.advanceTimersByTimeAsync(1_100);
     expect(latest(t.host)?.carried).toEqual(["crash1"]);
@@ -202,7 +212,7 @@ describe("recovery writer (R3)", () => {
   });
 
   it("on a clean exit keeps only the undecided entries from an earlier crash", async () => {
-    const t = setup({ entries: [{ id: "crash1", bytes: 3, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    const t = setup({ entries: [{ id: "crash1", name: "old.md", bytes: 3, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
     await t.writer.start();
     await vi.advanceTimersByTimeAsync(1_100);
     expect(names(latest(t.host))).toEqual(["a.md"]);
@@ -300,7 +310,7 @@ describe("recovery writer (R3)", () => {
   });
 
   it("writes the clean-exit generation without waiting for a slow write, which can never land after it", async () => {
-    const t = setup({ entries: [{ id: "crash1", bytes: 3, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    const t = setup({ entries: [{ id: "crash1", name: "old.md", bytes: 3, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
     await t.writer.start();
     let release = (): void => {};
     t.host.hold = new Promise<void>(resolve => { release = resolve; });
@@ -334,6 +344,131 @@ describe("recovery writer (R3)", () => {
     const t = setup({ enabled: true, state: "deletion-failed" });
     await t.writer.start();
     expect(t.writer.current).toEqual({ kind: "deletion-failed" });
+  });
+
+  describe("Recovered work (R4)", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const crashed = (now: number) => ({
+      entries: [
+        { id: "old1", name: "old.md", bytes: 3, snapshotMs: now - 8 * DAY },
+        { id: "new1", name: "new.md", bytes: 3, snapshotMs: now - 60_000 },
+      ],
+      damaged: 1,
+    });
+
+    it("offers the undecided entries, oldest first, flags those over seven days, and counts damaged ones", async () => {
+      const t = setup(crashed(Date.now()));
+      let changes = 0;
+      const writer = new RecoveryWriter({ host: t.host.api, list: () => [], onOffers: () => { changes += 1; } });
+      await writer.start();
+      expect(writer.offers.map(offer => [offer.id, offer.name, offer.old])).toEqual([["old1", "old.md", true], ["new1", "new.md", false]]);
+      expect(writer.damaged).toBe(1);
+      expect(changes).toBe(1);
+    });
+
+    it("restores an entry into a document and keeps it on disk under the same id until that document is saved", async () => {
+      const t = setup(crashed(Date.now()));
+      t.host.texts.set("new1", { name: "new.md", text: "recovered text" });
+      await t.writer.start();
+      const read = await t.writer.readOffer("new1");
+      expect(read).toEqual({ name: "new.md", text: "recovered text" });
+      // The shell opens it as a new unsaved document, then hands it over.
+      t.open.docs = [{ key: "k9", name: "new (recovered).md", text: "recovered text", dirty: true }];
+      t.writer.adoptRestored("new1", { key: "k9", text: "recovered text" });
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old1"]);
+      t.writer.touch();
+      t.open.docs[0] = { key: "k9", name: "new (recovered).md", text: "recovered text, edited", dirty: true };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(2_000);
+      // Written under the same id, with the undecided entry still carried.
+      expect(latest(t.host)).toEqual({
+        documents: [{ id: "new1", name: "new (recovered).md", snapshotMs: expect.any(Number), text: "recovered text, edited" }],
+        carried: ["old1"],
+      });
+      // Saved: its entry goes.
+      t.open.docs[0] = { key: "k9", name: "new (recovered).md", text: "recovered text, edited", dirty: false };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)).toEqual({ documents: [], carried: ["old1"] });
+    });
+
+    it("discards one entry, then all, and writes generations without them", async () => {
+      const t = setup(crashed(Date.now()));
+      await t.writer.start();
+      t.writer.discard("old1");
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["new1"]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(latest(t.host)).toEqual({ documents: [], carried: ["new1"] });
+      t.writer.discardAll();
+      expect(t.writer.offers).toEqual([]);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)).toEqual({ documents: [], carried: [] });
+    });
+
+    it("reads nothing for an entry it does not offer, and nothing while off", async () => {
+      const t = setup(crashed(Date.now()));
+      t.host.texts.set("new1", { name: "new.md", text: "x" });
+      await t.writer.start();
+      expect(await t.writer.readOffer("someone-else")).toBeNull();
+      await t.writer.setEnabled(false);
+      expect(t.writer.offers).toEqual([]);
+      expect(await t.writer.readOffer("new1")).toBeNull();
+      expect(t.host.reads).toEqual([]);
+    });
+
+    it("reads an entry once for a double Restore, and opens nothing discarded while it was read", async () => {
+      const t = setup(crashed(Date.now()));
+      t.host.texts.set("new1", { name: "new.md", text: "x" });
+      await t.writer.start();
+      let release = (): void => {};
+      t.host.readHold = new Promise<void>(resolve => { release = resolve; });
+      const first = t.writer.readOffer("new1");
+      expect(await t.writer.readOffer("new1")).toBeNull(); // the second click while the first reads
+      t.writer.discard("new1"); // Discard wins the race
+      release();
+      expect(await first).toBeNull();
+      expect(t.host.reads).toEqual(["new1"]);
+      expect(t.writer.isOffered("new1")).toBe(false);
+    });
+
+    it("never leaves a document unprotected when its entry was no longer undecided", async () => {
+      const t = setup(crashed(Date.now()));
+      await t.writer.start();
+      t.writer.discard("new1");
+      // A document opened anyway is admitted as new unsaved work under a fresh id.
+      t.open.docs = [{ key: "k9", name: "new (recovered).md", text: "late", dirty: true }];
+      t.writer.adoptRestored("new1", { key: "k9", text: "late" });
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      const written = latest(t.host)!;
+      expect(written.documents.map(doc => doc.text)).toEqual(["late"]);
+      expect(written.documents[0]!.id).not.toBe("new1");
+    });
+
+    it("discards the damaged entries by writing a generation without them", async () => {
+      const t = setup(crashed(Date.now()));
+      await t.writer.start();
+      expect(t.host.published).toEqual([]);
+      t.writer.discardDamaged();
+      expect(t.writer.damaged).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(latest(t.host)).toEqual({ documents: [], carried: ["old1", "new1"] });
+    });
+
+    it("keeps offers undecided across a clean exit", async () => {
+      const t = setup(crashed(Date.now()));
+      await t.writer.start();
+      await t.writer.finalize();
+      expect(latest(t.host)).toEqual({ documents: [], carried: ["old1", "new1"] });
+    });
+  });
+
+  it("names a restored copy beside its original, keeping the extension", () => {
+    expect(recoveredName("notes.md")).toBe("notes (recovered).md");
+    expect(recoveredName("data.v2.json")).toBe("data.v2 (recovered).json");
+    expect(recoveredName("README")).toBe("README (recovered)");
+    expect(recoveredName(".md")).toBe("Untitled (recovered).md");
+    expect(recoveredName("notes (recovered).md")).toBe("notes (recovered).md");
   });
 
   it("counts UTF-8 bytes the way the native store does", () => {

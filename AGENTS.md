@@ -40,7 +40,7 @@ The issue-backed queue is [Future work](docs/FUTURE_WORK.md) and
 [#196](https://github.com/Chris0Jeky/MDviewer/issues/196) is implemented on Windows (companion
 push S1b) on the conflict-safe replace primitive. Crash recovery
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) writes copies of unsaved edits on Windows,
-on by default (slices R1-R3; restore UX is R4). The web/PWA keeps its source download and stores no
+on by default, and offers them back after a crash (slices R1-R4; R5 is the Windows crash tests). The web/PWA keeps its source download and stores no
 document content.
 
 ## Project Structure

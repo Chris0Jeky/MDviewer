@@ -99,7 +99,7 @@ export type ReadResult =
  * entries by opaque ids: the webview never sends a path. `available` is false where no host
  * backs the shell (a plain browser today), and callers fall back to a file input and Save Copy.
  */
-export interface RecoveryEntryMeta { id: string; bytes: number; snapshotMs: number }
+export interface RecoveryEntryMeta { id: string; name: string; bytes: number; snapshotMs: number }
 export interface RecoveryStatus {
   /** The setting: on unless the user turned it off. */
   enabled: boolean;
@@ -130,6 +130,8 @@ export interface RecoveryHost {
   /** `last` marks the clean-exit generation: no ordinary stage may replace it afterwards. */
   stage(epoch: number, documents: RecoveryStageDocument[], carried: string[], last?: boolean): Promise<RecoveryStageResult>;
   commit(stage: number, publish: boolean): Promise<RecoveryCommitResult>;
+  /** One undecided entry's name and text, for Restore; `null` if it is gone, damaged or unreadable. */
+  read(id: string): Promise<{ name: string; text: string } | null>;
 }
 
 export interface Host {
