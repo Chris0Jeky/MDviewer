@@ -44,7 +44,7 @@ import { mountEditor } from "../ui/Editor";
 import type { EditorController } from "../ui/Editor";
 import { mountSplitter } from "../ui/Splitter";
 import type { SplitterController } from "../ui/Splitter";
-import { mountEmptyState } from "../ui/EmptyState";
+import { mountEmptyState, type EmptyStateController } from "../ui/EmptyState";
 import { mountBanner } from "../ui/Banner";
 import type { BannerController } from "../ui/Banner";
 import { DocStore, hasProtectableWork } from "./state";
@@ -126,7 +126,7 @@ export class App {
   private exportStatus!: ReturnType<typeof mountExportStatus>;
   private editor!: EditorController;
   private splitter!: SplitterController;
-  private emptyState!: { destroy(): void };
+  private emptyState!: EmptyStateController;
   private banner!: BannerController;
 
   private workspaceEl!: HTMLElement;
@@ -274,6 +274,7 @@ export class App {
       canvasEl,
       () => this.openFilePicker(),
       () => this.loadSample(),
+      () => this.startWriting(),
     );
     const emptyEl = document.getElementById(IDS.emptyState);
     if (!emptyEl) throw new Error("MDviewer: empty-state failed to mount");
@@ -318,6 +319,7 @@ export class App {
    */
   private applyViewMode(): void {
     this.workspaceEl.setAttribute(ATTRS.viewMode, this.settings.viewMode);
+    this.emptyState.setViewMode(this.settings.viewMode);
     this.applySplitRatio(this.settings.splitRatio);
   }
 
@@ -398,6 +400,7 @@ export class App {
     if (patch.viewMode !== undefined) {
       if (next.viewMode !== prev.viewMode) pulseViewMode(next.viewMode);
       this.workspaceEl.setAttribute(ATTRS.viewMode, next.viewMode);
+      this.emptyState.setViewMode(next.viewMode);
       this.restoreDocumentPosition();
       if (next.viewMode !== "editor" && this.visiblePreviewId && this.visiblePreviewId === this.store.activeId) {
         this.canvas.restorePosition(this.store.positions.get(this.store.activeId!)?.preview ?? null);
@@ -803,6 +806,12 @@ export class App {
   private announce(message: string): void {
     const live = this.workspaceEl.querySelector<HTMLElement>(`:scope > #${IDS.canvas} > #${IDS.statusLive}`);
     if (live) live.textContent = message;
+  }
+
+  /** Empty Preview's "Start writing" (#421): show the source pane beside the pages and focus it. */
+  private startWriting(): void {
+    if (this.settings.viewMode === "preview") this.updateSettings({ viewMode: "split" });
+    this.focusEditor();
   }
 
   /** Move keyboard focus into the Markdown source pane. */
