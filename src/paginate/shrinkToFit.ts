@@ -42,6 +42,10 @@ export const SPLITTABLE_SELECTOR = "pre, .shiki, figure.code-figure, table, bloc
 const FIT_TOLERANCE_PX = 2;
 /** Display math: KaTeX's block, which spans the column while its equation cannot wrap. */
 const DISPLAY_MATH_SELECTOR = ".katex-display";
+/** Longest wait for the equations' web fonts before measuring with whatever has loaded. */
+const MATH_FONT_WAIT_MS = 3000;
+/** Smallest zoom tried (1:1000). An equation that overflows even at this scale is left unzoomed. */
+const MIN_MATH_SCALE = 0.001;
 
 /**
  * Display math wider than the column is zoomed to the column width before layout. An
@@ -65,7 +69,16 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
   let scales: number[];
   try {
     for (const { probe } of probes) probe.getBoundingClientRect();
-    if (typeof document.fonts?.ready?.then === "function") await document.fonts.ready.catch(() => undefined);
+    if (typeof document.fonts?.ready?.then === "function") {
+      // Bounded: a font that never settles must not hold pagination; the fit then measures
+      // with the fonts that have loaded, as the page will until the rest arrive.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        document.fonts.ready.catch(() => undefined),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, MATH_FONT_WAIT_MS); }),
+      ]);
+      clearTimeout(timer);
+    }
     scales = probes.map(({ probe }) => fittedMathScale(probe));
   } finally {
     detach();
@@ -86,7 +99,8 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
  */
 function fittedMathScale(probe: HTMLElement): number {
   const box = probe.clientWidth;
-  if (!(box > 0) || probe.scrollWidth <= box + FIT_TOLERANCE_PX) return 1;
+  // Any overflow at all paints a scrollbar on screen, so there is no tolerance here.
+  if (!(box > 0) || probe.scrollWidth <= box) return 1;
   let scale = Math.floor((box / probe.scrollWidth) * 1000) / 1000;
   // Both widths are in the probe's own (unzoomed) units. Any overflow at all would paint a
   // scrollbar on screen (`overflow-x: auto`), so the zoomed equation must fit exactly.
@@ -94,12 +108,14 @@ function fittedMathScale(probe: HTMLElement): number {
     probe.style.zoom = String(scale);
     return probe.scrollWidth > probe.clientWidth;
   };
-  for (let attempt = 0; attempt < 6 && scale > 0.001 && overflows(); attempt++) {
+  for (let attempt = 0; attempt < 6 && scale > MIN_MATH_SCALE && overflows(); attempt++) {
     scale = Math.floor(scale * (probe.clientWidth / probe.scrollWidth) * 1000) / 1000;
   }
   // Still over after the refinements (it converges in one or two): step down until it fits.
-  while (scale > 0.001 && overflows()) scale = Math.floor(scale * 0.98 * 1000) / 1000;
-  return Math.max(scale, 0.001);
+  while (scale > MIN_MATH_SCALE && overflows()) scale = Math.floor(scale * 0.98 * 1000) / 1000;
+  scale = Math.max(scale, MIN_MATH_SCALE);
+  // Nothing that small could be read anyway: leave it unzoomed rather than claim a fit.
+  return overflows() ? 1 : scale;
 }
 
 /**

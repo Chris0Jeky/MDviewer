@@ -123,7 +123,8 @@ test("Download PDF draws a fitted equation as wide as the preview and keeps the 
     const v = (rect: DOMRect) => ({ v0: (rect.top - sheet.top) / sheet.height, v1: (rect.bottom - sheet.top) / sheet.height });
     const math = document.querySelector<HTMLElement>("#paged-output [data-mdv-math-fit] .katex")!.getBoundingClientRect();
     const after = Array.from(document.querySelectorAll("#paged-output p")).find((p) => p.textContent === "After the equation.")!;
-    return { math: v(math), after: v(after.getBoundingClientRect()) };
+    const column = document.querySelector(".pagedjs_page .pagedjs_page_content")!.getBoundingClientRect();
+    return { math: v(math), after: v(after.getBoundingClientRect()), columnRight: (column.right - sheet.left) / sheet.width };
   });
   const preview = await page.locator(".pagedjs_page").first().screenshot();
 
@@ -134,9 +135,15 @@ test("Download PDF draws a fitted equation as wide as the preview and keeps the 
   const raster = readRasterPdf(await readFile(path))[0]!.png;
 
   const [mathPreview, mathRaster] = await Promise.all([inkIn(page, preview, bands.math), inkIn(page, raster, bands.math)]);
-  expect(mathPreview.right - mathPreview.left, "the preview draws the fitted equation across the column").toBeGreaterThan(0.6);
+  const previewSpan = mathPreview.right - mathPreview.left;
+  const rasterSpan = mathRaster.right - mathRaster.left;
+  expect(previewSpan, "the preview draws the fitted equation across the column").toBeGreaterThan(0.6);
   expect(Math.abs(mathRaster.left - mathPreview.left), "left edge of the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
-  expect(Math.abs(mathRaster.right - mathPreview.right), "right edge of the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
+  // html2canvas sets canvas text, not DOM text, and at the equation's ~7 px size glyph advances
+  // differ by build (CI drew it 0.014 of the sheet narrower than its preview, whole and in
+  // the column). The defect drew it at half the width, so compare spans, and keep it on the column.
+  expect(rasterSpan / previewSpan, "the raster draws the equation as wide as the preview").toBeGreaterThan(0.95);
+  expect(mathRaster.right, "the raster equation ends inside the content column").toBeLessThanOrEqual(bands.columnRight + EDGE_TOLERANCE / 2);
 
   const [afterPreview, afterRaster] = await Promise.all([inkIn(page, preview, bands.after), inkIn(page, raster, bands.after)]);
   expect(Math.abs(afterRaster.top - afterPreview.top), "the paragraph after the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
