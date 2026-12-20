@@ -1,5 +1,5 @@
 import { installFakeHost } from "./fakeHost";
-import { test, expect, documentTabs } from "./helpers";
+import { test, expect, documentTabs, newInWorkspace } from "./helpers";
 
 /**
  * Crash recovery R4 (#197): the Recovered work panel through the real shell against the in-memory host.
@@ -101,4 +101,23 @@ test("no panel without entries, and none while recovery is off", async ({ page }
   await expect(page.getByRole("button", { name: "New document", exact: true })).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1_000);
   await expect(page.locator(".recovered-work")).toBeHidden();
+});
+
+test("Restore in the PDF workspace opens an unsaved copy there, kept under its own id", async ({ page }) => {
+  await installFakeHost(page, { recovery: { ...crashed(Date.now()), damaged: 0 } });
+  await page.goto("/desktop.html");
+  const panel = page.getByRole("region", { name: "Recovered work" });
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  // The panel stays up, non-modal, while the workspace opens.
+  await newInWorkspace(page);
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Restore plan.md" }).click();
+  await expect(page.locator("#editor-input")).toHaveValue("# Plan\n\nOld edits.\n");
+  await panel.getByRole("button", { name: "Discard notes.md" }).click();
+  await expect(panel).toBeHidden();
+  // The restored copy is unsaved work under the entry's id; the untitled note was never typed into.
+  await expect.poll(() => published(page), { timeout: 10_000 }).toEqual({
+    documents: [{ id: "a".repeat(32), name: "plan (recovered).md", text: "# Plan\n\nOld edits.\n" }],
+    carried: [],
+  });
 });
