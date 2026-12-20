@@ -57,6 +57,9 @@ if (Same $after $before) {
   } else { 'space_key skipped: window not in front' }
 }
 
+$failures = New-Object System.Collections.Generic.List[string]
+if (-not (Same $after $expected)) { $failures.Add('the toggle did not write exactly one character') }
+
 # 3) Undo, if the change was written
 if (Same $after $expected) {
   $undo = $null
@@ -71,6 +74,9 @@ if (Same $after $expected) {
       if (Foreground $p.Id) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 2000; $back = [IO.File]::ReadAllBytes($Doc); 'undo used a real Enter key' }
     }
     "undo restored_original=$(Same $back $before)"
-  } else { 'undo button not found' }
+    if (-not (Same $back $before)) { $failures.Add('Undo did not restore the original bytes') }
+  } else { 'undo button not found'; $failures.Add('undo button not found') }
 }
 if (-not $p.HasExited) { [void]$p.CloseMainWindow(); Start-Sleep -Seconds 2; $p.Refresh(); "closed=$($p.HasExited)" }
+# A printed False is not enough: run-all.ps1 judges each check by its exit code.
+if ($failures.Count) { "CHECK_FAILED: $($failures -join '; ')"; exit 1 }

@@ -32,6 +32,8 @@ workflow and fix this list.
 - [ ] `pwsh -File scripts/test-desktop-save-button.ps1`
 - [ ] `pwsh -NoProfile -File scripts/test-desktop-probe-json.ps1`
 - [ ] `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/test-desktop-probe-json.ps1`
+- [ ] `pwsh -NoProfile -File scripts/qa/test-qa-account.ps1`
+- [ ] `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/qa/test-qa-account.ps1`
 - [ ] `npm run desktop:build:web`, then `npm run desktop:licenses`
 - [ ] `src-tauri`: `cargo clippy --all-targets --locked -- -D warnings`
 - [ ] `src-tauri`: `cargo test --release --locked` (runs the Windows-only tests that Linux skips)
@@ -53,9 +55,15 @@ workflow and fix this list.
 ## 4. Install, upgrade and uninstall (agent QA; charters in `docs/qa/ACCEPTANCE.md`)
 
 In the separate Windows QA account, Windows Sandbox or a VM only, never on the owner's account.
-Invented files and an invented library only. In the QA account, first uninstall any MDviewer and delete
-that account's whole `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder (QA state, including the WebView2
-profile), so the clean-install and upgrade checks start as from a new account.
+Invented files and an invented library only. In the QA account, first uninstall any MDviewer, then clear
+that account's whole app-data folder (QA state, including the WebView2 profile) so the clean-install and
+upgrade checks start as from a new account. Delete it only through the guard, never by a typed path:
+
+```powershell
+. .\scripts\qa\qa-account.ps1
+if (Test-QaAccount) { Remove-Item -LiteralPath (Get-QaAppDataPath) -Recurse -Force -ErrorAction Stop }
+else { 'NOT_QA_ACCOUNT: stop; this is not the QA account' }
+```
 
 - [ ] Upgrade over the previous release: run it, open and pin a few invented files, close it, then
       install `X.Y.Z` over it (same identifier `dev.chris0jeky.mdviewer`). The invented library and the

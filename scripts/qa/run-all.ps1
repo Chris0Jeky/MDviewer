@@ -10,7 +10,8 @@ param([string]$Exe)
 # 7 a check failed or skipped.
 $S = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $S 'qa-account.ps1')
-$appData = Join-Path $env:LOCALAPPDATA 'dev.chris0jeky.mdviewer'
+# From the signed-in account, not $env:LOCALAPPDATA (qa-account.ps1 says why).
+$appData = Get-QaAppDataPath
 $stateNames = @('library.json', 'index.db', 'index.db-wal', 'index.db-shm')
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 

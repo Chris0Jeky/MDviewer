@@ -15,6 +15,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa/run-all.ps1 -Exe 
 | `edit-check.ps1` | Edit opens an editor holding the source; the file is unchanged |
 | `data-check.ps1` | Open one data file: expected texts visible, problems line, file unchanged |
 | `qa-account.ps1` | Dot-sourced by every script that launches the app: refuses outside the QA account |
+| `test-qa-account.ps1` | Spoof test for the guard (Windows Desktop workflow): a faked `USERPROFILE`, `USERNAME` or `LOCALAPPDATA` must not pass it |
 
 Rules these scripts follow, and any new one must:
 
@@ -22,9 +23,12 @@ Rules these scripts follow, and any new one must:
   [`docs/WINDOWS_DESKTOP.md`, "Protect the owner's state"](../../docs/WINDOWS_DESKTOP.md#protect-the-owners-state).
   Every script here that launches the app dot-sources `qa-account.ps1` and runs only in the
   separate Windows QA account: `%USERPROFILE%\mdviewer-qa-account.txt` must exist and its first
-  line must be that account's user name. Anywhere else it exits 5 (`NOT_QA_ACCOUNT`) without
-  launching anything. **Agents never create, copy or edit that file**; only the owner does, in the
+  line must be that account's user name. The profile folder, user name and app-data folder are read
+  from the signed-in account, never from environment variables, so a spoofed environment cannot
+  pass the guard. Anywhere else it exits 5 (`NOT_QA_ACCOUNT`) without launching anything. **Agents never create, copy or edit that file**; only the owner does, in the
   QA account (AI-14). None of these scripts moves, copies or deletes the owner's app data.
+- Each check script exits 1 (`CHECK_FAILED`, naming what failed) when an expectation is false or
+  the file changed; a printed `False` alone never counts as a pass.
 - `run-all.ps1` exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed;
   3 an `mdviewer` is running; 4 an older version of this script left the owner's state in the temp
   folder (`OUTSTANDING_BACKUP`: reported for the owner, never touched; an empty leftover folder is

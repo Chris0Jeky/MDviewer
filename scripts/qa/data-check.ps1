@@ -32,7 +32,16 @@ $joined = ($names -join "`n")
 "types: " + (($types.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' ')
 "status: " + (($names | Where-Object { $_ -match 'words|tokens|Saved|JSON|Plain text|Lines' } | Select-Object -Unique | Select-Object -First 4 | ForEach-Object { if ($_.Length -gt 110) { $_.Substring($_.Length - 110) } else { $_ } }) -join ' || ')
 "problems: " + (($names | Where-Object { $_ -match '(?i)line \d+|col(umn)? \d+|invalid|could not|expected' } | Select-Object -Unique | Select-Object -First 4 | ForEach-Object { if ($_.Length -gt 160) { $_.Substring(0, 160) } else { $_ } }) -join ' || ')
-foreach ($x in $Expect) { "expect [$x] visible=$($joined.Contains($x))" }
+$failures = New-Object System.Collections.Generic.List[string]
+foreach ($x in $Expect) {
+  $visible = $joined.Contains($x)
+  "expect [$x] visible=$visible"
+  if (-not $visible) { $failures.Add("not visible: $x") }
+}
 $after = [IO.File]::ReadAllBytes($Doc)
-"file_unchanged=$([System.Linq.Enumerable]::SequenceEqual([byte[]]$before, [byte[]]$after))"
+$unchanged = [System.Linq.Enumerable]::SequenceEqual([byte[]]$before, [byte[]]$after)
+"file_unchanged=$unchanged"
+if (-not $unchanged) { $failures.Add('opening the file changed it') }
 if (-not $p.HasExited) { [void]$p.CloseMainWindow(); Start-Sleep -Seconds 2; $p.Refresh(); "closed=$($p.HasExited)" }
+# A printed False is not enough: run-all.ps1 judges each check by its exit code.
+if ($failures.Count) { "CHECK_FAILED: $($failures -join '; ')"; exit 1 }
