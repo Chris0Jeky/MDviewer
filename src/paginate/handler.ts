@@ -10,7 +10,7 @@
  * Hooks:
  *   filter(content)         -> undo Paged.js's bogus "undisplayed" marks (restoreDisplayedElements).
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
- *                              Tier-4 split marking.
+ *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
  */
@@ -84,6 +84,9 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
             shrinkToFit(parsed, area);
             markOverTallSplittable(parsed, area);
           }
+          // Last: every afterParsed that can replace source nodes has run (Paged.js's
+          // own handlers registered first and only set attributes).
+          indexSourceRefs(parsed);
         }
 
         /** Stamp a stable 1-based page number on each laid-out page. */
@@ -120,6 +123,25 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
     });
 
   await registrationPromise;
+}
+
+/**
+ * Give the parsed source the `indexOfRefs` map Paged.js already reads before querying.
+ * Paged.js's `findRef(ref, doc)` returns `doc.indexOfRefs[ref]` when present and
+ * otherwise runs `doc.querySelector("[data-ref='…']")`. It indexes the rendered pages
+ * but never the source, so every break token and end-token lookup scanned the whole
+ * source: cost grows with pages x document size (#202). The map holds the first
+ * element per ref in document order, exactly what that querySelector returns, so
+ * layout is unchanged; refs are unique per parse and the source is not restructured
+ * after afterParsed.
+ */
+export function indexSourceRefs(parsed: ParentNode): void {
+  const index: Record<string, Element> = {};
+  for (const el of parsed.querySelectorAll("[data-ref]")) {
+    const ref = el.getAttribute("data-ref");
+    if (ref && !(ref in index)) index[ref] = el;
+  }
+  (parsed as ParentNode & { indexOfRefs?: Record<string, Element> }).indexOfRefs = index;
 }
 
 /**

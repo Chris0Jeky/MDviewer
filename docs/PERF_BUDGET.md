@@ -61,30 +61,37 @@ dominates, not module loading — so the ladder is valid on either target.
 ## Authoring hotspots (2026-12-20)
 
 Machine: a 4-vCPU, 15 GB Linux container, headless Chromium (Playwright), production
-bundle (`E2E_TARGET=preview`), one run per cell, so read each figure as ±20%. Main is
-`f7c859c`; "after" is the same tree with the TOC `target-counter` rule removed (#202).
-Each row loads a `generateLargeDoc` fixture, types 30 characters at the end of the
-source 80 ms apart, then waits for the debounced re-render. Load is time to pagination
-settled; re-render is last key to settled, which repaginates the whole document.
+bundle (`E2E_TARGET=preview`). Main is `4064e93`; "after" adds the source ref index
+(#202). Each run loads a `generateLargeDoc` fixture, types 30 characters at the end of
+the source 80 ms apart, then waits for the debounced re-render. Load is time to
+pagination settled; re-render is last key to settled, which repaginates the whole
+document. Each cell gives two runs, main and after alternating; single runs vary by
+about ±15%.
 
 | Input | Pages | Load, main → after | Re-render, main → after | Typing p95, main → after |
 | --- | --- | --- | --- | --- |
-| 101 kB | 67 | 4.1 → 4.2 s | 3.0 → 3.4 s | 30 → 34 ms |
-| 251 kB | 168 | 11.4 → 8.7 s | 10.4 → 6.4 s | 28 → 27 ms |
-| 501 kB | 335 | 27.3 → 20.4 s | 32.0 → 22.5 s | 43 → 63 ms |
-| 1.0 MB | 665 | 97.5 → 49.6 s | 88.2 → 59.5 s | 100 → 86 ms |
+| 501 kB | 335 | 19.3, 18.7 → 14.6, 18.2 s | 21.5, 18.2 → 16.7, 17.2 s | 44, 35 → 35, 41 ms |
+| 1.0 MB | 665 | 54.7, 56.0 → 44.5, 48.2 s | 60.6, 63.2 → 52.7, 48.3 s | 83, 104 → 95, 86 ms |
 
-The 501 kB and 1.0 MB main figures were re-run back to back with the "after" run;
-the smaller rows come from an earlier run on the same container. Typing latency
-(input to the next frame) is not changed by this fix: its variance is run noise.
-A CPU profile of a 501 kB re-render on main put Paged.js's `TargetCounters`
-handler at about 22% of the CPU: after each page it re-queried every TOC link and
-re-read styles on every page. Chromium drops the `leader()`/`target-counter()`
-content declaration, so the visible TOC number has always been document.css's
-`attr(data-page)`; removing the rule leaves page count, TOC numbers and TOC
-geometry unchanged (byte-identical TOC page screenshots at 251 kB). What remains is
-Paged.js layout itself (`getBoundingClientRect` in page creation and overflow
-checks) and the whole-document repagination after every pause in typing.
+One 251 kB pair measured 9.5 → 7.6 s load and 9.2 → 7.0 s re-render. The gain
+grows with size because the cost it removes grows with pages × document size:
+Paged.js's `findRef` reads `indexOfRefs` before falling back to
+`querySelector("[data-ref='…']")`, but indexed only the rendered pages, so every
+break token and end-token lookup scanned the whole source. `indexSourceRefs`
+(handler `afterParsed`) fills the source's map with exactly the element that query
+returns; the paged output is identical (normalized page HTML and heights at 101 kB,
+251 kB and the no-cutoff fixture). In a 501 kB re-render profile `querySelector`
+self time fell from 911 ms to 193 ms. Typing latency is unaffected.
+
+The earlier step, #436 (`f7c859c` → `4064e93`), removed the TOC `target-counter`
+rule: Paged.js's `TargetCounters` handler had re-queried every TOC link and re-read
+styles on every page after each page, about 22% of a 501 kB re-render, while the
+visible number was always document.css's `attr(data-page)`. That took 1 MB from
+97.5 to 49.6 s load and 88.2 to 59.5 s re-render on the same container.
+
+What remains is Paged.js layout itself (`getBoundingClientRect` in page creation
+and overflow checks, about 38% of a 501 kB re-render) and the whole-document
+repagination after every pause in typing.
 
 ## The budget
 
