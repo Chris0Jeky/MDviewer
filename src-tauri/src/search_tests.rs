@@ -986,7 +986,8 @@ fn link_folder(link: &Path, target: &Path) {
             .args([link, target])
             .output()
             .unwrap();
-        assert!(made.status.success());
+        let error = String::from_utf8_lossy(&made.stderr);
+        assert!(made.status.success(), "mklink {link:?}: {error}");
     }
     #[cfg(not(windows))]
     std::os::unix::fs::symlink(target, link).unwrap();
@@ -1009,8 +1010,10 @@ fn git_files_behind_a_link_are_not_read() {
     );
     assert!(head(&repo).is_some());
     let away = world.dir.path().join("away");
-    fs::rename(repo.join(".git/objects"), &away).unwrap();
-    link_folder(&repo.join(".git/objects"), &away);
+    // `mklink` takes no `/` in a path.
+    let objects = repo.join(".git").join("objects");
+    fs::rename(&objects, &away).unwrap();
+    link_folder(&objects, &away);
     assert_eq!(
         head(&repo),
         None,
