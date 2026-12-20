@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-search-mark-read"
+description = "Enables the search_mark_read command without any pre-configured scope."
+commands.allow = ["search_mark_read"]
+
+[[permission]]
+identifier = "deny-search-mark-read"
+description = "Denies the search_mark_read command without any pre-configured scope."
+commands.deny = ["search_mark_read"]

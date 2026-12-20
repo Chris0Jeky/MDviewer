@@ -28,6 +28,11 @@ fn main() {
             "session_record",
             "session_restore",
             "session_setting",
+            "search_status",
+            "search_turn",
+            "search_documents",
+            "search_snippets",
+            "search_mark_read",
         ]),
     ))
     .expect("failed to prepare the desktop application");
