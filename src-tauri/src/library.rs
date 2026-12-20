@@ -152,9 +152,13 @@ impl Store {
         upsert(&mut self.projects, path, at, MAX_PINS);
         true
     }
-    pub fn unpin(&mut self, path: &Path) {
+    /// Unpin a file or a project. `true` when a project was unpinned: only that changes which
+    /// folders the document index covers.
+    pub fn unpin(&mut self, path: &Path) -> bool {
         self.pinned_files.retain(|e| !same(&e.path, path));
+        let projects = self.projects.len();
         self.projects.retain(|e| !same(&e.path, path));
+        self.projects.len() != projects
     }
     pub fn forget(&mut self, path: &Path) {
         self.recent.retain(|e| !same(&e.path, path));
@@ -617,6 +621,21 @@ mod tests {
             .recent
             .iter()
             .all(|e| e.path.to_str().is_some()));
+    }
+
+    /// Issue #414: only unpinning a project changes the folders the document index covers.
+    #[test]
+    fn unpin_says_whether_a_project_went() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::default();
+        let (file, project) = (abs(&dir, "note.md"), abs(&dir, "work"));
+        assert!(store.pin_file(&file, 1));
+        assert!(store.pin_project(&project, 1));
+        assert!(!store.unpin(&file), "a file is not a project");
+        assert!(store.pinned_files.is_empty());
+        assert!(store.unpin(&project));
+        assert!(store.projects.is_empty());
+        assert!(!store.unpin(&project), "already gone");
     }
 
     #[test]

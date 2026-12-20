@@ -91,7 +91,22 @@ fn roots(app: &AppHandle) -> Vec<PathBuf> {
 }
 
 /// Start the indexing thread unless it runs. Does nothing while the index is turned off.
-fn start(slot: &SearchSlot, file: PathBuf, roots: impl Fn() -> Vec<PathBuf> + Send + 'static) {
+pub(crate) fn start(
+    slot: &SearchSlot,
+    file: PathBuf,
+    roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+) {
+    start_on(slot, file, roots, std::thread::Builder::new());
+}
+
+/// `start` on a given thread builder; a thread that cannot be made is reported as a failure, so
+/// the panel does not say it is indexing for ever (#414).
+fn start_on(
+    slot: &SearchSlot,
+    file: PathBuf,
+    roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    builder: std::thread::Builder,
+) {
     let mut worker = lock(&slot.worker);
     // Looked at under the lock `stop_and_delete` holds: a list turned off a moment ago stays off.
     if worker.as_ref().is_some_and(|w| !w.thread.is_finished()) || !file.is_file() {
@@ -106,31 +121,35 @@ fn start(slot: &SearchSlot, file: PathBuf, roots: impl Fn() -> Vec<PathBuf> + Se
     progress.indexing.store(true, Ordering::Release);
     let thread = {
         let (sender, stop, checked) = (sender.clone(), stop.clone(), checked.clone());
-        std::thread::Builder::new()
-            .name("document-index".into())
-            .spawn(move || {
-                lower_priority();
-                let work = Work {
-                    roots: &roots,
-                    sender,
-                    receiver,
-                    stop: &stop,
-                    checked: &checked,
-                    progress: &progress,
-                    idle: IDLE,
-                };
-                let result = work.run(&file);
-                progress.indexing.store(false, Ordering::Release);
-                progress.failed.store(result.is_err(), Ordering::Release);
-            })
+        builder.name("document-index".into()).spawn(move || {
+            lower_priority();
+            let work = Work {
+                roots: &roots,
+                sender,
+                receiver,
+                stop: &stop,
+                checked: &checked,
+                progress: &progress,
+                idle: IDLE,
+            };
+            let result = work.run(&file);
+            progress.indexing.store(false, Ordering::Release);
+            progress.failed.store(result.is_err(), Ordering::Release);
+        })
     };
-    if let Ok(thread) = thread {
-        *worker = Some(Worker {
-            sender,
-            stop,
-            thread,
-            checked,
-        });
+    match thread {
+        Ok(thread) => {
+            *worker = Some(Worker {
+                sender,
+                stop,
+                thread,
+                checked,
+            })
+        }
+        Err(_) => {
+            slot.progress.indexing.store(false, Ordering::Release);
+            slot.progress.failed.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -142,7 +161,7 @@ fn start_for(app: &AppHandle, file: PathBuf) {
 }
 
 /// Blocks until the thread has finished the batch in hand.
-fn stop_and_delete(slot: &SearchSlot, file: &Path) -> Result<(), String> {
+pub(crate) fn stop_and_delete(slot: &SearchSlot, file: &Path) -> Result<(), String> {
     let mut running = lock(&slot.worker);
     if let Some(worker) = running.take() {
         worker.stop.store(true, Ordering::Release);
@@ -169,14 +188,25 @@ pub(crate) fn discard(app: &AppHandle) -> Result<(), String> {
 /// is started for it, so an unpinned folder does not stay in the file.
 pub(crate) fn projects_changed(app: &AppHandle) {
     let Some(file) = index_file(app) else { return };
-    let slot = &app.state::<DesktopState>().search;
+    let handle = app.clone();
+    folders_changed(&app.state::<DesktopState>().search, file, move || {
+        roots(&handle)
+    });
+}
+
+/// `projects_changed` for one slot: a running indexer walks again, an idle one is started.
+fn folders_changed(
+    slot: &SearchSlot,
+    file: PathBuf,
+    roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+) {
     if let Some(worker) = lock(&slot.worker).as_ref() {
         if !worker.thread.is_finished() {
             let _ = worker.sender.send(Message::Recheck);
             return;
         }
     }
-    start_for(app, file);
+    start(slot, file, roots);
 }
 
 struct Work<'a> {
@@ -775,6 +805,152 @@ mod tests {
             let left = std::fs::read_dir(dir.path()).unwrap().count();
             assert_eq!(left, 1, "only the documents are left");
         }
+    }
+
+    /// Issue #414: the Unread filter lists what is New or Changed since it was last opened, and
+    /// nothing from before "Mark all as read".
+    #[test]
+    fn the_unread_filter_lists_new_and_changed_documents_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        let second = |s: u64| 1_700_000_000_000 + s * 1_000;
+        let write = |name: &str, at: u64| {
+            let path = docs.join(name);
+            std::fs::write(&path, format!("# {name}")).unwrap();
+            let time = std::time::UNIX_EPOCH + Duration::from_millis(second(at));
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(time).unwrap();
+            path
+        };
+        write("before-baseline.md", 1);
+        write("never-opened.md", 20);
+        let read = write("read-since.md", 30);
+        let edited = write("edited-since.md", 40);
+        let mut db = search::open(&dir.path().join("index.db")).unwrap();
+        search::set_baseline(&db, second(10)).unwrap();
+        search::sync(
+            &mut db,
+            std::slice::from_ref(&docs),
+            &control(&AtomicBool::new(false)),
+        )
+        .unwrap();
+        let opened = HashMap::from([
+            (seen_key(&read), second(35)),
+            (seen_key(&edited), second(35)),
+        ]);
+        let unread = |filter: Filter| -> Vec<(String, &'static str)> {
+            choose(&db, "", filter, 10, &opened, std::slice::from_ref(&docs))
+                .unwrap()
+                .into_iter()
+                .map(|(hit, mark)| (hit.title, mark))
+                .collect()
+        };
+        assert_eq!(
+            unread(Filter::Unread),
+            [
+                ("edited-since.md".to_string(), "changed"),
+                ("never-opened.md".to_string(), "new"),
+            ]
+        );
+        assert_eq!(unread(Filter::All).len(), 4);
+        search::set_baseline(&db, second(50)).unwrap();
+        assert!(unread(Filter::Unread).is_empty(), "all marked as read");
+    }
+
+    /// Issue #414: the reader's own Save is recorded as opened right after the write (as Save As
+    /// always was), so the Documents panel does not mark the document Changed; an earlier open
+    /// still makes an outside edit Changed.
+    #[test]
+    fn a_document_recorded_after_its_own_save_is_not_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        let path = docs.join("a.md");
+        let opened = now_ms();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&path, "# Saved").unwrap();
+        // What `remember` stamps once the save returns.
+        let recorded = now_ms();
+        let mut db = search::open(&dir.path().join("index.db")).unwrap();
+        search::sync(
+            &mut db,
+            std::slice::from_ref(&docs),
+            &control(&AtomicBool::new(false)),
+        )
+        .unwrap();
+        let hits = search::newest(&db, false, 5, None, |_| Some(true)).unwrap();
+        let mark = |at: u64| {
+            let mut store = library::Store::default();
+            store.opened(&path, at);
+            Reading {
+                opened: store.opened_map(),
+                baseline: 0,
+            }
+            .mark(&hits[0])
+        };
+        assert_eq!(
+            mark(opened),
+            "changed",
+            "opened before a write it did not make"
+        );
+        assert_eq!(mark(recorded), "", "its own save");
+    }
+
+    /// Issue #414: pinning or unpinning a project starts an idle indexer, and makes a running one
+    /// walk the folders again.
+    #[test]
+    fn a_changed_project_starts_or_rewalks_the_indexer() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("a.md"), "# First").unwrap();
+        let file = dir.path().join("index.db");
+        let slot = SearchSlot::default();
+        let roots = {
+            let docs = docs.clone();
+            move || vec![docs.clone()]
+        };
+        folders_changed(&slot, file.clone(), roots.clone());
+        assert!(
+            lock(&slot.worker).is_none(),
+            "the index is off: nothing starts"
+        );
+        drop(search::open(&file).unwrap());
+        folders_changed(&slot, file.clone(), roots.clone());
+        let checked = lock(&slot.worker)
+            .as_ref()
+            .expect("started")
+            .checked
+            .clone();
+        wait("the first walk", &|| lock(&checked).is_some());
+        let first = lock(&checked).unwrap();
+        folders_changed(&slot, file.clone(), roots);
+        wait("the walk again", &|| {
+            lock(&checked).is_some_and(|at| at > first)
+        });
+        stop_and_delete(&slot, &file).unwrap();
+    }
+
+    /// Issue #414: a thread that cannot be made leaves the panel saying the list failed, not that
+    /// it is indexing.
+    #[test]
+    fn a_thread_that_cannot_start_is_reported_as_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("index.db");
+        drop(search::open(&file).unwrap());
+        let slot = SearchSlot::default();
+        // No stack of this size can be reserved, so the OS refuses the thread.
+        let builder = std::thread::Builder::new().stack_size(usize::MAX / 2);
+        start_on(&slot, file.clone(), Vec::new, builder);
+        assert!(lock(&slot.worker).is_none());
+        assert!(!slot.progress.indexing.load(Ordering::Acquire));
+        assert!(slot.progress.failed.load(Ordering::Acquire));
+        // A later start that works clears the failure.
+        start(&slot, file.clone(), Vec::new);
+        assert!(lock(&slot.worker).is_some());
+        assert!(!slot.progress.failed.load(Ordering::Acquire));
+        stop_and_delete(&slot, &file).unwrap();
     }
 
     fn control(stop: &AtomicBool) -> Control<'_> {

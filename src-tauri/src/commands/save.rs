@@ -436,9 +436,11 @@ impl Drop for Busy<'_> {
 
 #[tauri::command]
 pub(crate) async fn save_document(
+    app: AppHandle,
     state: State<'_, DesktopState>,
     request: Request<'_>,
 ) -> Result<SaveResult, String> {
+    let epoch = state.epoch();
     let body = parse(&request)?;
     let Some(token) = body.token else {
         return Ok(failed("revoked"));
@@ -449,11 +451,23 @@ pub(crate) async fn save_document(
     let text = body.text.to_owned();
     let (generation, accept_lf) = (body.generation, body.accept_lf);
     let registry = state.registry.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         save_bound(&registry, &token, generation, &text, accept_lf)
     })
     .await
-    .map_err(|_| "The save could not complete. Your text is still open.".into())
+    .map_err(|_| "The save could not complete. Your text is still open.".to_string())?;
+    // The reader's own write is not news: the Documents panel must not mark it Changed (#414).
+    // Recorded as opened now, after the write, as Save As does.
+    crate::commands::library::remember(&app, written(&result), epoch);
+    Ok(result)
+}
+
+/// The file a save wrote, if it wrote one.
+fn written(result: &SaveResult) -> Option<PathBuf> {
+    match result {
+        SaveResult::Saved { path, .. } => Some(PathBuf::from(path)),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -968,5 +982,30 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod written_tests {
+    use super::*;
+
+    /// Issue #414: only a written file is recorded as opened, so the panel does not call the
+    /// reader's own save Changed.
+    #[test]
+    fn only_a_save_that_wrote_names_its_file() {
+        let saved = SaveResult::Saved {
+            token: None,
+            generation: 1,
+            name: "plan.md".into(),
+            path: "C:\\work\\plan.md".into(),
+            dir: "C:\\work".into(),
+            encoding: "utf-8",
+            eol: "lf",
+        };
+        assert_eq!(written(&saved), Some(PathBuf::from("C:\\work\\plan.md")));
+        assert_eq!(written(&SaveResult::Canceled), None);
+        assert_eq!(written(&SaveResult::Conflict { reason: "changed" }), None);
+        assert_eq!(written(&SaveResult::MixedLineEndings), None);
+        assert_eq!(written(&SaveResult::Failed { code: "busy" }), None);
     }
 }

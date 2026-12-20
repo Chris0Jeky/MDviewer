@@ -12,15 +12,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Result, Transaction, TransactionBehavior,
+};
 use sha2::{Digest, Sha256};
 
 use crate::library::{is_markdown, now_ms, seen_key};
 
 /// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
-const SCHEMA: i64 = 2;
+/// An index of the version before is migrated instead (`open`), keeping what was read.
+const SCHEMA: i64 = 3;
+/// Version 2 hashed only the first `MAX_TEXT` bytes, so its hashes of longer files differ from
+/// the hashes of the same text now: those files are read again at the next walk.
+const PREFIX_HASHED: i64 = 2;
 /// Only this much of a file is indexed. Longer Markdown is generated output.
 const MAX_TEXT: u64 = 2_000_000;
+/// The content hash covers this much of a file, so an edit past `MAX_TEXT` still marks the
+/// document changed (#414). Beyond it the size stands for the rest. Bounded reading per changed
+/// file; the reader opens at most 25 MB anyway.
+const MAX_HASHED: u64 = 32 * 1024 * 1024;
 /// Files committed together, and how often the caller may pause the work.
 const BATCH: usize = 50;
 /// Folders that hold copies, dependencies, build output or archives. Compared in lower case and
@@ -63,6 +73,18 @@ pub fn open(file: &Path) -> Result<Connection> {
     };
     let mut db = match connect() {
         Ok((db, SCHEMA)) => return Ok(db),
+        Ok((mut db, PREFIX_HASHED)) => {
+            let tx = write(&mut db)?;
+            // No file has this time, so the walk reads them again. Their documents keep the
+            // time their text changed, so what was read stays read.
+            tx.execute(
+                "UPDATE files SET modified=-1 WHERE size>=?",
+                [MAX_TEXT as i64],
+            )?;
+            tx.pragma_update(None, "user_version", SCHEMA)?;
+            tx.commit()?;
+            return Ok(db);
+        }
         Ok((db, 0)) => db,
         Err(error) if !is_damaged(&error) => return Err(error),
         // Everything in it can be derived again.
@@ -72,7 +94,7 @@ pub fn open(file: &Path) -> Result<Connection> {
             connect()?.0
         }
     };
-    let tx = db.transaction()?;
+    let tx = write(&mut db)?;
     tx.execute_batch(
         "CREATE TABLE docs(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, title TEXT NOT NULL,
                            changed INTEGER NOT NULL, report INTEGER NOT NULL,
@@ -99,6 +121,13 @@ pub fn open(file: &Path) -> Result<Connection> {
     tx.pragma_update(None, "user_version", SCHEMA)?;
     tx.commit()?;
     Ok(db)
+}
+
+/// A write transaction that takes the write lock when it begins. A deferred one reads first and
+/// asks for the lock at its first write, and fails then if another connection wrote in between
+/// ("Mark all as read" from the panel): the indexer would stop (#414). Other writers wait.
+pub(crate) fn write(db: &mut Connection) -> Result<Transaction<'_>> {
+    db.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
 pub fn is_damaged(error: &rusqlite::Error) -> bool {
@@ -729,6 +758,8 @@ struct Known {
     id: i64,
     size: i64,
     modified: i64,
+    /// Which clones it is compared with: follows the checkout's `origin`.
+    twin: i64,
     reached: bool,
 }
 
@@ -737,12 +768,13 @@ struct Known {
 /// many files changed.
 pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result<usize> {
     let mut known: HashMap<String, Known> = db
-        .prepare("SELECT key, id, size, modified FROM files")?
+        .prepare("SELECT key, id, size, modified, twin FROM files")?
         .query_map([], |row| {
             let known = Known {
                 id: row.get(1)?,
                 size: row.get(2)?,
                 modified: row.get(3)?,
+                twin: row.get(4)?,
                 reached: false,
             };
             Ok((row.get(0)?, known))
@@ -757,7 +789,11 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
             // Overlapping pinned folders reach one file twice.
             let new = match known.get_mut(&key) {
                 Some(entry) => {
-                    let changed = entry.size != file.size || entry.modified != file.modified;
+                    // A clone whose `origin` changed is compared with other clones from now on,
+                    // although its files did not change (#414).
+                    let changed = entry.size != file.size
+                        || entry.modified != file.modified
+                        || entry.twin != twin(&file);
                     !std::mem::replace(&mut entry.reached, true) && changed
                 }
                 None => added.insert(key),
@@ -789,7 +825,7 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
         .collect();
     drop((known, added));
     for batch in gone.chunks(BATCH * 10) {
-        let tx = db.transaction()?;
+        let tx = write(db)?;
         for id in batch {
             forget(&tx, *id)?;
         }
@@ -814,7 +850,7 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
             .iter()
             .filter_map(|f| Some((f, read(&f.path)?)))
             .collect();
-        let tx = db.transaction()?;
+        let tx = write(db)?;
         for (file, page) in &pages {
             store(&tx, file, page)?;
         }
@@ -926,7 +962,7 @@ pub fn touch(
             global_cache(),
             STAGED_BUDGET,
         );
-        let tx = db.transaction()?;
+        let tx = write(db)?;
         for id in &gone {
             forget(&tx, *id)?;
         }
@@ -989,8 +1025,36 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
+/// The first `MAX_TEXT` bytes, and a hash of the first `MAX_HASHED` (and of the size beyond it).
+/// Up to `MAX_TEXT` the hash is the SHA-256 of the bytes, as it always was.
+fn read_hashed(path: &Path) -> Option<(Vec<u8>, [u8; 32])> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || is_remote(&metadata) {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    (&mut file).take(MAX_TEXT).read_to_end(&mut bytes).ok()?;
+    let mut hash = Sha256::new();
+    hash.update(&bytes);
+    if bytes.len() as u64 == MAX_TEXT {
+        let mut rest = (&mut file).take(MAX_HASHED - MAX_TEXT);
+        let mut chunk = vec![0; 64 * 1024];
+        loop {
+            match rest.read(&mut chunk).ok()? {
+                0 => break,
+                n => hash.update(&chunk[..n]),
+            }
+        }
+        if metadata.len() > MAX_HASHED {
+            hash.update(metadata.len().to_le_bytes());
+        }
+    }
+    Some((bytes, hash.finalize().into()))
+}
+
 fn read(path: &Path) -> Option<Page> {
-    let bytes = read_bytes(path)?;
+    let (bytes, hash) = read_hashed(path)?;
     let text = decode(&bytes);
     let (mut title, mut heads, mut body) = (String::new(), String::new(), String::new());
     for (line, heading) in lines(&text) {
@@ -1009,7 +1073,7 @@ fn read(path: &Path) -> Option<Page> {
         }
     }
     Some(Page {
-        hash: Sha256::digest(&bytes).into(),
+        hash,
         title,
         heads,
         body,
