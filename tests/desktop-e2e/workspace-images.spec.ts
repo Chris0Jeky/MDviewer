@@ -1,5 +1,5 @@
 import { deflateSync } from "node:zlib";
-import { test, expect, openPdf, readyReader, readyWorkspace } from "./helpers";
+import { test, expect, documentTabs, openPdf, readyReader, readyWorkspace } from "./helpers";
 import { installFakeHost } from "./fakeHost";
 
 /** An invented solid-colour PNG, built here so the fixture is readable rather than a blob. */
@@ -65,4 +65,28 @@ test("the paginated workspace shows the local images the reader shows, through t
     expect(args.token).toMatch(/^p1/);
     expect(["img/swatch.png", "img/missing.png"]).toContain(args.src);
   }
+});
+
+test("Save As into another folder repaginates with that folder's images", async ({ page }) => {
+  // The same reference names a different picture in each folder: 320 px tall here, 160 px there.
+  const saved = "s".repeat(32);
+  await installFakeHost(page, {
+    pending: [["pictures.md", TEXT]], saveAs: { name: "pictures.md", dir: "C:/elsewhere" },
+    assets: { "img/swatch.png": swatch(48, 320), [`${saved}|img/swatch.png`]: swatch(48, 160) },
+  });
+  await page.goto("/desktop.html");
+  await readyReader(page, "Pictures");
+  await openPdf(page);
+  await readyWorkspace(page, TEXT);
+  const image = page.locator('#paged-output img[alt="A tall swatch"]');
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalHeight)).toBe(320);
+
+  await page.locator("#editor-input").focus();
+  await page.keyboard.press("Control+Shift+s");
+  await expect.poll(() => page.evaluate(() => window.__fake.calls.some(([cmd]) => cmd === "save_document_as"))).toBe(true);
+  await expect(documentTabs(page)).toHaveText(["pictures.md"]);
+  // Same name and text, new folder: the pages are rebuilt from the new file's images.
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalHeight), { timeout: 30_000 }).toBe(160);
+  const tokens = await page.evaluate(() => window.__fake.calls.filter(([cmd]) => cmd === "read_asset").map(([, args]) => args.token));
+  expect(tokens).toContain("s".repeat(32));
 });

@@ -347,6 +347,16 @@ export class App {
   }
 
   /**
+   * Public: something the pages depend on outside the text changed (a document saved into another
+   * folder resolves its local images there). Drop the completed render, so no export reuses it,
+   * and paginate again: exports flush the scheduler first, so they wait for that render.
+   */
+  invalidateRender(): void {
+    this.renderedSnapshot = null;
+    this.scheduleRender("content");
+  }
+
+  /**
    * Public: settle the preview against the current text — run any debounced render
    * now and wait for the in-flight one. Both exports read the paginated host directly,
    * so without this an export fired within the 250ms content debounce (or while a long

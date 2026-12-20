@@ -1198,6 +1198,10 @@ async function saveDocument(as: boolean): Promise<void> {
       const viewBefore = dataDocumentKind(target.name) && target.name.split(".").pop()!.toLowerCase();
       const applied = docs.completeSave(target, captured, result);
       syncDocuments();
+      // Its local images now resolve in the new folder: the workspace pages (and any export
+      // of them) must not keep the old folder's images.
+      if (app && target.owner === "workspace" && applied !== "stale"
+        && docs.baselines.get(target.id)?.binding?.dir !== target.binding?.dir) app.invalidateRender();
       const viewAfter = dataDocumentKind(result.name) && result.name.split(".").pop()!.toLowerCase();
       if (!app && viewAfter !== viewBefore && docs.reader.active?.name === result.name) void render();
       if (applied === "saved") report(`Saved ${result.name}.`);
