@@ -17,7 +17,7 @@ numbered release. It brings the web app and the Windows app to one version.
   print dialog, or download a raster PDF. Both work offline.
 - **A Windows app for reading and writing.** It opens Markdown straight into a continuous reading
   view, with **Edit** (`Ctrl+E`) for the source beside the live document. **Save** writes back to
-  the file in its own encoding and line endings and never overwrites someone else's changes. Open
+  the file in its own encoding and line endings and never overwrites outside changes. Open
   files follow edits made by other programs.
 - **One place for your notes.** On Windows, the **Library** keeps recent and pinned files and
   project folders. The **Documents** panel (`Ctrl+Shift+F`, off until you turn it on) lists the
