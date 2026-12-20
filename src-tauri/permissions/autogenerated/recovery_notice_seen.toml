@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recovery-notice-seen"
+description = "Enables the recovery_notice_seen command without any pre-configured scope."
+commands.allow = ["recovery_notice_seen"]
+
+[[permission]]
+identifier = "deny-recovery-notice-seen"
+description = "Denies the recovery_notice_seen command without any pre-configured scope."
+commands.deny = ["recovery_notice_seen"]

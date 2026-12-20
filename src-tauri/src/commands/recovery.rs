@@ -1,0 +1,749 @@
+//! Crash recovery commands (#197, slice R3; docs/design/RECOVERY.md).
+//!
+//! The webview's admission policy (`src/desktop/recovery/policy.ts`) decides what to keep and
+//! when; these commands own the folder. The webview sends opaque recovery ids, display names,
+//! snapshot times and source text, never a path, and gets back metadata only (ids, sizes,
+//! times). Every write goes through the R1 store (`crate::recovery`): stage the payloads,
+//! then publish or abandon once the policy says whether the generation is still current.
+//!
+//! Ordering (RECOVERY.md "Lifetime, consent and deletion"): turning recovery off bumps the
+//! epoch first, so a stage or commit from before is refused, then persists "off, deleting"
+//! before any file is removed, then deletes and verifies, and only then clears "deleting".
+//! An interrupted deletion therefore resumes at the next status call, before anything is
+//! admitted. A folder another MDviewer process holds is never written or deleted.
+//! All disk work runs on a blocking task, off WebView2's UI thread. The persisted flags are
+//! read and written only while the slot is held, so commands never act on a stale setting.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::commands::library::{recovery_flags, set_recovery_flags, set_recovery_notice_seen};
+use crate::recovery::{self, EntryInput, RecoveryError, RecoveryLock, StagedGeneration};
+use crate::DesktopState;
+
+/// The recovery folder's state for this process. One writer, at most one staged generation.
+#[derive(Default)]
+pub(crate) struct RecoverySlot(Mutex<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    lock: Option<RecoveryLock>,
+    /// Bumped by every change of the setting; a stage or commit from before is refused.
+    epoch: u64,
+    staged: Option<Pending>,
+    next_stage: u64,
+    /// The clean-exit generation was staged: a later ordinary stage, still in flight from
+    /// before, must never replace it and bring this run's saved or discarded text back.
+    closed: bool,
+}
+
+struct Pending {
+    id: u64,
+    epoch: u64,
+    generation: StagedGeneration,
+}
+
+/// The persisted flags (in `library.json`, beside the session-restore preference).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Flags {
+    off: bool,
+    notice_seen: bool,
+    deleting: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EntryMeta {
+    id: String,
+    bytes: u64,
+    snapshot_ms: u64,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecoveryStatus {
+    /// The setting: on unless the user turned it off.
+    enabled: bool,
+    /// `ready`, `off`, `locked` (another MDviewer process holds the folder),
+    /// `deletion-failed` (turning off could not delete every copy; recovery stays off) or
+    /// `unavailable` (no app-data folder, or it could not be opened).
+    state: &'static str,
+    epoch: u64,
+    notice_seen: bool,
+    /// Whether the last change of the setting reached `library.json`.
+    persisted: bool,
+    /// Undecided entries already on disk (from an earlier run): ids, sizes and times only.
+    entries: Vec<EntryMeta>,
+    damaged: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StageDocument {
+    id: String,
+    name: String,
+    snapshot_ms: u64,
+    text: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "kebab-case")]
+pub(crate) enum StageResult {
+    Staged {
+        stage: u64,
+    },
+    /// Not written: `off`, `stale` (an older epoch), `locked`, `capacity` (over a bound) or
+    /// `unknown-version` (a newer build's folder). The previous generation stands.
+    Refused {
+        code: &'static str,
+    },
+    /// The write failed (disk full, access denied); the previous generation stands.
+    Failed,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "kebab-case")]
+pub(crate) enum CommitResult {
+    Published {
+        leftovers: usize,
+    },
+    Abandoned,
+    /// The manifest is in place but the folder could not be flushed.
+    NotDurable,
+    /// Nothing to commit for this stage (superseded, or the epoch moved on).
+    Stale,
+    Failed,
+}
+
+fn recovery_dir(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join("recovery"))
+}
+
+fn read_flags(app: &AppHandle) -> Flags {
+    let (off, notice_seen, deleting) = recovery_flags(app);
+    Flags {
+        off,
+        notice_seen,
+        deleting,
+    }
+}
+
+fn write_flags(app: &AppHandle, flags: Flags) -> bool {
+    set_recovery_flags(app, flags.off, flags.notice_seen, flags.deleting)
+}
+
+/// Delete every recovery file and the folder itself, and verify it. A folder another
+/// process holds is left alone.
+fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
+    if let Some(pending) = inner.staged.take() {
+        if let Some(lock) = &inner.lock {
+            recovery::abandon(lock, pending.generation);
+        }
+    }
+    if fs::symlink_metadata(dir).is_err() {
+        inner.lock = None;
+        return Ok(());
+    }
+    let lock = match inner.lock.take() {
+        Some(lock) => lock,
+        None => RecoveryLock::acquire(dir)?,
+    };
+    if let Err(error) = recovery::delete_all(&lock) {
+        inner.lock = Some(lock);
+        return Err(error);
+    }
+    drop(lock);
+    fs::remove_file(dir.join("recovery.lock"))?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}
+
+/// Settle the folder with the flags: resume an interrupted deletion, release it when off,
+/// lock and enumerate it when on. Returns the state and the entries on disk.
+fn settle(
+    dir: Option<&Path>,
+    inner: &mut Inner,
+    flags: &mut Flags,
+    persist: &mut dyn FnMut(Flags) -> bool,
+) -> (&'static str, Vec<EntryMeta>, usize) {
+    let Some(dir) = dir else {
+        return ("unavailable", Vec::new(), 0);
+    };
+    if flags.deleting {
+        if delete_folder(dir, inner).is_err() {
+            return ("deletion-failed", Vec::new(), 0);
+        }
+        flags.deleting = false;
+        persist(*flags);
+    }
+    if flags.off {
+        inner.lock = None;
+        return ("off", Vec::new(), 0);
+    }
+    if inner.lock.is_none() {
+        match RecoveryLock::acquire(dir) {
+            Ok(lock) => inner.lock = Some(lock),
+            Err(RecoveryError::LockHeld) => return ("locked", Vec::new(), 0),
+            Err(_) => return ("unavailable", Vec::new(), 0),
+        }
+    }
+    match recovery::enumerate(dir) {
+        Ok(found) => {
+            let entries = found
+                .entries
+                .iter()
+                .map(|entry| EntryMeta {
+                    id: entry.id.clone(),
+                    bytes: entry.source.len() as u64,
+                    snapshot_ms: entry.snapshot_ms,
+                })
+                .collect();
+            let damaged = found.damaged.len()
+                + usize::from(!matches!(
+                    found.manifest,
+                    recovery::ManifestState::Valid { .. } | recovery::ManifestState::Empty
+                ));
+            ("ready", entries, damaged)
+        }
+        Err(_) => ("unavailable", Vec::new(), 0),
+    }
+}
+
+fn status_of(
+    dir: Option<&Path>,
+    inner: &mut Inner,
+    flags: &mut Flags,
+    persisted: bool,
+    persist: &mut dyn FnMut(Flags) -> bool,
+) -> RecoveryStatus {
+    let (state, entries, damaged) = settle(dir, inner, flags, persist);
+    RecoveryStatus {
+        enabled: !flags.off,
+        state,
+        epoch: inner.epoch,
+        notice_seen: flags.notice_seen,
+        persisted,
+        entries,
+        damaged,
+    }
+}
+
+/// Change the setting. Off revokes the epoch, persists "off, deleting", then deletes.
+fn set_enabled(
+    dir: Option<&Path>,
+    inner: &mut Inner,
+    flags: &mut Flags,
+    enabled: bool,
+    persist: &mut dyn FnMut(Flags) -> bool,
+) -> RecoveryStatus {
+    inner.epoch += 1;
+    if enabled {
+        flags.off = false;
+    } else {
+        flags.off = true;
+        flags.deleting = true;
+    }
+    let persisted = persist(*flags);
+    status_of(dir, inner, flags, persisted, persist)
+}
+
+fn stage_documents(
+    dir: Option<&Path>,
+    inner: &mut Inner,
+    flags: Flags,
+    epoch: u64,
+    documents: &[StageDocument],
+    carried: &[String],
+    last: bool,
+) -> StageResult {
+    let refused = |code| StageResult::Refused { code };
+    if flags.off || flags.deleting || dir.is_none() {
+        return refused("off");
+    }
+    if epoch != inner.epoch || (inner.closed && !last) {
+        return refused("stale");
+    }
+    let Some(lock) = &inner.lock else {
+        return refused("locked");
+    };
+    if let Some(previous) = inner.staged.take() {
+        recovery::abandon(lock, previous.generation);
+    }
+    if last {
+        inner.closed = true;
+    }
+    // Carried entries are kept exactly as they are on disk.
+    let on_disk = if carried.is_empty() {
+        Vec::new()
+    } else {
+        match recovery::enumerate(lock.dir()) {
+            Ok(found) => found.entries,
+            Err(_) => return StageResult::Failed,
+        }
+    };
+    let mut entries: Vec<EntryInput<'_>> = documents
+        .iter()
+        .map(|doc| EntryInput {
+            id: &doc.id,
+            name: &doc.name,
+            snapshot_ms: doc.snapshot_ms,
+            source: doc.text.as_bytes(),
+        })
+        .collect();
+    for id in carried {
+        if let Some(entry) = on_disk.iter().find(|entry| &entry.id == id) {
+            entries.push(EntryInput {
+                id: &entry.id,
+                name: &entry.name,
+                snapshot_ms: entry.snapshot_ms,
+                source: &entry.source,
+            });
+        }
+    }
+    match recovery::stage(lock, &entries) {
+        Ok(generation) => {
+            inner.next_stage += 1;
+            let id = inner.next_stage;
+            inner.staged = Some(Pending {
+                id,
+                epoch,
+                generation,
+            });
+            StageResult::Staged { stage: id }
+        }
+        Err(
+            RecoveryError::TooManyEntries(_)
+            | RecoveryError::TooManyBytes(_)
+            | RecoveryError::DiskCapExceeded { .. },
+        ) => refused("capacity"),
+        Err(RecoveryError::UnknownVersion(_)) => refused("unknown-version"),
+        Err(RecoveryError::InvalidEntry(_)) => refused("invalid"),
+        Err(_) => StageResult::Failed,
+    }
+}
+
+fn commit_stage(inner: &mut Inner, stage: u64, publish: bool) -> CommitResult {
+    let Some(pending) = inner.staged.take() else {
+        return CommitResult::Stale;
+    };
+    let Some(lock) = &inner.lock else {
+        return CommitResult::Stale;
+    };
+    if pending.id != stage {
+        // Not ours to decide; keep the newer stage.
+        inner.staged = Some(pending);
+        return CommitResult::Stale;
+    }
+    if !publish || pending.epoch != inner.epoch {
+        recovery::abandon(lock, pending.generation);
+        return if publish {
+            CommitResult::Stale
+        } else {
+            CommitResult::Abandoned
+        };
+    }
+    match recovery::publish(lock, pending.generation) {
+        Ok(written) => CommitResult::Published {
+            leftovers: written.leftovers.len(),
+        },
+        Err(RecoveryError::NotDurable { .. }) => CommitResult::NotDurable,
+        Err(_) => CommitResult::Failed,
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle) -> T + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn with_slot<T>(app: &AppHandle, act: impl FnOnce(&mut Inner) -> T) -> T {
+    let state = app.state::<DesktopState>();
+    let mut inner = state
+        .recovery
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    act(&mut inner)
+}
+
+/// The setting, the folder's state and the undecided entries on disk. Resumes an
+/// interrupted deletion first.
+#[tauri::command]
+pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, String> {
+    blocking(app, |app| {
+        let dir = recovery_dir(app);
+        with_slot(app, |inner| {
+            let mut flags = read_flags(app);
+            status_of(dir.as_deref(), inner, &mut flags, true, &mut |flags| {
+                write_flags(app, flags)
+            })
+        })
+    })
+    .await
+}
+
+/// Turn recovery on or off. Off deletes every copy and verifies it.
+#[tauri::command]
+pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<RecoveryStatus, String> {
+    blocking(app, move |app| {
+        let dir = recovery_dir(app);
+        with_slot(app, |inner| {
+            let mut flags = read_flags(app);
+            set_enabled(dir.as_deref(), inner, &mut flags, enabled, &mut |flags| {
+                write_flags(app, flags)
+            })
+        })
+    })
+    .await
+}
+
+/// The one-time notice was answered (OK or Turn off).
+#[tauri::command]
+pub(crate) async fn recovery_notice_seen(app: AppHandle) -> Result<bool, String> {
+    // Only this flag changes, under the slot, so it can never undo a concurrent turn-off.
+    blocking(app, |app| with_slot(app, |_| set_recovery_notice_seen(app))).await
+}
+
+/// Write a generation's payloads; nothing is published until [`recovery_commit`].
+#[tauri::command]
+pub(crate) async fn recovery_stage(
+    app: AppHandle,
+    epoch: u64,
+    documents: Vec<StageDocument>,
+    carried: Vec<String>,
+    last: Option<bool>,
+) -> Result<StageResult, String> {
+    blocking(app, move |app| {
+        let dir = recovery_dir(app);
+        with_slot(app, |inner| {
+            let flags = read_flags(app);
+            stage_documents(
+                dir.as_deref(),
+                inner,
+                flags,
+                epoch,
+                &documents,
+                &carried,
+                last.unwrap_or(false),
+            )
+        })
+    })
+    .await
+}
+
+/// Publish (`publish: true`) or abandon a staged generation.
+#[tauri::command]
+pub(crate) async fn recovery_commit(
+    app: AppHandle,
+    stage: u64,
+    publish: bool,
+) -> Result<CommitResult, String> {
+    blocking(app, move |app| {
+        with_slot(app, |inner| commit_stage(inner, stage, publish))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(id: &str, text: &str) -> StageDocument {
+        StageDocument {
+            id: id.to_owned(),
+            name: format!("{id}.md"),
+            snapshot_ms: 7,
+            text: text.to_owned(),
+        }
+    }
+
+    struct World {
+        _root: tempfile::TempDir,
+        dir: PathBuf,
+        inner: Inner,
+        flags: Flags,
+        saved: Vec<Flags>,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("recovery");
+            World {
+                _root: root,
+                dir,
+                inner: Inner::default(),
+                flags: Flags::default(),
+                saved: Vec::new(),
+            }
+        }
+        fn status(&mut self) -> RecoveryStatus {
+            let saved = &mut self.saved;
+            status_of(
+                Some(&self.dir),
+                &mut self.inner,
+                &mut self.flags,
+                true,
+                &mut |flags| {
+                    saved.push(flags);
+                    true
+                },
+            )
+        }
+        fn set(&mut self, enabled: bool) -> RecoveryStatus {
+            let saved = &mut self.saved;
+            set_enabled(
+                Some(&self.dir),
+                &mut self.inner,
+                &mut self.flags,
+                enabled,
+                &mut |flags| {
+                    saved.push(flags);
+                    true
+                },
+            )
+        }
+        fn stage(&mut self, documents: &[StageDocument], carried: &[&str]) -> StageResult {
+            let carried: Vec<String> = carried.iter().map(|id| (*id).to_owned()).collect();
+            let epoch = self.inner.epoch;
+            stage_documents(
+                Some(&self.dir),
+                &mut self.inner,
+                self.flags,
+                epoch,
+                documents,
+                &carried,
+                false,
+            )
+        }
+        fn write(&mut self, documents: &[StageDocument], carried: &[&str]) -> CommitResult {
+            match self.stage(documents, carried) {
+                StageResult::Staged { stage } => commit_stage(&mut self.inner, stage, true),
+                other => panic!("not staged: {other:?}"),
+            }
+        }
+        fn on_disk(&self) -> Vec<(String, Vec<u8>)> {
+            recovery::enumerate(&self.dir)
+                .unwrap()
+                .entries
+                .into_iter()
+                .map(|entry| (entry.id, entry.source))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn recovery_is_on_by_default_and_a_published_generation_is_listed_by_status() {
+        let mut world = World::new();
+        let status = world.status();
+        assert!(status.enabled);
+        assert_eq!(status.state, "ready");
+        assert!(status.entries.is_empty());
+        assert_eq!(
+            world.write(&[doc("a", "caf\u{e9}\r\n")], &[]),
+            CommitResult::Published { leftovers: 0 }
+        );
+        // A later launch (a fresh slot) sees the entry as undecided.
+        world.inner = Inner::default();
+        let status = world.status();
+        assert_eq!(
+            status.entries,
+            [EntryMeta {
+                id: "a".into(),
+                bytes: 7,
+                snapshot_ms: 7
+            }]
+        );
+    }
+
+    #[test]
+    fn an_abandoned_stage_leaves_the_previous_generation() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "kept")], &[]);
+        let StageResult::Staged { stage } = world.stage(&[doc("a", "dropped")], &[]) else {
+            panic!("not staged")
+        };
+        assert_eq!(
+            commit_stage(&mut world.inner, stage, false),
+            CommitResult::Abandoned
+        );
+        assert_eq!(world.on_disk(), [("a".to_owned(), b"kept".to_vec())]);
+    }
+
+    #[test]
+    fn carried_entries_are_kept_with_their_bytes_and_others_are_dropped() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("old", "from the crash"), doc("gone", "x")], &[]);
+        world.write(&[doc("new", "typed now")], &["old"]);
+        assert_eq!(
+            world.on_disk(),
+            [
+                ("new".to_owned(), b"typed now".to_vec()),
+                ("old".to_owned(), b"from the crash".to_vec())
+            ]
+        );
+    }
+
+    #[test]
+    fn turning_off_revokes_first_then_deletes_and_verifies() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "text")], &[]);
+        let StageResult::Staged { stage } = world.stage(&[doc("a", "late")], &[]) else {
+            panic!("not staged")
+        };
+        let status = world.set(false);
+        assert!(!status.enabled);
+        assert_eq!(status.state, "off");
+        // "Off, deleting" was persisted before anything was removed, then "deleting" cleared.
+        assert_eq!(
+            world.saved,
+            [
+                Flags {
+                    off: true,
+                    notice_seen: false,
+                    deleting: true
+                },
+                Flags {
+                    off: true,
+                    notice_seen: false,
+                    deleting: false
+                }
+            ]
+        );
+        assert!(!world.dir.exists(), "the folder is gone");
+        // A late commit from before cannot recreate anything.
+        assert_eq!(
+            commit_stage(&mut world.inner, stage, true),
+            CommitResult::Stale
+        );
+        assert!(!world.dir.exists());
+        // And nothing can be staged while off.
+        assert_eq!(
+            world.stage(&[doc("a", "x")], &[]),
+            StageResult::Refused { code: "off" }
+        );
+    }
+
+    #[test]
+    fn an_interrupted_deletion_resumes_before_anything_is_admitted() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "text")], &[]);
+        // As if the process died after persisting "off, deleting" and before deleting.
+        world.inner = Inner::default();
+        world.flags = Flags {
+            off: true,
+            notice_seen: true,
+            deleting: true,
+        };
+        let status = world.status();
+        assert_eq!(status.state, "off");
+        assert!(!world.dir.exists());
+        assert!(!world.flags.deleting);
+        // Turning it back on starts an empty folder.
+        let status = world.set(true);
+        assert_eq!(status.state, "ready");
+        assert!(status.entries.is_empty());
+    }
+
+    #[test]
+    fn a_stage_from_an_older_epoch_is_refused() {
+        let mut world = World::new();
+        world.status();
+        let old = world.inner.epoch;
+        world.set(false);
+        world.set(true);
+        let result = stage_documents(
+            Some(&world.dir),
+            &mut world.inner,
+            world.flags,
+            old,
+            &[doc("a", "x")],
+            &[],
+            false,
+        );
+        assert_eq!(result, StageResult::Refused { code: "stale" });
+    }
+
+    #[test]
+    fn an_ordinary_stage_after_the_clean_exit_stage_is_refused_and_never_replaces_it() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "this run")], &[]);
+        let epoch = world.inner.epoch;
+        let last = stage_documents(
+            Some(&world.dir),
+            &mut world.inner,
+            world.flags,
+            epoch,
+            &[],
+            &[],
+            true,
+        );
+        let StageResult::Staged { stage } = last else {
+            panic!("not staged: {last:?}")
+        };
+        // An ordinary stage still in flight from before the exit arrives late.
+        let late = stage_documents(
+            Some(&world.dir),
+            &mut world.inner,
+            world.flags,
+            epoch,
+            &[doc("a", "late")],
+            &[],
+            false,
+        );
+        assert_eq!(late, StageResult::Refused { code: "stale" });
+        assert!(matches!(
+            commit_stage(&mut world.inner, stage, true),
+            CommitResult::Published { .. }
+        ));
+        assert!(world.on_disk().is_empty());
+    }
+
+    #[test]
+    fn a_folder_another_process_holds_is_paused_and_never_deleted() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "text")], &[]);
+        // A second process: its own slot, the same folder.
+        let mut second = Inner::default();
+        let mut flags = Flags::default();
+        let status = status_of(Some(&world.dir), &mut second, &mut flags, true, &mut |_| {
+            true
+        });
+        assert_eq!(status.state, "locked");
+        let status = set_enabled(
+            Some(&world.dir),
+            &mut second,
+            &mut flags,
+            false,
+            &mut |_| true,
+        );
+        assert_eq!(status.state, "deletion-failed");
+        assert!(!status.enabled);
+        assert_eq!(world.on_disk(), [("a".to_owned(), b"text".to_vec())]);
+    }
+
+    #[test]
+    fn a_generation_over_a_bound_is_refused_as_capacity() {
+        let mut world = World::new();
+        world.status();
+        let docs: Vec<StageDocument> = (0..33).map(|n| doc(&format!("d{n}"), "x")).collect();
+        assert_eq!(
+            world.stage(&docs, &[]),
+            StageResult::Refused { code: "capacity" }
+        );
+    }
+}

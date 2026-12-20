@@ -10,10 +10,10 @@
 //! hiding the others. Writing and deleting need a [`RecoveryLock`], an exclusive lock on the
 //! directory, so a second process can never write or delete under the first.
 //!
-//! R1 is not reachable from the product: no Tauri command, capability or frontend uses it,
-//! so nothing is persisted until R3 wires it behind the setting. Retention is never
-//! automatic: entries carry their snapshot time and are deleted only on request.
-#![allow(dead_code)] // R1: exercised only by `cargo test` until R3 adds the commands.
+//! R3 (`commands/recovery.rs`) drives it behind the Keep recovery copies setting: stage,
+//! then publish or abandon as the admission policy decides. Retention is never automatic:
+//! entries carry their snapshot time and are deleted only on request.
+#![allow(dead_code)] // Entry names, sources and damage details are read by R4's restore UI.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -217,9 +217,31 @@ pub fn write_generation(
     lock: &RecoveryLock,
     entries: &[EntryInput<'_>],
 ) -> Result<Written, RecoveryError> {
+    let staged = stage(lock, entries)?;
+    publish(lock, staged)
+}
+
+/// A generation whose payloads are written and flushed but whose manifest is not yet
+/// published. The writer (R3) stages, asks the admission policy whether the generation is
+/// still current, then calls [`publish`] or [`abandon`].
+pub struct StagedGeneration {
+    staged: Staged,
+    previous: ManifestState,
+}
+
+/// Check every bound and write the payloads of a generation; nothing is published yet.
+pub fn stage(
+    lock: &RecoveryLock,
+    entries: &[EntryInput<'_>],
+) -> Result<StagedGeneration, RecoveryError> {
     let (staged, previous) = stage_payloads(lock, entries)?;
-    let generation = publish_manifest(lock, staged)?;
-    let leftovers = match previous {
+    Ok(StagedGeneration { staged, previous })
+}
+
+/// Publish a staged generation atomically and durably (see [`write_generation`]).
+pub fn publish(lock: &RecoveryLock, staged: StagedGeneration) -> Result<Written, RecoveryError> {
+    let generation = publish_manifest(lock, staged.staged)?;
+    let leftovers = match staged.previous {
         ManifestState::Valid { .. } | ManifestState::Empty => collect_garbage(lock),
         ManifestState::Damaged | ManifestState::UnknownVersion(_) => Vec::new(),
     };
@@ -227,6 +249,19 @@ pub fn write_generation(
         generation,
         leftovers,
     })
+}
+
+/// Drop a staged generation: remove its payloads, returning those that could not be removed
+/// (they are unreferenced and the next published write collects them).
+pub fn abandon(lock: &RecoveryLock, staged: StagedGeneration) -> Vec<String> {
+    let dir = lock.dir();
+    let mut leftovers = Vec::new();
+    for entry in staged.staged.entries {
+        if fs::remove_file(dir.join(&entry.file)).is_err() {
+            leftovers.push(entry.file);
+        }
+    }
+    leftovers
 }
 
 /// A generation whose payloads are written and flushed but not yet published.

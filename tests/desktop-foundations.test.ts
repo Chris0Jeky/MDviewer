@@ -102,6 +102,26 @@ describe("desktop document ownership", () => {
     expect(docs.byToken(b.token)?.key).toBe(bKey);
   });
 
+  it("gives a workspace document that arrived without a baseline (Undo Close) one stable key", () => {
+    const docs = new DesktopDocuments();
+    const store = new DocStore();
+    const app = { store, restoreDocumentPosition: vi.fn() } as unknown as App;
+    docs.adoptReaderInto(app);
+    docs.releaseReader();
+    // DocumentRecovery.restore() adds straight to the store, with no DesktopDocuments baseline.
+    const restored = store.add("undone.md", "unsaved text");
+    const [listed] = docs.list().docs;
+    expect(listed).toMatchObject({ name: "undone.md", dirty: true });
+    expect(listed!.key).toMatch(/^k\d+$/);
+    expect(docs.list().docs[0]!.key).toBe(listed!.key);
+    expect(docs.byKey(listed!.key!)).toMatchObject({ owner: "workspace", id: restored.id });
+    store.updateText(restored.id, "more unsaved text");
+    expect(docs.list().docs[0]!.key).toBe(listed!.key);
+    // The same logical document goes back to the reader under the same key.
+    docs.returnToReader(docs.readerSnapshot(app));
+    expect(docs.reader.documents.map(doc => [doc.key, doc.dirty])).toEqual([[listed!.key, true]]);
+  });
+
   it("ignores host fields without a token", () => {
     expect(bindingOf({ name: "a.md", text: "", bytes: 0, token: null, path: "C:\\a.md" })).toBeUndefined();
   });
