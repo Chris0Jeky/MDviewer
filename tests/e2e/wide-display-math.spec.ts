@@ -148,3 +148,184 @@ test("Download PDF draws a fitted equation as wide as the preview and keeps the 
   const [afterPreview, afterRaster] = await Promise.all([inkIn(page, preview, bands.after), inkIn(page, raster, bands.after)]);
   expect(Math.abs(afterRaster.top - afterPreview.top), "the paragraph after the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
 });
+
+test("wide math in a table cell fits the page and a \\tag label stays clear of a fitted equation (#424)", async ({ page }) => {
+  // A cell shares the width with the other columns, which the first fit ignored: it zoomed
+  // the equation to the whole column, so the table still ran past the page. A `\tag` label sits
+  // at the right edge of the block, so a body fitted exactly to the column ran under it.
+  const doc = [
+    "| Name | Equation |",
+    "| --- | --- |",
+    `| The sum of all the terms we care about | $$S = ${terms}$$ |`,
+    "",
+    "$$",
+    `T = ${terms} \\tag{1}`,
+    "$$",
+    "",
+  ].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-cases.md");
+  await waitForPagination(page);
+
+  const measured = await page.evaluate(() => {
+    const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();
+    const right = (el: Element) =>
+      Math.max(...Array.from(el.querySelectorAll(".katex-html > .katex-base, .katex-html > .base")).map((piece) => piece.getBoundingClientRect().right));
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display"));
+    const cell = blocks.find((block) => block.closest("td"))!;
+    const tagged = blocks.find((block) => block.querySelector(".katex-tag, .tag"))!;
+    const tag = tagged.querySelector(".katex-tag, .tag")!.getBoundingClientRect();
+    return {
+      tableOver: document.querySelector("#paged-output table")!.getBoundingClientRect().right - column.right,
+      cellZoom: cell.style.zoom,
+      cellOverflow: cell.scrollWidth - cell.clientWidth,
+      cellRight: right(cell) - column.right,
+      taggedZoom: tagged.style.zoom,
+      tagGap: tag.left - right(tagged),
+      halfEm: parseFloat(getComputedStyle(tagged).fontSize) * 0.5 * Number(tagged.style.zoom),
+    };
+  });
+  expect(Number(measured.cellZoom), "the equation in the cell is fitted").toBeGreaterThan(0);
+  expect(measured.tableOver, "the table stays on the page").toBeLessThanOrEqual(1);
+  expect(measured.cellRight, "the equation in the cell stays on the page").toBeLessThanOrEqual(1);
+  expect(measured.cellOverflow).toBe(0);
+  expect(Number(measured.taggedZoom), "the tagged equation is fitted").toBeGreaterThan(0);
+  expect(measured.tagGap, "the body ends half an em before its tag").toBeGreaterThanOrEqual(measured.halfEm - 0.5);
+});
+
+test("Download PDF keeps a table with a fitted equation laid out as the preview draws it (#424)", async ({ page }) => {
+  // The capture drew the equation at its unscaled layout width under a scale transform. A table
+  // cell sizes itself from that width, so the equation column took the sheet and the other
+  // column collapsed to a word per line, pushing everything after the table down the page.
+  test.setTimeout(240_000);
+  const doc = [
+    "| Name | Equation |",
+    "| --- | --- |",
+    `| The sum of all the terms we care about | $$S = ${terms}$$ |`,
+    "",
+    "Between.",
+    "",
+  ].join("\n");
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-table.md");
+  await waitForPagination(page);
+
+  const bands = await page.evaluate(() => {
+    const sheet = document.querySelector(".pagedjs_page")!.getBoundingClientRect();
+    const v = (rect: DOMRect) => ({ v0: (rect.top - sheet.top) / sheet.height, v1: (rect.bottom - sheet.top) / sheet.height });
+    const math = document.querySelector<HTMLElement>("#paged-output td [data-mdv-math-fit] .katex")!.getBoundingClientRect();
+    const between = Array.from(document.querySelectorAll("#paged-output p")).find((p) => p.textContent === "Between.")!;
+    return { math: v(math), between: v(between.getBoundingClientRect()) };
+  });
+  const preview = await page.locator(".pagedjs_page").first().screenshot();
+
+  const downloading = page.waitForEvent("download", { timeout: 200_000 });
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const path = test.info().outputPath("wide-math-table.pdf");
+  await (await downloading).saveAs(path);
+  const raster = readRasterPdf(await readFile(path))[0]!.png;
+
+  const [betweenPreview, betweenRaster] = await Promise.all([inkIn(page, preview, bands.between), inkIn(page, raster, bands.between)]);
+  expect(betweenPreview.top, "the preview draws the paragraph after the table").toBeGreaterThanOrEqual(0);
+  expect(Math.abs(betweenRaster.top - betweenPreview.top), "the paragraph after the table").toBeLessThanOrEqual(EDGE_TOLERANCE);
+  const [mathPreview, mathRaster] = await Promise.all([inkIn(page, preview, bands.math), inkIn(page, raster, bands.math)]);
+  expect(Math.abs(mathRaster.left - mathPreview.left), "left edge of the equation in its cell").toBeLessThanOrEqual(EDGE_TOLERANCE);
+  expect((mathRaster.right - mathRaster.left) / (mathPreview.right - mathPreview.left), "the cell equation's width").toBeGreaterThan(0.95);
+});
+
+test("several wide equations in one table are fitted together, and numbered environments are left alone (#424 review)", async ({ page }) => {
+  // Fitting one equation at a time stalled whenever another wide equation held the table open
+  // (same column or same row), leaving every one unzoomed. A numbered environment's tag markup
+  // leaves 2 px of structural overflow that no zoom removes, so a strict overflow test shrank
+  // even E = mc^2 to an invisible size.
+  const doc = [
+    "| Name | Equation |",
+    "| --- | --- |",
+    `| First | $$A = ${terms}$$ |`,
+    `| Second | $$B = ${terms}$$ |`,
+    "",
+    "| Left | Right |",
+    "| --- | --- |",
+    `| $$C = ${terms}$$ | $$D = ${terms}$$ |`,
+    "",
+    "$$",
+    "\\begin{equation} E = mc^2 \\end{equation}",
+    "$$",
+    "",
+    "$$",
+    "\\begin{aligned} x &= 1 \\\\ y &= 2 \\end{aligned}",
+    "$$",
+    "",
+    '<table><tr><td>Outer label with several words in it</td><td><table><tr><td>Inner</td><td>',
+    "",
+    `$$F = ${terms}$$`,
+    "",
+    "</td></tr></table></td></tr></table>",
+    "",
+  ].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-tables.md");
+  await waitForPagination(page);
+
+  const measured = await page.evaluate(() => {
+    const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();
+    const outerTables = Array.from(document.querySelectorAll<HTMLElement>("#paged-output table")).filter((t) => !t.parentElement?.closest("table"));
+    const display = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display")).find((block) => block.textContent?.includes(name))!;
+    return {
+      tablesOver: outerTables.map((table) => table.getBoundingClientRect().right - column.right),
+      zooms: Object.fromEntries(["A", "B", "C", "D", "F"].map((name) => [name, display(`${name}=`).style.zoom])),
+      numbered: display("E=mc").style.zoom,
+      aligned: display("xy").style.zoom,
+    };
+  });
+  expect(measured.tablesOver, "every table stays on the page").toHaveLength(3);
+  for (const over of measured.tablesOver) expect(over).toBeLessThanOrEqual(1);
+  for (const [name, zoom] of Object.entries(measured.zooms)) {
+    expect(Number(zoom), `equation ${name} is fitted, not left full size`).toBeGreaterThan(0.1);
+    expect(Number(zoom), `equation ${name} is fitted`).toBeLessThan(1);
+  }
+  expect(measured.numbered, "a short numbered equation is not zoomed").toBe("");
+  expect(measured.aligned, "a short aligned block is not zoomed").toBe("");
+});
+
+test("a tall table of wide equations is fitted within the layout budget (#424 review)", async ({ page }) => {
+  // Moving one equation a step at a time cost a layout per row each round, so a reference
+  // table of a few dozen wide equations ran out of budget and was left entirely unzoomed.
+  const rows = Array.from({ length: 50 }, (_, row) => `| R${row} | $$Q_{${row}} = ${terms} + ${terms}${" + y".repeat(row % 5)}$$ |`);
+  const doc = ["| Name | Equation |", "| --- | --- |", ...rows, ""].join("\n");
+  // Each fitting round lays out the table clone and reads its box; count those reads.
+  await page.addInitScript(() => {
+    const read = Element.prototype.getBoundingClientRect;
+    const w = window as unknown as { __tableBoxReads: number };
+    w.__tableBoxReads = 0;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.tagName === "TABLE") w.__tableBoxReads++;
+      return read.call(this);
+    };
+  });
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-tall-table.md");
+  await waitForPagination(page);
+  const tableBoxReads = await page.evaluate(() => (window as unknown as { __tableBoxReads: number }).__tableBoxReads);
+  // Fitting all 50 rows together takes a few dozen rounds (two reads each); a step per row
+  // would read the table well over a thousand times.
+  expect(tableBoxReads, "table layouts while fitting").toBeLessThan(200);
+
+  const measured = await page.evaluate(() => {
+    const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();
+    const tables = Array.from(document.querySelectorAll<HTMLElement>("#paged-output table"));
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display"));
+    return {
+      tablesOver: tables.map((table) => table.getBoundingClientRect().right - column.right),
+      zooms: blocks.map((block) => Number(block.style.zoom || "1")),
+    };
+  });
+  expect(measured.zooms.length, "every row's equation is drawn").toBeGreaterThanOrEqual(50);
+  for (const over of measured.tablesOver) expect(over, "the table stays on the page").toBeLessThanOrEqual(1);
+  for (const zoom of measured.zooms) {
+    expect(zoom, "each equation is fitted").toBeLessThan(1);
+    expect(zoom, "and still readable").toBeGreaterThan(0.1);
+  }
+});

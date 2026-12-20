@@ -306,6 +306,14 @@ function unzoomFittedMath(sheet: HTMLElement): void {
     for (const [property, value] of Object.entries(box)) block.style.setProperty(property, value, "important");
     block.style.setProperty("box-sizing", "border-box", "important");
     block.style.setProperty("height", `${footprint.height}px`, "important");
+    // In a table cell, pinned to the zoomed width too: a cell sizes itself from its content's
+    // layout width, and the equation below keeps its unscaled layout width (a transform does not
+    // shrink layout), which would widen the cell and reflow the whole table. A block outside a
+    // table already spans its column, so it keeps the width the preview gave it.
+    if (block.closest("td, th")) {
+      block.style.setProperty("width", `${footprint.width}px`, "important");
+      block.style.setProperty("max-width", `${footprint.width}px`, "important");
+    }
     block.style.setProperty("overflow", "visible", "important");
     equation.style.setProperty("width", `${drawn.width / zoom}px`, "important");
     equation.style.setProperty("max-width", "none", "important");
