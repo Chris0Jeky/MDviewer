@@ -27,6 +27,8 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
     stageResult: null as RecoveryStageResult | null,
     /** While set, ordinary (not last) stages wait for it: a slow write still in flight. */
     hold: null as Promise<void> | null,
+    /** While set, publishing an ordinary stage waits for it. */
+    commitHold: null as Promise<void> | null,
     closed: false,
     commitResult: null as RecoveryCommitResult | null,
     api: {
@@ -54,6 +56,7 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
         return { outcome: "staged", stage: nextStage };
       },
       commit: async (stage: number, publish: boolean): Promise<RecoveryCommitResult> => {
+        if (publish && host.commitHold && !host.closed) { const wait = host.commitHold; host.commitHold = null; await wait; }
         if (!pending || pending.id !== stage) return { outcome: "stale" }; // superseded: keep the newer one
         const { generation } = pending;
         pending = null;
@@ -312,6 +315,19 @@ describe("recovery writer (R3)", () => {
     expect(t.host.published).toHaveLength(1);
     expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
     expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
+  it("shows no pause when an ordinary publish is overtaken by the clean-exit generation", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    let release = (): void => {};
+    t.host.commitHold = new Promise<void>(resolve => { release = resolve; });
+    await vi.advanceTimersByTimeAsync(1_100); // staged and admitted; the publish is now waiting
+    await t.writer.finalize();
+    release();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(latest(t.host)).toEqual({ documents: [], carried: [] });
+    expect(t.conditions.some(condition => condition.kind === "paused")).toBe(false);
   });
 
   it("reports copies left from a failed deletion when recovery is turned back on", async () => {
