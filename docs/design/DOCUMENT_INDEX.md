@@ -10,8 +10,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
 - With an empty search box, documents newest first under day headings. Filters: **Reports and
   plans** (chosen by words in the file name or its folder: report, plan, audit, review and similar), **Unread**, **All**. A document
   written since the list was turned on is marked **New** until it is first opened, and any document is
-  marked **Changed** when its text changed after it was last opened. What was there before counts
-  as read; **Mark all as read** moves that line to now.
+  marked **Changed** when its text changed after it was last opened. The reader's own writes (Save,
+  Save As and the actionable controls) count as opening it, so they mark nothing. What was there
+  before counts as read; **Mark all as read** moves that line to now.
 - With words in the box, the best matches and the line that matched.
 - It is **off until the reader turns it on**. Turning it off, or **Clear library**, deletes the
   index. The reader chooses the folders by pinning them.
@@ -30,6 +31,8 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    when the panel is shown more than ten minutes after the last walk or after the OS reported lost
    notices, and every ten minutes while the panel stays on screen. Windows does not report every
    lost notice (its notice buffer can overflow without a signal), so the walk on time is what catches up.
+   Pinning or unpinning a single file does not start a walk: only folders are indexed. A clone whose
+   `origin` changed is compared with other clones again at the next walk, although its files did not change.
 4. **Each document once.** Files with the same text are one document. Two clones of one repository
    (same `origin`) show the newest version of each file, in the list and in a search; a copy outside those clones
    stays listed whatever its version. Git dates every file it writes by the checkout, so a file git
@@ -54,13 +57,18 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    files out of the list and the search at once (another pinned copy then stands for a document)
    and removes their words at the walk it starts.
 6. **The webview sends no path.** Results carry opaque library ids and open through
-   `library_open`. An id opens only while its file is a library entry or really inside a pinned
+   `library_open`. Each result also carries its display path, which the panel shows and never sends back. An id opens only while its file is a library entry or really inside a pinned
    folder (compared after links and junctions are resolved). Git's own files are read only when no
    folder between the checkout's `.git` and the file is a link or junction.
    Titles, names and snippets reach the page through `textContent`.
-7. **Derived and disposable.** An index that cannot be opened, or one from another schema, is
-   rebuilt. Damage found later is reported; turning the list off and on rebuilds it. A rebuild
-   counts everything as read.
+7. **Derived and disposable.** When the indexer opens the file, it is deleted and rebuilt if SQLite
+   reports it as damaged or not a database, or if it was written for another schema version. The
+   exception is the version before, whose hashes covered only a file's first 2 MB: its files of
+   2 MB or more are read again at the next walk, and what was read stays read. Damage
+   found later, while listing or searching, is reported and not repaired; turning the list off and on
+   rebuilds it. A rebuild counts everything as read. The indexer's writes take the write lock when
+   they begin, so **Mark all as read** waits for a batch and never stops the indexer. A thread that
+   cannot be started is reported as a failed list, not as indexing.
 
 ## Speed budget
 
@@ -124,4 +132,6 @@ changed file, because it writes a segment per commit.
   checkout that is behind its remote shows its older text.
 - The OS refuses to eject a removable drive while a pinned folder on it is being watched.
 - A renamed folder, or one moved to the Recycle Bin, is noticed at the next full check, not at once.
-- Only the first 2 MB of a file are indexed.
+- Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
+  document changed; past that, only a change of the file's size does.
+- A read document renamed or moved outside MDviewer is a new path, so it is marked **New**.

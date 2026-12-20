@@ -77,10 +77,12 @@ pub(crate) fn patch_file(
 
 #[tauri::command]
 pub(crate) async fn patch_document(
+    app: tauri::AppHandle,
     state: State<'_, DesktopState>,
     token: String,
     patches: Vec<Patch>,
 ) -> Result<PatchResult, String> {
+    let epoch = state.epoch();
     let Some(token) = Token::parse(&token) else {
         return Ok(failed("revoked"));
     };
@@ -93,6 +95,7 @@ pub(crate) async fn patch_document(
     let Some(path) = lock().get(&token).map(|binding| binding.path.clone()) else {
         return Ok(failed("revoked"));
     };
+    let written = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || patch_file(&path, &patches))
         .await
         .map_err(|_| "The change could not be saved.".to_string())?;
@@ -117,10 +120,11 @@ pub(crate) async fn patch_document(
     binding.eol_state = EolState::from_text(&text);
     binding.eol = binding.eol_state.eol();
     binding.generation += 1;
-    Ok(PatchResult::Saved {
-        generation: binding.generation,
-        text,
-    })
+    let generation = binding.generation;
+    drop(registry);
+    // The reader's own change is not news to the Documents panel (#414), as for Save.
+    crate::commands::library::remember(&app, [written], epoch);
+    Ok(PatchResult::Saved { generation, text })
 }
 
 #[cfg(all(test, windows))]
