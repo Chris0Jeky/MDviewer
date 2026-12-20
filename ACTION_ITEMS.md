@@ -44,7 +44,7 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 - **2026-12-20 (owner Q&A)** — The owner confirmed **AI-9 is done** (`production` environment set up) and
   decided **1.0 ships unsigned** (#169 signing). Crash recovery R3
-  ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) gets an independent review, then merges; no
+  ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) passed two independent reviews and merged as `4b02379`; no
   Windows release is cut with R3 unless R4 (restore) is in it. The inbox question on search by meaning was
   answered **"Start it now"** in chat; the agent-hq decision record still needs that answer (this list is
   generated from it). **OPEN owner items: AI-14** (create the QA account; until then no native check runs on

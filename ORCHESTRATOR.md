@@ -6,7 +6,7 @@
 > **OWNER DECISIONS - 2026-12-20 (Q&A in chat).** AI-9 is done. 1.0 ships unsigned (#169 signing decided).
 > Search by meaning (`mdviewer-meaning-search-20261219`): **start it now**, beginning with the lighter setup and
 > Google's licence terms, as an optional extra, off by default; the agent-hq record still needs this answer.
-> Crash recovery R3 (#446) merges after an independent review; no Windows release carries R3 without R4. A failed
+> Crash recovery R3 (#446) merged as `4b02379` after independent review; R4 (restore) is next for #197; no Windows release carries R3 without R4. A failed
 > recovery write stays paused until Retry. **Open owner item: AI-14** only.
 
 > **PREVIOUS CHECKPOINT - 2026-12-19 (Documents panel merged).** Read from GitHub and git on 2026-12-19. **Main**
