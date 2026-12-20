@@ -133,9 +133,9 @@ jobs:
     needs: [e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # This environment's branch policy and reviewers are the control: a
-    # branch-local workflow can edit away shell guards. Keep AI-9 open until
-    # the operator configures the environment; never use repository secrets.
+    # This environment's main-only branch policy is the control: a branch-local
+    # workflow can edit away shell guards. Credentials are environment secrets,
+    # never repository secrets. A required reviewer, while set, gates each upload.
     environment: production
     steps:
       - uses: actions/checkout@v7
@@ -164,13 +164,30 @@ jobs:
             echo "::error::Missing production environment secret CLOUDFLARE_ACCOUNT_ID. Setup: docs/DEPLOYMENT.md 'Automated deploy'."
             exit 1
           }
+      # The concurrency queue does not guarantee order, and an old run can be re-run: upload
+      # only if this run's commit is still main's head, so an older build never replaces a newer one.
+      - name: Skip unless this commit is still main's head
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not uploading $GITHUB_SHA: main is now at $head, whose own run deploys it."
+          fi
       - name: Upload tested dist/ to the mdviewer Pages project
+        if: ${{ steps.current.outputs.latest == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         # Upgrade the established Wrangler pin separately, with the runbook.
         run: npm exec --yes wrangler@4.114.0 -- pages deploy deployment-artifact/dist --project-name mdviewer --branch main
       - name: Confirm Cloudflare recorded this SHA as the newest main deployment
+        if: ${{ steps.current.outputs.latest == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
