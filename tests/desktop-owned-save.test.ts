@@ -44,7 +44,7 @@ async function workspaceWith(batch: OpenBatch) {
   await vi.waitFor(() => expect(document.getElementById("reader-document")!.textContent).toBe(batch.documents[0]!.text));
   const store = new DocStore();
   const app = { store, settings: { viewMode: "split" }, exportState: { busy: false },
-    flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
+    flushRender: vi.fn(async () => {}), invalidateRender: vi.fn(), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
     focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
     onSettingsChange: vi.fn(() => () => {}) };
   boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
@@ -126,12 +126,15 @@ describe("desktop owned Save", () => {
     boundary.saveDocumentAs.mockResolvedValueOnce(saved("plan.md", 0, "b".repeat(32)));
     press({ shiftKey: true, key: "S" });
     await vi.waitFor(() => expect(notice()).toBe("Saved plan.md."));
+    expect(app.invalidateRender, "a new folder repaginates for its local images").toHaveBeenCalledOnce();
     expect(app.store.active!.name).toBe("plan.md");
     expect(option()).toBe("plan.md");
     app.store.updateText(app.store.active!.id, "draft 2");
     boundary.saveDocument.mockResolvedValueOnce(saved("plan.md", 1, "b".repeat(32)));
     press({});
     expect(boundary.saveDocument).toHaveBeenCalledWith("b".repeat(32), 0, "draft 2", false);
+    await new Promise(resolve => setTimeout(resolve, 0)); // the mocked save settles in microtasks
+    expect(app.invalidateRender, "a save in place keeps the folder and the pages").toHaveBeenCalledOnce();
   });
 
   it("Save As from .csv to .tsv re-renders the readable view (the delimiter follows the extension)", async () => {

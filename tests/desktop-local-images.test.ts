@@ -60,11 +60,20 @@ describe("LocalImages", () => {
     expect(images(root)[2]!.alt).toBe("3.png was not loaded: this document shows too many local images");
   });
 
-  it("caps the bytes one owner holds", async () => {
-    const loader = new LocalImages(async () => new ArrayBuffer(10), 100, 10);
+  it("caps the bytes one owner holds, never overshooting with the last image", async () => {
+    const read = vi.fn(async () => new ArrayBuffer(6));
+    const loader = new LocalImages(read, 100, 10);
     const root = page("1.png", "2.png");
     await loader.fill(root, "doc");
+    // 6 + 6 would pass the 10-byte budget: the second is refused after its read, before any URL.
+    expect(read).toHaveBeenCalledTimes(2);
     expect(images(root).map(image => image.getAttribute("src"))).toEqual(["blob:image-1", null]);
+    expect(images(root)[1]!.alt).toBe("2.png was not loaded: this document shows too many local images");
+    expect(created).toBe(1);
+    // An image that still fits the rest of the budget loads.
+    read.mockResolvedValueOnce(new ArrayBuffer(4));
+    await loader.fill(page("3.png"), "doc");
+    expect(created).toBe(2);
   });
 
   it("stops touching the page once a newer render owns it", async () => {

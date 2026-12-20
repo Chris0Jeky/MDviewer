@@ -58,6 +58,11 @@ export class LocalImages {
           continue;
         }
         if (stale()) return; // A newer render owns the DOM now.
+        if (bytes.byteLength > this.maxBytes - this.bytesHeld) {
+          // Held bytes never pass the budget, not even by the last image (up to 20 MB).
+          image.alt ||= `${src} was not loaded: this document shows too many local images`;
+          continue;
+        }
         this.bytesHeld += bytes.byteLength;
         this.urls.set(key, URL.createObjectURL(new Blob([bytes], { type })));
       }
