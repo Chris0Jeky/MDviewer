@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Only the bundled reader can receive selected documents, save them in place through their capability tokens, and open explicitly clicked web links.",
+  "description": "Only the bundled reader can receive selected documents, save them in place through their capability tokens, keep recovery copies of unsaved edits in the app's own recovery folder while that setting is on, and open explicitly clicked web links.",
   "windows": [
     "main"
   ],
@@ -43,6 +43,10 @@
     "allow-search-turn",
     "allow-search-documents",
     "allow-search-snippets",
-    "allow-search-mark-read"
+    "allow-search-mark-read",
+    "allow-recovery-setting",
+    "allow-recovery-start",
+    "allow-recovery-stage",
+    "allow-recovery-publish"
   ]
 }

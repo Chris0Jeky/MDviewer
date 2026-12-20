@@ -10,10 +10,10 @@
 //! hiding the others. Writing and deleting need a [`RecoveryLock`], an exclusive lock on the
 //! directory, so a second process can never write or delete under the first.
 //!
-//! R1 is not reachable from the product: no Tauri command, capability or frontend uses it,
-//! so nothing is persisted until R3 wires it behind the setting. Retention is never
-//! automatic: entries carry their snapshot time and are deleted only on request.
-#![allow(dead_code)] // R1: exercised only by `cargo test` until R3 adds the commands.
+//! The Tauri commands in `commands/recovery.rs` (slice R3) drive it behind the **Keep recovery
+//! copies of unsaved edits** setting: a generation is staged, the webview's admission policy
+//! decides whether it still stands, and only then is it published or abandoned. Retention is
+//! never automatic: entries carry their snapshot time and are deleted only on request.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -44,6 +44,9 @@ const PAYLOAD_PREFIX: &str = "p-";
 const PAYLOAD_SUFFIX: &str = ".bin";
 const TEMP_PREFIX: &str = "manifest.tmp-";
 
+// The variants' details are diagnostics (Debug, the tests): the commands map each error to a
+// fixed code and never show a path, name or text to the webview.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum RecoveryError {
     /// Another process (or another handle in this one) holds the directory lock.
@@ -213,11 +216,35 @@ pub struct Written {
 /// could not finish is reported in [`Written::leftovers`]. Old files are collected only when
 /// the previous manifest was valid (or there was none): after a damaged one, nothing is known
 /// to be unreferenced, so its files stay until [`delete_all`].
+#[cfg(test)]
 pub fn write_generation(
     lock: &RecoveryLock,
     entries: &[EntryInput<'_>],
 ) -> Result<Written, RecoveryError> {
-    let (staged, previous) = stage_payloads(lock, entries)?;
+    let staged = stage(lock, entries)?;
+    publish(lock, staged)
+}
+
+/// A generation whose payloads are written and flushed but not yet published. Hand it to
+/// [`publish`] or [`abandon`]; until then [`enumerate`] still returns the previous generation.
+#[derive(Debug)]
+pub struct Staged {
+    generation: u64,
+    entries: Vec<ManifestEntry>,
+    previous: ManifestState,
+}
+
+impl Staged {
+    /// True when the generation keeps nothing.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Publish a staged generation atomically and durably, then remove the files the previous one
+/// used (see [`write_generation`] for what each result means).
+pub fn publish(lock: &RecoveryLock, staged: Staged) -> Result<Written, RecoveryError> {
+    let previous = staged.previous.clone();
     let generation = publish_manifest(lock, staged)?;
     let leftovers = match previous {
         ManifestState::Valid { .. } | ManifestState::Empty => collect_garbage(lock),
@@ -229,16 +256,24 @@ pub fn write_generation(
     })
 }
 
-/// A generation whose payloads are written and flushed but not yet published.
-struct Staged {
-    generation: u64,
-    entries: Vec<ManifestEntry>,
+/// Drop a staged generation without publishing it: its payloads are removed and the previous
+/// generation stays the one enumerated. Returns the names that could not be removed.
+pub fn abandon(lock: &RecoveryLock, staged: Staged) -> Vec<String> {
+    let mut left = Vec::new();
+    for entry in staged.entries {
+        let path = lock.dir().join(&entry.file);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => left.push(entry.file),
+        }
+    }
+    left
 }
 
-fn stage_payloads(
-    lock: &RecoveryLock,
-    entries: &[EntryInput<'_>],
-) -> Result<(Staged, ManifestState), RecoveryError> {
+/// Write and flush a generation's payloads without publishing it. Every bound is checked before
+/// anything is written, and a manifest of an unknown version is never written over.
+pub fn stage(lock: &RecoveryLock, entries: &[EntryInput<'_>]) -> Result<Staged, RecoveryError> {
     let dir = lock.dir();
     refuse_linked_dir(dir)?;
     // A newer build's manifest (a rollback) is left alone with all of its payloads.
@@ -286,12 +321,23 @@ fn stage_payloads(
     let mut staged = Vec::with_capacity(entries.len());
     for entry in entries {
         let file = format!("{PAYLOAD_PREFIX}{}{PAYLOAD_SUFFIX}", random_hex()?);
-        let mut out = OpenOptions::new()
+        let written = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(dir.join(&file))?;
-        out.write_all(entry.source)?;
-        out.sync_all()?;
+            .open(dir.join(&file))
+            .and_then(|mut out| {
+                out.write_all(entry.source)?;
+                out.sync_all()
+            });
+        if let Err(error) = written {
+            // Never leave a half-staged generation's payloads behind.
+            let _ = fs::remove_file(dir.join(&file));
+            for done in &staged {
+                let done: &ManifestEntry = done;
+                let _ = fs::remove_file(dir.join(&done.file));
+            }
+            return Err(error.into());
+        }
         staged.push(ManifestEntry {
             id: entry.id.to_owned(),
             name: entry.name.to_owned(),
@@ -301,13 +347,11 @@ fn stage_payloads(
             sha256: hex(&Sha256::digest(entry.source)),
         });
     }
-    Ok((
-        Staged {
-            generation,
-            entries: staged,
-        },
+    Ok(Staged {
+        generation,
+        entries: staged,
         previous,
-    ))
+    })
 }
 
 fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, RecoveryError> {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recovery-setting"
+description = "Enables the recovery_setting command without any pre-configured scope."
+commands.allow = ["recovery_setting"]
+
+[[permission]]
+identifier = "deny-recovery-setting"
+description = "Denies the recovery_setting command without any pre-configured scope."
+commands.deny = ["recovery_setting"]

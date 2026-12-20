@@ -89,6 +89,8 @@ struct DesktopState {
     library: commands::library::LibrarySlot,
     /// The document index's thread and connection, made when the Documents panel is first shown.
     search: commands::search::SearchSlot,
+    /// Crash recovery (#197): the directory lock, epoch and staged generation of this process.
+    recovery: commands::recovery::RecoverySlot,
     /// Bumped when a webview page (re)load clears every binding. In-flight commands capture it
     /// on entry and drop results (tokens, watcher follows, session writes) from an older page.
     epoch: AtomicU64,
@@ -219,7 +221,11 @@ fn main() {
             commands::search::search_turn,
             commands::search::search_documents,
             commands::search::search_snippets,
-            commands::search::search_mark_read
+            commands::search::search_mark_read,
+            commands::recovery::recovery_setting,
+            commands::recovery::recovery_start,
+            commands::recovery::recovery_stage,
+            commands::recovery::recovery_publish
         ])
         .setup(|app| {
             let emitter = app.handle().clone();

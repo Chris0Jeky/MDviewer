@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recovery-publish"
+description = "Enables the recovery_publish command without any pre-configured scope."
+commands.allow = ["recovery_publish"]
+
+[[permission]]
+identifier = "deny-recovery-publish"
+description = "Denies the recovery_publish command without any pre-configured scope."
+commands.deny = ["recovery_publish"]

@@ -110,7 +110,7 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     // Payloads written and flushed, then the process stops before publishing.
-    let (staged, _) = stage_payloads(
+    let staged = stage(
         &lock,
         &[entry("a", "a.md", b"lost"), entry("b", "b.md", b"lost too")],
     )
@@ -476,7 +476,7 @@ fn delete_all_removes_committed_and_temporary_files_and_verifies() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"a"), entry("b", "b.md", b"b")]).unwrap();
-    stage_payloads(&lock, &[entry("c", "c.md", b"c")]).unwrap();
+    stage(&lock, &[entry("c", "c.md", b"c")]).unwrap();
     fs::write(dir.join(format!("{TEMP_PREFIX}9")), b"partial").unwrap();
     delete_all(&lock).unwrap();
     assert!(listing(&dir).is_empty());

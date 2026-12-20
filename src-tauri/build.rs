@@ -33,6 +33,10 @@ fn main() {
             "search_documents",
             "search_snippets",
             "search_mark_read",
+            "recovery_setting",
+            "recovery_start",
+            "recovery_stage",
+            "recovery_publish",
         ]),
     ))
     .expect("failed to prepare the desktop application");
