@@ -335,7 +335,7 @@ Explicitly out of scope for now; revisit only after P1–P3 land.
 
 1. Preserve the shipped no-slice, sanitization, edit-ownership and export-lifetime contracts.
 2. Keep the shipped Windows Save/Save As (#196: S1a #226, S1b #231) conflict-safe as new document kinds arrive.
-3. Implement and fault-test the reviewed opt-in recovery design (#197, parked), coordinated with file identity, revocation and storage limits.
+3. Implement and fault-test the reviewed recovery design (#197; owner decisions 2026-12-20: approved, on by default with a one-time notice), coordinated with file identity, revocation and storage limits.
 4. Qualify cancellation (#201, implemented; human and second-engine acceptance open) and improve measured authoring bottlenecks (#202). Keep representative native acceptance and efficiency evidence in #169.
 5. Resolve the remaining ledger-backed follow-ups in [Future work](FUTURE_WORK.md), including Unicode IDs, the upstream SDK issue and the explicitly deferred pagination trade-off.
 6. Keep P4 options, canonical-host selection and human release/deployment decisions explicit; do not infer their completion from green CI.

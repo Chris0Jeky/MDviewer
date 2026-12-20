@@ -42,8 +42,10 @@ Only a summary; RECOVERY.md has the authoritative text.
 - **How often:** after 1 s idle, no more than once per 5 s, at least every 30 s while
   typing continues. One writer and one pending latest state.
 - **Limits:** 32 documents, 25,000,000 source bytes per generation, 80 MiB on disk.
-- **Opt-in:** **Keep local recovery copies**, off by default. While it is off, no
-  recovery code runs and no document bytes are written.
+- **Setting:** **Keep local recovery copies**. The contract drafted it off by default.
+  The owner decided on 2026-12-20 that it is **on by default** with a one-time notice
+  (see [Owner decisions](#owner-decisions-2026-12-20)). While it is off, no recovery code
+  runs and no document bytes are written.
 - **Privacy:** local only, never on the network or in telemetry. No paths or tokens are
   stored. A clean exit leaves only entries the user has not yet decided on from an earlier
   crash; turning the setting off deletes the directory and verifies the deletion.
@@ -90,7 +92,8 @@ these are the same document.
   reopened file with the title `notes.md (recovered)`, unbound and dirty.
 - Comparing the two is the user's job, possibly helped later by a diff command. This
   keeps the no-paths rule.
-- Owner question 3 asks whether to store a one-way pairing token instead.
+- Owner decision 3 (2026-12-20) confirmed this: two documents, no paths or path-derived
+  tokens stored.
 
 Order at start-up: session restore runs first, as today, and does not wait for recovery.
 Recovery discovery runs asynchronously afterwards and only shows the offer. Reader
@@ -183,13 +186,14 @@ second review lens.
    maximum), epochs, document generations and the save/discard/close, Undo Close re-admission and
    clean-exit (carry undecided entries) transitions as a
    pure module with an injected clock. No I/O.
-3. **R3: setting, consent and writer.** The setting with the RECOVERY.md wording, the
-   Tauri commands, the lock, writer wiring behind the setting, and deletion on disable
-   and on clean exit.
+3. **R3: setting, notice and writer.** The setting, on by default, in Settings and the
+   command palette, with the one-time notice (owner decisions 1 and 2), the Tauri
+   commands, the lock, writer wiring behind the setting, and deletion on disable and on
+   clean exit.
    - Ships together with the privacy and operating-contract updates (`AGENTS.md`,
      `CLAUDE.md`, IMPLEMENTATION_SPEC, `docs/WINDOWS_DESKTOP.md`, AGENT_INDEX), because
      this is the first slice that can write document bytes.
-   - Requires owner approval of questions 1 and 2.
+   - Owner questions 1 and 2 were decided on 2026-12-20; R3 is unblocked by them.
 4. **R4: restore UX**, discovery and the seven-day flag.
 5. **R5: two-process crash tests on Windows and measurement** on #202's workloads, then
    acceptance. These run under the QA account (AI-14) or in Sandbox, never on the
@@ -235,27 +239,38 @@ second review lens.
 store landed, unreachable"). No privacy-contract change, because nothing can write in
 the product yet.
 
-## Open questions for the owner
+## Owner decisions (2026-12-20)
 
-1. **Approve the exception.** Opt-in recovery means writing unsaved document text to
-   disk. That is the first exception to "document content is never stored by the app"
-   (`AGENTS.md`, `CLAUDE.md`). R1 and R2 can land without it; R3 cannot.
-2. **Setting and consent wording.** Where the setting lives (command palette and
-   Settings) and the exact consent sentence. The draft is the RECOVERY.md text: "writes
-   unsaved document content and names to this Windows account's local application-data
-   folder … may be readable by the account, administrators or backup tools".
-3. **Pairing a recovered copy with the reopened file.** The options are to show them as
-   two documents (proposed, no paths stored), or to store a one-way keyed hash of the
-   path so the offer can say "unsaved edits to the file that was reopened". The hash
-   still links a recovery entry to a path for anyone who holds the key and the path.
-4. **Retention.** A seven-day reminder with nothing deleted automatically (contract), or
-   automatic deletion after N days.
-5. **Bounds and timing.** Are 32 documents, 25 MB, 80 MiB and the 1 s / 5 s / 30 s
-   intervals right for how you work, or should R5's measurements set them?
-6. **Uninstall.** Should the uninstaller delete the recovery folder by default, ask, or
-   keep it? The contract only requires that uninstall says which.
-7. **Readable data kinds.** Include edited JSON, YAML, CSV and similar files, or only
-   Markdown and plain text, in the first release?
+The owner answered the seven open questions in a Q&A session on 2026-12-20. Where a
+decision differs from RECOVERY.md, the decision wins and R3 updates RECOVERY.md with it.
+
+1. **The exception is approved, on by default.** Crash recovery may write unsaved
+   document text to this Windows account's local application data. The setting is on by
+   default, for new installs and for upgrades. This replaces RECOVERY.md's "off by
+   default", its "first-run off" proof item and its rule that a reinstall cannot enable
+   recovery from an old settings file: recovery is on after any install unless the user
+   turned it off. The rest of the contract is unchanged. While the setting is off, no
+   recovery code runs and nothing is written. Turning it off deletes the directory and
+   verifies the deletion. The web/PWA stores no content.
+2. **Setting, wording and notice.** The switch lives in Settings and in the command
+   palette. Because the setting starts on, nobody is asked first. Instead, a one-time,
+   non-modal notice appears the first time a document has unsaved edits after the
+   update. It never blocks typing, and it offers **Turn off** and **OK**. The notice and
+   the setting's description use this sentence:
+   "MDviewer will save copies of your unsaved edits to this Windows account so you can
+   get them back after a crash. Anyone or anything that can read this account's files,
+   including administrators and backup tools, could read them. Nothing is sent anywhere."
+3. **Pairing: two documents, no paths.** A recovered copy opens beside the reopened file
+   as `name (recovered)`, unbound and dirty. No path or path-derived token is stored.
+4. **Retention: the seven-day reminder** from the contract. Undecided entries are flagged
+   after seven days, and nothing is deleted automatically.
+5. **Bounds: the draft numbers** (32 documents, 25,000,000 bytes per generation, 80 MiB
+   on disk; 1 s / 5 s / 30 s) ship with R3. R5's measurements may change them.
+6. **Uninstall asks.** The uninstaller asks whether to delete the recovery folder or keep
+   it, and says where it is if kept.
+7. **Readable data kinds are included.** The first release covers Markdown, plain text
+   and every readable data kind the editor can change (JSON, JSON Lines, YAML, TOML, CSV,
+   TSV).
 
 ## Verification for this draft
 

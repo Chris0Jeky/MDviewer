@@ -15,6 +15,13 @@ restore) are in the [implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md), a dr
 
 ## User contract
 
+> **Owner decisions, 2026-12-20:** recovery is approved and **on by default**, with a
+> one-time notice instead of a consent prompt. The uninstaller asks whether to keep the
+> folder. Readable data kinds are included. Paths are still never stored, and the
+> seven-day reminder stays. Where a decision differs from the text below, the decision
+> wins; R3 rewrites this section. The decisions and the notice wording are in
+> [RECOVERY_IMPLEMENTATION_PLAN.md](RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20).
+
 Offer a Windows-only setting **Keep local recovery copies**, off by default. The
 description must say that enabling it writes unsaved document content and names
 to this Windows account's local application-data folder; those copies may remain
