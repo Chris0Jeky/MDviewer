@@ -28,7 +28,7 @@ This workflow was written from the 1.0 preparation
 | 5. Merge | The owner | All of the above on the final head, aged at least three minutes (`AGENTS.md`) |
 | 6. Build and check | The owner's Windows PC, sections 1 to 3 of the checklist; the native smoke (a launch) in the separate QA account | The local build of the merge commit, its hashes and `SOURCE.txt` |
 | 7. Install-type QA | Agent QA in the separate Windows QA account (or Sandbox or a VM), section 4 | Results under its charter in [`qa/ACCEPTANCE.md`](qa/ACCEPTANCE.md), within the owner-state rule |
-| 8. Tag, release, deploy | The owner only, section 5 | The tag on the merge commit; deploy stays behind AI-9 |
+| 8. Tag, release, deploy | The owner only, section 5 | The tag on the merge commit; the merge to `main` deploys the web app automatically (`DEPLOYMENT.md`) |
 
 ### 1. Prepare (release worker)
 

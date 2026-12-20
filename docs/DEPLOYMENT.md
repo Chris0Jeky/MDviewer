@@ -134,13 +134,14 @@ ID `11256367413` (SHA-256
 all 230 files and full SOURCE revision. A second dry dispatch,
 [37076144920](https://github.com/Chris0Jeky/MDviewer/actions/runs/37076144920), also
 passed with live skipped and unchanged records; no live dispatch was made. This
-closes #120's dry-path acceptance, while AI-9 remains OPEN.
+closes #120's dry-path acceptance. (AI-9 stayed open until the first automatic live deploy;
+the owner closed it on 2026-12-20.)
 
 1. Dispatch the reviewed branch with `dry_run=true` and record the run URL and actual head SHA.
 2. Confirm the build/E2E and dry jobs pass, the live job is skipped, and the downloaded
    artifact ID, file inventory and `SOURCE.txt` identify that run's SHA.
 3. Confirm the run has no pending environment approvals and creates no new `production`
-   deployment record. Keep AI-9 open: a dry run does not satisfy its live-promotion gate.
+   deployment record. A dry run never counts as a live promotion.
 
 One-time operator setup (the credentials gate stays human — never commit these):
 
@@ -163,10 +164,11 @@ One-time operator setup (the credentials gate stays human — never commit these
      `CLOUDFLARE_ACCOUNT_ID` (Manage Account → Account ID). Keep them out of
      repository secrets: those are readable by a workflow on any branch, which the
      two controls above do not cover.
-3. Prove the dry path above (no secrets needed), then dispatch once live from `main`, approve
-   production and run the live smoke. AI-9 holds the first live automated upload until this
-   operator setup is complete; the established authenticated-maintainer direct-upload
-   fallback above remains available for an approved, verified build.
+3. Prove the dry path above (no secrets needed), then let a merge to `main` deploy and run the
+   live smoke. This setup is done: the first automatic upload (`491cca03`, 2026-12-20) passed
+   the live smoke and the owner closed AI-9 the same day, with no required reviewer. The
+   established authenticated-maintainer direct-upload fallback above remains available for an
+   approved, verified build.
 
 Upgrade the pinned Wrangler as a single reviewed change spanning the workflow and
 this runbook. Keep the direct-upload notes below: they remain the fallback when

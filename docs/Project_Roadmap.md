@@ -57,7 +57,7 @@ actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace re
 contract, speed budget and the measured case against meaning-based search for now are in
 [Document index](design/DOCUMENT_INDEX.md).
 
-**#169 and AI-6/AI-7/AI-8/AI-9 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; AI-9 and the #169 signing decision stay with the owner). Document contents remain in memory except explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
+**#169 and AI-6/AI-7/AI-8 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; the #169 signing decision stays with the owner). AI-9 closed on 2026-12-20 with the first automatic deploy. Document contents remain in memory except explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
 primitive. [Save / Save As](design/FILE_LIFECYCLE.md) and [optional recovery](design/RECOVERY.md) designs merged
 in #209; optional recovery storage has not shipped (#197 parked).
 
@@ -305,10 +305,10 @@ export paths.
   no approvals or new production records, same producer artifact ID/digest verified.
   Wrangler 4.114.0 and post-upload SHA confirmation
   remain pinned/documented in `docs/DEPLOYMENT.md` "Automated deploy". Production
-  promotion (the dispatch itself, plus the `production` environment's required
-  reviewers and main-only branch policy) and credentials (Cloudflare secrets scoped
-  to that environment) remain separate human gates, tracked as AI-9; the first live
-  run is the operator's proof step.
+  promotion is now automatic: every push to `main` deploys its head (owner decision
+  2026-12-20), behind the `production` environment's main-only branch policy and its
+  scoped Cloudflare secrets. AI-9 closed on 2026-12-20 after the first automatic upload
+  (`491cca03`) passed the live smoke.
 - **Blocked (MD2):** prepare canonical-origin metadata and base-path acceptance only after a hostname
   has been selected and ownership verified.
 - **Done (2026-09-27):** render/export and runtime-egress contracts re-proven —
