@@ -10,6 +10,8 @@ public static class Fg {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 }
 "@
+. (Join-Path $PSScriptRoot 'qa-account.ps1')
+Assert-QaAccount
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 $AE = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]

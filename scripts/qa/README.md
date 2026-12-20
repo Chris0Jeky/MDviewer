@@ -14,21 +14,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa/run-all.ps1 -Exe 
 | `writeback-check.ps1` | Toggle the first checkbox: one character changes; Undo restores the bytes |
 | `edit-check.ps1` | Edit opens an editor holding the source; the file is unchanged |
 | `data-check.ps1` | Open one data file: expected texts visible, problems line, file unchanged |
+| `qa-account.ps1` | Dot-sourced by every script that launches the app: refuses outside the QA account |
 
 Rules these scripts follow, and any new one must:
 
 - The owner's state follows the one rule in
   [`docs/WINDOWS_DESKTOP.md`, "Protect the owner's state"](../../docs/WINDOWS_DESKTOP.md#protect-the-owners-state).
-  `run-all.ps1` applies it: it runs only in the separate Windows QA account, marked by
-  `%USERPROFILE%\mdviewer-qa-account.txt`, and anywhere else exits 5 (`NOT_QA_ACCOUNT`) without
-  launching or changing anything. It never moves the owner's app data. It stops if an `mdviewer`
-  process is running (exit 3). In the QA account it clears `library.json`, `index.db`,
-  `index.db-wal` and `index.db-shm` (QA state) before and after the checks; a clear that fails, or
-  an app still running at the end, exits 6. A backup left in the temp folder by an older version of
-  the script, which moved the owner's files aside, is reported with `OUTSTANDING_BACKUP` (exit 4)
-  and never touched; an empty one is removed.
-- Launching many files in a row piles up restored tabs; use one launch per check and restore the
-  library between launches when adding checks.
+  Every script here that launches the app dot-sources `qa-account.ps1` and runs only in the
+  separate Windows QA account: `%USERPROFILE%\mdviewer-qa-account.txt` must exist and its first
+  line must be that account's user name. Anywhere else it exits 5 (`NOT_QA_ACCOUNT`) without
+  launching anything. **Agents never create, copy or edit that file**; only the owner does, in the
+  QA account (AI-14). None of these scripts moves, copies or deletes the owner's app data.
+- `run-all.ps1` exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed;
+  3 an `mdviewer` is running; 4 an older version of this script left the owner's state in the temp
+  folder (`OUTSTANDING_BACKUP`: reported for the owner, never touched; an empty leftover folder is
+  removed); 5 not the QA account; 6 QA state could not be cleared, or the app stayed open; 7 a
+  check failed or skipped (`CHECKS_FAILED` names them). In the QA account it clears
+  `library.json`, `index.db`, `index.db-wal` and `index.db-shm` (QA state) before and after the
+  checks.
+- Launching many files in a row piles up restored tabs; use one launch per check and clear the QA
+  state between launches when adding checks.
 - UI Automation timing is not a paint measurement: Chromium builds its accessibility tree only
   after the first query. Measure start-up inside the app, not with these scripts.
 

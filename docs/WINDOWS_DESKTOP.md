@@ -313,10 +313,15 @@ reader's `Settings` and the Pulseboard keys.
    to put it back afterwards: moving files aside cannot isolate the WebView2 profile, and a crash
    mid-run leaves the owner's library stranded. Where no such account or machine is available, the
    check is *not run*.
-3. **In the QA account** the app data is QA state. `scripts/qa/run-all.ps1` checks for the account's
-   marker file (`%USERPROFILE%\mdviewer-qa-account.txt`), refuses to run without it, and clears the QA
-   state before and after its checks. `scripts/desktop-smoke.ps1` has no such guard: the Windows Desktop
-   workflow runs it on a clean CI runner, and a local run belongs in the QA account too.
+3. **In the QA account** the app data is QA state. The account is marked by
+   `%USERPROFILE%\mdviewer-qa-account.txt`, whose first line is its own user name; the owner creates it
+   there once (AI-14), and **agents never create, copy or edit it**, because a marker on the owner's
+   account would let `run-all.ps1` clear the owner's library. Every script in `scripts/qa/` that launches
+   the app refuses without a matching marker; `run-all.ps1` also clears the QA state before and after
+   its checks. `scripts/desktop-smoke.ps1` has no such guard: the Windows Desktop workflow runs it on a
+   clean CI runner, and a local run belongs in the QA account too. Agents work in that account only in a
+   session the owner started there, on a build placed where that account can read it (for example
+   `C:\Users\Public\mdviewer-qa\`).
 
 ### UI Automation timing
 

@@ -2,6 +2,8 @@ param([string]$Exe, [string]$Doc, [string[]]$Expect = @())
 # Read-only native check: open one file, print the status text, which control types exist, and
 # whether each expected piece of text is visible. Skips if the app is already running.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+. (Join-Path $PSScriptRoot 'qa-account.ps1')
+Assert-QaAccount
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 $AE = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
