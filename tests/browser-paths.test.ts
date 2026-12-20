@@ -103,7 +103,10 @@ describe("link targets, images and the scan", () => {
     expect(isAgentData([".codex", "demo.srt"])).toBe(true);
     expect(isAgentData([".agent-harness", "demo.vtt"])).toBe(true);
     expect(isAgentData([".claude", "analysis.ipynb"])).toBe(true);
-    expect(isAgentData([".claude", "notes.ini"])).toBe(false);
+    expect(isAgentData([".claude", "notes.ini"])).toBe(true);
+    expect(isAgentData([".claude", "app.properties"])).toBe(true);
+    expect(isAgentData([".claude", ".env"])).toBe(false);
+    expect(isAgentData([".claude", "notes.svg"])).toBe(false);
     expect(isAgentData(["src", "index.ts"])).toBe(false);
   });
 

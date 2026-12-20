@@ -111,7 +111,7 @@ describe("browser host: open and save", () => {
     const batch = await host.open();
     expect(batch.documents.map(doc => doc.name)).toEqual(["b.md", "d.html", "e.ts", "f.patch"]);
     expect(batch.errors.map(error => error.name)).toEqual(["a.exe", "c.md"]);
-    expect(batch.errors[0]!.message).toContain("source code, diff, XML, subtitle and notebook");
+    expect(batch.errors[0]!.message).toContain("source code, diff, XML, subtitle, notebook and config");
   });
 
   it("charges decoded UTF-8 bytes rather than raw bytes across a batch", async () => {
@@ -224,7 +224,7 @@ describe("browser host: open and save", () => {
     expect(await host.saveDocumentAs(data.token!, "rows.csv", "a,b\n", false)).toMatchObject({ outcome: "saved", name: "rows.tsv" });
     expect(offered().types).toHaveLength(1);
     const accepted: string[] = offered().types[0].accept["text/plain"];
-    expect(accepted).toEqual(expect.arrayContaining([".tsv", ".html", ".htm", ".ts", ".py", ".diff", ".patch", ".xml", ".srt", ".vtt", ".ipynb"]));
+    expect(accepted).toEqual(expect.arrayContaining([".tsv", ".html", ".htm", ".ts", ".py", ".diff", ".patch", ".xml", ".srt", ".vtt", ".ipynb", ".env", ".ini", ".properties", ".conf"]));
   });
 
   it("refuses everything it can before the picker opens, so a refusal never follows a pick", async () => {

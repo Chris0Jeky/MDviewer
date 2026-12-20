@@ -26,7 +26,7 @@ const SKIPPED: [&str; 6] = ["node_modules", ".git", "target", "dist", "build", "
 const AGENT_FOLDERS: [&str; 3] = [".claude", ".codex", ".agent-harness"];
 
 /// A readable file the Library lists as agent data (Readable data D5, D7): one with a
-/// [`crate::file_policy::DATA_EXTENSIONS`] extension (data, text, HTML, source code, diff, XML, subtitles or notebooks) inside
+/// [`crate::file_policy::DATA_EXTENSIONS`] extension (data, text, HTML, source code, diff, XML, subtitles, notebooks or config) inside
 /// an agent folder anywhere in the project, or the project's root `.mcp.json`. Other readable
 /// files stay out; credential stores are excluded by name.
 pub fn is_agent_data(relative: &Path) -> bool {
@@ -1078,8 +1078,11 @@ mod tests {
             (".claude/projects/run.jsonl", "{}"),
             (".claude/hooks/guard.py", "pass"),
             (".claude/notes.diff", "--- a/x"),
+            (".claude/app.properties", "a = 1"),
+            (".claude/notes.ini", "a = 1"),
             (".codex/config.toml", "a = 1"),
             (".codex/scripts/run.ts", "export {};"),
+            (".codex/service.conf", "a = 1"),
             (".agent-harness/tier.json", "{}"),
             (".mcp.json", "{}"),
             ("data/config.json", "{}"),
@@ -1107,12 +1110,15 @@ mod tests {
             files,
             [
                 (".agent-harness/tier.json".to_string(), true),
+                (".claude/app.properties".to_string(), true),
                 (".claude/hooks/guard.py".to_string(), true),
                 (".claude/notes.diff".to_string(), true),
+                (".claude/notes.ini".to_string(), true),
                 (".claude/projects/run.jsonl".to_string(), true),
                 (".claude/settings.json".to_string(), true),
                 (".codex/config.toml".to_string(), true),
                 (".codex/scripts/run.ts".to_string(), true),
+                (".codex/service.conf".to_string(), true),
                 (".mcp.json".to_string(), true),
                 ("notes.md".to_string(), false),
             ]

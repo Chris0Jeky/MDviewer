@@ -1,0 +1,891 @@
+import { cellText, fence } from "./escape";
+import { budget, count, type Lens } from "./lens";
+import type { Problem, Readable, ReadableOptions } from "./types";
+
+/**
+ * `.env`, `.ini`, `.properties` and `.conf` files as readable key/value tables (READABLE_DATA.md,
+ * D7). Comments are counted in the overview, sections become headings, and each entry becomes
+ * one row of a Key/Value table. Entries whose key looks secret-bearing (a password, secret,
+ * token, API/access/private key, auth, credential, cookie, session id and similar) show their
+ * value inside a closed `<details>` disclosure, so the value stays masked until clicked. Keys,
+ * values, section names and problem messages are escaped with `cellText`, so data cannot create
+ * Markdown or HTML structure. Malformed lines are counted (the first 100 problems kept) and listed
+ * with line and column in a Problems section; a file with no valid entry shows the first problem
+ * and the raw text with secret-looking values redacted. `maxRecords` (default 500 entries) and the
+ * value budget bound stored entries and tables.
+ *
+ * `.env` accepts `KEY=value`, optional `export`, quoted values (including multiline quotes) and
+ * unquoted ` #` comments. `.properties` follows Java's line continuations (odd trailing
+ * backslashes), `=/:/space` separators and escapes (including `\uXXXX`). INI/conf accept
+ * `[section]` headings, comments and `=`, `:` or whitespace separators; values stay literal.
+ * Values holding a secret of their own (URL userinfo, a webhook path, a connection-string
+ * password; see `secretSpans`) are masked too. Problem messages never quote the line. Every
+ * scan over keys and values is linear, so a long key or value cannot stall the reader.
+ */
+
+const MAX_PROBLEMS = 100;
+
+type Format = "ENV" | "INI" | "Properties" | "Conf" | "Config";
+
+interface Entry { key: string; value: string; line: number }
+interface Section { name: string | null; line: number; entries: Entry[] }
+interface Parsed {
+  format: Format;
+  sections: Section[];
+  entries: number;
+  comments: number;
+  namedSections: number;
+  problems: Problem[];
+  problemCount: number;
+}
+
+function formatOf(fileName: string | undefined): Format {
+  const extension = /\.([^.\\/]+)$/.exec((fileName ?? "").toLowerCase())?.[1];
+  if (extension === "env") return "ENV";
+  if (extension === "properties") return "Properties";
+  if (extension === "conf") return "Conf";
+  if (extension === "ini") return "INI";
+  return "Config";
+}
+
+function unescapeKey(text: string): string {
+  return text.replace(/\\([:= ])/g, "$1");
+}
+
+const SECRET_TOKENS = new Set([
+  "pass", "pwd", "passwd", "password", "passphrase", "passcode",
+  "secret", "token", "credential", "credentials", "auth", "authorization", "authorisation",
+  "cookie", "cookies", "bearer", "jwt", "csrf", "xsrf", "dsn",
+  "sessionid", "apikey", "accesskey", "privatekey", "secretkey", "clientsecret",
+  "requirepass", "masterauth", "psk", "pat", "webhook",
+]);
+/** `*_KEY` names whose other tokens describe public or structural keys, not secret material. */
+const SAFE_KEY_QUALIFIERS = new Set([
+  "public", "sort", "primary", "foreign", "partition", "group", "cache", "lookup", "routing",
+  "shard", "label", "display", "map", "menu", "shortcut", "name", "type", "id", "format",
+  "length", "size", "description", "comment",
+]);
+
+const isUpper = (char: string): boolean => char >= "A" && char <= "Z";
+const isLowerOrDigit = (char: string): boolean => (char >= "a" && char <= "z") || (char >= "0" && char <= "9");
+
+/**
+ * `apiKey` → `api_Key`, `HTTPToken` → `HTTP_Token`, in one pass: a regex over an uppercase run
+ * (`/([A-Z]+)([A-Z][a-z])/`) backtracks quadratically on a long key.
+ */
+function splitCamel(key: string): string {
+  let out = "";
+  for (let index = 0; index < key.length; index++) {
+    const char = key.charAt(index);
+    if (index > 0 && isUpper(char)) {
+      const before = key.charAt(index - 1);
+      const after = key.charAt(index + 1);
+      if (isLowerOrDigit(before) || (isUpper(before) && after >= "a" && after <= "z")) out += "_";
+    }
+    out += char;
+  }
+  return out;
+}
+
+/** Secret-bearing key names, matched on lower-case tokens (camelCase is split first). */
+function isSecretKey(key: string): boolean {
+  const normalized = splitCamel(key).toLowerCase();
+  const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.some((token, index) => token === "session" && tokens[index + 1] === "id")) return true;
+  for (const token of tokens) {
+    if (SECRET_TOKENS.has(token)) return true;
+    if (/(?:password|passwd|passphrase|credential|authorization|authorisation)/.test(token)) return true;
+    if (/(?:password|passwd|passphrase|secret)$/.test(token)) return true;
+    if (/^(?:access|refresh|auth|api|id|session|bearer|oauth|csrf|xsrf|reset|verify|verification|invite|magic|app|secret|client|personal|private)token$/.test(token)) return true;
+    if (/^(?:api|access|private|secret|client|session|signing|encryption|encrypt|hmac|ssh|license|master|app|ssl|tls)key$/.test(token)) return true;
+  }
+  if (tokens.includes("key")) {
+    const others = tokens.filter(token => token !== "key");
+    if (others.length === 0) return true;
+    if (others.every(token => SAFE_KEY_QUALIFIERS.has(token))) return false;
+    return true;
+  }
+  return false;
+}
+
+const isSpace = (char: string): boolean => /\s/u.test(char);
+const isSchemeChar = (char: string): boolean =>
+  (char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || (char >= "0" && char <= "9") || char === "+" || char === "." || char === "-";
+const isLetter = (char: string): boolean => (char >= "a" && char <= "z") || (char >= "A" && char <= "Z");
+
+/** `word` (lower-case ASCII) at `at`, ignoring ASCII case. */
+function wordAt(text: string, at: number, word: string): boolean {
+  if (at + word.length > text.length) return false;
+  for (let index = 0; index < word.length; index++) {
+    if (text.charAt(at + index).toLowerCase() !== word.charAt(index)) return false;
+  }
+  return true;
+}
+
+/** Where a webhook URL's secret path starts, after one of these hosts and paths. */
+const WEBHOOK_PREFIXES = ["hooks.slack.com/", "discord.com/api/webhooks/", "discordapp.com/api/webhooks/"];
+/** Connection-string fields whose value is a password (`Server=x;Password=y`). */
+const CONNECTION_PASSWORDS = ["password", "pwd"];
+
+/**
+ * Spans of `text` that hold secrets inside a value, sorted and disjoint: the userinfo of a URL
+ * (`scheme://user:pass@host`, up to the last `@` before the host, so a password holding `/`, `?`,
+ * `#` or `@` is covered), the path of a Slack or Discord webhook, and a connection-string
+ * `Password=`/`Pwd=` field. Every scan moves forward or stays inside one `://` segment, so the
+ * work is linear in the text (regexes over a long run without `://` backtracked quadratically).
+ */
+function secretSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  // URL userinfo. Each "://" owns the text up to the next "://" or whitespace.
+  let scheme = text.indexOf("://");
+  while (scheme >= 0) {
+    const next = text.indexOf("://", scheme + 3);
+    let run = scheme;
+    while (run > 0 && isSchemeChar(text.charAt(run - 1))) run--;
+    while (run < scheme && !isLetter(text.charAt(run))) run++;
+    if (run < scheme) {
+      const start = scheme + 3;
+      let end = start;
+      let at = -1;
+      let firstStop = -1;
+      let firstColon = -1;
+      const limit = next < 0 ? text.length : next;
+      while (end < limit && !isSpace(text.charAt(end))) {
+        const char = text.charAt(end);
+        if (char === "@") at = end;
+        else if (char === ":" && firstColon < 0) firstColon = end;
+        else if ((char === "/" || char === "?" || char === "#") && firstStop < 0) firstStop = end;
+        end++;
+      }
+      // A `/`, `?` or `#` before any `:` starts the path: an `@` after it is in the path or
+      // query (`host/a?mail=x@y`), not userinfo.
+      const userinfo = at > start && (firstStop < 0 || firstStop > at || (firstColon >= 0 && firstColon < firstStop));
+      if (userinfo) spans.push([start, at]);
+    }
+    scheme = next;
+  }
+  scan: for (let index = 0; index < text.length; index++) {
+    for (const prefix of WEBHOOK_PREFIXES) {
+      if (!wordAt(text, index, prefix)) continue;
+      const start = index + prefix.length;
+      let end = start;
+      while (end < text.length && !isSpace(text.charAt(end)) && text.charAt(end) !== '"' && text.charAt(end) !== "'") end++;
+      if (end > start) spans.push([start, end]);
+      index = end;
+      continue scan;
+    }
+    const before = index === 0 ? " " : text.charAt(index - 1);
+    if (!(isSpace(before) || before === ";" || before === '"' || before === "'")) continue;
+    for (const field of CONNECTION_PASSWORDS) {
+      if (!wordAt(text, index, field)) continue;
+      let equals = index + field.length;
+      while (equals < text.length && (text.charAt(equals) === " " || text.charAt(equals) === "\t")) equals++;
+      if (text.charAt(equals) !== "=") continue;
+      let start = equals + 1;
+      while (start < text.length && (text.charAt(start) === " " || text.charAt(start) === "\t")) start++;
+      let end = start;
+      while (end < text.length && text.charAt(end) !== ";" && text.charAt(end) !== "\n") end++;
+      if (end > start) spans.push([start, end]);
+      index = end;
+      continue scan;
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+    else merged.push([span[0], span[1]]);
+  }
+  return merged;
+}
+
+/** A value that holds a secret of its own (URL userinfo, a webhook path, a connection-string password). */
+function hasValueSecret(value: string): boolean {
+  return secretSpans(value).length > 0;
+}
+
+/** Mask the secrets `secretSpans` finds in raw text. */
+function maskValueSecrets(text: string): string {
+  const spans = secretSpans(text);
+  if (!spans.length) return text;
+  let out = "";
+  let at = 0;
+  for (const [start, end] of spans) {
+    out += `${text.slice(at, start)}<redacted>`;
+    at = end;
+  }
+  return out + text.slice(at);
+}
+
+type EnvValue = { value: string } | { error: string; column: number; lineDelta?: number };
+
+function unescapeEnvDouble(text: string): string {
+  let out = "";
+  for (let index = 0; index < text.length; index++) {
+    const char = text.charAt(index);
+    if (char !== "\\" || index + 1 >= text.length) { out += char; continue; }
+    const next = text.charAt(++index);
+    if (next === "n") out += "\n";
+    else if (next === "r") out += "\r";
+    else if (next === "t") out += "\t";
+    else if (next === '"' || next === "\\" || next === "$" || next === "'") out += next;
+    else out += "\\" + next;
+  }
+  return out;
+}
+
+/** Index of the closing quote of a `.env` quoted value, or -1 when it continues past `raw`. */
+function envQuoteClose(raw: string, quote: string, start = 1): number {
+  for (let index = start; index < raw.length; index++) {
+    if (quote === '"' && raw.charAt(index) === "\\") { index++; continue; }
+    if (raw.charAt(index) === quote) return index;
+  }
+  return -1;
+}
+
+/**
+ * A continuation line that starts a new assignment ends an unterminated quoted value instead of
+ * being swallowed by it; base64 padding lines (`abc=`, `abc==`) are not assignments.
+ */
+function looksLikeEnvAssignment(line: string): boolean {
+  const match = /^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=(?!=)(.*)$/.exec(line);
+  if (!match) return false;
+  const rest = match[1]!.trimStart();
+  return rest !== "" && !/^=+\s*$/.test(rest);
+}
+
+/** Parse a `.env` value from its trimmed source; `column` is the 1-based column of `raw`. */
+function parseEnvValue(raw: string, column: number, spacedAfterEquals = false): EnvValue {
+  if (raw === "") return { value: "" };
+  if (raw.startsWith("#")) return spacedAfterEquals ? { value: "" } : { value: raw };
+  const quote = raw.startsWith('"') ? '"' : raw.startsWith("'") ? "'" : "";
+  if (!quote) {
+    // Unquoted ` # comment` is ignored; `#` inside a value stays.
+    for (let index = 0; index < raw.length; index++) {
+      const char = raw.charAt(index);
+      if (char === "\\") { index++; continue; }
+      if (char === "#" && index > 0 && /\s/.test(raw.charAt(index - 1))) return { value: raw.slice(0, index).trimEnd() };
+    }
+    return { value: raw };
+  }
+  const close = envQuoteClose(raw, quote);
+  if (close < 0) return { error: "Unterminated quoted value.", column };
+  const after = raw.slice(close + 1);
+  const rest = after.trim();
+  if (rest !== "" && !rest.startsWith("#")) {
+    const leading = after.length - after.trimStart().length;
+    const offset = close + 1 + leading;
+    const prefix = raw.slice(0, offset);
+    const newline = prefix.lastIndexOf("\n");
+    if (newline < 0) return { error: "Unexpected text after quoted value.", column: column + offset };
+    const lineDelta = prefix.split("\n").length - 1;
+    return { error: "Unexpected text after quoted value.", column: offset - newline, lineDelta };
+  }
+  const inside = raw.slice(1, close);
+  return { value: quote === '"' ? unescapeEnvDouble(inside) : inside };
+}
+
+function trailingBackslashes(text: string): number {
+  let count = 0;
+  for (let index = text.length - 1; index >= 0 && text.charAt(index) === "\\"; index--) count++;
+  return count;
+}
+
+/** Whether a line carries an unescaped closing quote when scanned from a fresh state. */
+function lineHasClosingQuote(line: string, quote: string): boolean {
+  if (quote === "'") return line.includes("'");
+  for (let index = 0; index < line.length; index++) {
+    const char = line.charAt(index);
+    if (char === "\\") { index++; continue; }
+    if (char === '"') return true;
+  }
+  return false;
+}
+
+interface EnvLineInfo {
+  assignments: Uint8Array;
+  closingDouble: Uint8Array;
+  closingSingle: Uint8Array;
+}
+
+/** Per-file assignment and suffix quote flags, built once so multiline values stay linear. */
+function envLineInfo(lines: readonly string[]): EnvLineInfo {
+  const assignments = new Uint8Array(lines.length);
+  const ownQuoted = new Uint8Array(lines.length);
+  const closingDouble = new Uint8Array(lines.length + 1);
+  const closingSingle = new Uint8Array(lines.length + 1);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (looksLikeEnvAssignment(line)) assignments[index] = 1;
+    if (startsQuotedValue(line)) ownQuoted[index] = 1;
+  }
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index]!;
+    // A line that starts its own quoted assignment is not a closing line for an earlier value.
+    const canClose = ownQuoted[index] === 0;
+    closingDouble[index] = closingDouble[index + 1] !== 0 || (canClose && lineHasClosingQuote(line, '"')) ? 1 : 0;
+    closingSingle[index] = closingSingle[index + 1] !== 0 || (canClose && lineHasClosingQuote(line, "'")) ? 1 : 0;
+  }
+  return { assignments, closingDouble, closingSingle };
+}
+
+/** A line that starts its own quoted value (`KEY="...`), rather than closing an open value. */
+function startsQuotedValue(line: string): boolean {
+  const match = /^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*/.exec(line);
+  if (!match) return false;
+  const next = line.charAt(match[0].length);
+  return next === '"' || next === "'";
+}
+
+/**
+ * Collect a quoted `.env` value across physical lines in one linear pass. An assignment-looking
+ * line inside the value is content (shell scripts do this) when a later non-assignment line
+ * closes the quote; when that line itself closes the quote it is accepted; otherwise it starts
+ * the next entry, so an unterminated value does not swallow later keys (base64 padding lines
+ * such as `abc==` are not assignments).
+ */
+function collectEnvQuoted(lines: readonly string[], info: EnvLineInfo, start: number, first: string, quote: string): { text: string; next: number } {
+  let escaped = false;
+  let closed = false;
+  const scan = (text: string, from: number): void => {
+    for (let index = from; index < text.length; index++) {
+      const char = text.charAt(index);
+      if (quote === '"') {
+        if (escaped) { escaped = false; continue; }
+        if (char === "\\") { escaped = true; continue; }
+      }
+      if (char === quote) { closed = true; return; }
+    }
+  };
+  scan(first, 1);
+  const parts = [first];
+  if (closed) return { text: first, next: start };
+  const closingLater = quote === '"' ? info.closingDouble : info.closingSingle;
+  let index = start;
+  while (index < lines.length) {
+    const line = lines[index]!;
+    if (info.assignments[index] !== 0) {
+      const ownClose = !startsQuotedValue(line) && lineHasClosingQuote(line, quote);
+      if (!ownClose) {
+        if (closingLater[index + 1] === 0) break;
+        if (quote === '"' && escaped) escaped = false;
+        parts.push(line);
+        index++;
+        continue;
+      }
+      if (quote === '"' && escaped) escaped = false;
+      scan(line, 0);
+      parts.push(line);
+      index++;
+      if (closed) return { text: parts.join("\n"), next: index };
+      continue;
+    }
+    // A trailing backslash inside double quotes consumes the appended newline.
+    if (quote === '"' && escaped) escaped = false;
+    scan(line, 0);
+    parts.push(line);
+    index++;
+    if (closed) return { text: parts.join("\n"), next: index };
+  }
+  return { text: parts.join("\n"), next: index };
+}
+
+interface Unescaped { text: string; error?: string; errorOffset?: number }
+
+/** Java `.properties` escapes: `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\x` for any other char. */
+function unescapeProperties(text: string): Unescaped {
+  if (!text.includes("\\")) return { text };
+  let out = "";
+  for (let index = 0; index < text.length; index++) {
+    const char = text.charAt(index);
+    if (char !== "\\") { out += char; continue; }
+    if (index + 1 >= text.length) break;
+    const backslash = index;
+    const next = text.charAt(++index);
+    if (next === "t") out += "\t";
+    else if (next === "n") out += "\n";
+    else if (next === "r") out += "\r";
+    else if (next === "f") out += "\f";
+    else if (next === "u") {
+      const hex = text.slice(index + 1, index + 5);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return { text: out, error: "Invalid \\u escape.", errorOffset: backslash };
+      out += String.fromCharCode(parseInt(hex, 16));
+      index += 4;
+    } else out += next;
+  }
+  return { text: out };
+}
+
+/** Split an INI/conf line at its first unescaped separator: `=`, `:`, or whitespace (whitespace around `=`/`:` is absorbed). */
+function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null {
+  let at = 0;
+  while (at < body.length) {
+    const char = body.charAt(at);
+    if (char === "\\") { at += 2; continue; }
+    if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
+    at++;
+  }
+  if (at >= body.length) return null;
+  const separator = body.charAt(at);
+  if (separator === "=" || separator === ":") {
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(at + 1).trim() };
+  }
+  let next = at;
+  while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
+  if (next >= body.length) return null;
+  if (body.charAt(next) === "=" || body.charAt(next) === ":") {
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim() };
+  }
+  return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim() };
+}
+
+function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
+  const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const lines = source.split("\n");
+  const sections: Section[] = [];
+  let current: Section = { name: null, line: 1, entries: [] };
+  let currentStored = false;
+  const problems: Problem[] = [];
+  let problemCount = 0;
+  let entries = 0;
+  let storedEntries = 0;
+  let comments = 0;
+  let namedSections = 0;
+
+  const addProblem = (message: string, line: number, column: number): void => {
+    problemCount += 1;
+    if (problems.length < MAX_PROBLEMS) problems.push({ message, line, column });
+  };
+  const addEntry = (key: string, value: string, line: number): void => {
+    entries += 1;
+    if (storedEntries >= maxEntries) return;
+    if (!currentStored) {
+      sections.push(current);
+      currentStored = true;
+    }
+    current.entries.push({ key, value, line });
+    storedEntries += 1;
+  };
+  const finish = (): Parsed => ({
+    format, sections, entries, comments, namedSections, problems, problemCount,
+  });
+
+  if (format === "Properties") {
+    let index = 0;
+    while (index < lines.length) {
+      const startLine = index + 1;
+      const firstRaw = lines[index]!;
+      const first = firstRaw.replace(/^[ \t\f]+/, "");
+      if (first.trim() === "") { index++; continue; }
+      if (first.startsWith("#") || first.startsWith("!")) { comments++; index++; continue; }
+      const pieces: Array<{ line: number; column: number; text: string }> = [];
+      let physical = startLine;
+      let lineText = first;
+      let indent = firstRaw.length - first.length;
+      let trailing = trailingBackslashes(lineText);
+      while (trailing % 2 === 1 && index + 1 < lines.length) {
+        pieces.push({ line: physical, column: indent + 1, text: lineText.slice(0, -1) });
+        index++;
+        physical = index + 1;
+        const nextRaw = lines[index]!;
+        lineText = nextRaw.replace(/^[ \t\f]+/, "");
+        indent = nextRaw.length - lineText.length;
+        trailing = trailingBackslashes(lineText);
+      }
+      if (trailing % 2 === 1) lineText = lineText.slice(0, -1);
+      pieces.push({ line: physical, column: indent + 1, text: lineText });
+      index++;
+      const logical = pieces.map(piece => piece.text).join("");
+      const locate = (offset: number): { line: number; column: number } => {
+        let start = 0;
+        for (let pieceIndex = 0; pieceIndex < pieces.length; pieceIndex++) {
+          const piece = pieces[pieceIndex]!;
+          const end = start + piece.text.length;
+          if (offset < end || pieceIndex === pieces.length - 1) {
+            return { line: piece.line, column: piece.column + Math.max(0, Math.min(offset - start, piece.text.length)) };
+          }
+          start = end;
+        }
+        return { line: startLine, column: firstRaw.length - first.length + 1 };
+      };
+
+      let at = 0;
+      while (at < logical.length) {
+        const char = logical.charAt(at);
+        if (char === "\\") { at += 2; continue; }
+        if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
+        at++;
+      }
+      let keyRaw: string;
+      let valueRaw: string;
+      let valueStart = 0;
+      if (at >= logical.length) {
+        keyRaw = logical;
+        valueRaw = "";
+      } else {
+        keyRaw = logical.slice(0, at);
+        while (at < logical.length && /[ \t\f]/.test(logical.charAt(at))) at++;
+        if (logical.charAt(at) === "=" || logical.charAt(at) === ":") at++;
+        while (at < logical.length && /[ \t\f]/.test(logical.charAt(at))) at++;
+        valueStart = at;
+        valueRaw = logical.slice(at);
+      }
+      const column = firstRaw.length - first.length + 1;
+      const keyResult = unescapeProperties(keyRaw);
+      if (keyResult.error) {
+        const place = locate(keyResult.errorOffset ?? 0);
+        addProblem(keyResult.error, place.line, place.column);
+        continue;
+      }
+      if (keyResult.text === "") {
+        addProblem("Key name is missing.", startLine, column);
+        continue;
+      }
+      const valueResult = unescapeProperties(valueRaw);
+      if (valueResult.error) {
+        const place = locate(valueStart + (valueResult.errorOffset ?? 0));
+        addProblem(valueResult.error, place.line, place.column);
+        continue;
+      }
+      addEntry(keyResult.text, valueResult.text, startLine);
+    }
+    return finish();
+  }
+
+  let lineIndex = 0;
+  let envInfoCache: EnvLineInfo | null = null;
+  while (lineIndex < lines.length) {
+    const rawLine = lines[lineIndex]!;
+    const lineNumber = lineIndex + 1;
+    lineIndex++;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const trimmed = rawLine.trim();
+    if (trimmed === "") continue;
+    const isComment = format === "ENV"
+      ? trimmed.startsWith("#")
+      : trimmed.startsWith("#") || trimmed.startsWith(";");
+    if (isComment) { comments += 1; continue; }
+
+    if (format !== "ENV" && trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      const name = trimmed.slice(1, -1).trim();
+      if (!name) {
+        addProblem("Section name is empty.", lineNumber, indent + 2);
+        continue;
+      }
+      namedSections += 1;
+      current = { name, line: lineNumber, entries: [] };
+      currentStored = false;
+      continue;
+    }
+
+    let body = rawLine.slice(indent);
+    let offset = indent;
+    if (format === "ENV") {
+      const exported = /^export[ \t]+/.exec(body);
+      if (exported) {
+        offset += exported[0].length;
+        body = body.slice(exported[0].length);
+      }
+      const separator = body.indexOf("=");
+      if (separator < 0) {
+        addProblem("Expected KEY=VALUE.", lineNumber, offset + 1);
+        continue;
+      }
+      const key = body.slice(0, separator).trim();
+      if (!key) {
+        addProblem("Key name is missing.", lineNumber, offset + 1);
+        continue;
+      }
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        // Not echoed: everything before the first `=` may hold a secret (`API_TOKEN: abc=`).
+        addProblem("Invalid variable name: use letters, digits and underscores, not starting with a digit.", lineNumber, offset + 1);
+        continue;
+      }
+      let valueAt = separator + 1;
+      let spaced = false;
+      while (valueAt < body.length && (body.charAt(valueAt) === " " || body.charAt(valueAt) === "\t")) {
+        valueAt++;
+        spaced = true;
+      }
+      let raw = body.slice(valueAt);
+      const quote = raw.startsWith('"') ? '"' : raw.startsWith("'") ? "'" : "";
+      if (quote && envQuoteClose(raw, quote) < 0) {
+        envInfoCache ??= envLineInfo(lines);
+        const collected = collectEnvQuoted(lines, envInfoCache, lineIndex, raw, quote);
+        raw = collected.text;
+        lineIndex = collected.next;
+      }
+      const value = parseEnvValue(raw.trimEnd(), offset + valueAt + 1, spaced);
+      if ("error" in value) {
+        addProblem(value.error, lineNumber + (value.lineDelta ?? 0), value.column);
+        continue;
+      }
+      addEntry(key, value.value, lineNumber);
+      continue;
+    }
+
+    const split = splitIniLine(body);
+    if (!split) {
+      addProblem("Expected key = value, key: value or key value.", lineNumber, offset + 1);
+      continue;
+    }
+    const key = unescapeKey(split.keyRaw.trim());
+    if (!key) {
+      addProblem("Key name is missing.", lineNumber, offset + 1);
+      continue;
+    }
+    addEntry(key, split.valueRaw, lineNumber);
+  }
+  return finish();
+}
+
+interface RedactedLine { text: string; quote?: string }
+
+function unclosedEnvQuote(rest: string): string | undefined {
+  if (!rest.startsWith('"') && !rest.startsWith("'")) return undefined;
+  const quote = rest.charAt(0);
+  return envQuoteClose(rest, quote) < 0 ? quote : undefined;
+}
+
+/**
+ * Redact any secret-looking key/value segment in a raw line: the key token before `=`, `:` or
+ * whitespace is checked with `isSecretKey` anywhere in the line (comments and malformed keys
+ * included), and a value that continues an unclosed quote is reported so later lines follow.
+ * The line is read raw (so a quote or `\` is seen as written) and only the output is masked
+ * with `maskValueSecrets`.
+ */
+function redactSecretSegments(line: string): RedactedLine {
+  // Take the whole non-space key token before `=`, `:` or whitespace so quoted, parenthesised
+  // or punctuated malformed keys (`"PASSWORD"=`, `(PASSWORD)=`, `PASSWORD! =`) still match;
+  // isSecretKey normalises the token by splitting on punctuation. A forward scan: a regex over
+  // a long token with no separator backtracked quadratically.
+  const isKeyChar = (char: string): boolean => !isSpace(char) && char !== ":" && char !== "=";
+  const isBlank = (char: string): boolean => char === " " || char === "\t";
+  // Value secrets (URL userinfo, webhook paths, connection-string passwords) are found on the
+  // whole raw line first, and no key token may start or end inside one: a password fragment
+  // such as `hunter2-token=` would otherwise read as a "token" key and cut the line before the
+  // `@`, so the URL masking of the kept prefix never saw a complete URL.
+  const spans = secretSpans(line);
+  let spanIndex = 0;
+  let at = 0;
+  while (at < line.length) {
+    if (!isKeyChar(line.charAt(at))) { at++; continue; }
+    const start = at;
+    while (at < line.length && isKeyChar(line.charAt(at))) at++;
+    while (spanIndex < spans.length && spans[spanIndex]![1] <= start) spanIndex++;
+    const span = spans[spanIndex];
+    if (span && span[0] < at) {
+      // A secret-looking key inside or across a span (`.../services/x;TOKEN="..."`, where the
+      // webhook path stops at the quote) still owns the value after the span: redact from the
+      // span's start to the end of the line rather than skipping past it.
+      if (isSecretKey(line.slice(start, at))) {
+        let after = at;
+        while (after < line.length && isBlank(line.charAt(after))) after++;
+        if (line.charAt(after) === "=" || line.charAt(after) === ":") {
+          after++;
+          while (after < line.length && isBlank(line.charAt(after))) after++;
+        }
+        const text = `${maskValueSecrets(line.slice(0, span[0]))}<redacted>`;
+        const quote = unclosedEnvQuote(line.slice(after));
+        return quote ? { text, quote } : { text };
+      }
+      at = Math.max(at, span[1]);
+      continue;
+    }
+    const token = line.slice(start, at);
+    // The separator: `[ \t]*[=:][ \t]*`, or else `[ \t]+`.
+    let after = at;
+    while (after < line.length && isBlank(line.charAt(after))) after++;
+    if (line.charAt(after) === "=" || line.charAt(after) === ":") {
+      after++;
+      while (after < line.length && isBlank(line.charAt(after))) after++;
+    } else if (after === at) {
+      continue;
+    }
+    if (!isSecretKey(token)) { at = after; continue; }
+    const rest = line.slice(after);
+    if (rest.trim() === "") break;
+    const text = `${maskValueSecrets(line.slice(0, after))}<redacted>`;
+    const quote = unclosedEnvQuote(rest);
+    return quote ? { text, quote } : { text };
+  }
+  return { text: maskValueSecrets(line) };
+}
+
+/** One logical line of an INI, conf or properties file (properties continuations joined). */
+function redactStructuredFallbackLine(line: string, format: Format): string {
+  const leading = /^[ \t\f]*/.exec(line)![0];
+  const body = line.slice(leading.length);
+  if (!body) return line;
+  if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) return redactSecretSegments(line).text;
+  if (body.startsWith("[") && body.trimEnd().endsWith("]")) return redactSecretSegments(line).text;
+  let at = 0;
+  while (at < body.length) {
+    const char = body.charAt(at);
+    if (char === "\\") { at += 2; continue; }
+    if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
+    at++;
+  }
+  if (at >= body.length) return maskValueSecrets(line);
+  const separator = body.charAt(at);
+  let valueStart: number;
+  if (separator === "=" || separator === ":") {
+    valueStart = at + 1;
+  } else {
+    let next = at;
+    while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
+    if (next >= body.length) return maskValueSecrets(line);
+    valueStart = body.charAt(next) === "=" || body.charAt(next) === ":" ? next + 1 : next;
+  }
+  const keyRaw = body.slice(0, at);
+  const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
+  if (isSecretKey(key)) {
+    const space = /^[ \t\f]*/.exec(body.slice(valueStart))![0];
+    return `${leading}${maskValueSecrets(body.slice(0, valueStart))}${space}<redacted>`;
+  }
+  return redactSecretSegments(line).text;
+}
+
+/**
+ * Physical lines grouped into `.properties` logical lines: a line ending in an odd number of
+ * backslashes continues on the next, whose leading whitespace is dropped (as Java reads it).
+ */
+function propertiesLogicalLines(lines: readonly string[]): Array<{ text: string; count: number }> {
+  const groups: Array<{ text: string; count: number }> = [];
+  for (let index = 0; index < lines.length; index++) {
+    let current = lines[index]!;
+    const parts: string[] = [];
+    let count = 1;
+    // A comment line never continues. Parity is checked on each physical line (as the parser
+    // does) and the pieces are joined once: re-slicing and rescanning the joined text was
+    // quadratic in the number of continued lines.
+    const comment = /^[ \t\f]*[#!]/.test(current);
+    while (!comment && trailingBackslashes(current) % 2 === 1 && index + 1 < lines.length) {
+      parts.push(current.slice(0, -1));
+      index++;
+      count++;
+      current = lines[index]!.replace(/^[ \t\f]+/, "");
+    }
+    parts.push(current);
+    groups.push({ text: parts.join(""), count });
+  }
+  return groups;
+}
+
+/** Raw text for an invalid document, with secret-looking values and quoted continuations redacted. */
+function redactFallback(text: string, format: Format): string {
+  const lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  if (format === "Properties") {
+    // Keys are tested on the joined line, so `pass\` + `word=…` is still a password.
+    let at = 0;
+    for (const group of propertiesLogicalLines(lines)) {
+      const physical = lines.slice(at, at + group.count);
+      at += group.count;
+      const redacted = redactStructuredFallbackLine(group.text, format);
+      if (group.count === 1) {
+        out.push(redacted);
+      } else if (redacted !== group.text) {
+        // Anything masked on the joined line (a continued secret key, or a URL password split
+        // across lines) is shown from the joined line: masking the physical lines one by one
+        // would miss what only the join reveals.
+        out.push(redacted);
+        for (let index = 1; index < group.count; index++) out.push("[redacted]");
+      } else {
+        for (const line of physical) out.push(maskValueSecrets(line));
+      }
+    }
+    return out.join("\n");
+  }
+  let activeQuote: string | null = null;
+  for (const line of lines) {
+    if (activeQuote) {
+      out.push("[redacted]");
+      if (envQuoteClose(line, activeQuote, 0) >= 0) activeQuote = null;
+      continue;
+    }
+    if (format !== "ENV") {
+      out.push(redactStructuredFallbackLine(line, format));
+      continue;
+    }
+    const redacted = redactSecretSegments(line);
+    out.push(redacted.text);
+    if (redacted.quote) activeQuote = redacted.quote;
+  }
+  return out.join("\n");
+}
+
+function valueCell(entry: Entry): string {
+  if (entry.value === "") return "(empty)";
+  const escaped = cellText(entry.value);
+  if (!isSecretKey(entry.key) && !hasValueSecret(entry.value)) return escaped;
+  return `<details><summary>Show value</summary>${escaped}</details>`;
+}
+
+export function configView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
+  const format = formatOf(options.fileName);
+  const maxEntries = budget(options.maxRecords, 500);
+  const maxValueEntries = Math.floor(budget(options.maxValues, 20000) / 2);
+  const parsed = parseConfig(text, format, Math.min(maxEntries, maxValueEntries));
+
+  if (!parsed.entries && parsed.problemCount) {
+    const first = parsed.problems[0]!;
+    lens.line(`${format} \u00b7 ${size} \u00b7 invalid document`);
+    lens.line();
+    lens.line(`Line ${first.line}, column ${first.column}: ${cellText(first.message)}`);
+    lens.line();
+    lens.line(fence(redactFallback(text, format)));
+    return { markdown: lens.finish(), problems: parsed.problems, truncated: false, map: lens.map };
+  }
+
+  const facts = [`${format} \u00b7 ${size}`];
+  if (parsed.namedSections) facts.push(count(parsed.namedSections, "section"));
+  facts.push(`${parsed.entries.toLocaleString("en-US")} ${parsed.entries === 1 ? "entry" : "entries"}`);
+  if (parsed.comments) facts.push(count(parsed.comments, "comment"));
+  if (parsed.problemCount) facts.push(`${parsed.problemCount.toLocaleString("en-US")} not valid`);
+  lens.line(facts.join(" \u00b7 "));
+  lens.line();
+
+  let shown = 0;
+  let cut = false;
+  for (const section of parsed.sections) {
+    if (!section.entries.length) continue;
+    if (shown >= maxEntries) { cut = true; break; }
+    const rows: string[] = [];
+    for (const entry of section.entries) {
+      if (shown >= maxEntries || !lens.take(2)) { cut = true; break; }
+      shown += 1;
+      rows.push(`| ${cellText(entry.key)} | ${valueCell(entry)} |`);
+    }
+    if (rows.length) {
+      if (section.name !== null) {
+        lens.line(`## ${cellText(section.name)}`);
+        lens.line();
+      }
+      lens.line("| Key | Value |");
+      lens.line("| --- | --- |");
+      for (const row of rows) lens.line(row);
+      lens.line();
+    }
+    if (cut) break;
+  }
+  if (shown < parsed.entries) cut = true;
+  if (cut) {
+    lens.truncated = true;
+    lens.line(`Showing ${shown.toLocaleString("en-US")} of ${parsed.entries.toLocaleString("en-US")} entries.`);
+    lens.line();
+  }
+  if (parsed.problemCount) {
+    lens.line("## Problems");
+    lens.line();
+    for (const problem of parsed.problems) {
+      lens.line(`- Line ${problem.line}, column ${problem.column}: ${cellText(problem.message)}`);
+    }
+    if (parsed.problemCount > parsed.problems.length) {
+      lens.line();
+      lens.line(`Showing the first ${parsed.problems.length.toLocaleString("en-US")} of ${parsed.problemCount.toLocaleString("en-US")} problems.`);
+    }
+  }
+  return { markdown: lens.finish(), problems: parsed.problems, truncated: lens.truncated, map: lens.map };
+}

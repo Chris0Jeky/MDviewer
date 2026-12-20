@@ -88,7 +88,7 @@ export const DOCUMENT_EXTENSIONS = [
   "md", "markdown", "json", "jsonc", "jsonl", "ndjson", "txt", "log", "yaml", "yml", "toml", "csv", "tsv", "html", "htm",
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rs", "go", "java", "c", "h", "cc", "cpp", "hpp", "cs", "php", "rb", "kt", "kts",
   "swift", "scala", "sh", "bash", "zsh", "ps1", "sql", "css", "vue", "svelte", "graphql", "gql", "r", "tex", "latex", "mk",
-  "tf", "hcl", "nginx", "dockerfile", "diff", "patch", "xml", "srt", "vtt", "ipynb",
+  "tf", "hcl", "nginx", "dockerfile", "diff", "patch", "xml", "srt", "vtt", "ipynb", "env", "ini", "properties", "conf",
 ] as const;
 export function documentExtension(name: string): string | null {
   const dot = name.lastIndexOf(".");

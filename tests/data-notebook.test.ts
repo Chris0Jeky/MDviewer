@@ -48,7 +48,7 @@ describe("Jupyter notebook readable view (D7)", () => {
   it("opens .ipynb as the notebook kind, case-insensitively, and needs no lazy loader", async () => {
     expect(dataKindOf("demo.ipynb")).toBe("notebook");
     expect(dataKindOf("DEMO.IPYNB")).toBe("notebook");
-    expect(dataKindOf("demo.ini")).toBeNull();
+    expect(dataKindOf("demo.svg")).toBeNull();
     await expect(prepare("notebook")).resolves.toBeUndefined();
   });
 

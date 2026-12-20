@@ -40,11 +40,17 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(["a.html", "a.htm", "a.ts", "a.py", "a.diff", "a.patch"].map(dataDocumentKind))
       .toEqual(["html", "html", "code", "code", "diff", "diff"]);
     expect(["a.xml", "a.srt", "a.vtt", "a.ipynb"].map(dataDocumentKind)).toEqual(["xml", "subtitle", "subtitle", "notebook"]);
-    expect(["a.md", "a.ini", "a.svg", "a"].map(dataDocumentKind)).toEqual([null, null, null, null]);
+    expect(["a.env", ".env", "a.ini", "a.properties", "a.conf"].map(dataDocumentKind)).toEqual(["config", "config", "config", "config", "config"]);
+    expect(["a.md", "a.svg", "a"].map(dataDocumentKind)).toEqual([null, null, null]);
     const notebook = renderTextOf("demo.ipynb", '{"nbformat": 4, "metadata": {"language_info": {"name": "python"}}, "cells": [{"cell_type": "code", "execution_count": 2, "source": "print(1)", "outputs": []}]}');
     expect(notebook.data?.kind).toBe("notebook");
     expect(notebook.data?.label).toBe("Jupyter Notebook");
     expect(notebook.text).toContain("**In [2]** · python");
+    const config = renderTextOf("app.ini", "port = 8080\npassword = supersecret\n");
+    expect(config.data?.kind).toBe("config");
+    expect(config.data?.label).toBe("Config");
+    expect(config.text).toContain("| Key | Value |");
+    expect(config.text).toContain("| password | <details><summary>Show value</summary>supersecret</details> |");
     const code = renderTextOf("app.ts", "export const answer = 42;\n");
     expect(code.data?.kind).toBe("code");
     expect(code.data?.label).toBe("Source code");
@@ -60,7 +66,8 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(isMarkdownFile("sheet.csv", "text/csv")).toBe(true);
     expect(isMarkdownFile("feed.xml", "application/xml")).toBe(true);
     expect(isMarkdownFile("demo.ipynb", "")).toBe(true);
-    expect(isMarkdownFile("config.ini", "text/plain")).toBe(false);
+    expect(isMarkdownFile("config.ini", "text/plain")).toBe(true);
+    expect(isMarkdownFile("design.svg", "image/svg+xml")).toBe(false);
   });
 });
 

@@ -187,7 +187,7 @@ pub(crate) async fn open_files(
             .add_filter("Markdown documents", MARKDOWN_EXTENSIONS)
             .add_filter("PDF documents", PDF_EXTENSIONS)
             .add_filter(
-                "Data, text, HTML, source code, diff, XML, subtitles and notebooks",
+                "Data, text, HTML, source code, diff, XML, subtitles, notebooks and config",
                 DATA_EXTENSIONS,
             );
         if let Some(window) = dialog_app.get_webview_window("main") {
