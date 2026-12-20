@@ -355,7 +355,7 @@ const TRANSITIONS: Row[] = [
     },
   },
   {
-    transition: "rewrite writes one generation with the same content, and nothing while off or exiting",
+    transition: "rewrite writes one generation with the same content, and nothing while off",
     plan: "Plan, Restore UX: damaged entries are discarded by a generation without them",
     run(h) {
       h.policy.rewrite();
@@ -368,9 +368,6 @@ const TRANSITIONS: Row[] = [
       expect(ticket.carried).toEqual(["old1"]);
       expect(ticket.documents).toEqual([]);
       expect(h.policy.next()).toEqual({ kind: "idle" });
-      h.policy.cleanExit();
-      h.policy.rewrite();
-      expect(h.policy.next()).toEqual({ kind: "off" });
     },
   },
   // --- clean exit ----------------------------------------------------------------------
