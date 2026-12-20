@@ -143,9 +143,9 @@ export function restoreDisplayedElements(content: ParentNode): void {
 /**
  * Resolve TOC page numbers (LIBRARY_NOTES method 2): for each `a.toc-link`, find its
  * target heading by the href fragment, walk up to the owning `.pagedjs_page`, read that
- * page's `data-page-number`, and stash it on `link.dataset.page`. The CSS leader
- * (`target-counter`) handles the visual fill in print; this DOM mirror keeps the number
- * available to the screen preview and the rasterized fallback export.
+ * page's `data-page-number`, and stash it on `link.dataset.page`. This is the only
+ * source of the shown number: document.css renders `attr(data-page)` on screen, in print
+ * and in the rasterized export (cssBuilder emits no `target-counter`, #202).
  */
 export function fillTocPageNumbers(host: HTMLElement): void {
   const links = host.querySelectorAll<HTMLAnchorElement>(`a.${CLASSES.tocLink}`);

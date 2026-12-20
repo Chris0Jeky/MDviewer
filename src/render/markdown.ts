@@ -61,8 +61,7 @@ export const SLUGIFY: (s: string) => string = (s: string): string => {
     // Emoji presentation selectors and the keycap mark are marks (\p{M}) but belong to the emoji.
     .replace(/[︎️⃣]/gu, "")
     .replace(/[^\p{L}\p{M}\p{N}_-]/gu, "");
-  // A CSS id selector (used by Paged.js `target-counter` for the TOC and by our own
-  // resolvers) must not start with a digit or hyphen. Numbered headings like
+  // A CSS id selector (used by our own resolvers and Paged.js's selectors) must not start with a digit or hyphen. Numbered headings like
   // "## 1. Introduction" would otherwise produce "#1-introduction", an invalid selector
   // that throws mid-pagination. Prefix those — and empty slugs — to stay query-safe.
   return base && /^[\p{L}_]/u.test(base) ? base : `sec-${base}`;

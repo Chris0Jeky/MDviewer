@@ -33,7 +33,7 @@ export interface Settings {
   fontSizePt: FontSizePt; // --doc-font-size base
   paperSize: PaperSize; // @page size
   margins: MarginPreset; // @page margin
-  showToc: boolean; // auto TOC with target-counter page numbers
+  showToc: boolean; // auto TOC with page numbers (data-page, filled after layout)
   showPageNumbers: boolean; // @bottom-center counter(page)
   titlePage: boolean; // treat page 1 as a title page: blank its header + page number
   runningHeader: string; // '' = off; else running-header content

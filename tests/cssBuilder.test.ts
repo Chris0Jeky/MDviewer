@@ -172,16 +172,22 @@ describe("cssBuilder: page numbers toggle", () => {
   });
 });
 
-describe("cssBuilder: TOC target-counter toggle", () => {
-  it("emits the nav.toc target-counter leader rule when showToc is true", () => {
-    const out = squish(css({ showToc: true }));
-    expect(out).toContain("nav.toc");
-    expect(out).toContain("target-counter");
+describe("cssBuilder: TOC page-number toggle", () => {
+  // Paged.js's TargetCounters handler re-styles every page after each page when any
+  // target-counter() is present (#202); the number comes from data-page instead.
+  it("emits no target-counter rule, so Paged.js skips its per-page counter pass", () => {
+    expect(squish(css({ showToc: true }))).not.toContain("target-counter");
+    expect(squish(css({ showToc: false }))).not.toContain("target-counter");
   });
 
-  it("omits the toc target-counter rule when showToc is false", () => {
+  it("leaves the TOC number to document.css when showToc is true", () => {
+    const out = squish(css({ showToc: true }));
+    expect(out).not.toMatch(/a\.toc-link::after/);
+  });
+
+  it("hides the TOC number when showToc is false", () => {
     const out = squish(css({ showToc: false }));
-    expect(out).not.toContain("target-counter");
+    expect(out).toContain("nav.toc a.toc-link::after { content: none; }");
   });
 });
 

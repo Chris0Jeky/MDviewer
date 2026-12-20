@@ -8,7 +8,7 @@
  *   2. A DYNAMIC `@page` block generated from the current Settings — paper size,
  *      margin, optional running header, optional page-number counter, the @footnote
  *      float area, h1/h2 string-set for the running document title, and the
- *      settings-gated TOC `target-counter` and line-number rules.
+ *      settings-gated TOC page-number and line-number rules.
  *
  * Keeping the dynamic half here (and the static half in print.css) means a settings
  * change only re-generates this string; the break rules are stable and cached.
@@ -106,7 +106,7 @@ export function buildStylesheet(settings: Settings): string {
   // the stylesheets handed to `previewer.preview()` — it never sees the app's globally
   // imported document.css. So `float: footnote` MUST be emitted here or the notes stay
   // inline and the @footnote area above renders empty. (The same holds for every other
-  // Paged.js-interpreted property: string-set, target-counter, footnote-*.)
+  // Paged.js-interpreted property: string-set, footnote-*.)
   //
   // Paged.js injects its own numbered call glyph (`[data-footnote-call]::after`) next to
   // each relocated note. markdown-it-footnote already rendered the visible `[n]` link at
@@ -133,12 +133,14 @@ export function buildStylesheet(settings: Settings): string {
     `}\n`;
 
   // --- Settings-gated content rules -----------------------------------------
-  // TOC page numbers via Paged.js target-counter. Only emitted when the TOC is shown;
-  // print.css carries no TOC rule so toggling the TOC off leaves the leader off too.
+  // TOC page numbers. The shown number is document.css's `attr(data-page)`, which
+  // `fillTocPageNumbers` writes from each target's page once layout ends. No
+  // `target-counter` is emitted: Chromium drops the `leader()`/`target-counter()`
+  // declaration, so it never showed, yet Paged.js's TargetCounters handler re-queried
+  // and re-styled every page after each page laid out (O(links x pages), about a fifth
+  // of the CPU of a 500 kB pagination, #202). Toggling the TOC off hides the number.
   const tocRule = settings.showToc
-    ? `nav.${CLASSES.toc} a.${CLASSES.tocLink}::after {\n` +
-      `  content: leader(". ") target-counter(attr(href url), page);\n` +
-      `}\n`
+    ? ""
     : `nav.${CLASSES.toc} a.${CLASSES.tocLink}::after { content: none; }\n`;
 
   // CSS-counter line numbers in code. The Shiki transformer adds `.with-line-numbers`
