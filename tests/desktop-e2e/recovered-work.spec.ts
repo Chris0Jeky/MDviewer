@@ -42,6 +42,9 @@ test("Restore opens a recovered copy as a new unsaved document and keeps the oth
 
   // Discarding the other writes a generation that keeps the restored copy under its own id.
   await panel.getByRole("button", { name: "Discard plan.md" }).click();
+  // The damaged copy's note stays until Close.
+  await expect(rows).toHaveCount(0);
+  await panel.getByRole("button", { name: "Close" }).click();
   await expect(panel).toBeHidden();
   await expect.poll(() => published(page), { timeout: 10_000 }).toEqual({
     documents: [{ id: "b".repeat(32), name: "notes (recovered).md", text: "# Notes\n\nUnsaved: caf\u00e9\n" }],
@@ -67,7 +70,8 @@ test("Discard all clears the panel by keyboard and returns focus to the document
   await expect(panel.getByRole("button", { name: "Close" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(panel).toBeHidden();
-  await expect(page.locator("#reader-document")).toBeFocused();
+  // No document is open: focus goes to the start's first action.
+  await expect(page.getByRole("button", { name: "New document", exact: true })).toBeFocused();
   await expect.poll(() => published(page), { timeout: 10_000 }).toEqual({ documents: [], carried: [] });
 });
 
@@ -94,7 +98,7 @@ test("Discard all discards every entry; Later keeps them and the palette shows t
 test("no panel without entries, and none while recovery is off", async ({ page }) => {
   await installFakeHost(page, { recovery: { ...crashed(Date.now()), enabled: false } });
   await page.goto("/desktop.html");
-  await expect(page.locator("#reader-document")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "New document", exact: true })).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1_000);
   await expect(page.locator(".recovered-work")).toBeHidden();
 });

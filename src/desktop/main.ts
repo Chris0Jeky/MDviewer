@@ -227,6 +227,11 @@ function recoveredWhen(ms: number): string {
 function recoveredSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+/** After the panel's last decision: the document (or the empty start's first action, or the workspace's Return). */
+function focusAfterRecoveredWork(): void {
+  const target = !workspace.hidden ? returnButton : !content.hidden ? content : empty.querySelector<HTMLButtonElement>("button");
+  target?.focus({ preventScroll: true });
+}
 function renderRecoveredWork(): void {
   const writer = recoveryWriter;
   const offers = writer?.offers ?? [];
@@ -235,7 +240,7 @@ function renderRecoveredWork(): void {
   if (!offers.length && !damaged) {
     recoveredWork.hidden = true;
     recoveredWork.replaceChildren();
-    if (hadFocus) (workspace.hidden ? content : returnButton)?.focus({ preventScroll: true });
+    if (hadFocus) focusAfterRecoveredWork();
     return;
   }
   const button = (label: string, className: string, name: string, run: () => void): HTMLButtonElement => {
@@ -295,7 +300,7 @@ function hideRecoveredWork(): void {
   recoveredWork.hidden = true;
   recoveredWork.replaceChildren();
   recoveredAnnounce.textContent = "Recovered work kept for later.";
-  if (hadFocus) (workspace.hidden ? content : returnButton)?.focus({ preventScroll: true });
+  if (hadFocus) focusAfterRecoveredWork();
 }
 function decideRecovered(id: string | null, name: string): void {
   if (!recoveryWriter) return;
