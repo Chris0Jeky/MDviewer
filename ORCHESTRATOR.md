@@ -7,7 +7,7 @@
 > Search by meaning (`mdviewer-meaning-search-20261219`): **measure word search first; search by meaning may
 > start in parallel**, beginning with the lighter setup and Google's licence terms, as an optional extra, off by
 > default, and nothing from it ships before the word-search measurements; the agent-hq record still needs this answer.
-> Crash recovery R3 (#446) merged as `4b02379` after independent review; R4 (restore) is next for #197; no Windows release carries R3 without R4. A failed
+> Crash recovery R3 (#446, `4b02379`) and R4, the Recovered work panel (#453, `1d39435`), merged after independent reviews; R5 (Windows crash tests, measurements, uninstaller prompt) is next for #197, and the QA charter "#197 — Crash recovery (Windows)" waits on AI-14. A failed
 > recovery write stays paused until Retry. **Open owner item: AI-14** only.
 
 > **PREVIOUS CHECKPOINT - 2026-12-19 (Documents panel merged).** Read from GitHub and git on 2026-12-19. **Main**

@@ -44,8 +44,9 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 - **2026-12-20 (owner Q&A)** — The owner confirmed **AI-9 is done** (`production` set up; merges go live with no approval step, as intended) and
   decided **1.0 ships unsigned** (#169 signing). Crash recovery R3
-  ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) passed two independent reviews and merged as `4b02379`; no
-  Windows release is cut with R3 unless R4 (restore) is in it. The inbox question on search by meaning was
+  ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) merged as `4b02379` and R4, the Recovered work panel
+  ([#453](https://github.com/Chris0Jeky/MDviewer/pull/453)), as `1d39435`, each after independent reviews; R5 remains.
+  Delegated, not accepted: the new "#197 — Crash recovery (Windows)" charter (needs AI-14). The inbox question on search by meaning was
   answered in chat: **measure word search first; search by meaning may start in parallel** (lighter setup and
   licence terms first, optional, off by default; nothing from it ships before the word-search measurements). The
   agent-hq decision record still needs that answer (this list is
