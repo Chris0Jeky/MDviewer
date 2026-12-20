@@ -290,19 +290,45 @@ Local builds can be kept outside the repository, in a `main-<rev>` folder holdin
 `portable` folder, so a later session can reuse them. The sanitized UI Automation check scripts live in
 [`scripts/qa/`](../scripts/qa/README.md); its README is the reference. `scripts/qa/run-all.ps1 -Exe
 <portable\mdviewer.exe>` launches that build and runs every UI Automation check (write-back and Undo, Edit,
-data files) on copies of invented fixtures in the system temp directory, never on a real document. It moves
-`library.json` aside before the first launch and restores its exact bytes afterwards.
-Move `index.db`, `index.db-wal` and `index.db-shm` aside with it when they exist.
+data files) on copies of invented fixtures in the system temp directory, never on a real document. It
+follows the rule below for the owner's state.
 
-Two lessons these checks follow, and any new local launch must too:
+### Protect the owner's state
 
-- **Protect the owner's state.** The app is single-instance, so before any local native launch check that no
-  `mdviewer` process is running (if one is, it is the owner's: stop). Move the owner's
-  `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json` aside before the first launch so no session is restored,
-  and after the app has closed restore those exact bytes and compare the hash.
-- **UI Automation timing is not a paint measurement.** Chromium builds its accessibility tree only after the
-  first query, so a UI Automation poll measures that query, not when the window painted. Measure start-up
-  inside the app, not with these scripts.
+This is the one rule for every native launch, install, upgrade and uninstall that an agent makes on the
+owner's PC. `AGENTS.md`, [`scripts/qa/`](../scripts/qa/README.md), [`docs/qa/ACCEPTANCE.md`](qa/ACCEPTANCE.md)
+and the [release checklist](RELEASE_CHECKLIST.md) link here instead of restating it; change it here only.
+
+The owner's state is the whole `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder of the owner's Windows
+account: `library.json` (the remembered session, which the app reopens at start-up), `index.db`,
+`index.db-wal` and `index.db-shm` (the Documents panel index), and the WebView2 profile, which holds the
+reader's `Settings` and the Pulseboard keys.
+
+1. **Always.** The app is single-instance: before any launch, check that no `mdviewer` process is running.
+   If one is, it is the owner's: stop. Open only invented files; never read, copy or screenshot the
+   owner's documents.
+2. **Every launch, install, upgrade, uninstall and file-association check** runs in Windows Sandbox, a
+   virtual machine or the separate Windows QA account (a local account that never runs the owner's
+   MDviewer; its one-time setup is AI-14 in `ACTION_ITEMS.md`), never on the owner's account. The owner's
+   `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder is never opened, moved, copied or deleted, not even
+   to put it back afterwards: moving files aside cannot isolate the WebView2 profile, and a crash
+   mid-run leaves the owner's library stranded. Where no such account or machine is available, the
+   check is *not run*.
+3. **In the QA account** the app data is QA state. The account is marked by
+   `%USERPROFILE%\mdviewer-qa-account.txt`, whose first line is its own user name; the owner creates it
+   there once (AI-14), and **agents never create, copy or edit it**, because a marker on the owner's
+   account would let `run-all.ps1` clear the owner's library. Every script in `scripts/qa/` that launches
+   the app refuses without a matching marker; `run-all.ps1` also clears the QA state before and after
+   its checks. `scripts/desktop-smoke.ps1` has no such guard: the Windows Desktop workflow runs it on a
+   clean CI runner, and a local run belongs in the QA account too. Agents work in that account only in a
+   session the owner started there, on a build placed where that account can read it (for example
+   `C:\Users\Public\mdviewer-qa\`).
+
+### UI Automation timing
+
+UI Automation timing is not a paint measurement. Chromium builds its accessibility tree only after the
+first query, so a UI Automation poll measures that query, not when the window painted. Measure start-up
+inside the app, not with these scripts.
 
 ## Future work
 

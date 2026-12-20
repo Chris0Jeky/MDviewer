@@ -42,6 +42,13 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## Current State (snapshot)
 
+- **2026-12-20 (release workflow)** — the 1.0 preparation
+  [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) is merged (merge commit `f685cc7`), not tagged or released. The release
+  workflow is now `docs/RELEASE.md` with the template `docs/RELEASE_CHECKLIST.md`. The owner-state rule lives only in
+  `docs/WINDOWS_DESKTOP.md` and is #416's stricter rule: every native launch, install, upgrade and uninstall runs
+  in a separate Windows QA account (or Sandbox or a VM), and `scripts/qa/run-all.ps1` refuses anywhere else.
+  **OPEN owner items: AI-14 (create that QA account; until then no native check runs on your own account), AI-9, the
+  parked #169 signing decision and the inbox question above.** Delegated, not accepted: as below.
 - **2026-12-19 (Documents panel merged)** — main
   [`72868ff`](https://github.com/Chris0Jeky/MDviewer/commit/72868ff) (merge of #413): one list of the Markdown in
   pinned folders and a full-text search in the Windows app, off until turned on; follow-ups in #414. W5 (#402) is merged
@@ -360,6 +367,25 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 - **#169 (signing box) — Decide code-signing and distribution policy before a public release.** PARKED
   until a public release is planned. Owner decision only; agents prepare the options when asked.
   Track it in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
+
+- **AI-14 — Create a separate Windows account for agent QA (one-time).** Added 2026-12-20 (release-workflow
+  review of [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) and #417). Agents never launch, install or
+  uninstall MDviewer on your own Windows account, and never move, copy or delete your
+  `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder (`docs/WINDOWS_DESKTOP.md`, "Protect the owner's state"). That
+  keeps your library, Documents index and Settings untouched, which moving files aside could not do. Until the
+  account exists, no native check runs under your own account (Windows CI still runs the smoke, and Windows
+  Sandbox or a VM stay allowed). Steps:
+  1. Settings → Accounts → Other users → Add account → "I don't have this person's sign-in information" →
+     "Add a user without a Microsoft account". Name it, for example, `mdviewer-qa`; a standard (not
+     administrator) account is enough.
+  2. Sign in to it once, so Windows creates its profile. Do not use it for anything else.
+  3. In that account only, create a file named `mdviewer-qa-account.txt` in its home folder
+     (`C:\Users\mdviewer-qa\`) whose only line is the account's user name (`mdviewer-qa`). The scripts in
+     `scripts/qa/` refuse to launch the app without it. Never create this file in your own account; agents
+     never create it at all.
+  4. Create `C:\Users\Public\mdviewer-qa\` for the builds agents test, so that account can read them.
+  5. When you want a native check, sign in to that account and start the agent session there (agents cannot
+     act in it from your own session). Reply "AI-14 is done" once steps 1 to 4 are in place.
 
 - **AI-9 — Harden the `production` environment before the first live automated deploy.**
   `.github/workflows/deploy.yml` has only run as `dry_run`. The old PR #116 path
