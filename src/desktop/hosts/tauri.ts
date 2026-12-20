@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { RecoveryDocument, RecoveryHost, RecoverySetting, RecoveryStart } from "../recovery/writer";
 import type { DocumentFilter, DocumentHit, DocumentStatus, Host, LibraryView, LinePatch, OpenBatch, PatchResult, ProjectScan, ReadResult, SaveResult, Snippet } from "../native";
 
 const SAVE_LIMIT = 25_000_000;
@@ -85,6 +86,16 @@ export const tauriHost: Host = {
     setting: (restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }> =>
       invoke("session_setting", { restore }),
   },
+  /** Crash recovery (#197): ids, names and text in; the folder is fixed natively. */
+  recovery: {
+    setting: (enabled: boolean | null, noticeSeen?: boolean): Promise<RecoverySetting> =>
+      invoke("recovery_setting", { enabled, noticeSeen: noticeSeen ?? null }),
+    start: (): Promise<RecoveryStart> => invoke("recovery_start"),
+    stage: (epoch: number, documents: RecoveryDocument[], carried: string[]): Promise<number> =>
+      invoke("recovery_stage", { epoch, documents, carried }),
+    publish: (epoch: number, stage: number, publish: boolean, finish: boolean): Promise<{ published: boolean; leftovers: number }> =>
+      invoke("recovery_publish", { epoch, stage, publish, finish }),
+  } satisfies RecoveryHost,
   /** Changed files arrive as capability tokens only, never paths or contents. */
   onFilesChanged: (callback: (tokens: string[]) => void): Promise<() => void> =>
     listen<string[]>("mdviewer:files-changed", event => callback(event.payload)),

@@ -31,6 +31,7 @@ import { createWriteback, type Notice } from "./reader/writeback";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
 import { downloadMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
+import { RECOVERY_DESCRIPTION, RECOVERY_LIMIT, RecoveryWriter, recoveryStatusText } from "./recovery/writer";
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -62,6 +63,8 @@ const settings = loadSettings();
 const docs = new DesktopDocuments();
 // PDF tabs (PDF_WORKBENCH.md, P1). The view loads lazily; at most one is mounted at a time.
 const pdfs = new PdfTabs();
+/** Crash recovery (#197, R3): copies of unsaved edits on Windows; null where the host keeps none. */
+let recovery: RecoveryWriter | null = null;
 /** Edit sessions (open document, journal, view state) kept per PDF tab until the tab closes. */
 const pdfSessions = new Map<string, PdfSession>();
 let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController } | null = null;
@@ -368,6 +371,7 @@ function syncDocuments(): void {
   }
   const titled = pdfShown() ? pdfs.active : active;
   document.title = titled ? `${titled.name} — MDviewer` : "MDviewer";
+  recovery?.poke();
   recordSession();
   followIfClean(target);
   const conflicted = !!target?.binding && target.binding.disk === "changed" && target.dirty
@@ -935,7 +939,7 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
     app = mounted.app;
     docs.adoptReaderInto(app);
     if (revealEditor && app.settings.viewMode === "preview") app.updateSettings({ viewMode: "editor" });
-    const offText = app.store.on("text", () => { generation += 1; followIfClean(); });
+    const offText = app.store.on("text", () => { generation += 1; followIfClean(); recovery?.poke(); });
     let activeId = app.store.activeId;
     const offChange = app.store.on("change", () => {
       if (!app) return;
@@ -1616,6 +1620,7 @@ const moreMenu: MenuEntry[] = [
   { command: "view.textSmaller" },
   { command: "view.textLarger" },
   { command: "view.pinOnTop", role: "menuitemcheckbox", checked: () => pinnedOnTop },
+  { command: "recovery.toggle", id: "reader-recovery", role: "menuitemcheckbox", checked: () => !!recovery?.isEnabled },
   "separator",
   { command: "palette.open" },
   { command: "document.close", id: "reader-close" },
@@ -1851,6 +1856,7 @@ if (native.available) {
       if (!next.persisted) { report("The preference could not be saved; it applies until MDviewer closes."); return; }
       report(next.restore ? "MDviewer will reopen your open files next time." : "MDviewer will start empty next time.");
     } });
+  if (native.recovery) setUpRecovery(native.recovery);
   registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {
       if (!window.confirm(documentSearch
@@ -1896,7 +1902,7 @@ if (native.available) {
         return false;
       }
       return !hasUnsavedWork() || window.confirm("Close MDviewer and discard unsaved edits? Use Save (Ctrl+S) to keep them.");
-    }, flushSession);
+    }, async () => { await Promise.all([flushSession(), recovery?.cleanExit()]); });
     await native.onPending(() => { void drain(); });
     await native.onFilesChanged(tokens => { for (const token of tokens) void followChange(token); });
     await drain();
@@ -1919,8 +1925,76 @@ if (native.available) {
       // Startup restore has settled (documents committed or none), so tests and the shell can observe it.
       document.documentElement.dataset.session = "ready";
     }
+    // Recovery reads its setting after restore and never delays it; it writes nothing until
+    // a document has unsaved edits.
+    if (recovery) {
+      try { await recovery.init(); } catch { report("Recovery copies are unavailable in this session."); }
+      document.documentElement.dataset.recovery = "ready";
+    }
   })().catch(error => report(`Desktop integration failed: ${errorText(error)}`));
 }
 syncDocuments();
 // Every command and shortcut is installed: keys pressed from here on reach the shell.
 document.documentElement.dataset.shell = "ready";
+
+/**
+ * Crash recovery (#197, R3): the writer, the switch in the More menu and the palette, and the
+ * one-time notice. The notice never takes focus or blocks typing; its sentence is announced
+ * once through an always-mounted status region.
+ */
+function setUpRecovery(host: NonNullable<typeof native.recovery>): void {
+  const writer = new RecoveryWriter({
+    host,
+    // Workspace documents restored by Undo Close have no logical key yet: their DocStore id stands in.
+    documents: () => docs.list().docs.map(doc => ({ key: doc.key || `ws:${doc.id}`, name: doc.name, text: doc.text, dirty: doc.dirty })),
+    busy: () => changingMode,
+    onStatus: status => { if (status.kind === "paused" || status.kind === "deletion-failed") report(recoveryStatusText(status)); },
+    onNotice: () => showRecoveryNotice(writer),
+  });
+  recovery = writer;
+  registerCommand({ id: "recovery.toggle", title: "Keep recovery copies of unsaved edits",
+    run: async () => {
+      hideRecoveryNotice();
+      try {
+        const setting = await writer.setEnabled(!writer.isEnabled);
+        if (!setting.persisted) report("The preference could not be saved; it applies until MDviewer closes.");
+        else if (setting.enabled) report(`${RECOVERY_DESCRIPTION} ${RECOVERY_LIMIT}`);
+        else report(writer.status.kind === "deletion-failed"
+          ? recoveryStatusText(writer.status) : "Recovery copies are off. Every copy was deleted.");
+      } catch (error) { report(`Could not change recovery copies: ${errorText(error)}`); }
+    } });
+  registerCommand({ id: "recovery.retry", title: "Retry recovery copies",
+    enabled: () => writer.status.kind === "paused",
+    run: () => { writer.retry(); report("Retrying recovery copies."); } });
+  registerCommand({ id: "recovery.retryDeletion", title: "Retry deleting recovery copies",
+    enabled: () => writer.status.kind === "deletion-failed",
+    run: async () => {
+      try {
+        const setting = await writer.setEnabled(false);
+        report(setting.deletion === "failed" ? recoveryStatusText({ kind: "deletion-failed" }) : "Every recovery copy was deleted.");
+      } catch (error) { report(`Could not delete recovery copies: ${errorText(error)}`); }
+    } });
+}
+
+function showRecoveryNotice(writer: RecoveryWriter): void {
+  const region = element("recovery-notice");
+  element("recovery-notice-text").textContent = `${RECOVERY_DESCRIPTION} ${RECOVERY_LIMIT}`;
+  element<HTMLButtonElement>("recovery-notice-ok").onclick = () => {
+    hideRecoveryNotice();
+    void writer.acknowledge().catch(() => undefined);
+  };
+  element<HTMLButtonElement>("recovery-notice-off").onclick = () => {
+    hideRecoveryNotice();
+    void writer.setEnabled(false).then(
+      setting => report(setting.deletion === "failed" ? recoveryStatusText({ kind: "deletion-failed" }) : "Recovery copies are off. Every copy was deleted."),
+      error => report(`Could not turn off recovery copies: ${errorText(error)}`),
+    );
+  };
+  region.hidden = false;
+  element("recovery-announce").textContent = `Recovery copies are on. ${RECOVERY_DESCRIPTION}`;
+}
+
+function hideRecoveryNotice(): void {
+  element("recovery-notice").hidden = true;
+  element("recovery-announce").textContent = "";
+}

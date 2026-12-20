@@ -1,4 +1,5 @@
 import { tauriHost } from "./hosts/tauri";
+import type { RecoveryHost } from "./recovery/writer";
 
 export interface OpenBatch {
   documents: Array<{
@@ -168,6 +169,11 @@ export interface Host {
     restore(): Promise<OpenBatch>;
     setting(restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }>;
   };
+  /**
+   * Crash recovery (#197): copies of unsaved edits in the host's own folder, behind its setting.
+   * Absent where the host keeps no document content (the web).
+   */
+  recovery?: RecoveryHost;
   /** Changed files arrive as capability tokens only, never paths or contents. */
   onFilesChanged(callback: (tokens: string[]) => void): Promise<() => void>;
   onPending(callback: () => void): Promise<() => void>;

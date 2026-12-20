@@ -37,6 +37,17 @@ export interface FakeSeed {
   assets?: Record<string, string>;
   /** Emit `mdviewer:files-changed` when a patch writes, as the native watcher can before the reply (#345). */
   watch?: boolean;
+  /**
+   * Crash recovery (#197): the setting as `recovery.json` would hold it. Defaults to on with the
+   * notice already answered, so suites that do not test recovery never see the notice.
+   */
+  recovery?: { enabled?: boolean; noticeSeen?: boolean };
+}
+export interface FakeRecovery {
+  enabled: boolean;
+  noticeSeen: boolean;
+  /** The published generation by recovery id: [name, text]; null when the folder does not exist. */
+  published: Record<string, [string, string]> | null;
 }
 export interface FakeState {
   calls: Array<[string, Record<string, unknown>]>;
@@ -50,6 +61,7 @@ export interface FakeState {
   index: { on: boolean; indexing: boolean; done: number; total: number; version: number; failed: boolean; hits: FakeHit[] };
   /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
   forward(files: Array<[string, string]>): void;
+  recovery: FakeRecovery;
 }
 declare global { interface Window { __fake: FakeState } }
 
@@ -76,7 +88,13 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       calls: [], files: {}, savedExports: [], emit,
       index: { on: seed.documents?.on ?? false, indexing: false, done: 0, total: 0, version: 1, failed: false, hits: [...(seed.documents?.hits ?? [])] },
       forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
+      recovery: { enabled: seed.recovery?.enabled ?? true, noticeSeen: seed.recovery?.noticeSeen ?? true, published: null },
     };
+    // The recovery commands' contract (src-tauri/src/commands/recovery.rs): an epoch bumped by
+    // start and turn-off, one staged generation, publish or abandon. No path ever crosses.
+    let recoveryEpoch = 0;
+    let recoveryStage: { id: number; epoch: number; documents: Array<{ id: string; name: string; text: string }>; carried: string[] } | null = null;
+    let recoveryStages = 0;
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
@@ -134,6 +152,38 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         return { outcome: "changed", text: adopt ? file.text : null, generation: file.generation, encoding: "utf-8", eol: "lf" };
       },
       "plugin:event|unlisten": () => null,
+      recovery_setting: ({ enabled, noticeSeen }) => {
+        const recovery = fake.recovery;
+        let deletion = "none";
+        if (enabled !== null && enabled !== undefined) { recovery.enabled = enabled as boolean; recovery.noticeSeen = true; }
+        if (noticeSeen) recovery.noticeSeen = true;
+        if (enabled === false) { recoveryEpoch += 1; recoveryStage = null; recovery.published = null; deletion = "done"; }
+        return { enabled: recovery.enabled, noticeSeen: recovery.noticeSeen, persisted: true, deletion };
+      },
+      recovery_start: () => {
+        if (!fake.recovery.enabled) return { state: "off", deletion: "none" };
+        recoveryEpoch += 1;
+        recoveryStage = null;
+        fake.recovery.published ??= {};
+        return { state: "ready", epoch: recoveryEpoch, entries: Object.entries(fake.recovery.published).map(([id, [, text]]) => ({ id, bytes: text.length, snapshotMs: 1 })) };
+      },
+      recovery_stage: ({ epoch, documents, carried }) => {
+        if (epoch !== recoveryEpoch || !fake.recovery.enabled) throw "stale";
+        recoveryStage = { id: ++recoveryStages, epoch: epoch as number, documents: documents as Array<{ id: string; name: string; text: string }>, carried: carried as string[] };
+        return recoveryStages;
+      },
+      recovery_publish: ({ epoch, stage, publish, finish }) => {
+        const staged = recoveryStage;
+        if (!staged || staged.id !== stage || staged.epoch !== epoch || epoch !== recoveryEpoch) throw "stale";
+        recoveryStage = null;
+        if (!publish) return { published: false, leftovers: 0 };
+        const next: Record<string, [string, string]> = {};
+        for (const doc of staged.documents) next[doc.id] = [doc.name, doc.text];
+        for (const id of staged.carried) next[id] = fake.recovery.published![id]!;
+        fake.recovery.published = finish && Object.keys(next).length === 0 ? null : next;
+        if (finish) recoveryEpoch += 1;
+        return { published: true, leftovers: 0 };
+      },
       session_restore: () => empty,
       library_list: () => ({ recent: state.recent, pinned: state.pinned, projects: state.projects }),
       library_read_template: ({ id }) => {

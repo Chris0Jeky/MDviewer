@@ -1,4 +1,4 @@
-/** Bounded, memory-only document state for the standalone reader. */
+/** Bounded, memory-only document state for the standalone reader (crash recovery copies live in `recovery/writer.ts`). */
 import { SessionPositions } from "../app/positions";
 import type { Binding } from "./documents";
 

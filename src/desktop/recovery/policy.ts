@@ -1,13 +1,13 @@
 /**
  * Recovery admission policy (#197, slice R2 of docs/design/RECOVERY_IMPLEMENTATION_PLAN.md).
  *
- * Pure and synchronous: no I/O, no timers, no settings, nothing wired into the app. It
- * decides which documents belong in the next recovery generation and when that
- * generation is due. A later slice (R3) owns the native writer, the setting and the
- * consent; it asks `next()` when to call `begin()`, copies the listed documents' text,
- * writes the generation's temporary payloads, and then asks `complete()` whether to
- * publish the manifest. Only `committed` publishes; any other answer deletes the
- * temporaries and leaves the previous generation as the one enumerated.
+ * Pure and synchronous: no I/O, no timers, no settings. It decides which documents belong
+ * in the next recovery generation and when that generation is due. The writer
+ * (`writer.ts`, slice R3) owns the native calls and the setting; it asks `next()` when to
+ * call `begin()`, copies the listed documents' text, has the host stage the generation's
+ * payloads, and then asks `complete()` whether to publish the manifest. Only `committed`
+ * publishes; any other answer abandons the staged payloads and leaves the previous
+ * generation as the one enumerated.
  *
  * Time comes from an injected clock and recovery ids from an injected generator, so
  * every transition is deterministic under test.
@@ -290,6 +290,17 @@ export class RecoveryPolicy {
     if (revoked) return "stale";
     this.lastCommitAt = ticket.at;
     return "committed";
+  }
+
+  /**
+   * The host could not publish a generation this policy had `committed` (a failed flush or
+   * rename). The previous generation still stands, so everything in the ticket is unwritten:
+   * recovery pauses until `resume()` and the next generation rewrites it.
+   */
+  publishFailed(ticket: RecoveryTicket): void {
+    if (ticket.epoch !== this.epoch || ticket.final || this.exiting) return;
+    this.writeFailed = true;
+    this.markChanged(ticket.at);
   }
 
   /**

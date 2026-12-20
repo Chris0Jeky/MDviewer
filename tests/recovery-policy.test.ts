@@ -442,6 +442,24 @@ const TRANSITIONS: Row[] = [
     },
   },
   {
+    transition: "a committed generation the host could not publish pauses and is rewritten",
+    plan: "RECOVERY.md lifetime: never show protected for an unsuccessful snapshot (R3 writer)",
+    run(h) {
+      h.policy.enable();
+      h.policy.changed("a", DIRTY);
+      const lost = h.write();
+      h.policy.publishFailed(lost);
+      expect(h.policy.next()).toEqual({ kind: "paused", reason: "write-failed" });
+      h.policy.resume();
+      h.at(10_000);
+      const rewritten = h.write();
+      expect(rewritten.documents[0]!.recoveryId).toBe(lost.documents[0]!.recoveryId);
+      // A stale or final ticket's publish failure changes nothing.
+      h.policy.publishFailed({ ...rewritten, epoch: rewritten.epoch - 1 });
+      expect(h.policy.next()).toEqual({ kind: "idle" });
+    },
+  },
+  {
     transition: "over the document bound, recovery pauses instead of dropping entries",
     plan: "RECOVERY.md: at capacity, visibly pause and retain the previous valid generation",
     run(h) {
