@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // The behaviour itself is tested on Windows by scripts/qa/test-qa-account.ps1 in the Windows
 // Desktop workflow; these keep the two properties visible on every platform's unit run.
 const qa = (name: string): string => readFileSync(join(__dirname, "..", "scripts", "qa", name), "utf8");
-const code = (text: string): string => text.split("\n").filter(line => !line.trimStart().startsWith("#")).join("\n");
+const code = (text: string): string => text.split(/\r?\n/).filter(line => !line.trimStart().startsWith("#")).join("\n");
 
 describe("Windows QA scripts", () => {
   it("take the profile, user name and app-data path from the account, never from the environment", () => {
@@ -47,8 +47,17 @@ describe("Windows QA scripts", () => {
       expect(guard, name).toBeGreaterThan(stop);
       // Only the parameter block comes before them.
       expect(text.slice(0, stop).trim(), name).toMatch(/^param\(.*\)$/);
-      expect(text.slice(0, stop).trim().split("\n"), name).toHaveLength(1);
-      expect(text.slice(guard).split("\n")[1], name).toMatch(/^catch \{ 'NOT_QA_ACCOUNT'; .*exit 5 \}$/);
+      expect(text.slice(0, stop).trim().split(/\r?\n/), name).toHaveLength(1);
+      expect(text.slice(guard).split(/\r?\n/)[1], name).toMatch(/^catch \{ 'NOT_QA_ACCOUNT'; .*exit 5 \}$/);
+    }
+  });
+
+  it("hold on a CRLF checkout", () => {
+    // Git on Windows can check these files out with CRLF line endings; the order checks must still read them.
+    for (const name of ["run-all.ps1", "data-check.ps1"]) {
+      const text = code(qa(name).replace(/\r?\n/g, "\r\n"));
+      expect(text.split("\n").some(line => line.endsWith("\r")), name).toBe(false);
+      expect(text, name).toMatch(/^catch \{ 'NOT_QA_ACCOUNT'; .*exit 5 \}$/m);
     }
   });
 
@@ -68,6 +77,7 @@ describe("Windows QA scripts", () => {
     expect(text).toContain("Get-QaReparsePoint $live");
     expect(text).toContain("Get-QaReparsePoint $work");
     expect(text).toContain("Get-QaReparsePoint $path");
+    expect(text).toContain("Get-QaReparsePoint (Doc $name)");
     // Every delete names its path literally ($work can hold wildcard characters).
     expect(text).not.toMatch(/Remove-Item(?! -LiteralPath)/);
     expect(text).not.toMatch(/Copy-Item(?! -LiteralPath)/);

@@ -32,24 +32,29 @@ function Assert-QaAccount {
   exit 5
 }
 
-# The first part of $Path, from the path itself up to its drive root, that is a reparse point (a
-# junction or symbolic link, dangling or not), or $null when none is. Every cleanup here refuses
-# such a path: a junction from a QA folder to the owner's would make the delete follow it. A part
-# whose attributes cannot be read for any reason but its absence counts as one, so it is refused too.
+# The first part of $Path that is a reparse point (a junction or symbolic link, dangling or not),
+# or $null when none is. The parts are checked from the drive root down, so nothing below a link
+# is ever queried through it. Every cleanup here refuses such a path: a junction from a QA folder
+# to the owner's would make the delete follow it. A part whose attributes cannot be read for any
+# reason but its absence counts as one, so it is refused too; below a missing part nothing exists.
 function Get-QaReparsePoint([string]$Path) {
+  $parts = New-Object System.Collections.Generic.List[string]
   $item = [IO.Path]::GetFullPath($Path)
   while ($item) {
-    $attrs = $null
-    try { $attrs = [IO.File]::GetAttributes($item) }
-    catch {
-      $e = $_.Exception
-      while ($e -is [Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
-      if (-not ($e -is [IO.FileNotFoundException] -or $e -is [IO.DirectoryNotFoundException])) { return $item }
-    }
-    if ($null -ne $attrs -and ($attrs -band [IO.FileAttributes]::ReparsePoint)) { return $item }
+    $parts.Insert(0, $item)
     $parent = [IO.Path]::GetDirectoryName($item)
     if (-not $parent -or $parent -eq $item) { break }
     $item = $parent
+  }
+  foreach ($part in $parts) {
+    try { $attrs = [IO.File]::GetAttributes($part) }
+    catch {
+      $e = $_.Exception
+      while ($e -is [Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
+      if ($e -is [IO.FileNotFoundException] -or $e -is [IO.DirectoryNotFoundException]) { return $null }
+      return $part
+    }
+    if ($attrs -band [IO.FileAttributes]::ReparsePoint) { return $part }
   }
   return $null
 }

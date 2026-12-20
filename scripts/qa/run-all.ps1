@@ -71,12 +71,14 @@ function Test-OwnAppRunning {
 # inside it without following it.
 $work = Join-Path $tempRoot 'native-run'
 function Remove-WorkFolder {
-  $reparse = Get-QaReparsePoint $work
-  if ($reparse) { Write-Host "work folder refused: $reparse is a junction or link"; return $false }
+  if (Get-QaReparsePoint $work) { return $false }
   if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
   return $true
 }
 function Doc($n) { return (Join-Path $work $n) }
+# Checked before the run starts, so nothing is launched or deleted under a link (exit 6).
+$reparse = Get-QaReparsePoint $work
+if ($reparse) { 'REPARSE_POINT'; "Refused: $reparse is a junction or link, so the temp work folder under it is not used or deleted."; exit 6 }
 
 $failed = New-Object System.Collections.Generic.List[string]
 # Each check's exit code decides; an error the check did not catch fails it too, and the run goes on.
@@ -94,7 +96,7 @@ function Invoke-DataCheck([string]$Name, [string[]]$Expect) {
 
 $exitCode = 0
 try {
-  if (-not (Remove-WorkFolder)) { throw 'the temp work folder is behind a junction or link' }
+  if (-not (Remove-WorkFolder)) { throw 'REPARSE_POINT: the temp work folder is now behind a junction or link' }
   New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $S 'native-check') -Destination $work -Recurse
   foreach ($name in 'lf.md', 'crlf.md', 'run-card.md') {
@@ -114,9 +116,9 @@ try {
   foreach ($extra in $args) {
     $name = [string]$extra
     $plain = $name -and $name -ne '.' -and $name -ne '..' -and $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0
-    if (-not $plain -or -not (Test-Path -LiteralPath (Doc $name) -PathType Leaf)) {
-      "=== data ${name}: refused, not a file name in native-check/"
-      $failed.Add("data $name (not a file name in native-check/)")
+    if (-not $plain -or (Get-QaReparsePoint (Doc $name)) -or -not (Test-Path -LiteralPath (Doc $name) -PathType Leaf)) {
+      "=== data ${name}: refused, not an ordinary file in native-check/"
+      $failed.Add("data $name (not an ordinary file in native-check/)")
       continue
     }
     Invoke-DataCheck $name @()
@@ -135,7 +137,10 @@ try {
   }
   $removed = $false
   try { $removed = Remove-WorkFolder } catch { "work folder: $($_.Exception.Message)" }
-  if (-not $removed) {
+  if (Get-QaReparsePoint $work) {
+    'REPARSE_POINT: the temp work folder is behind a junction or link and was not deleted'
+    $exitCode = 6
+  } elseif (-not $removed) {
     'WORK_FOLDER_NOT_REMOVED'
     if ($exitCode -eq 0) { $exitCode = 1 }
   }
