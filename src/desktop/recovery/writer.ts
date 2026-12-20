@@ -283,6 +283,8 @@ export class RecoveryWriter {
       if (this.condition.kind === "paused") this.setCondition({ kind: "on" });
       return;
     }
+    // Overtaken by the clean-exit generation (the host keeps that one): not a failure.
+    if (this.exiting && !ticket.final) return;
     // Not on disk (or not durably): the previous generation stands, so this one, removals
     // included, is pending again behind a visible pause until Retry.
     this.policy.notPublished(ticket);

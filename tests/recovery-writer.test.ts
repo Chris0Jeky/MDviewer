@@ -15,7 +15,8 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
     enabled: true, state: "ready", epoch: 1, noticeSeen: true, persisted: true, entries: [], damaged: 0, ...initial,
   };
   let nextStage = 0;
-  const staged = new Map<number, Published>();
+  /** Like the native slot: one staged generation at a time; a new stage abandons the old. */
+  let pending: { id: number; generation: Published } | null = null;
   const host = {
     status,
     published: [] as Published[],
@@ -48,13 +49,14 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
         if (last) host.closed = true;
         const generation = { documents: documents.map(doc => ({ ...doc })), carried: [...carried] };
         host.stages.push(generation);
-        staged.set(++nextStage, generation);
+        if (pending) host.abandoned += 1;
+        pending = { id: ++nextStage, generation };
         return { outcome: "staged", stage: nextStage };
       },
       commit: async (stage: number, publish: boolean): Promise<RecoveryCommitResult> => {
-        const generation = staged.get(stage);
-        staged.delete(stage);
-        if (!generation) return { outcome: "stale" };
+        if (!pending || pending.id !== stage) return { outcome: "stale" }; // superseded: keep the newer one
+        const { generation } = pending;
+        pending = null;
         if (!publish) { host.abandoned += 1; return { outcome: "abandoned" }; }
         if (host.commitResult) return host.commitResult;
         host.published.push(generation);
@@ -305,6 +307,8 @@ describe("recovery writer (R3)", () => {
     expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
     release();
     await vi.advanceTimersByTimeAsync(60_000);
+    // The late ordinary stage was refused outright: only the final generation was ever staged.
+    expect(t.host.stages).toEqual([{ documents: [], carried: ["crash1"] }]);
     expect(t.host.published).toHaveLength(1);
     expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
     expect(t.writer.current).toEqual({ kind: "on" });
