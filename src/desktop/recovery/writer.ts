@@ -289,8 +289,7 @@ export class RecoveryWriter {
   async retry(): Promise<void> {
     if (this.exiting) return;
     if (this.status?.enabled && this.status.state !== "ready") {
-      let status: RecoveryStatus | null = null;
-      try { status = await this.host.status(); } catch { status = null; }
+      const status = await this.host.status().catch(() => null);
       if (status && typeof status === "object") this.apply(status);
       return;
     }
