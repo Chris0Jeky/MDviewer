@@ -9,6 +9,10 @@ import type { Page } from "@playwright/test";
  */
 export interface FakeEntry { id: string; name: string; dir: string; path: string; at: number }
 export interface FakeFile { id: string; name: string; relative: string; path: string; modified: number; agent: boolean; unseen: boolean }
+export interface FakeHit {
+  id: string; name: string; title: string; project: string; folder: string; path: string; changed: number;
+  mark: "new" | "changed" | ""; report?: boolean;
+}
 export interface FakeSeed {
   recent?: FakeEntry[];
   pinned?: FakeEntry[];
@@ -25,6 +29,8 @@ export interface FakeSeed {
   pending?: Array<[string, string]>;
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
   pdfs?: Record<string, [string, string]>;
+  /** The document index: whether it starts turned on, and what it holds (`lines` are snippets by id). */
+  documents?: { on?: boolean; hits: FakeHit[]; lines?: Record<string, Array<[string, boolean]>> };
   /** Native window background IPC: delay or reject the window/webview colour call. */
   background?: { delayMs?: number; fail?: boolean | "window" | "webview"; failOnce?: boolean };
   /** Emit `mdviewer:files-changed` when a patch writes, as the native watcher can before the reply (#345). */
@@ -38,6 +44,8 @@ export interface FakeState {
   savedExports: string[];
   /** Deliver a host event to the listeners the shell registered. */
   emit(event: string, payload: unknown): void;
+  /** The document index as the next status call reports it; add hits to `documents` first. */
+  index: { on: boolean; indexing: boolean; done: number; total: number; version: number; failed: boolean; hits: FakeHit[] };
   /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
   forward(files: Array<[string, string]>): void;
 }
@@ -64,6 +72,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     let pendingSequence = 0;
     const fake: FakeState = {
       calls: [], files: {}, savedExports: [], emit,
+      index: { on: seed.documents?.on ?? false, indexing: false, done: 0, total: 0, version: 1, failed: false, hits: [...(seed.documents?.hits ?? [])] },
       forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
     };
     window.__fake = fake;
@@ -161,6 +170,21 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       library_forget: ({ id }) => { state.recent = state.recent.filter(item => item.id !== id); },
       library_mark_seen: ({ id }) => { state.seen.add(id as string); },
       library_mark_seen_many: ({ ids }) => { for (const id of ids as string[]) state.seen.add(id); },
+      search_status: () => { const { hits: _hits, ...status } = fake.index; return status; },
+      search_turn: ({ on }) => { fake.index.on = on as boolean; fake.index.version += 1; },
+      // A word matches anywhere in a title or name; ranking and stemming are proven in Rust.
+      search_documents: ({ text, filter, limit }) => {
+        const words = (text as string).toLowerCase().split(/\s+/).filter(Boolean);
+        const mark = (hit: FakeHit) => state.seen.has(hit.id) ? "" : hit.mark;
+        return fake.index.hits
+          .filter(hit => words.length
+            ? words.some(word => `${hit.title} ${hit.name}`.toLowerCase().includes(word))
+            : filter === "all" || (filter === "reports" ? hit.report : mark(hit)))
+          .sort((a, b) => b.changed - a.changed).slice(0, limit as number).map(hit => ({ ...hit, mark: mark(hit) }));
+      },
+      search_snippets: ({ ids }) => (ids as string[]).map(id => seed.documents?.lines?.[id] ?? null),
+      search_mark_read: () => { for (const hit of fake.index.hits) state.seen.add(hit.id); },
+      library_add_project: () => null,
       library_clear: () => { state.recent = []; state.pinned = []; state.projects = []; },
       save_document_as: () => {
         if (!seed.saveAs) return { outcome: "canceled" };
