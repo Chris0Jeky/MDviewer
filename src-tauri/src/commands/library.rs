@@ -638,6 +638,41 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
     })
 }
 
+/// The crash-recovery flags (#197): off, notice answered, deletion in progress.
+pub(crate) fn recovery_flags(app: &AppHandle) -> (bool, bool, bool) {
+    with_library(app, |library| {
+        let store = &library.store;
+        (
+            store.recovery_off,
+            store.recovery_notice_seen,
+            store.recovery_deleting,
+        )
+    })
+}
+
+/// Record that the recovery notice was answered, leaving the other flags as they are.
+pub(crate) fn set_recovery_notice_seen(app: &AppHandle) -> bool {
+    with_library(app, |library| {
+        library.store.recovery_notice_seen = true;
+        library.persist()
+    })
+}
+
+/// Store the crash-recovery flags; `false` when `library.json` could not be written.
+pub(crate) fn set_recovery_flags(
+    app: &AppHandle,
+    off: bool,
+    notice_seen: bool,
+    deleting: bool,
+) -> bool {
+    with_library(app, |library| {
+        library.store.recovery_off = off;
+        library.store.recovery_notice_seen = notice_seen;
+        library.store.recovery_deleting = deleting;
+        library.persist()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

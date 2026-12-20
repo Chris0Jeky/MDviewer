@@ -20,8 +20,8 @@ editor loads only when you edit, and pagination only when you choose Export PDF�
 [Download/build instructions, shortcuts and current limits](docs/WINDOWS_DESKTOP.md).
 
 **Next development:** [prioritized work and acceptance criteria](docs/FUTURE_WORK.md),
-tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [Save and Save As](docs/design/FILE_LIFECYCLE.md) are implemented. Optional crash recovery
-remains design-only; unsaved edits stay in memory. The web app still downloads an explicit Markdown copy.
+tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [Save and Save As](docs/design/FILE_LIFECYCLE.md) are implemented. On Windows the app keeps
+[recovery copies of unsaved edits](docs/design/RECOVERY.md) (on by default; turn off under More); offering them back after a crash comes in a later update. The web app still downloads an explicit Markdown copy.
 
 - [What it is](#what-it-is)
 - [Why it exists](#why-it-exists)
@@ -67,7 +67,10 @@ Your documents stay private. Markdown text, file names, titles, headings, links 
 in a document, and PDF or print contents **never leave your browser** - not to Pulseboard, not to
 anyone. The Windows app sends nothing at all; on your own disk it keeps `library.json` (recent, pinned,
 last-opened and last-session file and folder paths with timestamps, never content; capped) besides its display
-settings, and **Clear library** empties it. If you turn on the **Documents** list, it also keeps `index.db` there:
+settings, and **Clear library** empties it. Unless you turn off **Keep recovery copies of unsaved edits**
+(on by default, under **More**), it also keeps copies of your unsaved text and the document's display name
+(never its path) in a `recovery` folder beside `library.json`, so you can get your edits back after a crash;
+turning it off deletes them. Anyone or anything that can read this Windows account's files could read them. If you turn on the **Documents** list, it also keeps `index.db` there:
 the paths, sizes and times of the Markdown files in your pinned folders, their titles, a hash of each
 file's content, and a word index: each word of their names, titles, headings, folders and text with its
 position, from which much of the text could be pieced back together. It keeps no copy of the text. It is
@@ -282,7 +285,7 @@ From [`docs/Project_Roadmap.md`](docs/Project_Roadmap.md) and the open GitHub is
 | --- | --- | --- |
 | P0 Scaffolding | Done | Repo, Vite/Vitest/Playwright, pinned design specs |
 | P1 Core pipeline | Done | Render → paginate → both export paths; no-slice e2e; Gate 3 (manual Chrome PDF inspection) accepted |
-| P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress, second-engine/accessibility regression coverage and Windows Save/Save As are shipped. Optional crash recovery remains design-only; see [Future work](docs/FUTURE_WORK.md) and the [QA charters](docs/qa/ACCEPTANCE.md) for remaining work. |
+| P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress, second-engine/accessibility regression coverage and Windows Save/Save As are shipped. Crash recovery copies of unsaved edits are written on Windows (restore comes next); see [Future work](docs/FUTURE_WORK.md) and the [QA charters](docs/qa/ACCEPTANCE.md) for remaining work. |
 | P3 Hardening and distribution | In progress | Windows reader/installer preview, sanitization, offline PDF qualification and performance tooling are shipped. [#169](https://github.com/Chris0Jeky/MDviewer/issues/169) retains native acceptance; [#201](https://github.com/Chris0Jeky/MDviewer/issues/201)/[#202](https://github.com/Chris0Jeky/MDviewer/issues/202) track cancellation and measured responsiveness. Live/PWA acceptance is agent QA work ([acceptance](docs/qa/ACCEPTANCE.md)); merges to `main` deploy the web app automatically ([deployment](docs/DEPLOYMENT.md)). |
 | P4 Stretch | Deferred | Extra paper sizes/orientations; custom user themes |
 
@@ -309,7 +312,7 @@ Start with [`ACTION_ITEMS.md`](ACTION_ITEMS.md) (human-only gates + current-stat
 - [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md) — prioritized issues, dependencies, acceptance and deferred choices.
 - [`autodoc/AGENT_INDEX.md`](autodoc/AGENT_INDEX.md) — code-seam map.
 
-Do not reorder the render pipeline or add a document network call. Current document writes are explicit user-requested saves; automatic storage remains outside the shipped contract. The proposed file/recovery work must update that contract and privacy documentation through review before implementation. PRs merge with a merge commit (no squash). `main` is protected: no rebase, force-push, or history rewrite.
+Do not reorder the render pipeline or add a document network call. Current document writes are explicit user-requested saves, plus the Windows crash-recovery copies of unsaved edits (on by default, bounded, deleted when turned off; docs/design/RECOVERY.md). Any further automatic storage must update that contract and privacy documentation through review before implementation. PRs merge with a merge commit (no squash). `main` is protected: no rebase, force-push, or history rewrite.
 
 ## License
 

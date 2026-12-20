@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { DocumentFilter, DocumentHit, DocumentStatus, Host, LibraryView, LinePatch, OpenBatch, PatchResult, ProjectScan, ReadResult, SaveResult, Snippet } from "../native";
+import type { DocumentFilter, DocumentHit, DocumentStatus, Host, LibraryView, LinePatch, OpenBatch, PatchResult, ProjectScan, ReadResult, RecoveryCommitResult, RecoveryStageDocument, RecoveryStageResult, RecoveryStatus, SaveResult, Snippet } from "../native";
 
 const SAVE_LIMIT = 25_000_000;
 // An unpaired surrogate cannot be encoded faithfully; never write U+FFFD in its place.
@@ -84,6 +84,15 @@ export const tauriHost: Host = {
     restore: (): Promise<OpenBatch> => invoke("session_restore"),
     setting: (restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }> =>
       invoke("session_setting", { restore }),
+  },
+  /** Crash recovery (#197): the folder stays native; only ids, sizes and times come back. */
+  recovery: {
+    status: (): Promise<RecoveryStatus> => invoke("recovery_status"),
+    set: (enabled: boolean): Promise<RecoveryStatus> => invoke("recovery_set", { enabled }),
+    noticeSeen: (): Promise<boolean> => invoke("recovery_notice_seen"),
+    stage: (epoch: number, documents: RecoveryStageDocument[], carried: string[], last = false): Promise<RecoveryStageResult> =>
+      invoke("recovery_stage", { epoch, documents, carried, last }),
+    commit: (stage: number, publish: boolean): Promise<RecoveryCommitResult> => invoke("recovery_commit", { stage, publish }),
   },
   /** Changed files arrive as capability tokens only, never paths or contents. */
   onFilesChanged: (callback: (tokens: string[]) => void): Promise<() => void> =>

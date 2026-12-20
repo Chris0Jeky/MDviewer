@@ -293,6 +293,17 @@ export class RecoveryPolicy {
   }
 
   /**
+   * A generation `complete` answered `committed` for could not be published (the manifest
+   * rename failed or was not durable). The previous generation still stands on disk, so the
+   * one that was meant to replace it, removals included, is pending again behind a pause.
+   */
+  notPublished(ticket: RecoveryTicket): void {
+    if (ticket.final || ticket.epoch !== this.epoch || this.exiting) return;
+    this.writeFailed = true;
+    this.markChanged(ticket.at);
+  }
+
+  /**
    * The process is ending normally: the exit guard has made every open document saved or
    * discarded. The final generation drops this run's documents (restored ones included,
    * since they follow their open document) and carries undecided entries unchanged.

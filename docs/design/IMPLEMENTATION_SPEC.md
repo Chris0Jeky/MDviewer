@@ -6,11 +6,11 @@ Companions: [Product vision](../PRODUCT_VISION.md), [Architecture](../ARCHITECTU
 
 ## 1. What MDviewer is
 
-A local-first Markdown reader/editor and paginated PDF workspace for the web and an experimental Windows desktop app. The Windows entry starts in continuous reading and loads the shared editing/PDF workspace on demand (§14). Documents arrive through file picker, drop, paste or direct editing. Open document contents and latest-close recovery stay in memory; there is no automatic/app-managed document-content storage. Explicit user-selected Markdown copies and PDF saves/exports are supported (§5, §14). Persisted app-managed user state is limited to settings, the approved Pulseboard consent/visit/region/session keys, the Windows `library.json` (paths, timestamps and library metadata only) and the browser host's IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`: handles, display metadata and session-entry handles only, never content). No upload, remote conversion or document request is permitted.
+A local-first Markdown reader/editor and paginated PDF workspace for the web and an experimental Windows desktop app. The Windows entry starts in continuous reading and loads the shared editing/PDF workspace on demand (§14). Documents arrive through file picker, drop, paste or direct editing. Open document contents and latest-close recovery stay in memory. The one automatic document-content storage is the Windows crash-recovery folder (#197, §14, `docs/design/RECOVERY.md`): on by default, it keeps copies of unsaved text and display names, never paths or tokens; the web/PWA stores none. Explicit user-selected Markdown copies and PDF saves/exports are supported (§5, §14). Persisted app-managed user state is limited to settings, the approved Pulseboard consent/visit/region/session keys, the Windows `library.json` (paths, timestamps, library metadata and the recovery and session preferences), the Windows recovery folder (unless turned off) and the browser host's IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`: handles, display metadata and session-entry handles only, never content). No upload, remote conversion or document request is permitted.
 
 The approved runtime-network exception is the Pulseboard SDK 3.3 (`public/pulseboard.js`, locked by `observatory.lock.json`, active only on the production origin), and product code reaches it only through `src/app/pulse.ts`, whose events carry closed enums, size buckets and page counts; error events are shielded from it (`installErrorShield`). Document text, file names, titles, headings, document URLs and export contents never reach it (`tests/pulse.test.ts`). Any other runtime request or telemetry still needs an owner decision.
 
-[Future work](../FUTURE_WORK.md) and [#195](https://github.com/Chris0Jeky/MDviewer/issues/195) index proposed scopes. Save/Save As ownership [#196](https://github.com/Chris0Jeky/MDviewer/issues/196) is implemented on Windows (§14, `docs/design/FILE_LIFECYCLE.md`); optional recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) is design-only and sessions stay memory-only.
+[Future work](../FUTURE_WORK.md) and [#195](https://github.com/Chris0Jeky/MDviewer/issues/195) index proposed scopes. Save/Save As ownership [#196](https://github.com/Chris0Jeky/MDviewer/issues/196) is implemented on Windows (§14, `docs/design/FILE_LIFECYCLE.md`); crash recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) writes copies of unsaved edits on Windows (R1-R3; restore UX is R4).
 
 The product invariant remains page-break-safe output: keep normal-size code blocks, figures, tables and callouts intact; use the foundation's explicit graceful-split/shrink/forced-split tiers for genuinely oversize content. Both PDF paths consume the same prepared page DOM.
 
@@ -309,7 +309,7 @@ textarea; preview positions restore only after the corresponding identity render
 See `SESSION_NAVIGATION.md`, position/navigation units and both production
 `session-navigation.spec.ts` suites. This is session navigation, not persisted recents.
 
-Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. The opt-in Windows document index `index.db` keeps paths, sizes, times, titles, content hashes and a contentless word index with each word's position, never a copy of the text (`DOCUMENT_INDEX.md` rule 5). Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory. Explicit user-selected saves/exports write their requested files without adding automatic/app-managed document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
+Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. The opt-in Windows document index `index.db` keeps paths, sizes, times, titles, content hashes and a contentless word index with each word's position, never a copy of the text (`DOCUMENT_INDEX.md` rule 5). Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory; on Windows the crash-recovery writer (§14) additionally keeps copies of unsaved text in its native folder unless turned off. Explicit user-selected saves/exports write their requested files and add no other automatic document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
 
 Worker activation and document reload are distinct. UpdatePrompt remains dismissible during activation; it recovers after failure or timeout. A cancelled reload can be retried without waiting for a second controllerchange. Dismissal removes owned listeners/timers and invalidates queued activation work. Plugin and native readiness converge idempotently; another tab's activation is not consent to reload this one.
 
@@ -541,8 +541,20 @@ export use the new folder's images. Proof: `tests/desktop-e2e/workspace-images.s
 Session restore (S7): after the first launch drain, `native.session.restore()` reopens the last
 session's bound files (focus stays with launch files; unreopenable files are summarised in one
 notice). `recordSession()` sends the open bound tokens, coalesced (500 ms, deduplicated) and never
-during a mode transition. Command `session.toggleRestore`. Unsaved-content recovery (#197) is
-not implemented; sessions keep paths only.
+during a mode transition. Command `session.toggleRestore`. Sessions keep paths only.
+
+Crash recovery (#197, R3; `docs/design/RECOVERY.md`): `src/desktop/recovery/writer.ts`
+`RecoveryWriter` drives the R2 policy (`policy.ts`) against `docs.list()`, reconciled from
+`syncDocuments()` and workspace text events, debounced 300 ms (1 s at most), and reports no list
+during a mode transition so a transient empty set never revokes work. Each generation is staged
+natively (`native.recovery.stage`), checked with `policy.complete`, then published or abandoned
+(`commit`). Startup calls `start()` after the session restore; the close guard's `beforeClose`
+awaits `finalize()` (bounded with the session flush), whose final generation keeps only undecided
+entries. The setting is on by default (`library.json` `recovery_off` unset); the More menu item
+`#reader-recovery` and the palette command `recovery.toggle` switch it, and off deletes the folder
+and verifies it (`commands/recovery.rs`). A one-time, non-modal `.recovery-notice` (Turn off / OK)
+appears on the first unsaved edit while the notice is unanswered. Paused and failed-deletion
+states are reported, and `recovery.retry` resumes after a failed write. Restore UX is R4.
 
 Library (S4 native half): `native.library.*` lists, scans and opens entries by opaque id;
 `src/desktop/library.ts` `openLibraryEntry(id)` is the panel's seam into the entry's normal

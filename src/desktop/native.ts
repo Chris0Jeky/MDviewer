@@ -99,6 +99,39 @@ export type ReadResult =
  * entries by opaque ids: the webview never sends a path. `available` is false where no host
  * backs the shell (a plain browser today), and callers fall back to a file input and Save Copy.
  */
+export interface RecoveryEntryMeta { id: string; bytes: number; snapshotMs: number }
+export interface RecoveryStatus {
+  /** The setting: on unless the user turned it off. */
+  enabled: boolean;
+  /** `locked`: another MDviewer window holds the folder. `deletion-failed`: turning off could not delete every copy. */
+  state: "ready" | "off" | "locked" | "deletion-failed" | "unavailable";
+  epoch: number;
+  noticeSeen: boolean;
+  persisted: boolean;
+  /** Undecided entries from an earlier run: ids, sizes and times only. */
+  entries: RecoveryEntryMeta[];
+  damaged: number;
+}
+export interface RecoveryStageDocument { id: string; name: string; snapshotMs: number; text: string }
+export type RecoveryStageResult =
+  | { outcome: "staged"; stage: number }
+  | { outcome: "refused"; code: "off" | "stale" | "locked" | "capacity" | "unknown-version" | "invalid" }
+  | { outcome: "failed" };
+export type RecoveryCommitResult =
+  | { outcome: "published"; leftovers: number }
+  | { outcome: "abandoned" }
+  | { outcome: "not-durable" }
+  | { outcome: "stale" }
+  | { outcome: "failed" };
+export interface RecoveryHost {
+  status(): Promise<RecoveryStatus>;
+  set(enabled: boolean): Promise<RecoveryStatus>;
+  noticeSeen(): Promise<boolean>;
+  /** `last` marks the clean-exit generation: no ordinary stage may replace it afterwards. */
+  stage(epoch: number, documents: RecoveryStageDocument[], carried: string[], last?: boolean): Promise<RecoveryStageResult>;
+  commit(stage: number, publish: boolean): Promise<RecoveryCommitResult>;
+}
+
 export interface Host {
   readonly available: boolean;
   open(): Promise<OpenBatch>;
@@ -168,6 +201,12 @@ export interface Host {
     restore(): Promise<OpenBatch>;
     setting(restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }>;
   };
+  /**
+   * Crash recovery (#197, Windows only): copies of unsaved edits in a native-owned folder.
+   * The webview sends opaque recovery ids, display names, times and text; it gets back
+   * metadata only. Absent on the browser host, which stores no content.
+   */
+  recovery?: RecoveryHost;
   /** Changed files arrive as capability tokens only, never paths or contents. */
   onFilesChanged(callback: (tokens: string[]) => void): Promise<() => void>;
   onPending(callback: () => void): Promise<() => void>;
