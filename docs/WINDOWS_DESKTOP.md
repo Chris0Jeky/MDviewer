@@ -87,8 +87,18 @@ an `@path` import resolves against the folder of the document you are reading. *
 links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again. It remembers
-only their paths. Turn this off with the command **Reopen last session on launch**. Unsaved
-edits are not kept between runs; save before closing.
+only their paths. Turn this off with the command **Reopen last session on launch**.
+
+**Recovery copies of unsaved edits** are on by default. MDviewer will save copies of your unsaved
+edits to this Windows account so you can get them back after a crash. Anyone or anything that can
+read this account's files, including administrators and backup tools, could read them. Nothing is
+sent anywhere. The copies hold the text and the document's name, never its path, in a `recovery`
+folder in MDviewer's local app data, at most 32 documents and 25 MB at a time. A one-time notice
+says so the first time you have unsaved edits; choose **Turn off** or **OK**. Switch it later in
+**More** (**Keep recovery copies of unsaved edits**) or the command palette. Turning it off deletes
+every copy and checks that they are gone. Closing MDviewer normally keeps none of this run's copies;
+copies are a few seconds behind your typing, are not a backup of the file, and do not replace
+saving. Offering the copies back after a crash comes in a later update (R4).
 
 The library remembers recent files and lets you pin files and project folders. A pinned
 project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
@@ -340,11 +350,9 @@ inside the app, not with these scripts.
 
 [Future work](FUTURE_WORK.md) and [tracker #195](https://github.com/Chris0Jeky/MDviewer/issues/195)
 record the remaining improvements and product decisions. Native file saving
-([#196](https://github.com/Chris0Jeky/MDviewer/issues/196)) and optional recovery
-([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) have reviewed designs merged
-in #209. Safe native replacement, measured recovery overhead and fault/restart tests
-remain implementation gates.
-This preview continues to save copies and does not store documents automatically.
+([#196](https://github.com/Chris0Jeky/MDviewer/issues/196)) is implemented. Crash recovery
+([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) keeps copies of unsaved edits (above);
+restore after a crash (R4), measured overhead and two-process crash tests (R5) remain.
 
 See [the design](design/WINDOWS_READER.md) and [native host contract](../src-tauri/README.md)
 for implementation details.

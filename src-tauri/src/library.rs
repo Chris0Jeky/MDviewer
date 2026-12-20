@@ -90,6 +90,15 @@ pub struct Store {
     pub session: Vec<Stamped>,
     /// "Reopen last session on launch" is on unless this is set.
     pub restore_off: bool,
+    /// "Keep recovery copies" (#197) is on unless this is set: on by default, for new
+    /// installs and upgrades alike (owner decision 2026-12-20).
+    pub recovery_off: bool,
+    /// The one-time notice about recovery copies has been shown and answered.
+    pub recovery_notice_seen: bool,
+    /// Turning recovery off started deleting the folder and has not verified it empty yet.
+    /// Set before the deletion starts, so an interrupted one resumes at the next launch
+    /// before anything is admitted.
+    pub recovery_deleting: bool,
     /// Last session's files no open document stands for yet: not reopened because they were
     /// unavailable at launch or cut by the file cap. Kept in every record until the file is open
     /// (then the open set owns it) or the library is cleared. Memory only: it starts as the
@@ -197,10 +206,13 @@ impl Store {
         }
         opened
     }
-    /// Forget every path; the reopen-on-launch preference is kept.
+    /// Forget every path; the reopen-on-launch and recovery preferences are kept.
     pub fn clear(&mut self) {
         *self = Store {
             restore_off: self.restore_off,
+            recovery_off: self.recovery_off,
+            recovery_notice_seen: self.recovery_notice_seen,
+            recovery_deleting: self.recovery_deleting,
             ..Store::default()
         };
     }
@@ -566,6 +578,9 @@ mod tests {
                 "pinned_files",
                 "projects",
                 "recent",
+                "recovery_deleting",
+                "recovery_notice_seen",
+                "recovery_off",
                 "restore_off",
                 "seen",
                 "session",

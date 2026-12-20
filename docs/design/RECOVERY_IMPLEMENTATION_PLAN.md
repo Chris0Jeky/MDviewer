@@ -1,6 +1,6 @@
 # Crash recovery and session restore: implementation plan
 
-Status: **R1 (native store, `src-tauri/src/recovery.rs`) and R2 (pure admission policy, `src/desktop/recovery/policy.ts`) landed, neither reachable from the app; no document content is persisted.**
+Status: **R1 (native store), R2 (admission policy) and R3 (setting, notice and writer: `src-tauri/src/commands/recovery.rs`, `src/desktop/recovery/writer.ts`) landed; on Windows the app keeps copies of unsaved edits, on by default. R4 (restore UX) and R5 remain.**
 Issue [#197](https://github.com/Chris0Jeky/MDviewer/issues/197). Prepared 2026-12-20
 against main `57bef69`.
 
