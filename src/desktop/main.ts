@@ -926,7 +926,8 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
     workspaceImages = images;
     const localImages = native.available ? (docId: string, root: ParentNode, stale: () => boolean): Promise<void> => {
       const token = docs.baselines.get(docId)?.binding?.token;
-      return token ? images.fill(root, token, stale) : Promise.resolve();
+      // A pipeline still reading when the workspace closes must not make URLs after release.
+      return token ? images.fill(root, token, () => stale() || workspaceImages !== images) : Promise.resolve();
     } : undefined;
     const mounted = startWorkspace(appRoot, () => { void open(); }, canRestoreDocument, () => createDocument(),
       native.available ? { save: () => { void saveDocument(false); }, saveAs: () => { void saveDocument(true); } } : undefined,
