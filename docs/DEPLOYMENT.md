@@ -6,6 +6,9 @@ conversion backend, database, or document API. The production origin also loads 
 (`public/pulseboard.js`), which sends content-free usage data to the owner's collector; it is inert on
 every other origin, including previews, Tailscale and local serves (README "Privacy and usage data").
 
+Preparing a versioned release (version bump, changelog, Windows installer, tag) is a separate workflow:
+[`RELEASE.md`](RELEASE.md). Merging a release PR does not deploy.
+
 ## Recommended paths
 
 | Need | Best fit | Cost | Important tradeoff |
