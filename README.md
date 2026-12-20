@@ -291,7 +291,7 @@ From [`docs/Project_Roadmap.md`](docs/Project_Roadmap.md) and the open GitHub is
 
 **Windows direction:** a simple, efficient desktop Markdown reader/editor with dependable local files and page-safe PDFs. The [future-work map](docs/FUTURE_WORK.md) separates delivered writing improvements, reviewed storage designs and remaining implementation gates. Native acceptance and measured memory work remain in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169); the live [issue list](https://github.com/Chris0Jeky/MDviewer/issues) owns execution status.
 
-The operator-only deploy gate (first automated promotion, AI-9) lives in [`ACTION_ITEMS.md`](ACTION_ITEMS.md); live-site, split-workspace and Beta-bar acceptance are delegated to agent QA there ([acceptance](docs/qa/ACCEPTANCE.md)). They are not product gaps in the code path above.
+The first automated promotion (AI-9) is done and merges to `main` now deploy automatically ([deployment](docs/DEPLOYMENT.md)); live-site, split-workspace and Beta-bar acceptance are delegated to agent QA there ([acceptance](docs/qa/ACCEPTANCE.md)). They are not product gaps in the code path above.
 
 ## Security
 
