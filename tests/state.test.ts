@@ -119,7 +119,7 @@ describe("createRenderScheduler", () => {
       await vi.advanceTimersByTimeAsync(300);
 
       expect(run).toHaveBeenCalledTimes(1);
-      expect(run).toHaveBeenCalledWith("content");
+      expect(run).toHaveBeenCalledWith("content", expect.any(Function));
     } finally {
       vi.useRealTimers();
     }
@@ -198,6 +198,62 @@ describe("createRenderScheduler", () => {
     }
   });
 
+  // #242: runs never overlap, so a running render learns of a newer request only from here.
+  it("tells a running render once a newer request is waiting or queued", async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => { release = resolve; });
+      const seen: boolean[] = [];
+      let check: () => boolean = () => false;
+      const run = vi.fn(async (_reason: string, superseded: () => boolean) => {
+        if (run.mock.calls.length > 1) return;
+        check = superseded;
+        seen.push(superseded());
+        await blocked;
+      });
+      const scheduler = createRenderScheduler(run);
+      scheduler.schedule("content");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(seen, "nothing newer yet").toEqual([false]);
+
+      scheduler.schedule("content");
+      expect(check(), "a newer request waits out its debounce").toBe(true);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(check(), "a newer run is queued behind this one").toBe(true);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never counts a request after an export's fence against the render the export waits for", async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => { release = resolve; });
+      let check: () => boolean = () => true;
+      const run = vi.fn(async (_reason: string, superseded: () => boolean) => {
+        if (run.mock.calls.length > 1) return;
+        check = superseded;
+        await blocked;
+      });
+      const scheduler = createRenderScheduler(run);
+      scheduler.schedule("content");
+      const exported = scheduler.withRenderLock(async () => "pdf");
+      await vi.advanceTimersByTimeAsync(0);
+      // The reader edits while the export's preparation render is still running.
+      scheduler.schedule("content");
+      expect(check()).toBe(false);
+      release();
+      await expect(exported).resolves.toBe("pdf");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("flush() runs a debounced render immediately and resolves after it settles", async () => {
     let settled = false;
     const run = vi.fn(async () => {
@@ -213,7 +269,7 @@ describe("createRenderScheduler", () => {
     await scheduler.flush();
 
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith("content");
+    expect(run).toHaveBeenCalledWith("content", expect.any(Function));
     expect(settled).toBe(true);
     expect(scheduler.isPending).toBe(false);
   });

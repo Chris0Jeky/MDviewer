@@ -29,7 +29,12 @@ import {
   stampAtomicBlocks,
 } from "../render/buildSource";
 import { buildStylesheet } from "../paginate/cssBuilder";
-import { PaginationIncompleteError, paginate, teardownPagination } from "../paginate/paginate";
+import {
+  PaginationIncompleteError,
+  PaginationSupersededError,
+  paginate,
+  teardownPagination,
+} from "../paginate/paginate";
 import { registerHandlersOnce, setPaginationProgress } from "../paginate/handler";
 import { measurePageArea } from "../paginate/measure";
 import { exportViaPrint } from "../export/print";
@@ -207,7 +212,7 @@ export class App {
     // Debounced + serialized scheduler wraps the async pipeline. Serialization is the
     // load-bearing half: two overlapping runPipeline calls would share one Paged.js
     // host and page counter (see createRenderScheduler).
-    app.scheduler = createRenderScheduler((reason) => app.runPipeline(reason));
+    app.scheduler = createRenderScheduler((reason, superseded) => app.runPipeline(reason, undefined, superseded));
 
     // Nothing is persisted (local-first), so a reload silently destroys whatever is
     // open. Warn — but only when there is real work to lose, never for the pristine
@@ -609,6 +614,7 @@ export class App {
   private async runPipeline(
     _reason: RenderReason,
     input: RenderInput = this.captureRenderInput(),
+    superseded: () => boolean = () => false,
   ): Promise<void> {
     const { doc, settings } = input;
     if (!doc) {
@@ -641,6 +647,8 @@ export class App {
     this.emptyEl.hidden = true;
 
     this.canvas.setPaginating(true);
+    // Set when a newer request took over mid-recovery: its render clears the overlay.
+    let handedOver = false;
 
     try {
       // 0 — raw markdown; leading front matter is document metadata, never printed
@@ -712,7 +720,9 @@ export class App {
         // During pagination the host may contain partial new pages. Do not assign
         // those coordinates to either document until a complete run succeeds.
         this.visiblePreviewId = null;
-        flow = await paginate(source, css, this.canvas.host);
+        // A newer request is queued behind this run, not started, so `stale()` alone
+        // cannot see it while pagination recovers (#242).
+        flow = await paginate(source, css, this.canvas.host, () => stale() || superseded());
       } finally {
         setPaginationProgress(null);
       }
@@ -744,6 +754,13 @@ export class App {
       ]);
     } catch (err) {
       if (stale()) return;
+      // Its incomplete pages were torn down and the queued render paints the newer request.
+      if (err instanceof PaginationSupersededError) {
+        handedOver = true;
+        this.hasGoodRender = false;
+        this.canvas.setPageCount(0);
+        return;
+      }
       // An incomplete layout was torn down, so no earlier render is left on screen.
       if (err instanceof PaginationIncompleteError) {
         this.hasGoodRender = false;
@@ -753,7 +770,7 @@ export class App {
       this.banner.fatal(`Render failed: ${errorMessage(err)}`);
       if (!this.hasGoodRender) this.showPane("error");
     } finally {
-      if (!stale()) this.canvas.setPaginating(false);
+      if (!stale() && !handedOver) this.canvas.setPaginating(false);
     }
   }
 

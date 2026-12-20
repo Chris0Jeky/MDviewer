@@ -19,7 +19,7 @@ Current qualification: [editor follow-up checkpoint](../docs/design/2026-11-05-e
 Local-first Markdown reader/editor and paginated PDF workspace for the web and experimental Windows app. The desktop continuous reader loads the shared workspace on demand. Open document text and latest-close recovery stay in memory; nothing automatic/app-managed persists document content. Settings, approved Pulseboard keys, the Windows `library.json` paths and the browser-host IndexedDB handle store `mdviewer.library.v1` (handles and display metadata only) are the persisted app-managed user state. The content-free SDK is reached only through `src/app/pulse.ts`; document content is never uploaded. Vector print is primary; raster PDF is the fallback. Save Markdown writes an explicit copy through the browser or native destination without adopting an original-file binding or clearing the dirty baseline. On Windows, owned Save/Save As (`src/desktop/main.ts` `saveDocument`, `documents.ts` `saveTarget`/`completeSave`, `src-tauri/src/commands/save.rs`, `replace.rs`) write in place per `docs/design/FILE_LIFECYCLE.md`.
 
 ```text
-input / textarea → DocStore → serialized scheduler → App.runPipeline
+input / textarea → DocStore → serialized scheduler → App.runPipeline(reason, input, superseded)
  → highlighter → parse actual fences + prepare curated grammars → same-token Markdown + KaTeX
  → build source / TOC / one float per footnote → Mermaid → stamp atomic identities
  → fonts/images → Paged.js preview → href-only footnote repair → completed snapshot
@@ -104,10 +104,11 @@ withRenderLock<T>(task: () => Promise<T>): Promise<T>;
 repairFootnoteLinks(host: ParentNode): void;
 // Called inside paginate after awaited Previewer.preview; only citation hrefs change.
 
-// src/paginate/paginate.ts — signature unchanged; the result and failure widen.
-paginate(source: DocumentFragment, css: string, host: HTMLElement): Promise<PaginatedFlow>;
+// src/paginate/paginate.ts — the result and failure widen; `stale` is optional.
+paginate(source: DocumentFragment, css: string, host: HTMLElement, stale?: () => boolean): Promise<PaginatedFlow>;
 interface PaginatedFlow extends PagedFlow { recoveredSplits?: string[] } // set only after a recovery run
 class PaginationIncompleteError extends Error {} // thrown after teardown; App shows the fatal state
+class PaginationSupersededError extends Error {} // stale() before a recovery layout; torn down, App drops it
 auditPagination(source: ParentNode, host: HTMLElement): PaginationProblem | null;
 
 // src/paginate/shrinkToFit.ts (afterParsed, in order; the hook is async)

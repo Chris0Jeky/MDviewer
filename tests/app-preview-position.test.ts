@@ -28,6 +28,7 @@ vi.mock("../src/paginate/handler", () => ({ registerHandlersOnce: async () => {}
 vi.mock("../src/paginate/paginate", () => ({
   paginate: mocks.paginate, teardownPagination: (host: HTMLElement) => host.replaceChildren(),
   PaginationIncompleteError: class PaginationIncompleteError extends Error {},
+  PaginationSupersededError: class PaginationSupersededError extends Error {},
 }));
 
 function gate() {

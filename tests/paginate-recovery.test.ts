@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PREVIEW_ZOOM_VAR } from "../src/app/dom";
-import { auditPagination, paginate, PaginationIncompleteError } from "../src/paginate/paginate";
+import {
+  auditPagination,
+  paginate,
+  PaginationIncompleteError,
+  PaginationSupersededError,
+} from "../src/paginate/paginate";
 
 // Layout is meaningless in jsdom, so Paged.js is replaced by a script that writes the pages
 // each attempt should "lay out". What is under test is paginate's own control flow: the
@@ -116,6 +121,42 @@ describe("paginate recovery rungs", () => {
     expect(host.querySelector(".pagedjs_pages")).toBeNull();
     expect(host.style.getPropertyValue(PREVIEW_ZOOM_VAR)).toBe("");
     expect(revoked).toHaveLength(2);
+  });
+});
+
+describe("paginate stops for a newer render", () => {
+  // #242 item 3: a superseded render used to run up to three layouts before anyone looked.
+  it("starts no recovery layout once a newer render began, and leaves no pages", async () => {
+    const host = document.createElement("div");
+    host.style.setProperty(PREVIEW_ZOOM_VAR, "0.5");
+    let replaced = false;
+    layout.mockImplementation((_a: DocumentFragment, _s: string[], target: HTMLElement) => {
+      // The reader types during the first layout, which then needs recovery.
+      replaced = true;
+      return lay(target, TRAILING_BLANK);
+    });
+
+    await expect(paginate(fragment(SOURCE), "css", host, () => replaced)).rejects.toBeInstanceOf(
+      PaginationSupersededError,
+    );
+
+    expect(layout).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".pagedjs_pages"), "a truncated layout is never left on screen").toBeNull();
+    expect(revoked).toEqual(["blob:run-1"]);
+    expect(host.style.getPropertyValue(PREVIEW_ZOOM_VAR)).toBe("");
+    expect(host.style.visibility).toBe("");
+  });
+
+  it("keeps a complete layout even if a newer render began meanwhile", async () => {
+    const host = document.createElement("div");
+    layout.mockImplementation((_a: DocumentFragment, _s: string[], target: HTMLElement) =>
+      lay(target, page('<p data-ref="p1">intro</p><pre data-ref="b1">one</pre><pre data-ref="b2">two</pre>')),
+    );
+
+    const flow = await paginate(fragment(SOURCE), "css", host, () => true);
+
+    expect(flow.total).toBe(1);
+    expect(layout).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -43,7 +43,7 @@ raw audit results may still contain that invalid development-only residue.
 4b stampAtomicBlocks(source)
 5  await awaitFontsAndImages(source)
 6  fully prepared source for this run
-7  registerHandlersOnce; await paginate(source, css, host)
+7  registerHandlersOnce; await paginate(source, css, host, stale)
    inside paginate: await Previewer.preview; repairFootnoteLinks(host); return flow
 ```
 
@@ -95,10 +95,10 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 - `chunker.js` returning "Layout repeated" while `preview()` still resolves, which is why every run is audited.
 - The class names `pagedjs_page_content`, `pagedjs_blank_page`, `pagedjs_footnote_area` and the `data-ref` attribute, which the audit reads.
 
-**Findings recorded for #242 (no code change).**
+**Findings recorded for #242.**
 
 - *Two stacked headings.* Measured on current main: a sweep of 9 body kinds (short and 15-line fences, a 70-line Tier 4 fence, a long paragraph, a list, a table, a callout, a quote, an image) after `## A` / `### B`, each at 27 spacer offsets across the page boundary, found no page ending on a heading. The group always moved to the next page together. What did fail was the keep-with-next lead of a fence under two headings, fixed above (`pagination-completeness.spec.ts`, "stacked headings").
-- *A superseded render still lays out up to three times.* The issue's remedy, passing `stale()` into `paginate`, would be inert: `createRenderScheduler` chains runs, so `renderToken` only advances when a run starts and `stale()` is never true while another run is in flight. The real signal is scheduler-level (a request waiting out its debounce, or a newer queued run). Acting on it needs three pieces together, all outside `src/paginate`: the scheduler hands each run a `superseded()`; `paginate` stops after the layout in flight, before the audit; and the App discards that unaudited flow while keeping the paginating overlay up, because the pages on screen were never audited and may be truncated. Deferred as one scheduler/App slice.
+- *A superseded render no longer starts a recovery layout (done).* Passing `stale()` alone into `paginate` would be inert: `createRenderScheduler` chains runs, so `renderToken` only advances when a run starts. The scheduler therefore hands each run a `superseded()`, true once a newer request waits out its debounce or is queued in the same batch; a request after an export's fence starts a new batch, so it never cancels the preparation render the export waits for. `App.runPipeline` passes `stale() || superseded()` to `paginate`. A layout in flight cannot be stopped, and a complete, audited flow is still kept. But once an audit fails, `paginate` tears the incomplete pages down and throws `PaginationSupersededError` instead of laying out again. The App reports no failure, marks no good render, and leaves the paginating overlay up for the queued render (`tests/app-superseded-render.test.ts`, `tests/state.test.ts`).
 - *Splittable ids are not remembered between renders, deliberately.* `data-mdv-atomic-id` is positional (`atomic-N`), so an id remembered from the previous text can name a different block after an edit, and pre-marking a block that would have fit relaxes keep-whole for nothing. Keying on block text would still relax a block whose stall depended on its old position. A document that needs recovery therefore pays for the extra layouts on each render, bounded at three.
 - *Render off-screen and swap (addendum).* Replacing the hide-and-reveal needs more than a second host: Paged.js injects one global `style[data-pagedjs-inserted-styles]` that styles old and new pages alike (a paper-size change would restyle the old pages mid-layout), the handler's `renderHost`, the audit, TOC page numbers, `restorePosition`, the page chip and both export paths all address `#paged-output`, and duplicate heading ids would coexist during the swap. It belongs with the canvas/App work, not in `src/paginate`.
 
@@ -268,7 +268,7 @@ export function skippedFileWarnings(
 // App.reloadForUpdate(): boolean
 ```
 
-`paginate(source, css, host): Promise<PagedFlow>` retains its signature; it now calls `repairFootnoteLinks` between awaited preview and returning the flow. `CanvasController` signatures are unchanged. Snapshot capture and export preparation are private App details, not new global hooks.
+`paginate(source, css, host, stale?): Promise<PagedFlow>` takes an optional `stale` check (the App passes its token check or the scheduler's `superseded()`): once it is true after a failed audit, no recovery layout starts and it throws `PaginationSupersededError` after teardown (#242). It calls `repairFootnoteLinks` between awaited preview and returning the flow. `CanvasController` signatures are unchanged. Snapshot capture and export preparation are private App details, not new global hooks.
 
 File picks/drops report unsupported types, hard-cap refusals and failed local reads separately in one callback. Declined soft-cap confirmations remain silent. App sends these messages (and paste/editor hard-cap refusals) to `BannerController.notice`. The latest ingestion batch stays visible across render completion, reflow and closing the last document until the user dismisses it or another ingestion notice replaces it. `warn` replaces only render warnings; `clear` clears render warnings and fatal errors while retaining ingestion notices. `clearFatal` hides and empties only fatal feedback, preserving both warning categories. A successful raster save invokes it before releasing the export lease; a canceled or failed save does not clear existing failure feedback. Dismiss clears both warning categories, including notices dismissed during an asynchronous render. Long render-warning lists may be summarized, but ingestion details always remain explicit. Feedback stays outside the paginated/exported document. Cover: `tests/input.test.ts`, `tests/app-ingestion-notices.test.ts`, `tests/e2e/empty-error.spec.ts`.
 
