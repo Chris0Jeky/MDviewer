@@ -14,8 +14,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa/run-all.ps1 -Exe 
 | `writeback-check.ps1` | Toggle the first checkbox: one character changes; Undo restores the bytes |
 | `edit-check.ps1` | Edit opens an editor holding the source; the file is unchanged |
 | `data-check.ps1` | Open one data file: expected texts visible, problems line, file unchanged |
-| `qa-account.ps1` | Dot-sourced by every script that launches the app: refuses outside the QA account |
-| `test-qa-account.ps1` | Spoof test for the guard (Windows Desktop workflow): a faked `USERPROFILE`, `USERNAME` or `LOCALAPPDATA` must not pass it |
+| `qa-account.ps1` | Dot-sourced first by every script that launches the app: refuses outside the QA account; holds the junction check and the close helper |
+| `test-qa-account.ps1` | Guard test (Windows Desktop workflow): a faked `USERPROFILE`, `USERNAME` or `LOCALAPPDATA` must not pass it, every launching script exits 5 on an account without the marker, and the junction check finds a junction on a path |
 
 Rules these scripts follow, and any new one must:
 
@@ -27,15 +27,26 @@ Rules these scripts follow, and any new one must:
   from the signed-in account, never from environment variables, so a spoofed environment cannot
   pass the guard. Anywhere else it exits 5 (`NOT_QA_ACCOUNT`) without launching anything. **Agents never create, copy or edit that file**; only the owner does, in the
   QA account (AI-14). None of these scripts moves, copies or deletes the owner's app data.
-- Each check script exits 1 (`CHECK_FAILED`, naming what failed) when an expectation is false or
-  the file changed; a printed `False` alone never counts as a pass.
-- `run-all.ps1` exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed;
+- Every script sets `$ErrorActionPreference = 'Stop'` and runs the account guard as its first
+  statement. A guard that cannot load or run refuses too (exit 5), so nothing launches, is read or
+  is deleted; `run-all.ps1` checks the account before it even looks for leftover backups.
+- Each check script exits 1 (`CHECK_FAILED`, naming what failed) when an expectation is false, the
+  file changed, an error stopped it, or the window stayed open after the check (it is then
+  stopped); a printed `False` alone never counts as a pass. A check that passes exits 0.
+- Before any delete, `run-all.ps1` refuses a path that is, or sits under, a junction or symbolic
+  link (`Get-QaReparsePoint`): a junction from a QA folder to the owner's would make the delete
+  follow it. Deletes name their paths literally, and the temp work folder is removed with
+  `[IO.Directory]::Delete`, which never follows a link inside it.
+- Extra arguments to `run-all.ps1` name more fixtures to open: plain file names inside
+  `native-check/` only, never paths. Anything else fails that check.
+- `run-all.ps1` exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed
+  (an error escaped, or the temp work folder could not be removed: `WORK_FOLDER_NOT_REMOVED`);
   3 an `mdviewer` is running; 4 an older version of this script left the owner's state in the temp
   folder (`OUTSTANDING_BACKUP`: reported for the owner, never touched; an empty leftover folder is
-  removed); 5 not the QA account; 6 QA state could not be cleared, or the app stayed open; 7 a
-  check failed or skipped (`CHECKS_FAILED` names them). In the QA account it clears
-  `library.json`, `index.db`, `index.db-wal` and `index.db-shm` (QA state) before and after the
-  checks.
+  removed); 5 not the QA account; 6 QA state could not be cleared, the app stayed open, or a folder
+  to clean is behind a junction or link (`REPARSE_POINT`); 7 a check failed or skipped
+  (`CHECKS_FAILED` names them). In the QA account it clears `library.json`, `index.db`,
+  `index.db-wal` and `index.db-shm` (QA state) before and after the checks.
 - Launching many files in a row piles up restored tabs; use one launch per check and clear the QA
   state between launches when adding checks.
 - UI Automation timing is not a paint measurement: Chromium builds its accessibility tree only

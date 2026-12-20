@@ -5,11 +5,17 @@ param([string]$Exe)
 # moves, copies or deletes app data outside that account. In the QA account the app data is QA
 # state: it is cleared before and after the run so no earlier session is restored.
 # Exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed (an error
-# escaped); 3 an mdviewer is running; 4 an older version of this script left the owner's state in
-# the temp folder; 5 not the QA account; 6 QA state could not be cleared (or the app stayed open);
-# 7 a check failed or skipped.
-$S = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $S 'qa-account.ps1')
+# escaped, or the temp work folder could not be removed); 3 an mdviewer is running; 4 an older
+# version of this script left the owner's state in the temp folder; 5 not the QA account; 6 QA
+# state could not be cleared (or the app stayed open, or a folder to clean is behind a junction or
+# link); 7 a check failed or skipped.
+$ErrorActionPreference = 'Stop'
+# The account guard runs before anything else, the leftover-backup check included. If it cannot
+# even load or run, that refuses too (exit 5): nothing is read, launched or deleted.
+try { . (Join-Path $PSScriptRoot 'qa-account.ps1'); Assert-QaAccount }
+catch { 'NOT_QA_ACCOUNT'; "The QA-account guard could not run ($($_.Exception.Message)), so nothing was launched or deleted."; exit 5 }
+
+$S = $PSScriptRoot
 # From the signed-in account, not $env:LOCALAPPDATA (qa-account.ps1 says why).
 $appData = Get-QaAppDataPath
 $stateNames = @('library.json', 'index.db', 'index.db-wal', 'index.db-shm')
@@ -20,10 +26,13 @@ if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) 'mdviewer-qa-native'
 $legacy = @((Join-Path $tempRoot 'owner-state.before-run'), (Join-Path $tempRoot 'library.before-run.json'))
 foreach ($path in $legacy) {
+  $reparse = Get-QaReparsePoint $path
+  if ($reparse) { 'REPARSE_POINT'; "Refused: $reparse is a junction or link, so nothing under it is read or deleted."; exit 6 }
   if (-not (Test-Path -LiteralPath $path)) { continue }
   if ((Test-Path -LiteralPath $path -PathType Container) -and -not (Get-ChildItem -LiteralPath $path -Force)) {
     # An empty backup folder from an older version holds nothing; it must not block later runs.
-    Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+    # Deleting it non-recursively removes nothing else even if it filled up meanwhile.
+    [IO.Directory]::Delete($path, $false)
     "removed an empty leftover backup folder: $path"
     continue
   }
@@ -32,13 +41,17 @@ foreach ($path in $legacy) {
   exit 4
 }
 
-Assert-QaAccount
-
 # QA state only (this is the QA account): clear it so no earlier run's session is restored.
+# A junction or link on the app-data path or on a state file is refused: the delete could follow it
+# to the owner's folder.
 function Clear-QaState {
+  $reparse = Get-QaReparsePoint $appData
+  if ($reparse) { Write-Host "refused to clear QA state: $reparse is a junction or link"; return $false }
   $ok = $true
   foreach ($name in $stateNames) {
     $live = Join-Path $appData $name
+    $reparse = Get-QaReparsePoint $live
+    if ($reparse) { Write-Host "${name}: refused, $reparse is a junction or link"; $ok = $false; continue }
     if (-not (Test-Path -LiteralPath $live)) { continue }
     try { Remove-Item -LiteralPath $live -Force -ErrorAction Stop }
     catch { Write-Host "${name}: could not be cleared: $($_.Exception.Message)"; $ok = $false }
@@ -53,43 +66,61 @@ function Test-OwnAppRunning {
   return [bool](Get-Process -Name mdviewer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })
 }
 
+# The temp work folder holds only copies of the fixtures. It is refused if it, or any folder above
+# it, is a junction or link, and is deleted with [IO.Directory]::Delete, which removes a link found
+# inside it without following it.
+$work = Join-Path $tempRoot 'native-run'
+function Remove-WorkFolder {
+  $reparse = Get-QaReparsePoint $work
+  if ($reparse) { Write-Host "work folder refused: $reparse is a junction or link"; return $false }
+  if (Test-Path -LiteralPath $work) { [IO.Directory]::Delete($work, $true) }
+  return $true
+}
+function Doc($n) { return (Join-Path $work $n) }
+
 $failed = New-Object System.Collections.Generic.List[string]
-# A check script that ends without `exit` leaves $LASTEXITCODE as it was, so reset it after each read.
-function Note($label) {
-  if ($global:LASTEXITCODE -ne 0) { $failed.Add("$label (exit $global:LASTEXITCODE)") }
+# Each check's exit code decides; an error the check did not catch fails it too, and the run goes on.
+function Invoke-Check([string]$Label, [string]$Script, [hashtable]$Arguments) {
+  "=== $Label"
+  $global:LASTEXITCODE = 0
+  try { & (Join-Path $S $Script) @Arguments }
+  catch { $failed.Add("$Label (error: $($_.Exception.Message))"); $global:LASTEXITCODE = 0; return }
+  if ($global:LASTEXITCODE -ne 0) { $failed.Add("$Label (exit $global:LASTEXITCODE)") }
   $global:LASTEXITCODE = 0
 }
-$global:LASTEXITCODE = 0
+function Invoke-DataCheck([string]$Name, [string[]]$Expect) {
+  Invoke-Check "data $Name" 'data-check.ps1' @{ Exe = $Exe; Doc = (Doc $Name); Expect = $Expect }
+}
 
-New-Item -ItemType Directory -Force $tempRoot | Out-Null
-$work = Join-Path $tempRoot 'native-run'
-function Doc($n) { return (Join-Path $work $n) }
 $exitCode = 0
-
 try {
-  Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-  Copy-Item (Join-Path $S 'native-check') $work -Recurse -ErrorAction Stop
-  '=== writeback lf.md'; & "$S\writeback-check.ps1" -Exe $Exe -Doc (Doc 'lf.md'); Note 'writeback lf.md'
-  '=== writeback crlf.md'; & "$S\writeback-check.ps1" -Exe $Exe -Doc (Doc 'crlf.md'); Note 'writeback crlf.md'
-  '=== writeback run-card.md'; & "$S\writeback-check.ps1" -Exe $Exe -Doc (Doc 'run-card.md'); Note 'writeback run-card.md'
-  '=== edit lf.md'; & "$S\edit-check.ps1" -Exe $Exe -Doc (Doc 'lf.md'); Note 'edit lf.md'
-  '=== data config.json'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'config.json') -Expect 'docs-sweep', '1234567890123456789', '1.0', 'collect', 'running', 'Keep it short', '<b>bold</b>', '# not a heading - [ ] not a task', 'nightly', '(2026-11-12'; Note 'data config.json'
-  '=== data chat.jsonl'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'chat.jsonl') -Expect 'Please list the open items.', 'Fix the footer', 'Update the changelog', 'ReadFile', 'Both are confirmed in the file.', 'Check the tracker first.'; Note 'data chat.jsonl'
-  '=== data notes.txt'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'notes.txt') -Expect '# not a heading', '- [ ] not a task', '    indented line', '**not bold**'; Note 'data notes.txt'
-  '=== data broken.json'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'broken.json') -Expect 'broken', 'items'; Note 'data broken.json'
-  '=== data workflow.yml'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'workflow.yml') -Expect 'ubuntu-latest', 'npm ci', 'actions/checkout@v5', 'npm run typecheck', 'windows-latest'; Note 'data workflow.yml'
-  '=== data Cargo.toml'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'Cargo.toml') -Expect 'notes-sync', 'src/sync.rs', 'derive', 'Local notes.', 'opt-level', '"2021"'; Note 'data Cargo.toml'
-  '=== data people.csv'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'people.csv') -Expect 'Leeds, UK', 'likes | pipes', 'O"Neil', '<b>x</b>', 'second line'; Note 'data people.csv'
-  '=== data events.jsonl'
-  & "$S\data-check.ps1" -Exe $Exe -Doc (Doc 'events.jsonl') -Expect 'server started', 'upload failed', 'E_SIZE', '25000000', 'not json at all', 'at upload (server.js:41:9)', '1 not valid JSON'; Note 'data events.jsonl'
-  foreach ($extra in $args) { "=== data $extra"; & "$S\data-check.ps1" -Exe $Exe -Doc (Doc $extra); Note "data $extra" }
+  if (-not (Remove-WorkFolder)) { throw 'the temp work folder is behind a junction or link' }
+  New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+  Copy-Item -LiteralPath (Join-Path $S 'native-check') -Destination $work -Recurse
+  foreach ($name in 'lf.md', 'crlf.md', 'run-card.md') {
+    Invoke-Check "writeback $name" 'writeback-check.ps1' @{ Exe = $Exe; Doc = (Doc $name) }
+  }
+  Invoke-Check 'edit lf.md' 'edit-check.ps1' @{ Exe = $Exe; Doc = (Doc 'lf.md') }
+  Invoke-DataCheck 'config.json' 'docs-sweep', '1234567890123456789', '1.0', 'collect', 'running', 'Keep it short', '<b>bold</b>', '# not a heading - [ ] not a task', 'nightly', '(2026-11-12'
+  Invoke-DataCheck 'chat.jsonl' 'Please list the open items.', 'Fix the footer', 'Update the changelog', 'ReadFile', 'Both are confirmed in the file.', 'Check the tracker first.'
+  Invoke-DataCheck 'notes.txt' '# not a heading', '- [ ] not a task', '    indented line', '**not bold**'
+  Invoke-DataCheck 'broken.json' 'broken', 'items'
+  Invoke-DataCheck 'workflow.yml' 'ubuntu-latest', 'npm ci', 'actions/checkout@v5', 'npm run typecheck', 'windows-latest'
+  Invoke-DataCheck 'Cargo.toml' 'notes-sync', 'src/sync.rs', 'derive', 'Local notes.', 'opt-level', '"2021"'
+  Invoke-DataCheck 'people.csv' 'Leeds, UK', 'likes | pipes', 'O"Neil', '<b>x</b>', 'second line'
+  Invoke-DataCheck 'events.jsonl' 'server started', 'upload failed', 'E_SIZE', '25000000', 'not json at all', 'at upload (server.js:41:9)', '1 not valid JSON'
+  # Extra arguments name more fixtures to open: plain file names inside native-check/ only, never a
+  # path, so a check cannot open a file outside the invented fixtures.
+  foreach ($extra in $args) {
+    $name = [string]$extra
+    $plain = $name -and $name -ne '.' -and $name -ne '..' -and $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0
+    if (-not $plain -or -not (Test-Path -LiteralPath (Doc $name) -PathType Leaf)) {
+      "=== data ${name}: refused, not a file name in native-check/"
+      $failed.Add("data $name (not a file name in native-check/)")
+      continue
+    }
+    Invoke-DataCheck $name @()
+  }
 } finally {
   Start-Sleep -Seconds 2
   if (Test-OwnAppRunning) {
@@ -102,7 +133,12 @@ try {
   } else {
     'QA state: cleared'
   }
-  Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+  $removed = $false
+  try { $removed = Remove-WorkFolder } catch { "work folder: $($_.Exception.Message)" }
+  if (-not $removed) {
+    'WORK_FOLDER_NOT_REMOVED'
+    if ($exitCode -eq 0) { $exitCode = 1 }
+  }
   "still_running=$(Test-OwnAppRunning)"
 }
 if ($exitCode -eq 0 -and $failed.Count -gt 0) {

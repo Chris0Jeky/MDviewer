@@ -12,7 +12,7 @@ This workflow was written from the 1.0 preparation
 | --- | --- |
 | The checklist restated the owner-state rule (first as a copy, then as a stricter separate-account rule) while `AGENTS.md`, `WINDOWS_DESKTOP.md` and `scripts/qa/` still moved the owner's files aside | The stricter rule is now the one rule: every launch, install, upgrade and uninstall runs in the separate Windows QA account (or Sandbox or a VM), written only in [`WINDOWS_DESKTOP.md`, "Protect the owner's state"](WINDOWS_DESKTOP.md#protect-the-owners-state), which the checklist template links and never restates. `run-all.ps1` refuses outside that account; setting it up is AI-14 in `ACTION_ITEMS.md` |
 | The pasted `agent:check` proof was older than the head after the owner's commits | Every proof names the head SHA it ran on; any head change, by anyone, makes it stale (step 4) |
-| Codex reviewed only the first head; a re-review was asked for by hand | A review counts only for the head it names; re-requesting it is a step (step 3) |
+| Codex reviewed only the first head; a re-review was asked for by hand | A review counts only for the head it names; getting one for the new head is a step (step 3) |
 | A Linux worker cannot run the native gates | The exact-head **Windows Desktop** run is the native proof (step 2); Linux-only failures are recorded, not treated as the gate |
 
 ## Who does what
@@ -77,9 +77,8 @@ SmartScreen, real printers, Narrator and IME. Those are step 7.
 ### 3. Independent review of the latest head
 
 After every push, the agent driving the PR checks that the latest review names the current head. Codex
-reviews a PR when it is opened; for a later head, ask again with a comment such as
-`@codex review` "Please review the latest head (<short SHA>); the last review covered <short SHA>", or start
-a second-lens agent on the diff. Every finding gets a commit that fixes it or a written triage, and an
+reviews a PR when it is opened; for a later head, start a second-lens agent on the diff. Agents do not post
+review requests to bots on the PR unless the owner asks for one. Every finding gets a commit that fixes it or a written triage, and an
 informational bot notice gets an explicit non-finding note.
 
 ### 4. Refresh proof on every head change
@@ -89,7 +88,7 @@ included. After any push to the release branch, the agent driving the PR:
 
 1. Reruns `npm run agent:check` on the new head and replaces the Proof section (new SHA, new date).
 2. Waits for CI and Windows Desktop on the new head (step 2).
-3. Re-requests review of the new head (step 3) and triages new comments.
+3. Gets a review of the new head (step 3) and triages new comments.
 
 Proof that names an older SHA is stale and must not be presented as current.
 

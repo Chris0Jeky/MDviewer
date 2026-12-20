@@ -386,8 +386,6 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
   4. Create `C:\Users\Public\mdviewer-qa\` for the builds agents test, so that account can read them.
   5. When you want a native check, sign in to that account and start the agent session there (agents cannot
      act in it from your own session). Reply "AI-14 is done" once steps 1 to 4 are in place.
-  If you would rather keep native checks on your own account (with files moved aside and put back), say so: the
-  rule and `run-all.ps1` would change back, and this item would close without the account.
 
 - **AI-9 — Harden the `production` environment before the first live automated deploy.**
   `.github/workflows/deploy.yml` has only run as `dry_run`. The old PR #116 path

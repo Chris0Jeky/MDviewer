@@ -30,6 +30,51 @@ describe("Windows QA scripts", () => {
       expect(guard, name).toBeLessThan(text.indexOf("Start-Process"));
       // A printed `visible=False` or `file_unchanged=False` alone read as a pass in run-all.ps1.
       expect(text, name).toMatch(/if \(\$failures\.Count\) \{ "CHECK_FAILED: [^"]*"; exit 1 \}/);
+      // A window that stays open fails the check, and a check that passes says so with exit 0.
+      expect(text, name).toContain("if (-not (Close-QaApp $p)) { $failures.Add('the window stayed open') }");
+      expect(text.trimEnd().endsWith("exit 0"), name).toBe(true);
     }
+  });
+
+  it("stop on any error, and refuse with exit 5 when the guard itself cannot run", () => {
+    // Without Stop, a qa-account.ps1 that failed to load left Assert-QaAccount undefined: the call
+    // printed an error and the script went on to launch the app on the owner's account.
+    for (const name of ["run-all.ps1", "writeback-check.ps1", "edit-check.ps1", "data-check.ps1"]) {
+      const text = code(qa(name));
+      const stop = text.indexOf("$ErrorActionPreference = 'Stop'");
+      const guard = text.indexOf("try { . (Join-Path $PSScriptRoot 'qa-account.ps1'); Assert-QaAccount }");
+      expect(stop, name).toBeGreaterThan(0);
+      expect(guard, name).toBeGreaterThan(stop);
+      // Only the parameter block comes before them.
+      expect(text.slice(0, stop).trim(), name).toMatch(/^param\(.*\)$/);
+      expect(text.slice(0, stop).trim().split("\n"), name).toHaveLength(1);
+      expect(text.slice(guard).split("\n")[1], name).toMatch(/^catch \{ 'NOT_QA_ACCOUNT'; .*exit 5 \}$/);
+    }
+  });
+
+  it("run-all checks the account before it reads or deletes anything", () => {
+    const text = code(qa("run-all.ps1"));
+    const guard = text.indexOf("Assert-QaAccount");
+    for (const step of ["Get-Process", "OUTSTANDING_BACKUP", "Get-ChildItem", "Remove-Item", "Directory]::Delete", "Copy-Item"]) {
+      const at = text.indexOf(step);
+      expect(at, step).toBeGreaterThan(guard);
+    }
+  });
+
+  it("run-all refuses junctions and links before any delete, and opens only fixture names", () => {
+    const text = code(qa("run-all.ps1"));
+    // A junction from a QA folder to the owner's would make a delete follow it.
+    expect(text).toContain("Get-QaReparsePoint $appData");
+    expect(text).toContain("Get-QaReparsePoint $live");
+    expect(text).toContain("Get-QaReparsePoint $work");
+    expect(text).toContain("Get-QaReparsePoint $path");
+    // Every delete names its path literally ($work can hold wildcard characters).
+    expect(text).not.toMatch(/Remove-Item(?! -LiteralPath)/);
+    expect(text).not.toMatch(/Copy-Item(?! -LiteralPath)/);
+    // Extra arguments are plain names inside native-check/, never paths.
+    expect(text).toContain("GetInvalidFileNameChars()");
+    const guard = code(qa("qa-account.ps1"));
+    expect(guard).toContain("function Get-QaReparsePoint");
+    expect(guard).toContain("[IO.FileAttributes]::ReparsePoint");
   });
 });
