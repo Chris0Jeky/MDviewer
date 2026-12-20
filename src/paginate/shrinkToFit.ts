@@ -51,8 +51,6 @@ const TAG_GAP_EM = 0.5;
 /** KaTeX's pieces of an equation (the sanitizer prefixes its classes with `katex-`). */
 const MATH_PIECES = ".katex-html > .katex-base, .katex-html > .base";
 const MATH_TAG = ".katex-html > .katex-tag, .katex-html > .tag";
-/** KaTeX's own overflow (a numbered environment's tag markup leaves ~2 px at every zoom). */
-const STRUCTURAL_OVERFLOW_PX = 3;
 /** Layout budget (rounds) for fitting one table's equations together; equal-width ones step in one round. */
 const MAX_TABLE_FIT_STEPS = 300;
 
@@ -137,11 +135,10 @@ function clearOfTag(block: HTMLElement, scale: number): boolean {
 }
 
 /**
- * Whether a laid-out display-math block fits. Untagged: it does not overflow at all. Tagged:
- * its pieces end inside the block, its `\tag` is clear, and it overflows no more than KaTeX's
- * own few structural pixels. A numbered environment's tag markup leaves ~2 px of overflow at
- * every zoom, so a strict `scrollWidth` test would shrink even `E = mc^2` to nothing; the
- * pieces show where the equation is really drawn.
+ * Whether a laid-out display-math block fits: it does not overflow at all (any overflow paints
+ * a scrollbar on screen), and when tagged its pieces also end inside the block and keep clear
+ * of the `\tag`. KaTeX's strut in a tag used to overflow ~2 px at every zoom; document.css
+ * drops it (#429), so a short numbered equation fits without being shrunk.
  */
 function mathFits(block: HTMLElement, scale: number): boolean {
   // Untagged: any overflow at all paints a scrollbar on screen, and none means nothing is
@@ -151,7 +148,7 @@ function mathFits(block: HTMLElement, scale: number): boolean {
   const ink = inkExtent(block);
   if (!ink) return true;
   const box = block.getBoundingClientRect();
-  return ink.right <= box.right + 0.5 && block.scrollWidth - block.clientWidth <= STRUCTURAL_OVERFLOW_PX && clearOfTag(block, scale);
+  return ink.right <= box.right + 0.5 && block.scrollWidth <= block.clientWidth && clearOfTag(block, scale);
 }
 
 /**
@@ -177,7 +174,7 @@ function fittedMathScale(probe: HTMLElement): number {
       ? probe.clientWidth / probe.scrollWidth
       : ink.right > box.right + 0.5
         ? box.width / (ink.right - box.left)
-        : probe.scrollWidth - probe.clientWidth > STRUCTURAL_OVERFLOW_PX ? probe.clientWidth / probe.scrollWidth : 0.98;
+        : probe.scrollWidth > probe.clientWidth ? probe.clientWidth / probe.scrollWidth : 0.98;
     scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * ratio * 1000) / 1000);
   }
   while (scale > MIN_MATH_SCALE && !fits()) scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * 0.98 * 1000) / 1000);

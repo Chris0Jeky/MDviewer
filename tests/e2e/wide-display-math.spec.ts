@@ -329,3 +329,45 @@ test("a tall table of wide equations is fitted within the layout budget (#424 re
     expect(zoom, "and still readable").toBeGreaterThan(0.1);
   }
 });
+
+test("a short numbered equation shows no horizontal scrollbar and is not shrunk (#429)", async ({ page }) => {
+  // KaTeX's tag markup drew ~2 px past the display block, so every numbered equation painted a
+  // horizontal scrollbar on screen (`overflow-x: auto`) though nothing was cut off.
+  const doc = [
+    "$$",
+    "\\begin{equation} E = mc^2 \\end{equation}",
+    "$$",
+    "",
+    "$$",
+    "\\begin{align} x &= 1 \\\\ y &= 2 \\end{align}",
+    "$$",
+    "",
+    "$$",
+    "\\begin{gather} a = b \\end{gather}",
+    "$$",
+    "",
+    "$$",
+    "F = ma \\tag{7}",
+    "$$",
+    "",
+  ].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "numbered-math.md");
+  await waitForPagination(page);
+  const blocks = await page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display")).map((block) => ({
+      text: block.textContent,
+      overflow: block.scrollWidth - block.clientWidth,
+      scrollbar: block.offsetHeight - block.clientHeight,
+      zoom: block.style.zoom,
+      tagged: block.querySelector(".katex-tag, .tag") !== null,
+    })),
+  );
+  expect(blocks).toHaveLength(4);
+  for (const block of blocks) {
+    expect(block.tagged, `${block.text} is numbered`).toBe(true);
+    expect(block.overflow, `${block.text} does not overflow`).toBe(0);
+    expect(block.scrollbar, `${block.text} paints no scrollbar`).toBe(0);
+    expect(block.zoom, `${block.text} is not shrunk`).toBe("");
+  }
+});
