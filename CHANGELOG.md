@@ -86,6 +86,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 - Reopen the last session's files on launch (paths only; can be turned off) [#241, #336].
 - Relative links between Markdown files, `@path` imports, local images next to a document, and
   Back/Forward (`Alt+Left/Right`) [#239, #283, #377].
+- Local images also show in the Export PDF workspace and its PDF, through the reader's scoped
+  image read [#426].
 - **Library**: recent files, pinned files and pinned project folders, agent files grouped, and
   marks for files changed since you last read them [#264, #290, #320, #389].
 - **Documents** panel (`Ctrl+Shift+F`): one list of the Markdown in all pinned folders and a word
