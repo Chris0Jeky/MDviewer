@@ -182,6 +182,7 @@ test("wide math in a table cell fits the page and a \\tag label stays clear of a
       cellRight: right(cell) - column.right,
       taggedZoom: tagged.style.zoom,
       tagGap: tag.left - right(tagged),
+      halfEm: parseFloat(getComputedStyle(tagged).fontSize) * 0.5 * Number(tagged.style.zoom),
     };
   });
   expect(Number(measured.cellZoom), "the equation in the cell is fitted").toBeGreaterThan(0);
@@ -189,7 +190,7 @@ test("wide math in a table cell fits the page and a \\tag label stays clear of a
   expect(measured.cellRight, "the equation in the cell stays on the page").toBeLessThanOrEqual(1);
   expect(measured.cellOverflow).toBe(0);
   expect(Number(measured.taggedZoom), "the tagged equation is fitted").toBeGreaterThan(0);
-  expect(measured.tagGap, "the body ends before its tag").toBeGreaterThan(0);
+  expect(measured.tagGap, "the body ends half an em before its tag").toBeGreaterThanOrEqual(measured.halfEm - 0.5);
 });
 
 test("Download PDF keeps a table with a fitted equation laid out as the preview draws it (#424)", async ({ page }) => {
@@ -231,4 +232,60 @@ test("Download PDF keeps a table with a fitted equation laid out as the preview 
   const [mathPreview, mathRaster] = await Promise.all([inkIn(page, preview, bands.math), inkIn(page, raster, bands.math)]);
   expect(Math.abs(mathRaster.left - mathPreview.left), "left edge of the equation in its cell").toBeLessThanOrEqual(EDGE_TOLERANCE);
   expect((mathRaster.right - mathRaster.left) / (mathPreview.right - mathPreview.left), "the cell equation's width").toBeGreaterThan(0.95);
+});
+
+test("several wide equations in one table are fitted together, and numbered environments are left alone (#424 review)", async ({ page }) => {
+  // Fitting one equation at a time stalled whenever another wide equation held the table open
+  // (same column or same row), leaving every one unzoomed. A numbered environment's tag markup
+  // leaves 2 px of structural overflow that no zoom removes, so a strict overflow test shrank
+  // even E = mc^2 to an invisible size.
+  const doc = [
+    "| Name | Equation |",
+    "| --- | --- |",
+    `| First | $$A = ${terms}$$ |`,
+    `| Second | $$B = ${terms}$$ |`,
+    "",
+    "| Left | Right |",
+    "| --- | --- |",
+    `| $$C = ${terms}$$ | $$D = ${terms}$$ |`,
+    "",
+    "$$",
+    "\\begin{equation} E = mc^2 \\end{equation}",
+    "$$",
+    "",
+    "$$",
+    "\\begin{aligned} x &= 1 \\\\ y &= 2 \\end{aligned}",
+    "$$",
+    "",
+    '<table><tr><td>Outer label with several words in it</td><td><table><tr><td>Inner</td><td>',
+    "",
+    `$$F = ${terms}$$`,
+    "",
+    "</td></tr></table></td></tr></table>",
+    "",
+  ].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, doc, "wide-math-tables.md");
+  await waitForPagination(page);
+
+  const measured = await page.evaluate(() => {
+    const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();
+    const outerTables = Array.from(document.querySelectorAll<HTMLElement>("#paged-output table")).filter((t) => !t.parentElement?.closest("table"));
+    const display = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display")).find((block) => block.textContent?.includes(name))!;
+    return {
+      tablesOver: outerTables.map((table) => table.getBoundingClientRect().right - column.right),
+      zooms: Object.fromEntries(["A", "B", "C", "D", "F"].map((name) => [name, display(`${name}=`).style.zoom])),
+      numbered: display("E=mc").style.zoom,
+      aligned: display("xy").style.zoom,
+    };
+  });
+  expect(measured.tablesOver, "every table stays on the page").toHaveLength(3);
+  for (const over of measured.tablesOver) expect(over).toBeLessThanOrEqual(1);
+  for (const [name, zoom] of Object.entries(measured.zooms)) {
+    expect(Number(zoom), `equation ${name} is fitted, not left full size`).toBeGreaterThan(0.1);
+    expect(Number(zoom), `equation ${name} is fitted`).toBeLessThan(1);
+  }
+  expect(measured.numbered, "a short numbered equation is not zoomed").toBe("");
+  expect(measured.aligned, "a short aligned block is not zoomed").toBe("");
 });
