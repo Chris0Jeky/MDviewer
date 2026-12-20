@@ -374,6 +374,23 @@ function isAsciiLetter(code: number): boolean {
 }
 
 /** End of a CommonMark code span starting at `start`; an unmatched opener run is skipped. */
+/**
+ * Work budget for one cell's label scan. The helpers below look ahead for a closer (`$`,
+ * `$$`, a quote, `)`); when there is none, the next opener scans again, which is quadratic
+ * on hostile input such as a long line of ` $a`, ` $$$` or `[a](`. A cell may spend
+ * `SCAN_WORK_PER_CHAR` steps per source character plus `SCAN_WORK_BASE`; a cell that runs
+ * out keeps its source unrewritten, so only that cell's labels stay document-global.
+ */
+const SCAN_WORK_PER_CHAR = 16;
+const SCAN_WORK_BASE = 65_536;
+const SCAN_BUDGET_EXCEEDED = Symbol("scan budget exceeded");
+let scanBudget = Number.POSITIVE_INFINITY;
+
+function spend(steps: number): void {
+  scanBudget -= steps;
+  if (scanBudget < 0) throw SCAN_BUDGET_EXCEEDED;
+}
+
 function codeSpanEnd(text: string, start: number): number {
   const tick = text.charCodeAt(start);
   let run = 0;
@@ -393,18 +410,22 @@ function codeSpanEnd(text: string, start: number): number {
 function htmlConstructEnd(text: string, start: number): number {
   if (text.startsWith("<!--", start)) {
     const end = text.indexOf("-->", start + 4);
+    spend((end < 0 ? text.length : end) - start + 1);
     return end < 0 ? text.length : end + 3;
   }
   if (text.startsWith("<![CDATA[", start)) {
     const end = text.indexOf("]]>", start + 9);
+    spend((end < 0 ? text.length : end) - start + 1);
     return end < 0 ? text.length : end + 3;
   }
   if (text.startsWith("<?", start)) {
     const end = text.indexOf("?>", start + 2);
+    spend((end < 0 ? text.length : end) - start + 1);
     return end < 0 ? text.length : end + 2;
   }
   if (text.startsWith("<!", start)) {
     const end = text.indexOf(">", start + 2);
+    spend((end < 0 ? text.length : end) - start + 1);
     return end < 0 ? text.length : end + 1;
   }
   let at = start + 1;
@@ -413,18 +434,19 @@ function htmlConstructEnd(text: string, start: number): number {
   const nameStart = at;
   if (!isAsciiLetter(text.charCodeAt(at))) return 0;
   at += 1;
-  while (at < text.length && /[A-Za-z0-9:-]/.test(text[at]!)) at += 1;
+  while (at < text.length && /[A-Za-z0-9:-]/.test(text[at]!)) { at += 1; spend(1); }
   if (at === nameStart) return 0;
   // Autolink `<scheme:...>`: no whitespace or `<` before `>`.
   if (!closing && text[at] === ":") {
     let end = at + 1;
-    while (end < text.length && text[end] !== ">" && !/\s/.test(text[end]!) && text[end] !== "<") end += 1;
+    while (end < text.length && text[end] !== ">" && !/\s/.test(text[end]!) && text[end] !== "<") { end += 1; spend(1); }
     return text[end] === ">" ? end + 1 : 0;
   }
   if (at < text.length && !/[\s/>]/.test(text[at]!)) return 0;
   if (closing && at < text.length && !/[\s>]/.test(text[at]!)) return 0;
   let quote = "";
   while (at < text.length) {
+    spend(1);
     const ch = text[at]!;
     if (quote) {
       if (ch === quote) quote = "";
@@ -444,11 +466,12 @@ function htmlConstructEnd(text: string, start: number): number {
 /** End of `[label](destination "title")` after its `(`; -1 when it is not an inline link. */
 function inlineLinkEnd(text: string, openParen: number): number {
   let at = openParen + 1;
-  while (at < text.length && /[ \t\r\n]/.test(text[at]!)) at += 1;
+  while (at < text.length && /[ \t\r\n]/.test(text[at]!)) { at += 1; spend(1); }
   if (text[at] === "<") {
     at += 1;
     let closed = false;
     while (at < text.length) {
+      spend(1);
       const ch = text[at]!;
       if (ch === "\\") { at += 2; continue; }
       if (ch === "\n" || ch === "<") return -1;
@@ -459,6 +482,7 @@ function inlineLinkEnd(text: string, openParen: number): number {
   } else {
     let depth = 0;
     while (at < text.length) {
+      spend(1);
       const ch = text[at]!;
       if (ch === "\\") { at += 2; continue; }
       if (ch === "(") { depth += 1; at += 1; continue; }
@@ -473,7 +497,7 @@ function inlineLinkEnd(text: string, openParen: number): number {
     if (depth !== 0) return -1;
   }
   const destinationEnd = at;
-  while (at < text.length && /[ \t\r\n]/.test(text[at]!)) at += 1;
+  while (at < text.length && /[ \t\r\n]/.test(text[at]!)) { at += 1; spend(1); }
   if (text[at] === ")") return at + 1;
   if (at === destinationEnd) return -1;
   const opener = text[at];
@@ -482,13 +506,14 @@ function inlineLinkEnd(text: string, openParen: number): number {
   at += 1;
   let closed = false;
   while (at < text.length) {
+    spend(1);
     const ch = text[at]!;
     if (ch === "\\") { at += 2; continue; }
     if (ch === closer) { at += 1; closed = true; break; }
     at += 1;
   }
   if (!closed) return -1;
-  while (at < text.length && /[ \t\r\n]/.test(text[at]!)) at += 1;
+  while (at < text.length && /[ \t\r\n]/.test(text[at]!)) { at += 1; spend(1); }
   return text[at] === ")" ? at + 1 : -1;
 }
 
@@ -501,6 +526,7 @@ function mathSpanEnd(text: string, start: number): number {
     let at = start + 2;
     while (at < text.length) {
       const found = text.indexOf("$$", at);
+      spend((found < 0 ? text.length : found + 2) - at + 1);
       if (found < 0) return start + 2;
       let backslashes = 0;
       for (let index = found - 1; index >= start && text[index] === "\\"; index--) backslashes += 1;
@@ -513,6 +539,7 @@ function mathSpanEnd(text: string, start: number): number {
   let at = start + 1;
   while (at < text.length) {
     const found = text.indexOf("$", at);
+    spend((found < 0 ? text.length : found + 1) - at + 1);
     if (found < 0) return start + 1;
     let backslashes = 0;
     for (let index = found - 1; index >= start && text[index] === "\\"; index--) backslashes += 1;
@@ -635,6 +662,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
   // Scan only unprotected text (reference definitions, fences, code and HTML blocks are out)
   // and never cross a blank line, which ends inline parsing.
   const pairs: BracketPair[] = [];
+  scanBudget = SCAN_WORK_PER_CHAR * source.length + SCAN_WORK_BASE;
   const scanInterval = (start: number, end: number): void => {
     if (end <= start) return;
     const text = source.slice(start, end);
@@ -646,12 +674,19 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
     }
     scanBracketPairs(text.slice(from), start + from, pairs);
   };
-  let cursor = 0;
-  for (const range of merged) {
-    scanInterval(cursor, range.start);
-    cursor = Math.max(cursor, range.end);
+  try {
+    let cursor = 0;
+    for (const range of merged) {
+      scanInterval(cursor, range.start);
+      cursor = Math.max(cursor, range.end);
+    }
+    scanInterval(cursor, source.length);
+  } catch (error) {
+    if (error === SCAN_BUDGET_EXCEEDED) return lines.slice();
+    throw error;
+  } finally {
+    scanBudget = Number.POSITIVE_INFINITY;
   }
-  scanInterval(cursor, source.length);
 
   pairs.sort((a, b) => a.open - b.open || a.close - b.close);
   const pairsByOpen = new Map<number, BracketPair>();

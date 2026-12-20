@@ -674,4 +674,29 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(cutRoot.querySelector("details")?.textContent).not.toContain("Showing");
     expect(textOf(cutRoot)).toContain("Showing 3 of");
   });
+
+  it("keeps the label scan linear on a 1 MB hostile cell and still rewrites ordinary cells", () => {
+    // Each pattern opens a construct whose closer never comes, which made the per-opener
+    // look-ahead quadratic (` $a` took 34 s at 100 KB). The budget falls back to leaving that
+    // one cell's labels unrewritten, so every run must finish well inside a second.
+    const size = 1024 * 1024;
+    const patterns = [" $a", '<a "', '[y](http://a "', " $$$", "[a]("];
+    for (const pattern of patterns) {
+      const paragraph = pattern.repeat(Math.ceil(size / pattern.length));
+      const source = JSON.stringify({
+        nbformat: 4, metadata: {},
+        cells: [
+          { cell_type: "markdown", source: `[x]: http://a\n\n[x] ${paragraph}` },
+          { cell_type: "markdown", source: "[x]\n\n[x]: http://b" },
+        ],
+      });
+      const started = performance.now();
+      const view = toReadable(source, "notebook", { fileName: "hostile.ipynb" });
+      const elapsed = performance.now() - started;
+      expect(elapsed, `${JSON.stringify(pattern)} took ${Math.round(elapsed)} ms`).toBeLessThan(1000);
+      expect(view.markdown).toContain(paragraph.slice(0, 64));
+      // The ordinary second cell is still namespaced so its [x] keeps its own target.
+      expect(view.markdown).toMatch(/\[mdviewer-ref-[^\]]+\]: http:\/\/b/u);
+    }
+  });
 });
