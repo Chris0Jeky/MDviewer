@@ -295,9 +295,23 @@ test("a tall table of wide equations is fitted within the layout budget (#424 re
   // table of a few dozen wide equations ran out of budget and was left entirely unzoomed.
   const rows = Array.from({ length: 50 }, (_, row) => `| R${row} | $$Q_{${row}} = ${terms} + ${terms}${" + y".repeat(row % 5)}$$ |`);
   const doc = ["| Name | Equation |", "| --- | --- |", ...rows, ""].join("\n");
+  // Each fitting round lays out the table clone and reads its box; count those reads.
+  await page.addInitScript(() => {
+    const read = Element.prototype.getBoundingClientRect;
+    const w = window as unknown as { __tableBoxReads: number };
+    w.__tableBoxReads = 0;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.tagName === "TABLE") w.__tableBoxReads++;
+      return read.call(this);
+    };
+  });
   await page.goto("/");
   await loadMarkdownIntoApp(page, doc, "wide-math-tall-table.md");
   await waitForPagination(page);
+  const tableBoxReads = await page.evaluate(() => (window as unknown as { __tableBoxReads: number }).__tableBoxReads);
+  // Fitting all 50 rows together takes a few dozen rounds (two reads each); a step per row
+  // would read the table well over a thousand times.
+  expect(tableBoxReads, "table layouts while fitting").toBeLessThan(200);
 
   const measured = await page.evaluate(() => {
     const column = document.querySelector(".pagedjs_page_content")!.getBoundingClientRect();

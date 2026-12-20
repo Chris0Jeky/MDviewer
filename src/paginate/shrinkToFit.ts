@@ -183,18 +183,15 @@ function fittedMathScale(probe: HTMLElement): number {
  */
 function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: PageArea): number[] {
   const unzoomed = blocks.map(() => 1);
-  const paths = blocks.map((block) => {
-    const path: number[] = [];
-    for (let node: Element = block; node !== table; node = node.parentElement!) {
-      path.unshift(Array.prototype.indexOf.call(node.parentElement!.children, node));
-    }
-    return path;
-  });
   const { probes, detach } = attachProbes([table], area);
   try {
     const probeTable = probes[0]!.probe;
     const container = probeTable.parentElement!;
-    const maths = paths.map((path) => path.reduce<Element>((node, index) => node.children[index]!, probeTable) as HTMLElement);
+    // The clone holds the same display blocks in the same document order: pair them in one pass.
+    const originals = Array.from(table.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR));
+    const clones = probeTable.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR);
+    const cloneOf = new Map(originals.map((original, index) => [original, clones[index]!]));
+    const maths = blocks.map((block) => cloneOf.get(block)!);
     const scales = blocks.map(() => 1);
     const over = (): number => probeTable.getBoundingClientRect().right - container.getBoundingClientRect().right;
     const fits = (): boolean => over() <= 0.5 && maths.every((math, index) => mathFits(math, scales[index]!));
@@ -209,7 +206,7 @@ function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: 
       // steps toward that width together (one alone leaves its column as wide, so a tall column
       // would cost a layout per row); with the table fitting, every one still clashing with its
       // tag or cell.
-      const widest = Math.max(0, ...widths.filter((_, index) => shrinkable(index)));
+      const widest = widths.reduce((max, width, index) => (shrinkable(index) ? Math.max(max, width) : max), 0);
       const target = widest - overrun;
       const picks = maths
         .map((_, index) => index)
