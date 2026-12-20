@@ -480,8 +480,9 @@ describe("config file readable view (D7)", () => {
   it("stays linear on 1 MB hostile keys, values and fallback tokens (#419 review)", () => {
     // Each input defeated a backtracking regex: an uppercase run (camelCase split), a letter run
     // with no `://` (URL credentials) and a token with no separator (fallback key scan). Timing
-    // 256 KB against 1 MB keeps the check independent of runner speed: linear work grows about
-    // 4x, quadratic 16x.
+    // 64 KB against 1 MB keeps the check independent of runner speed: linear work grows about
+    // 16x, quadratic 256x. Runners measured up to 32x (large strings cost the collector more), so 48x
+    // leaves room for that while a quadratic term even on 1/32 of the input (67x) still fails.
     const cases: Array<[string, string, (size: number) => string]> = [
       ["uppercase .env key", ".env", size => `${"A".repeat(size)}=1`],
       ["uppercase .ini key", "a.ini", size => `${"A".repeat(size)} = 1`],
@@ -496,17 +497,24 @@ describe("config file readable view (D7)", () => {
       ["backslash-only continuation lines", "a.properties", size => `${"\\\\\\\n".repeat(Math.floor(size / 4))}\\uZZZZ`],
     ];
     for (const [label, fileName, make] of cases) {
+      // The fastest of five runs: one sample of a ~40 ms parse is at the mercy of a GC pause
+      // or a busy runner (one 256 KB sample once read 44 ms against 361 ms for 1 MB, 8.3x). A
+      // pause only ever adds time, so the minimum is the steadiest estimate of the real cost.
       const time = (size: number): number => {
         const text = make(size);
-        const started = performance.now();
-        toReadable(text, "config", { fileName });
-        return performance.now() - started;
+        let best = Infinity;
+        for (let run = 0; run < 5; run++) {
+          const started = performance.now();
+          toReadable(text, "config", { fileName });
+          best = Math.min(best, performance.now() - started);
+        }
+        return best;
       };
       time(16 * 1024);
-      const small = time(256 * 1024);
+      const small = time(64 * 1024);
       const large = time(1024 * 1024);
-      const note = `${label}: 256 KB ${Math.round(small)} ms, 1 MB ${Math.round(large)} ms`;
-      expect(large / Math.max(small, 1), note).toBeLessThan(8);
+      const note = `${label}: 64 KB ${Math.round(small)} ms, 1 MB ${Math.round(large)} ms`;
+      expect(large / Math.max(small, 1), note).toBeLessThan(48);
       expect(large, note).toBeLessThan(5000);
     }
   }, 120_000);
