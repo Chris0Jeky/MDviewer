@@ -105,8 +105,9 @@ folder that holds your projects to see everything at once. It is off until you c
 MDviewer then builds a word index (`index.db`, next to `library.json`) in the background at the
 lowest priority, gives way while the PC is busy, and afterwards reads only files that changed.
 Worktree copies, dependencies, build output and archives are skipped, and a document that exists
-in several copies is listed once. The index never holds a document's text; **Turn off** and **Clear
-library** delete it. Rules and speed limits: [Document index](design/DOCUMENT_INDEX.md).
+in several copies is listed once. The index keeps no copy of a document's text, but its word index
+records each word and its position, so much of the text could be pieced back together from it;
+**Turn off** and **Clear library** delete it. Rules and speed limits: [Document index](design/DOCUMENT_INDEX.md).
 
 Open files follow their changes on disk. When an agent or another program writes
 a file you have open and you have not edited it, MDviewer shows the new text in

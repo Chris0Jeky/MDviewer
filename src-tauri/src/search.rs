@@ -6,10 +6,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result};
@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::library::{is_markdown, now_ms, seen_key};
 
 /// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
-const SCHEMA: i64 = 1;
+const SCHEMA: i64 = 2;
 /// Only this much of a file is indexed. Longer Markdown is generated output.
 const MAX_TEXT: u64 = 2_000_000;
 /// Files committed together, and how often the caller may pause the work.
@@ -81,13 +81,16 @@ pub fn open(file: &Path) -> Result<Connection> {
          CREATE INDEX docs_changed ON docs(changed);
          CREATE TABLE files(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
                             size INTEGER NOT NULL, modified INTEGER NOT NULL,
-                            doc INTEGER NOT NULL, twin INTEGER NOT NULL);
+                            doc INTEGER NOT NULL, twin INTEGER NOT NULL,
+                            -- When this copy's text was written (`version`), to choose among clones.
+                            version INTEGER NOT NULL);
          CREATE INDEX files_doc ON files(doc);
          CREATE INDEX files_twin ON files(twin);
          CREATE TABLE state(baseline INTEGER NOT NULL,
                             -- The folders at the last walk, one per line.
                             roots TEXT NOT NULL DEFAULT '',
-                            -- Words of an unpinned folder may still be in the file.
+                            -- Words of an unpinned folder, or of a removed or rewritten
+                            -- document, may still be in the file until it is merged.
                             leftover INTEGER NOT NULL DEFAULT 0);
          CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
              contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');",
@@ -136,6 +139,7 @@ pub fn remove(file: &Path) -> std::io::Result<()> {
 struct Repo {
     root: PathBuf,
     origin: String,
+    head: Option<Head>,
 }
 
 enum Git {
@@ -146,13 +150,407 @@ enum Git {
 
 /// The start of a small git file; empty for a link, which may lead out of the folder.
 fn git_text(path: &Path) -> String {
+    String::from_utf8_lossy(&git_bytes(path, 0, 64 * 1024).unwrap_or_default()).into_owned()
+}
+
+/// Up to `limit` bytes of a git file from `offset`; `None` for a link or a missing file.
+fn git_bytes(path: &Path, offset: u64, limit: u64) -> Option<Vec<u8>> {
+    if !fs::symlink_metadata(path).ok()?.is_file() || linked_in_git(path) {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    file.seek(SeekFrom::Start(offset)).ok()?;
     let mut bytes = Vec::new();
-    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-        if let Ok(file) = fs::File::open(path) {
-            let _ = file.take(64 * 1024).read_to_end(&mut bytes);
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// Whether a folder on the way from the checkout's `.git` down to `path` is a link or a junction,
+/// which could lead out of the pinned folder. The checkout itself was reached without one.
+fn linked_in_git(path: &Path) -> bool {
+    // The `.git` file of a linked worktree, in the checkout itself.
+    if path.file_name().is_some_and(|name| name == ".git") {
+        return false;
+    }
+    for folder in path.ancestors().skip(1) {
+        match fs::symlink_metadata(folder) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+        if folder.file_name().is_some_and(|name| name == ".git") {
+            return false;
         }
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    // Every git file is below a `.git` folder.
+    true
+}
+
+/// What git says about a checkout: when its current commit was made, and when the checkout last
+/// moved (a clone, a checkout, a pull, a commit). Git gives each file it writes the time it
+/// writes it, so a file not changed since the last move holds the text of that commit, and its
+/// own time says only when it was checked out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Head {
+    /// Milliseconds since 1970, like file times.
+    commit: i64,
+    moved: i64,
+    /// Bytes in an object name: 20, or 32 in a SHA-256 repository.
+    hash: usize,
+}
+
+/// A checkout writes its files before it records the move, which keeps whole seconds only.
+const CHECKOUT_SLACK: i64 = 60_000;
+/// A commit is a few hundred bytes; one larger than this is not read.
+const MAX_COMMIT: u64 = 1 << 20;
+
+/// `None` when any part is missing or unusual (a commit stored as a change to another object, a
+/// shared object store): the file times then decide, as before.
+fn head(dir: &Path) -> Option<Head> {
+    let git = dir.join(".git");
+    let commit = head_commit(&git)?;
+    let objects = git.join("objects");
+    let text = loose_object(&objects, &commit).or_else(|| packed_object(&objects, &commit))?;
+    Some(Head {
+        commit: signed_at(&text, "committer ")?,
+        moved: last_move(&git)?,
+        hash: commit.len() / 2,
+    })
+}
+
+/// The time (seconds and nanoseconds) and size git's index recorded for each Markdown file it
+/// tracks, by its path inside the checkout with `/`. Git records them when it writes or stages a
+/// file, so a file whose time and size still match was not changed since.
+type Staged = HashMap<String, (u32, u32, u32)>;
+
+/// A large repository's index runs to megabytes.
+const MAX_INDEX: u64 = 64 << 20;
+/// A path git would never write, and how much of the index's paths are kept: an index whose
+/// compressed paths (version 4) would expand beyond these is not used, and file times decide.
+const MAX_PATH: usize = 4_096;
+const MAX_KEPT: usize = 16 << 20;
+
+/// Bytes of parsed indexes kept between files: a pinned folder of many large repositories must
+/// not hold them all at once. The least recently used go first.
+const STAGED_BUDGET: usize = 32 << 20;
+
+/// The least an entry counts against the budget, so that many small or empty indexes are dropped
+/// too.
+const MIN_COST: usize = 4_096;
+
+/// One index as last read: the file's size and time then, its cost, when it was last used, and
+/// what it said. `None` too is kept, so a damaged or oversized index is not read again for every
+/// file while it stays the same; a file that could not be read is not kept.
+struct Parsed {
+    stamp: (u64, std::time::SystemTime),
+    cost: usize,
+    used: u64,
+    staged: Option<Arc<Staged>>,
+}
+
+/// Indexes as last read, by checkout, with a clock for least recently used.
+#[derive(Default)]
+struct ParsedCache {
+    state: Mutex<CacheState>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    clock: u64,
+    /// How many times an index file was read, for the tests.
+    reads: usize,
+    parsed: HashMap<PathBuf, Parsed>,
+}
+
+fn global_cache() -> &'static ParsedCache {
+    static CACHE: OnceLock<ParsedCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// The index of the checkout at `root`, read once for each version of the file: a run of change
+/// notices must not read it again for every file. An entry over `budget` is not kept.
+fn staged_in(cache: &ParsedCache, budget: usize, root: &Path, hash: usize) -> Option<Arc<Staged>> {
+    staged_read(cache, budget, root, hash, &|file| {
+        git_bytes(file, 0, MAX_INDEX)
+    })
+}
+
+/// `staged_in` with the file read by `read`. A file that could not be read (locked by git a
+/// moment, a link) is not remembered: only what was read and refused is.
+fn staged_read(
+    cache: &ParsedCache,
+    budget: usize,
+    root: &Path,
+    hash: usize,
+    read: &dyn Fn(&Path) -> Option<Vec<u8>>,
+) -> Option<Arc<Staged>> {
+    let file = root.join(".git").join("index");
+    let metadata = fs::symlink_metadata(&file).ok()?;
+    let stamp = (metadata.len(), metadata.modified().ok()?);
+    {
+        let mut state = cache.state.lock().ok()?;
+        let state = &mut *state;
+        state.clock += 1;
+        if let Some(known) = state
+            .parsed
+            .get_mut(root)
+            .filter(|known| known.stamp == stamp)
+        {
+            known.used = state.clock;
+            return known.staged.clone();
+        }
+        state.reads += 1;
+    }
+    let staged = read_index(&read(&file)?, hash).map(Arc::new);
+    let size = staged.as_ref().map_or(0, |staged| {
+        staged.keys().map(|name| name.len() + 64).sum::<usize>()
+    });
+    let cost = size.max(MIN_COST);
+    let mut state = cache.state.lock().ok()?;
+    let state = &mut *state;
+    state.parsed.remove(root);
+    if cost > budget {
+        return staged;
+    }
+    while state.parsed.values().map(|known| known.cost).sum::<usize>() + cost > budget {
+        let Some(oldest) = state.parsed.iter().min_by_key(|(_, known)| known.used) else {
+            break;
+        };
+        let oldest = oldest.0.clone();
+        state.parsed.remove(&oldest);
+    }
+    let parsed = Parsed {
+        stamp,
+        cost,
+        used: state.clock,
+        staged: staged.clone(),
+    };
+    state.parsed.insert(root.to_path_buf(), parsed);
+    staged
+}
+
+/// Git's index file, versions 2 to 4: a header, then for each file its stat data, object name,
+/// flags and path.
+fn read_index(bytes: &[u8], hash: usize) -> Option<Staged> {
+    let number = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    if bytes.get(..4)? != b"DIRC" {
+        return None;
+    }
+    let version = number(4)?;
+    if !(2..=4).contains(&version) {
+        return None;
+    }
+    let mut files = Staged::new();
+    let (mut at, mut previous, mut kept) = (12, Vec::new(), 0);
+    for _ in 0..number(8)? {
+        let start = at;
+        let (seconds, nanos, size) = (number(at + 8)?, number(at + 12)?, number(at + 36)?);
+        at += 40 + hash;
+        let flags = u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+        at += 2;
+        if version >= 3 && flags & 0x4000 != 0 {
+            at += 2;
+        }
+        let end = at + bytes.get(at..)?.iter().position(|b| *b == 0)?;
+        let name = if version == 4 {
+            // How many bytes of the previous path to drop, then the rest of this one.
+            let mut byte = *bytes.get(at)?;
+            let (mut drop, mut used) = (u64::from(byte & 0x7f), 1);
+            while byte & 0x80 != 0 {
+                byte = *bytes.get(at + used)?;
+                drop = drop.checked_add(1)?.checked_shl(7)? | u64::from(byte & 0x7f);
+                used += 1;
+            }
+            let end = at + used + bytes.get(at + used..)?.iter().position(|b| *b == 0)?;
+            let keep = previous.len().checked_sub(usize::try_from(drop).ok()?)?;
+            if keep + (end - at - used) > MAX_PATH {
+                return None;
+            }
+            let mut name = previous[..keep].to_vec();
+            name.extend_from_slice(&bytes[at + used..end]);
+            at = end + 1;
+            name
+        } else {
+            // Padded with NULs to a multiple of eight bytes.
+            let name = bytes[at..end].to_vec();
+            at = start + ((end - start + 8) & !7);
+            name
+        };
+        // Stage 0: not part of a merge conflict.
+        if flags & 0x3000 == 0 {
+            if let Ok(text) = std::str::from_utf8(&name) {
+                if is_markdown(Path::new(text)) {
+                    kept += text.len();
+                    if kept > MAX_KEPT {
+                        return None;
+                    }
+                    files.insert(text.to_string(), (seconds, nanos, size));
+                }
+            }
+        }
+        previous = name;
+    }
+    Some(files)
+}
+
+/// A full object name in hex, in lower case.
+fn object_name(text: &str) -> Option<String> {
+    let text = text.trim();
+    (matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
+}
+
+/// The commit `HEAD` names, directly or through a branch.
+fn head_commit(git: &Path) -> Option<String> {
+    let head = git_text(&git.join("HEAD"));
+    let Some(name) = head.trim().strip_prefix("ref:") else {
+        return object_name(&head);
+    };
+    let name = name.trim();
+    // A name read from a file must not lead out of the folder.
+    let parts_ok = name
+        .split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..");
+    if !name.starts_with("refs/") || !parts_ok || name.contains(['\\', ':']) {
+        return None;
+    }
+    object_name(&git_text(&git.join(name))).or_else(|| {
+        let packed = git_bytes(&git.join("packed-refs"), 0, 16 << 20)?;
+        String::from_utf8_lossy(&packed).lines().find_map(|line| {
+            let (commit, rest) = line.split_once(' ')?;
+            (rest.trim_end() == name).then(|| object_name(commit))?
+        })
+    })
+}
+
+fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, MAX_COMMIT as usize).ok()
+}
+
+/// A commit stored as a file of its own, without its `commit <size>` header.
+fn loose_object(objects: &Path, name: &str) -> Option<Vec<u8>> {
+    let bytes = git_bytes(&objects.join(&name[..2]).join(&name[2..]), 0, MAX_COMMIT)?;
+    let object = inflate(&bytes)?;
+    let rest = object.strip_prefix(b"commit ")?;
+    let end = rest.iter().position(|b| *b == 0)?;
+    Some(rest[end + 1..].to_vec())
+}
+
+/// A commit in a pack, which is how a fresh clone holds it.
+fn packed_object(objects: &Path, name: &str) -> Option<Vec<u8>> {
+    let id: Vec<u8> = (0..name.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&name[at..at + 2], 16).ok())
+        .collect::<Option<_>>()?;
+    let packs = objects.join("pack");
+    // A repository that is repacked now and then holds a few packs: a folder of thousands is
+    // not looked through.
+    let indexes = fs::read_dir(packs)
+        .ok()?
+        .take(1_024)
+        .flatten()
+        .map(|entry| entry.path());
+    let mut indexes = indexes.filter(|path| path.extension().is_some_and(|end| end == "idx"));
+    indexes.by_ref().take(64).find_map(|index| {
+        let offset = pack_offset(&index, &id)?;
+        pack_commit(&index.with_extension("pack"), offset)
+    })
+}
+
+/// Where a pack holds the object, from its index (version 2).
+fn pack_offset(index: &Path, id: &[u8]) -> Option<u64> {
+    let read = |at: u64, length: usize| -> Option<Vec<u8>> {
+        git_bytes(index, at, length as u64).filter(|bytes| bytes.len() == length)
+    };
+    let head = read(0, 8 + 256 * 4)?;
+    if head[..8] != [0xff, b't', b'O', b'c', 0, 0, 0, 2] {
+        return None;
+    }
+    let number = |bytes: &[u8]| u64::from(u32::from_be_bytes(bytes.try_into().expect("four")));
+    let fan = |n: usize| number(&head[8 + n * 4..12 + n * 4]);
+    let count = fan(255);
+    let (mut low, mut high) = (
+        if id[0] == 0 {
+            0
+        } else {
+            fan(id[0] as usize - 1)
+        },
+        fan(id[0] as usize),
+    );
+    if low > high || high > count {
+        return None;
+    }
+    let (names, width) = (8 + 256 * 4, id.len() as u64);
+    let found = loop {
+        if low >= high {
+            return None;
+        }
+        let middle = low + (high - low) / 2;
+        match read(names + middle * width, id.len())?.as_slice().cmp(id) {
+            std::cmp::Ordering::Less => low = middle + 1,
+            std::cmp::Ordering::Greater => high = middle,
+            std::cmp::Ordering::Equal => break middle,
+        }
+    };
+    // After the names come a checksum and a 4-byte offset for each object.
+    let offsets = names + count * width + count * 4;
+    let offset = number(&read(offsets + found * 4, 4)?);
+    if offset & 0x8000_0000 == 0 {
+        return Some(offset);
+    }
+    // Packs over 2 GB keep large offsets in a table of 8-byte numbers after the small ones.
+    let large = read(offsets + count * 4 + (offset & 0x7fff_ffff) * 8, 8)?;
+    Some(u64::from_be_bytes(large.try_into().expect("eight")))
+}
+
+/// The commit at `offset` of a pack. A commit stored as a change to another object is not read.
+fn pack_commit(pack: &Path, offset: u64) -> Option<Vec<u8>> {
+    let head = git_bytes(pack, offset, 16)?;
+    let (kind, mut size, mut shift) = (head.first()? >> 4 & 7, u64::from(head[0] & 15), 4);
+    let mut used = 1;
+    while head[used - 1] & 0x80 != 0 {
+        // A size beyond 64 bits is not a commit's.
+        if shift > 57 {
+            return None;
+        }
+        let byte = *head.get(used)?;
+        size |= u64::from(byte & 0x7f) << shift;
+        (used, shift) = (used + 1, shift + 7);
+    }
+    // Kind 1 is a commit.
+    if kind != 1 || size > MAX_COMMIT {
+        return None;
+    }
+    // Compressed text is at most a little longer than the text.
+    let bytes = git_bytes(pack, offset + used as u64, size + size / 8 + 64)?;
+    inflate(&bytes).filter(|text| text.len() as u64 == size)
+}
+
+/// The time on a `committer` (or reflog) line: `Name <mail> 1700000000 +0100`, in milliseconds.
+fn signed_at(text: &[u8], field: &str) -> Option<i64> {
+    let text = String::from_utf8_lossy(text);
+    let line = text
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.strip_prefix(field))?;
+    let mut parts = line.rsplit(' ');
+    parts.next()?;
+    parts.next()?.parse::<i64>().ok()?.checked_mul(1000)
+}
+
+/// When `HEAD` last moved, from the end of its log.
+fn last_move(git: &Path) -> Option<i64> {
+    const TAIL: u64 = 8 * 1024;
+    let log = git.join("logs").join("HEAD");
+    let size = fs::symlink_metadata(&log).ok()?.len();
+    let tail = git_bytes(&log, size.saturating_sub(TAIL), TAIL)?;
+    let tail = String::from_utf8_lossy(&tail);
+    let line = tail.lines().rev().find(|line| !line.trim().is_empty())?;
+    // `old new Name <mail> 1700000000 +0100<TAB>message`
+    let (signed, _) = line.split_once('\t')?;
+    signed_at(format!("x {signed}").as_bytes(), "x ")
 }
 
 fn git(dir: &Path, marker_is_dir: bool) -> Git {
@@ -178,6 +576,7 @@ fn git(dir: &Path, marker_is_dir: bool) -> Git {
         Arc::new(Repo {
             root: dir.to_path_buf(),
             origin,
+            head: head(dir),
         })
     }))
 }
@@ -212,6 +611,8 @@ struct Found {
     size: i64,
     modified: i64,
     repo: Option<Arc<Repo>>,
+    /// When its text was written, among clones: the file's time until `stamp_versions`.
+    version: i64,
 }
 
 fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Found {
@@ -225,6 +626,7 @@ fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Fou
         size: metadata.len() as i64,
         modified,
         repo,
+        version: modified.min(now_ms() as i64),
     }
 }
 
@@ -397,14 +799,10 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
         }
     }
     // Words of removed documents stay in the file until it is merged, and an unpinned folder must
-    // not leave its words behind.
-    if db.query_row("SELECT leftover FROM state", [], |row| row.get(0))? {
-        merge(db, control)?;
-        if !control.stopped() {
-            db.execute("UPDATE state SET leftover=0", [])?;
-        }
-    }
+    // not leave its words behind: before the reading starts, which can take a while.
+    tidy(db, control)?;
     fresh.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
+    stamp_versions(fresh.iter_mut(), global_cache(), STAGED_BUDGET);
     let total = fresh.len();
     (control.progress)(0, total);
     for (n, batch) in fresh.chunks(BATCH).enumerate() {
@@ -424,13 +822,55 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
         (control.progress)(((n + 1) * BATCH).min(total), total);
         (control.pause)();
     }
+    // Edited files rewrote words. A large first index is merged for speed.
     if total > 2_000 {
-        merge(db, control)?;
+        db.execute("UPDATE state SET leftover=1", [])?;
     }
+    tidy(db, control)?;
     // A reader may hold the log open; the next run truncates it then.
-    let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    let _ = checkpoint(db);
     db.execute_batch("PRAGMA shrink_memory")?;
     Ok(total + gone.len())
+}
+
+/// Write the log into the file, so what was removed is gone from both.
+/// `false` when a reader's snapshot kept part of the log, which then still holds what was removed.
+fn checkpoint(db: &Connection) -> bool {
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        let (busy, log, done): (i64, i64, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        Ok(busy == 0 && log == done)
+    })
+    .unwrap_or(false)
+}
+
+/// Words of removed or rewritten documents stay in the file until the word index is merged.
+/// Merge it when they may be there; `false` when there was nothing to do. The indexer calls
+/// this after every walk, and when it has been idle for a while after reported changes.
+pub fn tidy(db: &mut Connection, control: &Control) -> Result<bool> {
+    if is_tidy(db)? {
+        return Ok(false);
+    }
+    merge(db, control)?;
+    // Until the log is written into the file and emptied, it still holds the removed words: a
+    // search holding a snapshot leaves the index untidy, and the next tidy tries again (merging
+    // a merged index costs next to nothing).
+    if !control.stopped() && checkpoint(db) {
+        db.execute("UPDATE state SET leftover=0", [])?;
+        checkpoint(db);
+    }
+    Ok(true)
+}
+
+/// No removed or rewritten words wait in the file.
+pub fn is_tidy(db: &Connection) -> Result<bool> {
+    db.query_row("SELECT NOT leftover FROM state", [], |row| row.get(0))
+}
+
+/// Removed or rewritten words may be in the file until `tidy` runs.
+fn untidy(db: &Connection) -> Result<()> {
+    db.prepare_cached("UPDATE state SET leftover=1")?
+        .execute([])
+        .map(|_| ())
 }
 
 /// Merge the word index into one segment, in short steps: others can write in between, and it
@@ -449,7 +889,8 @@ fn merge(db: &Connection, control: &Control) -> Result<()> {
     Ok(())
 }
 
-/// Apply changes the OS reported. Returns how many files changed.
+/// Apply changes the OS reported. Returns how many files changed. What they remove from the word
+/// index stays in the file until `tidy`.
 pub fn touch(
     db: &mut Connection,
     paths: &HashSet<PathBuf>,
@@ -480,6 +921,11 @@ pub fn touch(
                 _ => {}
             }
         }
+        stamp_versions(
+            pages.iter_mut().map(|(file, _)| file),
+            global_cache(),
+            STAGED_BUDGET,
+        );
         let tx = db.transaction()?;
         for id in &gone {
             forget(&tx, *id)?;
@@ -585,6 +1031,60 @@ fn lines(text: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
     })
 }
 
+/// When the text of this copy was written, to choose among clones: for a file git wrote and
+/// nobody changed since, the time of its commit (or its own, if older); otherwise its own time.
+fn version(file: &Found, cache: &ParsedCache, budget: usize) -> i64 {
+    let at = file.modified.min(now_ms() as i64);
+    let Some((repo, head)) = file.repo.as_ref().and_then(|r| Some((r, r.head?))) else {
+        return at;
+    };
+    // Staged later than the last checkout: newer than its commit.
+    if file.modified > head.moved.saturating_add(CHECKOUT_SLACK) {
+        return at;
+    }
+    let staged = staged_in(cache, budget, &repo.root, head.hash);
+    let inside = file.path.strip_prefix(&repo.root).ok().map(|inside| {
+        let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
+    });
+    let recorded = staged
+        .as_ref()
+        .zip(inside)
+        .and_then(|(staged, inside)| staged.get(&inside).copied());
+    // Git keeps the size in 32 bits, and some builds keep whole seconds only.
+    let unchanged = recorded.is_some_and(|(seconds, nanos, size)| {
+        let written = i64::from(seconds) * 1_000 + i64::from(nanos / 1_000_000);
+        size == file.size as u32
+            && if nanos == 0 {
+                file.modified.div_euclid(1_000) == i64::from(seconds)
+            } else {
+                file.modified == written
+            }
+    });
+    if unchanged {
+        head.commit.min(at)
+    } else {
+        at
+    }
+}
+
+/// Set the version of each file, one checkout after another, so that each index is read once
+/// however the files' times interleave.
+fn stamp_versions<'a>(
+    files: impl Iterator<Item = &'a mut Found>,
+    cache: &ParsedCache,
+    budget: usize,
+) {
+    let mut files: Vec<&mut Found> = files.collect();
+    files.sort_by(|a, b| {
+        let root = |file: &Found| file.repo.as_ref().map(|repo| repo.root.clone());
+        root(a).cmp(&root(b))
+    });
+    for file in files {
+        file.version = version(file, cache, budget);
+    }
+}
+
 /// The same file in two clones of a repository gets one number, any other file its own.
 fn twin(file: &Found) -> i64 {
     let name = match &file.repo {
@@ -613,6 +1113,7 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
                 .execute([doc, changed])?;
             // Of several copies, one named or filed as a report stands for the document.
             if !report && is_report(&file.path) {
+                untidy(db)?;
                 describe(db, doc, &file.path, Some(page))?;
             }
             doc
@@ -632,9 +1133,10 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
         .query_row([&key], |row| row.get(0))
         .optional()?;
     db.prepare_cached(
-        "INSERT INTO files(key,path,size,modified,doc,twin) VALUES(?,?,?,?,?,?)
+        "INSERT INTO files(key,path,size,modified,doc,twin,version) VALUES(?,?,?,?,?,?,?)
          ON CONFLICT(key) DO UPDATE SET path=excluded.path, size=excluded.size,
-             modified=excluded.modified, doc=excluded.doc, twin=excluded.twin",
+             modified=excluded.modified, doc=excluded.doc, twin=excluded.twin,
+             version=excluded.version",
     )?
     .execute(params![
         key,
@@ -642,7 +1144,8 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
         file.size,
         file.modified,
         doc,
-        twin(file)
+        twin(file),
+        file.version
     ])?;
     match before {
         Some(before) if before != doc => settle(db, before),
@@ -687,6 +1190,7 @@ fn settle(db: &Connection, doc: i64) -> Result<()> {
         })?
         .collect::<Result<_>>()?;
     let Some((_, first)) = copies.first() else {
+        untidy(db)?;
         db.prepare_cached("DELETE FROM docs WHERE id=?")?
             .execute([doc])?;
         db.prepare_cached("DELETE FROM words WHERE rowid=?")?
@@ -706,6 +1210,9 @@ fn settle(db: &Connection, doc: i64) -> Result<()> {
         .unwrap_or(first);
     // Edited since it was indexed: its own change is on the way.
     let page = read(path).filter(|page| page.hash[..] == hash[..]);
+    if page.is_some() {
+        untidy(db)?;
+    }
     describe(db, doc, path, page.as_ref())
 }
 
@@ -739,15 +1246,52 @@ pub struct Hit {
     pub changed: u64,
 }
 
-/// Each document once, at the file that stands for it. A file of which another clone has a newer
-/// version is outdated; a document with only outdated files is left out.
+/// Each document once, at the file that stands for it, among the files inside the pinned folders
+/// `:pins` names (all files when it is NULL). A file of which another clone has a newer version is
+/// outdated; a document with only outdated files is left out. Newer is by `version`, not by the
+/// document's `changed`: a fresh clone of older text has new files.
 const HIT: &str = "d.title, d.changed, f.path
     FROM docs d JOIN files f ON f.id=(
         SELECT id FROM (
-            SELECT m.id, m.key<>d.key AS other FROM files m WHERE m.doc=d.id AND NOT EXISTS(
-                SELECT 1 FROM files g JOIN docs e ON e.id=g.doc
-                WHERE g.twin=m.twin AND (e.changed, e.id)>(d.changed, d.id)))
+            SELECT m.id, m.key<>d.key AS other FROM files m
+            WHERE m.doc=d.id AND (PINNED m) AND NOT EXISTS(
+                SELECT 1 FROM files g
+                WHERE g.twin=m.twin AND g.doc<>m.doc AND (PINNED g)
+                    AND (g.version, g.doc)>(m.version, m.doc)))
         ORDER BY other, id LIMIT 1)";
+
+/// `PINNED x`: the file `x` is inside one of the folders `:pins` names, a JSON list of `seen_key`
+/// prefixes that end in a separator.
+fn pinned_sql(sql: &str) -> String {
+    let mut out = sql.to_string();
+    for alias in ["m", "g"] {
+        out = out.replace(
+            &format!("PINNED {alias}"),
+            &format!(
+                ":pins IS NULL OR EXISTS(SELECT 1 FROM json_each(:pins) p
+                     WHERE substr({alias}.key, 1, length(p.value))=p.value)"
+            ),
+        );
+    }
+    out
+}
+
+/// The pinned folders as `:pins`: `None` lists every file of the index.
+fn pins_param(pins: Option<&[PathBuf]>) -> Option<String> {
+    pins.map(|roots| {
+        let prefixes: Vec<String> = roots
+            .iter()
+            .map(|root| {
+                let mut key = seen_key(root);
+                if !key.ends_with(std::path::is_separator) {
+                    key.push(std::path::MAIN_SEPARATOR);
+                }
+                key
+            })
+            .collect();
+        serde_json::to_string(&prefixes).expect("a list of strings")
+    })
+}
 
 fn hit(row: &rusqlite::Row) -> Result<Hit> {
     Ok(Hit {
@@ -757,19 +1301,20 @@ fn hit(row: &rusqlite::Row) -> Result<Hit> {
     })
 }
 
-/// Documents by the time their text last changed, newest first, each once. `keep` filters;
-/// `None` from it ends the list.
+/// Documents by the time their text last changed, newest first, each once, of those with a file in
+/// `pins` (`None`: all). `keep` filters; `None` from it ends the list.
 pub fn newest(
     db: &Connection,
     reports_only: bool,
     limit: usize,
+    pins: Option<&[PathBuf]>,
     mut keep: impl FnMut(&Hit) -> Option<bool>,
 ) -> Result<Vec<Hit>> {
     let filter = if reports_only { "WHERE d.report" } else { "" };
-    let mut query = db.prepare_cached(&format!(
+    let mut query = db.prepare_cached(&pinned_sql(&format!(
         "SELECT {HIT} {filter} ORDER BY d.changed DESC, d.id"
-    ))?;
-    let mut rows = query.query([])?;
+    )))?;
+    let mut rows = query.query(rusqlite::named_params! {":pins": pins_param(pins)})?;
     let mut hits = Vec::new();
     while hits.len() < limit {
         let Some(row) = rows.next()? else { break };
@@ -838,20 +1383,35 @@ impl Query {
     }
 }
 
-/// The best matches first, each document once.
-pub fn find(db: &Connection, query: &Query, limit: usize) -> Result<Vec<Hit>> {
+/// The best matches first, each document once, of those with a file in `pins` (`None`: all).
+pub fn find(
+    db: &Connection,
+    query: &Query,
+    limit: usize,
+    pins: Option<&[PathBuf]>,
+) -> Result<Vec<Hit>> {
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    // Words in the name and title count most, then headings, then folders and the text.
-    let mut statement = db.prepare_cached(&format!(
+    // Words in the name and title count most, then headings, then folders and the text. Documents
+    // outside the pins are left out before the best are chosen, so they take no place among them.
+    let mut statement = db.prepare_cached(&pinned_sql(&format!(
         "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
-             FROM words WHERE words MATCH ?1 ORDER BY score LIMIT ?2)
+             FROM words WHERE words MATCH :query
+                 AND EXISTS(SELECT 1 FROM files m WHERE m.doc=words.rowid AND (PINNED m))
+             ORDER BY score LIMIT :limit)
          SELECT {HIT} JOIN best b ON b.id=d.id ORDER BY b.score"
-    ))?;
+    )))?;
     // More than asked for: outdated versions among them drop out.
     let mut hits: Vec<Hit> = statement
-        .query_map(params![query.expression(), (limit * 3) as i64], hit)?
+        .query_map(
+            rusqlite::named_params! {
+                ":query": query.expression(),
+                ":limit": (limit * 3) as i64,
+                ":pins": pins_param(pins),
+            },
+            hit,
+        )?
         .collect::<Result<_>>()?;
     hits.truncate(limit);
     Ok(hits)

@@ -43,7 +43,7 @@ impl World {
         sync(&mut self.db, roots, &free(&NO_STOP)).unwrap()
     }
     fn find(&self, text: &str) -> Vec<String> {
-        names(&find(&self.db, &Query::parse(text), 20).unwrap())
+        names(&find(&self.db, &Query::parse(text), 20, None).unwrap())
     }
     /// Is this lower-case word anywhere in the database file?
     fn file_holds(&self, word: &str) -> bool {
@@ -54,7 +54,7 @@ impl World {
             .any(|part| part == word.as_bytes())
     }
     fn newest(&self, reports: bool) -> Vec<String> {
-        names(&newest(&self.db, reports, 100, |_| Some(true)).unwrap())
+        names(&newest(&self.db, reports, 100, None, |_| Some(true)).unwrap())
     }
 }
 
@@ -328,7 +328,7 @@ fn a_copy_of_an_outdated_version_elsewhere_stays_listed() {
     let copy = world.write("other/copy.md", "# Skill\n\nold tulip", 6);
     world.write("two/skill.md", "# Skill\n\nnew tulip", 9);
     world.sync();
-    let hits = find(&world.db, &Query::parse("old "), 20).unwrap();
+    let hits = find(&world.db, &Query::parse("old "), 20, None).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, copy);
     let mut listed = world.newest(false);
@@ -356,10 +356,10 @@ fn clones_of_one_repository_show_the_newest_version_once() {
     let new = world.write("two/plan.md", "# Plan\n\nnew tulip", 9);
     world.write("three/plan.md", "# Plan\n\nanother tulip", 7);
     world.sync();
-    let hits = find(&world.db, &Query::parse("plan tulip "), 20).unwrap();
+    let hits = find(&world.db, &Query::parse("plan tulip "), 20, None).unwrap();
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().any(|hit| hit.path == new));
-    let list = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    let list = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert_eq!((list.len(), &list[0].path), (2, &new));
     assert!(
         world.find("old ").is_empty(),
@@ -508,7 +508,7 @@ fn reads_odd_files_and_stores_no_document_text() {
     assert_eq!(world.find("pelican"), ["wide.md"]);
     assert_eq!(world.find("ostrich"), ["bad.md"]);
     assert!(world.find("marmot").is_empty());
-    let hits = newest(&world.db, false, 9, |_| Some(true)).unwrap();
+    let hits = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
     assert!(hits.iter().any(|hit| hit.title == "Real title"));
     world.write("secret.md", "# S\n\nUNUSUALWORD followed-by other", 6);
     world.sync();
@@ -663,6 +663,10 @@ fn stays_within_the_speed_budget() {
         .unwrap();
     });
     assert_eq!(world.find("okapi"), ["1.md"]);
+    // Off the budget (it waits until the indexer is idle), but it rewrites the word index.
+    timed(15_000, "tidy after the edit", &mut || {
+        assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    });
 }
 
 /// Run by hand on real folders; prints numbers only. `MDV_ROOTS` is a `;` list of folders,
@@ -704,7 +708,7 @@ fn measure_real_folders() {
         for question in &ask {
             let start = Instant::now();
             let query = Query::parse(question["q"].as_str().unwrap());
-            let hits = find(&reader, &query, 20).unwrap();
+            let hits = find(&reader, &query, 20, None).unwrap();
             times.push(start.elapsed());
             answers.push(hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>());
         }
@@ -721,6 +725,457 @@ fn measure_real_folders() {
         }
     }
     let start = Instant::now();
-    let list = newest(&reader, true, 200, |_| Some(true)).unwrap();
+    let list = newest(&reader, true, 200, None, |_| Some(true)).unwrap();
     eprintln!("newest {} reports: {:?}", list.len(), start.elapsed());
+}
+
+/// Issue #414: the words of an edited or deleted document must not stay in `index.db` until some
+/// later merge. A walk tidies them at once; changes the OS reported are tidied when idle.
+#[test]
+fn edited_and_deleted_documents_leave_no_words_in_the_file() {
+    let mut world = World::new();
+    // File names, titles and these words start with different letters: the index stores a word
+    // after the one before it as what differs, so a shared start would hide it from this check.
+    world.write("one.md", "# Alpha\n\nkookaburra", 1);
+    let two = world.write("two.md", "# Beta\n\nbandicoot", 2);
+    world.write("three.md", "# Gamma\n\ncommon", 3);
+    world.sync();
+    assert!(world.file_holds("kookaburra") && world.file_holds("bandicoot"));
+    world.write("one.md", "# Alpha\n\nantelope", 4);
+    fs::remove_file(&two).unwrap();
+    world.sync();
+    assert_eq!(world.find("antelope"), ["one.md"]);
+    for word in ["kookaburra", "bandicoot"] {
+        assert!(!world.file_holds(word), "{word} is still in the file");
+    }
+    // Reported by the OS one at a time: nothing is merged per change, everything once idle.
+    let four = world.write("four.md", "# Delta\n\nwombat", 5);
+    world.sync();
+    assert!(world.file_holds("wombat"));
+    fs::remove_file(&four).unwrap();
+    let (paths, roots) = (HashSet::from([four]), [world.root()]);
+    assert_eq!(
+        touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap(),
+        1
+    );
+    assert!(
+        tidy(&mut world.db, &free(&NO_STOP)).unwrap(),
+        "there was something to tidy"
+    );
+    assert!(!world.file_holds("wombat"), "wombat is still in the file");
+    assert!(
+        !tidy(&mut world.db, &free(&NO_STOP)).unwrap(),
+        "nothing left to tidy"
+    );
+    assert_eq!(world.find("common antelope").len(), 2);
+}
+
+/// Runs git with a fixed identity and time, and no settings of the machine it runs on.
+/// An empty file, so the settings of the machine the tests run on do not count.
+fn empty_config() -> PathBuf {
+    let path = std::env::temp_dir().join("mdviewer-search-tests.gitconfig");
+    fs::write(&path, "").unwrap();
+    path
+}
+
+/// `date` is the time of commits; without it, git uses the clock, as a checkout does.
+fn git(dir: &Path, date: Option<&str>, args: &[&str]) -> String {
+    let mut command = std::process::Command::new("git");
+    if let Some(date) = date {
+        command
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date);
+    }
+    let out = command
+        .current_dir(dir)
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(["-c", "init.defaultBranch=main", "-c", "gc.auto=0"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", empty_config())
+        .output()
+        .expect("git runs (the clone tests need it)");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn set_time(path: &Path, at: SystemTime) {
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// Issue #414: git gives every file it checks out the time of the checkout, so a clone made
+/// today of an older commit must not stand for the document over a clone that holds a newer text.
+#[test]
+fn a_fresh_clone_of_older_text_does_not_hide_the_newest_version() {
+    let mut world = World::new();
+    let origin = world.dir.path().join("origin");
+    fs::create_dir(&origin).unwrap();
+    git(&origin, Some("2020-06-01T00:00:00Z"), &["init", "-q"]);
+    fs::write(origin.join("plan.md"), "# Plan\n\nold tulip").unwrap();
+    git(&origin, Some("2020-06-01T00:00:00Z"), &["add", "plan.md"]);
+    git(
+        &origin,
+        Some("2020-06-01T00:00:00Z"),
+        &["commit", "-qm", "one"],
+    );
+    let older = git(
+        &origin,
+        Some("2020-06-01T00:00:00Z"),
+        &["rev-parse", "HEAD"],
+    );
+    fs::write(origin.join("plan.md"), "# Plan\n\nnew tulip").unwrap();
+    git(
+        &origin,
+        Some("2021-06-01T00:00:00Z"),
+        &["commit", "-qam", "two"],
+    );
+    let june_2021: i64 = 1_622_505_600_000;
+    // A commit stored as a file of its own, and one in a pack, as a fresh clone has it.
+    assert_eq!(head(&origin).map(|head| head.commit), Some(june_2021));
+    git(&origin, None, &["repack", "-adq"]);
+    git(&origin, None, &["pack-refs", "--all"]);
+    assert!(!origin.join(".git/refs/heads/main").exists());
+    // Git's index, in its plain and its compressed form (version 4).
+    let staging = world.dir.path().join("staging");
+    fs::create_dir_all(staging.join("docs/notes")).unwrap();
+    git(&staging, None, &["init", "-q"]);
+    let files = [
+        ("docs/notes/a.md", "a"),
+        ("docs/notes/ab.md", "ab"),
+        ("readme.md", "abc"),
+        ("x.txt", "x"),
+    ];
+    for (name, text) in files {
+        fs::write(staging.join(name), text).unwrap();
+    }
+    git(&staging, None, &["add", "."]);
+    for version in ["2", "4"] {
+        git(
+            &staging,
+            None,
+            &["update-index", "--index-version", version],
+        );
+        let index = fs::read(staging.join(".git/index")).unwrap();
+        let mut sizes: Vec<_> = read_index(&index, 20)
+            .unwrap()
+            .into_iter()
+            .map(|(name, entry)| (name, entry.2))
+            .collect();
+        sizes.sort();
+        let want = [
+            ("docs/notes/a.md", 1),
+            ("docs/notes/ab.md", 2),
+            ("readme.md", 3),
+        ];
+        assert_eq!(
+            sizes,
+            want.map(|(name, size)| (name.to_string(), size)),
+            "version {version}"
+        );
+    }
+    assert_eq!(head(&origin).map(|head| head.commit), Some(june_2021));
+    let origin_text = origin.to_string_lossy().into_owned();
+    git(&world.root(), None, &["clone", "-q", &origin_text, "one"]);
+    // Cloned long ago: its checkout and its file are as old as the newer commit.
+    set_time(&world.root().join("one/plan.md"), stamp(60_000_000));
+    git(&world.root(), None, &["clone", "-q", &origin_text, "two"]);
+    let two = world.root().join("two");
+    git(&two, None, &["checkout", "-q", &older]);
+    world.sync();
+    let shown = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert!(
+        shown[0].path.starts_with(world.root().join("one")),
+        "{shown:?}"
+    );
+    assert_eq!(world.find("tulip"), ["plan.md"]);
+    assert!(
+        world.find("old ").is_empty(),
+        "the clone of the older commit is hidden"
+    );
+    // An edit made right after the checkout, at a time git could have written the file, is newer
+    // than any commit: git's index shows that git did not write it.
+    let edited = two.join("plan.md");
+    fs::write(&edited, "# Plan\n\nnewest tulip").unwrap();
+    // Dated before the checkout was recorded, so only git's index can tell.
+    set_time(&edited, SystemTime::now() - Duration::from_secs(120));
+    world.sync();
+    let shown = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
+    assert_eq!((shown.len(), &shown[0].path), (1, &edited));
+}
+
+/// A removed word is gone only once the log is written into the file: a search holding a
+/// snapshot of the log keeps the index untidy until it ends, and the next tidy finishes.
+#[test]
+fn a_search_holding_a_snapshot_keeps_the_index_untidy_until_it_ends() {
+    let mut world = World::new();
+    world.db.busy_timeout(Duration::from_millis(100)).unwrap();
+    world.write("one.md", "# Alpha\n\nkookaburra", 1);
+    world.write("two.md", "# Beta\n\ncommon", 2);
+    world.sync();
+    let reader = open_reader(&world.dir.path().join("index.db")).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let listed: i64 = reader
+        .query_row("SELECT count(*) FROM docs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(listed, 2);
+    world.write("one.md", "# Alpha\n\nantelope", 3);
+    world.sync();
+    assert!(
+        !is_tidy(&world.db).unwrap(),
+        "the log still holds the removed word"
+    );
+    reader.execute_batch("COMMIT").unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(is_tidy(&world.db).unwrap());
+    assert!(
+        !world.file_holds("kookaburra"),
+        "kookaburra is still in the file"
+    );
+    let log = world.dir.path().join("index.db-wal");
+    assert_eq!(fs::metadata(log).map_or(0, |log| log.len()), 0);
+}
+
+/// An index of compressed paths (version 4) can name one long path again and again; it is not
+/// kept beyond a bound, and file times decide instead.
+#[test]
+fn a_git_index_that_expands_too_far_is_not_used() {
+    let index = |names: &[(u8, &str)]| {
+        let mut bytes = b"DIRC".to_vec();
+        bytes.extend(4u32.to_be_bytes());
+        bytes.extend((names.len() as u32).to_be_bytes());
+        for (drop, rest) in names {
+            bytes.extend([0; 40 + 20]);
+            bytes.extend(0xfffu16.to_be_bytes());
+            bytes.push(*drop);
+            bytes.extend(rest.as_bytes());
+            bytes.push(0);
+        }
+        bytes
+    };
+    let long = format!("{}a.md", "x".repeat(4_000));
+    let small = read_index(&index(&[(0, &long), (4, "b.md")]), 20).unwrap();
+    assert_eq!(small.len(), 2);
+    let many: Vec<(u8, &str)> = std::iter::once((0, long.as_str()))
+        .chain(std::iter::repeat_n((4, "b.md"), 5_000))
+        .collect();
+    assert!(read_index(&index(&many), 20).is_none(), "16 MB of paths");
+    let longer = format!("{}a.md", "x".repeat(4_100));
+    assert!(
+        read_index(&index(&[(0, &longer)]), 20).is_none(),
+        "one path past 4 KB"
+    );
+}
+
+/// Make `link` a folder link (a junction on Windows) to `target`.
+fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&made.stderr);
+        assert!(made.status.success(), "mklink {link:?}: {error}");
+    }
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// A checkout's git folders are read only where they are: a link or junction inside `.git` could
+/// lead out of the pinned folder.
+#[test]
+fn git_files_behind_a_link_are_not_read() {
+    let world = World::new();
+    let repo = world.root().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, Some("2021-06-01T00:00:00Z"), &["init", "-q"]);
+    fs::write(repo.join("a.md"), "# A").unwrap();
+    git(&repo, Some("2021-06-01T00:00:00Z"), &["add", "a.md"]);
+    git(
+        &repo,
+        Some("2021-06-01T00:00:00Z"),
+        &["commit", "-qm", "one"],
+    );
+    assert!(head(&repo).is_some());
+    let away = world.dir.path().join("away");
+    // `mklink` takes no `/` in a path.
+    let objects = repo.join(".git").join("objects");
+    fs::rename(&objects, &away).unwrap();
+    link_folder(&objects, &away);
+    assert_eq!(
+        head(&repo),
+        None,
+        "the commit is read only inside the checkout"
+    );
+}
+
+/// A time far in the future in git's log must not overflow.
+#[test]
+fn a_checkout_time_at_the_end_of_time_does_not_overflow() {
+    let head = Head {
+        commit: 1_000,
+        moved: i64::MAX - 5,
+        hash: 20,
+    };
+    let repo = Arc::new(Repo {
+        root: PathBuf::from("nowhere"),
+        origin: "example.com/me/repo".into(),
+        head: Some(head),
+    });
+    let file = Found {
+        path: PathBuf::from("nowhere").join("a.md"),
+        size: 1,
+        modified: 5_000,
+        repo: Some(repo),
+        version: 5_000,
+    };
+    // No index to compare with: the file's own time.
+    let cache = ParsedCache::default();
+    assert_eq!(version(&file, &cache, STAGED_BUDGET), 5_000);
+}
+
+/// Parsed indexes are kept within a budget, the least recently used dropped first.
+#[test]
+fn parsed_git_indexes_stay_within_their_budget() {
+    let world = World::new();
+    let cache = ParsedCache::default();
+    let mut roots = Vec::new();
+    for name in ["one", "two", "three"] {
+        let repo = world.root().join(name);
+        fs::create_dir(&repo).unwrap();
+        git(&repo, None, &["init", "-q"]);
+        fs::write(repo.join("readme.md"), "# R").unwrap();
+        git(&repo, None, &["add", "readme.md"]);
+        roots.push(repo);
+    }
+    // Room for two.
+    let budget = 2 * MIN_COST;
+    for root in &roots {
+        let staged = staged_in(&cache, budget, root, 20).unwrap();
+        assert!(staged.contains_key("readme.md"));
+    }
+    let kept = |cache: &ParsedCache| {
+        let state = cache.state.lock().unwrap();
+        let mut kept: Vec<PathBuf> = state.parsed.keys().cloned().collect();
+        kept.sort();
+        kept
+    };
+    let mut want = vec![roots[1].clone(), roots[2].clone()];
+    want.sort();
+    assert_eq!(kept(&cache), want, "the first was dropped");
+    // Using the second makes the third the oldest.
+    staged_in(&cache, budget, &roots[1], 20).unwrap();
+    staged_in(&cache, budget, &roots[0], 20).unwrap();
+    let mut want = vec![roots[0].clone(), roots[1].clone()];
+    want.sort();
+    assert_eq!(kept(&cache), want);
+}
+
+fn reads(cache: &ParsedCache) -> usize {
+    cache.state.lock().unwrap().reads
+}
+
+/// A damaged index is read once while it stays the same, not again for every file; an entry
+/// larger than the whole budget is not kept.
+#[test]
+fn a_damaged_or_oversized_git_index_is_read_once() {
+    let world = World::new();
+    let repo = world.root().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, None, &["init", "-q"]);
+    fs::write(repo.join("readme.md"), "# R").unwrap();
+    git(&repo, None, &["add", "readme.md"]);
+    let cache = ParsedCache::default();
+    assert!(staged_in(&cache, STAGED_BUDGET, &repo, 20).is_some());
+    fs::write(repo.join(".git").join("index"), b"DIRC not an index").unwrap();
+    for _ in 0..5 {
+        assert!(staged_in(&cache, STAGED_BUDGET, &repo, 20).is_none());
+    }
+    assert_eq!(
+        reads(&cache),
+        2,
+        "read once before and once after the damage"
+    );
+    // A budget smaller than one entry keeps nothing.
+    let small = ParsedCache::default();
+    for _ in 0..2 {
+        assert!(staged_in(&small, MIN_COST - 1, &repo, 20).is_none());
+    }
+    assert!(small.state.lock().unwrap().parsed.is_empty());
+}
+
+/// Files of several checkouts whose times interleave read each index once, with room for one.
+#[test]
+fn interleaved_files_of_several_checkouts_read_each_index_once() {
+    let world = World::new();
+    let mut files = Vec::new();
+    for name in ["one", "two", "three"] {
+        let repo = world.root().join(name);
+        fs::create_dir(&repo).unwrap();
+        git(&repo, None, &["init", "-q"]);
+        for k in 0..3 {
+            fs::write(repo.join(format!("{k}.md")), format!("# {k}")).unwrap();
+        }
+        git(&repo, None, &["add", "."]);
+        git(&repo, None, &["commit", "-qm", "one"]);
+        let url = format!("https://example.com/me/{name}");
+        git(&repo, None, &["remote", "add", "origin", &url]);
+        let Git::Repo(Some(checkout)) = super::git(&repo, true) else {
+            panic!("{name} is a checkout with an origin");
+        };
+        assert!(checkout.head.is_some(), "{name} has a commit");
+        let found = |k: usize| {
+            let path = repo.join(format!("{k}.md"));
+            let metadata = fs::metadata(&path).unwrap();
+            super::found(path, &metadata, Some(checkout.clone()))
+        };
+        files.extend((0..3).map(found));
+    }
+    // Newest first across checkouts, as a walk reads them.
+    files.sort_by_key(|file| (file.path.file_name().unwrap().to_owned(), file.path.clone()));
+    let cache = ParsedCache::default();
+    stamp_versions(files.iter_mut(), &cache, MIN_COST);
+    assert_eq!(reads(&cache), 3, "one read for each checkout");
+    for file in &files {
+        let head = file.repo.as_ref().unwrap().head.unwrap();
+        assert_eq!(
+            file.version,
+            head.commit.min(file.modified),
+            "{:?}",
+            file.path
+        );
+    }
+}
+
+/// An index that could not be read a moment (git held it locked) is read again next time; only
+/// an index that was read and refused is remembered.
+#[test]
+fn an_index_that_could_not_be_read_is_tried_again() {
+    let world = World::new();
+    let repo = world.root().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, None, &["init", "-q"]);
+    fs::write(repo.join("readme.md"), "# R").unwrap();
+    git(&repo, None, &["add", "readme.md"]);
+    let cache = ParsedCache::default();
+    let locked = |_: &Path| None;
+    assert!(staged_read(&cache, STAGED_BUDGET, &repo, 20, &locked).is_none());
+    assert!(
+        cache.state.lock().unwrap().parsed.is_empty(),
+        "nothing remembered"
+    );
+    let staged = staged_in(&cache, STAGED_BUDGET, &repo, 20).unwrap();
+    assert!(staged.contains_key("readme.md"));
 }

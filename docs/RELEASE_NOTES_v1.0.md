@@ -34,7 +34,8 @@ numbered release. It brings the web app and the Windows app to one version.
 Documents never leave your device. The Windows app sends nothing. The public web app sends only
 content-free usage counts behind a Beta bar you can turn off; Global Privacy Control and Do Not
 Track switch it off entirely. On Windows the app keeps a small library file of paths and times. If
-you turn on the Documents panel, it also keeps a word index, which never holds document text. See
+you turn on the Documents panel, it also keeps a word index: each word of your documents and its
+position, but no copy of their text. See
 the README section "Privacy and usage data".
 
 ## Get it
