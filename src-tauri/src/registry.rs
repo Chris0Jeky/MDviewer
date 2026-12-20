@@ -154,7 +154,9 @@ pub(crate) fn file_identity(_: &File) -> Option<FileIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_policy::{read_batch, MAX_FILE_BYTES};
+    #[cfg(windows)]
+    use crate::file_policy::read_batch;
+    use crate::file_policy::MAX_FILE_BYTES;
 
     fn binding(path: PathBuf) -> Binding {
         Binding {
