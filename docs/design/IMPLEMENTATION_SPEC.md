@@ -43,7 +43,7 @@ raw audit results may still contain that invalid development-only residue.
 4b stampAtomicBlocks(source)
 5  await awaitFontsAndImages(source)
 6  fully prepared source for this run
-7  registerHandlersOnce; await paginate(source, css, host)
+7  registerHandlersOnce; await paginate(source, css, host, stale)
    inside paginate: await Previewer.preview; repairFootnoteLinks(host); return flow
 ```
 
@@ -268,7 +268,7 @@ export function skippedFileWarnings(
 // App.reloadForUpdate(): boolean
 ```
 
-`paginate(source, css, host): Promise<PagedFlow>` retains its signature; it now calls `repairFootnoteLinks` between awaited preview and returning the flow. `CanvasController` signatures are unchanged. Snapshot capture and export preparation are private App details, not new global hooks.
+`paginate(source, css, host, stale?): Promise<PagedFlow>` takes an optional `stale` check: once a newer render has started, no recovery layout starts and it throws `PaginationSupersededError` after teardown (#242). It calls `repairFootnoteLinks` between awaited preview and returning the flow. `CanvasController` signatures are unchanged. Snapshot capture and export preparation are private App details, not new global hooks.
 
 File picks/drops report unsupported types, hard-cap refusals and failed local reads separately in one callback. Declined soft-cap confirmations remain silent. App sends these messages (and paste/editor hard-cap refusals) to `BannerController.notice`. The latest ingestion batch stays visible across render completion, reflow and closing the last document until the user dismisses it or another ingestion notice replaces it. `warn` replaces only render warnings; `clear` clears render warnings and fatal errors while retaining ingestion notices. `clearFatal` hides and empties only fatal feedback, preserving both warning categories. A successful raster save invokes it before releasing the export lease; a canceled or failed save does not clear existing failure feedback. Dismiss clears both warning categories, including notices dismissed during an asynchronous render. Long render-warning lists may be summarized, but ingestion details always remain explicit. Feedback stays outside the paginated/exported document. Cover: `tests/input.test.ts`, `tests/app-ingestion-notices.test.ts`, `tests/e2e/empty-error.spec.ts`.
 

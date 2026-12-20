@@ -712,7 +712,7 @@ export class App {
         // During pagination the host may contain partial new pages. Do not assign
         // those coordinates to either document until a complete run succeeds.
         this.visiblePreviewId = null;
-        flow = await paginate(source, css, this.canvas.host);
+        flow = await paginate(source, css, this.canvas.host, stale);
       } finally {
         setPaginationProgress(null);
       }

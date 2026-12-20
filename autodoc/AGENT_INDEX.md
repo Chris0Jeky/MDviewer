@@ -104,10 +104,11 @@ withRenderLock<T>(task: () => Promise<T>): Promise<T>;
 repairFootnoteLinks(host: ParentNode): void;
 // Called inside paginate after awaited Previewer.preview; only citation hrefs change.
 
-// src/paginate/paginate.ts — signature unchanged; the result and failure widen.
-paginate(source: DocumentFragment, css: string, host: HTMLElement): Promise<PaginatedFlow>;
+// src/paginate/paginate.ts — the result and failure widen; `stale` is optional.
+paginate(source: DocumentFragment, css: string, host: HTMLElement, stale?: () => boolean): Promise<PaginatedFlow>;
 interface PaginatedFlow extends PagedFlow { recoveredSplits?: string[] } // set only after a recovery run
 class PaginationIncompleteError extends Error {} // thrown after teardown; App shows the fatal state
+class PaginationSupersededError extends Error {} // stale() before a recovery layout; torn down, App drops it
 auditPagination(source: ParentNode, host: HTMLElement): PaginationProblem | null;
 
 // src/paginate/shrinkToFit.ts (afterParsed, in order; the hook is async)

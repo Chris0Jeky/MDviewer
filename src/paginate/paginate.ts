@@ -42,6 +42,17 @@ export class PaginationIncompleteError extends Error {
   }
 }
 
+/**
+ * A newer render took over while this one was recovering, so it stopped instead of laying the
+ * document out again (#242). Its incomplete pages are torn down; the caller drops the result.
+ */
+export class PaginationSupersededError extends Error {
+  constructor() {
+    super("A newer render replaced this one.");
+    this.name = "PaginationSupersededError";
+  }
+}
+
 /** What an audit found wrong with a run, and the keep-whole block to blame if known. */
 export interface PaginationProblem {
   problem: string;
@@ -76,12 +87,14 @@ export function teardownPagination(host: HTMLElement): void {
  * Paginate `source` into `host` using the generated stylesheet `css`. Resolves with the
  * Paged.js flow (page count, timing, page size). Must run last in the pipeline: every
  * earlier async step (Shiki, KaTeX fonts, Mermaid SVG, image decode) changes laid-out
- * heights, and Paged.js measures real heights to place breaks.
+ * heights, and Paged.js measures real heights to place breaks. `stale` says a newer render
+ * has started: a layout cannot be stopped midway, but no recovery layout starts after it.
  */
 export async function paginate(
   source: DocumentFragment,
   css: string,
   host: HTMLElement,
+  stale: () => boolean = () => false,
 ): Promise<PaginatedFlow> {
   // Keep Paged.js off the empty-state startup path. Import before teardown so an
   // unavailable chunk does not erase the last successfully paginated document.
@@ -102,7 +115,7 @@ export async function paginate(
   if (hide) host.style.setProperty("visibility", "hidden");
   host.style.setProperty(PREVIEW_ZOOM_VAR, "1");
   try {
-    return await layoutCompletely(Previewer, source, pristine, css, host);
+    return await layoutCompletely(Previewer, source, pristine, css, host, stale);
   } finally {
     restoreZoomWithoutEasing(host);
     if (hide) host.style.removeProperty("visibility");
@@ -126,6 +139,7 @@ async function layoutCompletely(
   pristine: DocumentFragment,
   css: string,
   host: HTMLElement,
+  stale: () => boolean,
 ): Promise<PaginatedFlow> {
   let attempt = source;
   let rung: "none" | "offender" | "all" = "none";
@@ -149,6 +163,11 @@ async function layoutCompletely(
       return flow;
     }
 
+    // Each recovery rung is a whole layout: not worth it for a document already replaced.
+    if (stale()) {
+      teardownPagination(host);
+      throw new PaginationSupersededError();
+    }
     attempt = pristine.cloneNode(true) as DocumentFragment;
     marked = new Map();
     if (rung === "none" && audit.atomicId) {

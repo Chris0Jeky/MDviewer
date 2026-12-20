@@ -556,3 +556,47 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
     await expect(page.locator("#paged-output")).toHaveCSS("visibility", "visible");
   });
 });
+
+test.describe("stacked headings keep with their text", () => {
+  // Paged.js 0.4.3 backs up only one node when it honours `break-after: avoid`, so two headings
+  // in a row could leave the first alone at the foot of a page (#242 item 2). Laid out at zoom 1,
+  // Chromium's own column breaks keep the run whole; this guards that. Short fillers put page
+  // breaks all through the runs.
+  test("two headings in a row move to the next page together, with their text", async ({ page }) => {
+    const stalls = watchStalls(page);
+    const markdown = Array.from({ length: 40 }, (_, index) => [
+      ...Array.from({ length: index % 3 }, (_, line) =>
+        `Filler ${index}.${line} quiet harbor lantern meadow orchard.`),
+      "",
+      `## Outer ${index}`,
+      "",
+      `### Inner ${index}`,
+      "",
+      `Body ${index} quiet harbor lantern meadow orchard.`,
+      "",
+    ].join("\n\n")).join("\n");
+    await page.goto("/");
+    await loadMarkdownIntoApp(page, markdown, "stacked-runs.md");
+    await waitForPagination(page);
+
+    const split = await page.evaluate(() => {
+      const pages = Array.from(document.querySelectorAll("#paged-output .pagedjs_page"));
+      const pageOf = (selector: string, text: string): number => {
+        const el = Array.from(document.querySelectorAll<HTMLElement>(`#paged-output ${selector}`))
+          .find((candidate) => (candidate.textContent ?? "").trim().startsWith(text));
+        return el ? pages.indexOf(el.closest(".pagedjs_page")!) : -1;
+      };
+      const out: string[] = [];
+      for (let index = 0; index < 40; index++) {
+        const where = [pageOf("h2", `Outer ${index}`), pageOf("h3", `Inner ${index}`), pageOf("p", `Body ${index}`)];
+        if (where.includes(-1) || new Set(where).size > 1) out.push(`${index}: ${where.join(",")}`);
+      }
+      return { out, pages: pages.length };
+    });
+    expect(split.pages, "the runs span several pages").toBeGreaterThan(3);
+    expect(split.out, "each run of headings shares its text's page").toEqual([]);
+    expect(stalls).toEqual([]);
+    expect((await layoutDefects(page)).outside).toEqual([]);
+    expect(await missingInOrder(page, markdown)).toEqual([]);
+  });
+});
