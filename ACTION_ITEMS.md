@@ -42,7 +42,7 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## Current State (snapshot)
 
-- **2026-12-20 (owner Q&A)** — The owner confirmed **AI-9 is done** (`production` environment set up) and
+- **2026-12-20 (owner Q&A)** — The owner confirmed **AI-9 is done** (`production` set up; merges go live with no approval step, as intended) and
   decided **1.0 ships unsigned** (#169 signing). Crash recovery R3
   ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) passed two independent reviews and merged as `4b02379`; no
   Windows release is cut with R3 unless R4 (restore) is in it. The inbox question on search by meaning was
@@ -582,10 +582,10 @@ says when a delegated item closes.
 ## Completed log
 
 - **AI-9 — Harden the `production` environment before the first live automated deploy** — DONE
-  2026-12-20. The owner confirmed in chat that `production` is set up (main only, the owner as required
-  reviewer, the two Cloudflare secrets). Every merge to `main` now deploys (#445). Observed on the first
-  one, Deploy run 50672511599 for `4b02379`: the upload ran 19 s after its tests passed and GitHub
-  recorded no approval, so a required reviewer was not in effect then.
+  2026-12-20. The owner confirmed in chat that `production` is set up (main only, the two Cloudflare
+  secrets). Every merge to `main` now deploys (#445) with **no required reviewer**: the owner confirmed
+  that going live on merge is intended, as `docs/DEPLOYMENT.md` says. First such deploy: run
+  50672511599 for `4b02379` (#446), uploaded 19 s after its tests passed, success.
 
 - **#169 (signing box) — Code-signing and distribution policy** — DECIDED 2026-12-20. The owner chose to
   ship 1.0 unsigned: the release notes document the SmartScreen unknown-publisher prompt, and signing is
