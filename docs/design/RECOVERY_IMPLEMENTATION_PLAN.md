@@ -45,8 +45,8 @@ Only a summary; RECOVERY.md has the authoritative text.
 - **Opt-in:** **Keep local recovery copies**, off by default. While it is off, no
   recovery code runs and no document bytes are written.
 - **Privacy:** local only, never on the network or in telemetry. No paths or tokens are
-  stored. A clean exit leaves the directory empty; turning the setting off deletes the
-  directory and verifies the deletion.
+  stored. A clean exit leaves only entries the user has not yet decided on from an earlier
+  crash; turning the setting off deletes the directory and verifies the deletion.
 - **Restore:** the user chooses at start-up. A restored copy opens as a fresh, unbound,
   dirty document that needs Save As.
 
@@ -106,16 +106,23 @@ keeps snapshotting it as usual. The snapshot never records the disk version.
 
 - Closing a dirty document after the discard confirmation deletes its entry (RECOVERY.md
   lifetime table).
-- Undo Close brings the text back in memory with no entry. A new entry starts at the
-  next edit, under a new recovery id.
+- Undo Close brings back a dirty document whose entry was deleted. It is admitted again
+  at once, under a new recovery id and the normal coalescing bounds, without waiting for
+  another edit. Otherwise text that is only read or compared after Undo Close would stay
+  unprotected until the next keystroke. Undo Close of a clean document admits nothing.
 
 ### Clean exit
 
 - The existing exit guard stays: the `beforeunload` handler in `src/desktop/main.ts`
   holds the close while there is unsaved work.
-- When the process ends normally, every document is either saved or explicitly
-  discarded, so the final generation is empty. The exit path deletes the directory's
-  contents and waits up to a bound, proposed 2 s, for that to finish.
+- When the process ends normally, every open document is either saved or explicitly
+  discarded. The exit path removes the entries of this run's documents in a final
+  committed generation and waits up to a bound, proposed 2 s, for that to finish.
+- Entries still undecided in the **Recovered work** panel (from an earlier crash, neither
+  restored nor discarded) are carried into that final generation unchanged. The exit
+  guard does not track them, so a clean exit is not a decision about them; they are
+  offered again at the next launch, under RECOVERY.md's explicit-cleanup retention.
+  Restored entries follow their open document.
 - If deletion fails, the next launch says so and offers Retry deletion before admitting
   any new snapshot.
 
@@ -173,7 +180,8 @@ second review lens.
 
 1. **R1: native store, not reachable from the webview.** Described below.
 2. **R2: pure admission policy in TypeScript.** Coalescing (1 s idle, 5 s minimum, 30 s
-   maximum), epochs, document generations and the save/discard/close transitions as a
+   maximum), epochs, document generations and the save/discard/close, Undo Close re-admission and
+   clean-exit (carry undecided entries) transitions as a
    pure module with an injected clock. No I/O.
 3. **R3: setting, consent and writer.** The setting with the RECOVERY.md wording, the
    Tauri commands, the lock, writer wiring behind the setting, and deletion on disable
