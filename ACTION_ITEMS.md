@@ -42,11 +42,13 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## Current State (snapshot)
 
-- **2026-12-20 (release workflow)** — 1.0 preparation is open in
-  [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) (not merged, tagged or released). The release workflow is
-  now `docs/RELEASE.md` with the template `docs/RELEASE_CHECKLIST.md`, and the owner-state rule lives only in
-  `docs/WINDOWS_DESKTOP.md`. **OPEN owner items: AI-14 (how agents launch the app on your PC), AI-9, the parked
-  #169 signing decision and the inbox question above.** Delegated, not accepted: as below.
+- **2026-12-20 (release workflow)** — the 1.0 preparation
+  [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) is merged (`21442a8`), not tagged or released. The release
+  workflow is now `docs/RELEASE.md` with the template `docs/RELEASE_CHECKLIST.md`. The owner-state rule lives only in
+  `docs/WINDOWS_DESKTOP.md` and is #416's stricter rule: every native launch, install, upgrade and uninstall runs
+  in a separate Windows QA account (or Sandbox or a VM), and `scripts/qa/run-all.ps1` refuses anywhere else.
+  **OPEN owner items: AI-14 (create that QA account; until then no native check runs on your PC), AI-9, the
+  parked #169 signing decision and the inbox question above.** Delegated, not accepted: as below.
 - **2026-12-19 (Documents panel merged)** — main
   [`72868ff`](https://github.com/Chris0Jeky/MDviewer/commit/72868ff) (merge of #413): one list of the Markdown in
   pinned folders and a full-text search in the Windows app, off until turned on; follow-ups in #414. W5 (#402) is merged
@@ -366,27 +368,23 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
   until a public release is planned. Owner decision only; agents prepare the options when asked.
   Track it in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
 
-- **AI-14 — Choose how agents launch MDviewer on your PC.** Added 2026-12-20 (release-workflow review of
-  [#416](https://github.com/Chris0Jeky/MDviewer/pull/416)). Today two rules disagree: `docs/WINDOWS_DESKTOP.md`
-  "Protect the owner's state" (the one canonical rule) lets an agent move your `library.json` and index files
-  aside, run a portable build on your own Windows account, then put the exact bytes back; the 1.0 checklist in
-  #416 instead says every launch runs under a separate Windows account and your
-  `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder is never touched. Installs, upgrades and uninstalls already
-  need Windows Sandbox, a virtual machine or a separate account under both. Until you answer, the stricter
-  #416 text governs release QA and the canonical rule governs everything else. Pick one:
-  - (a) **Separate account for every launch (recommended).** One-time setup by you: create a local Windows
-    account that has never run MDviewer, and tell agents its name. Agents then never touch your app data,
-    including the WebView2 profile that holds your Settings (move-aside cannot isolate that); `run-all.ps1`
-    is changed to refuse to run on your account. Until the account exists, no native checks run on your PC
-    (Windows CI still runs the smoke).
-  - (b) **Separate account for release QA only.** Release sections 2 to 4 use the separate account;
-    everyday portable checks (`run-all.ps1`) keep moving your files aside and putting them back.
-    Two rules to follow, and everyday checks can still change your Settings.
-  - (c) **Move-aside for every portable launch, including release builds.** Nothing to set up; #416's
-    checklist is relaxed to match. A crash mid-run can leave your library aside until restored by hand
-    (`run-all.ps1` refuses to run again until then), and Settings are not isolated.
-  Reply "AI-14: a", "b" or "c". An agent then updates `docs/WINDOWS_DESKTOP.md` (the only place the rule is
-  written), `scripts/qa/run-all.ps1` if needed, and #416's checklist.
+- **AI-14 — Create a separate Windows account for agent QA (one-time).** Added 2026-12-20 (release-workflow
+  review of [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) and #417). Agents never launch, install or
+  uninstall MDviewer on your own Windows account, and never move, copy or delete your
+  `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder (`docs/WINDOWS_DESKTOP.md`, "Protect the owner's state"). That
+  keeps your library, Documents index and Settings untouched, which moving files aside could not do. Until the
+  account exists, no native check runs on your PC (Windows CI still runs the smoke, and Windows Sandbox or a VM
+  stay allowed). Steps:
+  1. Settings → Accounts → Other users → Add account → "I don't have this person's sign-in information" →
+     "Add a user without a Microsoft account". Name it, for example, `mdviewer-qa`; a standard (not
+     administrator) account is enough.
+  2. Sign in to it once, so Windows creates its profile. Do not use it for anything else.
+  3. In that account only, create an empty file named `mdviewer-qa-account.txt` in its home folder
+     (`C:\Users\mdviewer-qa\`). `scripts/qa/run-all.ps1` refuses to run without it. Never create this file in
+     your own account.
+  4. Tell agents the account name, and reply "AI-14 is done".
+  If you would rather keep native checks on your own account (with files moved aside and put back), say so: the
+  rule and `run-all.ps1` would change back, and this item would close without the account.
 
 - **AI-9 — Harden the `production` environment before the first live automated deploy.**
   `.github/workflows/deploy.yml` has only run as `dry_run`. The old PR #116 path

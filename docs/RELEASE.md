@@ -10,7 +10,7 @@ This workflow was written from the 1.0 preparation
 
 | What happened in #416 | Fix in this workflow |
 | --- | --- |
-| The checklist restated the owner-state rule and got it wrong (copy instead of move), then replaced it with a stricter rule that disagreed with `AGENTS.md`, `WINDOWS_DESKTOP.md` and `scripts/qa/` | The checklist template links the one rule in [`WINDOWS_DESKTOP.md`, "Protect the owner's state"](WINDOWS_DESKTOP.md#protect-the-owners-state) and never restates it. The open choice between move-aside and a separate account is AI-14 in `ACTION_ITEMS.md` |
+| The checklist restated the owner-state rule (first as a copy, then as a stricter separate-account rule) while `AGENTS.md`, `WINDOWS_DESKTOP.md` and `scripts/qa/` still moved the owner's files aside | The stricter rule is now the one rule: every launch, install, upgrade and uninstall runs in the separate Windows QA account (or Sandbox or a VM), written only in [`WINDOWS_DESKTOP.md`, "Protect the owner's state"](WINDOWS_DESKTOP.md#protect-the-owners-state), which the checklist template links and never restates. `run-all.ps1` refuses outside that account; setting it up is AI-14 in `ACTION_ITEMS.md` |
 | The pasted `agent:check` proof was older than the head after the owner's commits | Every proof names the head SHA it ran on; any head change, by anyone, makes it stale (step 4) |
 | Codex reviewed only the first head; a re-review was asked for by hand | A review counts only for the head it names; re-requesting it is a step (step 3) |
 | A Linux worker cannot run the native gates | The exact-head **Windows Desktop** run is the native proof (step 2); Linux-only failures are recorded, not treated as the gate |
@@ -24,8 +24,8 @@ This workflow was written from the 1.0 preparation
 | 3. Independent review | Codex, or a second agent that did not write the change | A review whose "Reviewed commit" is the PR head; every finding answered by a commit or a written triage |
 | 4. Refresh on head change | The agent driving the PR | Steps 1 to 3 again on the new head |
 | 5. Merge | The owner | All of the above on the final head, aged at least three minutes (`AGENTS.md`) |
-| 6. Build and check | The owner's Windows PC, sections 1 to 3 of the checklist | The local build of the merge commit, its hashes and `SOURCE.txt` |
-| 7. Install-type QA | Agent QA on a Windows desktop, section 4 | Results under its charter in [`qa/ACCEPTANCE.md`](qa/ACCEPTANCE.md), within the owner-state rule |
+| 6. Build and check | The owner's Windows PC, sections 1 to 3 of the checklist; the native smoke (a launch) in the separate QA account | The local build of the merge commit, its hashes and `SOURCE.txt` |
+| 7. Install-type QA | Agent QA in the separate Windows QA account (or Sandbox or a VM), section 4 | Results under its charter in [`qa/ACCEPTANCE.md`](qa/ACCEPTANCE.md), within the owner-state rule |
 | 8. Tag, release, deploy | The owner only, section 5 | The tag on the merge commit; deploy stays behind AI-9 |
 
 ### 1. Prepare (release worker)
@@ -39,7 +39,8 @@ On a scoped branch off `main`:
 - Copy the checkboxes of [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) into the PR body with this
   release's version filled in. Do not add a per-release checklist file: a copy in the repository drifts
   from the template and from the rules it links. If the template is wrong, fix the template in the same
-  PR.
+  PR. (`RELEASE_CHECKLIST_v1.0.md` predates this workflow: it stays as the record of the 1.0
+  preparation in #416, and later releases use the template.)
 - Run `npm run agent:check` (and, where the machine can, `npm run build` and the Playwright suites), then
   open a **ready** PR. Its body has a **Proof** section:
 

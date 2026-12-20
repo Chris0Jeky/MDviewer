@@ -16,7 +16,7 @@ Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
       that has never run MDviewer. The owner's account and its
       `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder (library, index and the WebView2 profile)
       are never opened, moved or deleted. If no second account is available, stop here and ask
-      the owner; do not move his app data aside instead.
+      the owner; do not move their app data aside instead.
 - [ ] Toolchain: Node 24 (`^24.15.0`), Rust 1.99.1 (`src-tauri/rust-toolchain.toml`, with
       rustfmt and clippy), the Microsoft C++ build tools, WebView2, PowerShell 7 and Windows
       PowerShell 5.1.

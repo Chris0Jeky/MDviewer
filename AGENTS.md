@@ -112,8 +112,9 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
 - Deploy: `.github/workflows/deploy.yml` is `workflow_dispatch` only, and merging is not deploying. Every native launch,
   install, upgrade or uninstall on the owner's PC follows the one rule in `docs/WINDOWS_DESKTOP.md`, "Protect the
-  owner's state" (no running `mdviewer`, invented files only, install-type checks never on the owner's account,
-  the owner's app data put back byte for byte; AI-14 is the owner's pending choice). Release preparation: `docs/RELEASE.md`.
+  owner's state" (no running `mdviewer`, invented files only, and every launch, install, upgrade or uninstall in
+  Windows Sandbox, a VM or the separate Windows QA account, never on the owner's account; the owner's app data is
+  never moved, copied or deleted). Release preparation: `docs/RELEASE.md`.
 - Questions: ask only true blockers, batched; otherwise proceed with a recorded assumption. See `docs/agentic/QUESTION_PROTOCOL.md`.
 - Failures: never skip a finding as "non-blocking"; fix now or seed a tracked follow-up. See `docs/agentic/FAILURE_LEDGER.md`.
 - Review/merge gates: correctness (no-slice holds), CI/tests green, a post-merge agent QA acceptance

@@ -37,8 +37,9 @@ workflow and fix this list.
 - [ ] `src-tauri`: `cargo test --release --locked` (runs the Windows-only tests that Linux skips)
 - [ ] `npm run desktop:build`: `src-tauri/target/release/mdviewer.exe` and
       `src-tauri/target/release/bundle/nsis/MDviewer_X.Y.Z_x64-setup.exe`
-- [ ] `pwsh -File scripts/desktop-smoke.ps1 -Executable src-tauri/target/release/mdviewer.exe -OutputDirectory desktop-artifacts/smoke`
-      passes (a launch: the owner-state rule applies)
+- [ ] In the separate Windows QA account (a launch, so never on the owner's account):
+      `pwsh -File scripts/desktop-smoke.ps1 -Executable src-tauri/target/release/mdviewer.exe -OutputDirectory desktop-artifacts/smoke`
+      passes
 
 ## 3. Check what was built
 
@@ -50,7 +51,8 @@ workflow and fix this list.
 
 ## 4. Install, upgrade and uninstall (agent QA; charters in `docs/qa/ACCEPTANCE.md`)
 
-Only where the owner-state rule allows install-type checks. Invented files and an invented library only.
+In the separate Windows QA account, Windows Sandbox or a VM only, never on the owner's account.
+Invented files and an invented library only.
 
 - [ ] Upgrade over the previous release: run it, open and pin a few invented files, close it, then
       install `X.Y.Z` over it (same identifier `dev.chris0jeky.mdviewer`). The invented library and the

@@ -306,20 +306,17 @@ reader's `Settings` and the Pulseboard keys.
 1. **Always.** The app is single-instance: before any launch, check that no `mdviewer` process is running.
    If one is, it is the owner's: stop. Open only invented files; never read, copy or screenshot the
    owner's documents.
-2. **Install, upgrade, uninstall and file associations** run only in Windows Sandbox, a virtual machine or
-   a separate Windows account that has never run MDviewer, never on the owner's account. Otherwise they
-   are *not run*.
-3. **A portable launch on the owner's account** (`scripts/qa/run-all.ps1`, a hand-run check): move
-   `library.json`, `index.db`, `index.db-wal` and `index.db-shm` aside before the first launch so no
-   session is restored, and after the app has closed put those exact bytes back and compare the hashes.
-   `run-all.ps1` does this itself. `scripts/desktop-smoke.ps1` does not: the Windows Desktop workflow runs
-   it on a clean CI runner, and a local run needs the same move-aside around it. Moving files aside does
-   not isolate the WebView2 profile, so such a launch can still change the owner's settings.
-
-**Pending owner decision (AI-14 in `ACTION_ITEMS.md`).** Whether item 3 stays, or every native launch on
-the owner's PC moves to a separate Windows account as in item 2, is the owner's choice. The 1.0 release
-checklist in [#416](https://github.com/Chris0Jeky/MDviewer/pull/416) already requires the separate account
-for release QA; where it is stricter than this rule, the stricter text applies until the owner answers.
+2. **Every launch, install, upgrade, uninstall and file-association check** runs in Windows Sandbox, a
+   virtual machine or the separate Windows QA account (a local account that never runs the owner's
+   MDviewer; its one-time setup is AI-14 in `ACTION_ITEMS.md`), never on the owner's account. The owner's
+   `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder is never opened, moved, copied or deleted, not even
+   to put it back afterwards: moving files aside cannot isolate the WebView2 profile, and a crash
+   mid-run leaves the owner's library stranded. Where no such account or machine is available, the
+   check is *not run*.
+3. **In the QA account** the app data is QA state. `scripts/qa/run-all.ps1` checks for the account's
+   marker file (`%USERPROFILE%\mdviewer-qa-account.txt`), refuses to run without it, and clears the QA
+   state before and after its checks. `scripts/desktop-smoke.ps1` has no such guard: the Windows Desktop
+   workflow runs it on a clean CI runner, and a local run belongs in the QA account too.
 
 ### UI Automation timing
 

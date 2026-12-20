@@ -27,10 +27,11 @@ no artifact retained**), *fail* (issue linked), *not run*, *not verified* (as ab
   file) plus a rich file with local images, Mermaid and math above task lists
   ([make_corpus.py](make_corpus.py), [make_rich.py](make_rich.py)). Never read, copy or screenshot the owner's documents.
 - **Owner state (Windows):** follow [`WINDOWS_DESKTOP.md`, "Protect the owner's state"](../WINDOWS_DESKTOP.md#protect-the-owners-state),
-  the one rule for launches, installs, upgrades and uninstalls on the owner's PC. (The 2026-11-13 pass
-  only copied `library.json`, so one owner tab was restored on screen; its contents were not read, and it
-  is cropped out of every screenshot. That is why the rule moves the files aside.) Crop the tab strip out
-  of screenshots anyway.
+  the one rule for launches, installs, upgrades and uninstalls on the owner's PC: all of them run in the
+  separate Windows QA account (or Windows Sandbox or a VM), never on the owner's account. (The 2026-11-13
+  pass ran on the owner's account and only copied `library.json`, so one owner tab was restored on screen;
+  its contents were not read, and it is cropped out of every screenshot. That is why launches left the
+  owner's account.) Crop the tab strip out of screenshots anyway.
 - **Live site:** read-only, in a real visible browser session (the Pulseboard SDK is inert under
   automation, on other origins and while the page is hidden). Never deploy (AI-9).
 - **Findings:** one issue per finding, labelled `qa`, with build SHA, exact steps, expected, actual
