@@ -26,21 +26,33 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    always busy still gets a complete index.
 3. **Only changed files are read.** A file is read when its size or modification time differs from
    the index. Newest files are read first, so a first run is useful within seconds. After that, OS change
-   notices keep the index current; the folders are walked again when a project is pinned or unpinned, and
-   when the panel is shown more than ten minutes after the last walk or after the OS lost notices.
+   notices keep the index current; the folders are walked again when a project is pinned or unpinned,
+   when the panel is shown more than ten minutes after the last walk or after the OS reported lost
+   notices, and every ten minutes while the panel stays on screen. Windows does not report every
+   lost notice (its notice buffer can overflow without a signal), so the walk on time is what catches up.
 4. **Each document once.** Files with the same text are one document. Two clones of one repository
    (same `origin`) show the newest version of each file, in the list and in a search; a copy outside those clones
-   stays listed whatever its version. Of several
+   stays listed whatever its version. Git dates every file it writes by the checkout, so a file not
+   changed since the clone's last checkout counts as written when its commit was made; an edit made
+   after that counts by its own time. Of several
    copies, one named or filed as a report stands for the document. Linked git worktrees, dependency, build,
    archive and backup folders, symbolic links and cloud files not on this PC are skipped. A folder
    the reader pins is always read, whatever its name.
 5. **Text stays in the files.** `index.db` (SQLite FTS5, in the app's local data folder) holds
-   paths, titles, times, a content hash and a word index. The table is contentless; snippets are
-   read from the live file when a result is shown. The word index does reveal which words a
-   document contains, so it is deleted with the library. Unpinning a folder removes its documents
-   and rewrites the word index, so their words do not stay in the file.
+   exactly this: the paths, sizes and times of the files, each document's title, a SHA-256 hash of
+   each file's content, the pinned folders, and a word index. The word index holds every word of
+   each document's file name, title, headings, last five folder names and text, in lower case and
+   with common endings cut, with the position of each word in its document. It keeps no copy of the
+   text (the table is contentless, and snippets are read from the live file when a result is shown),
+   but from the words and their positions much of a document's text can be pieced back together.
+   So it is off by default and deleted by Turn off and Clear library. The words of an edited or
+   deleted document stay in the file until the word index is merged: at the end of every walk, and
+   once the indexer has had nothing to do for 30 seconds (at most once every ten minutes, because a
+   merge rewrites the whole index). Unpinning a folder leaves its documents out of the list and the
+   search at once and removes their words at the walk it starts.
 6. **The webview sends no path.** Results carry opaque library ids and open through
-   `library_open`. Titles, names and snippets reach the page through `textContent`.
+   `library_open`. An id opens only while its file is a library entry or inside a pinned folder.
+   Titles, names and snippets reach the page through `textContent`.
 7. **Derived and disposable.** An index that cannot be opened, or one from another schema, is
    rebuilt. Damage found later is reported; turning the list off and on rebuilds it. A rebuild
    counts everything as read.
@@ -56,6 +68,7 @@ documents; CI runs it on a release build on a shared runner:
 | Check with nothing changed | 5 s |
 | One search | 250 ms |
 | One edited file | 1 s |
+| Merging the word index after an edit (when idle, off the reader's path) | 15 s |
 
 `tests/desktop-e2e/documents.spec.ts` asserts that no search code is loaded and no search command
 is sent before the panel is shown. `measure_real_folders` (ignored) measures real folders by hand.
@@ -89,6 +102,9 @@ changed file, because it writes a segment per commit.
 
 ## Known limits
 
+- A clone whose log of checkouts is empty (logs turned off, or emptied by `git gc` when its checkout
+  has not moved for 90 days), or whose commit is stored as a change to another object, is compared by
+  file times, so a fresh checkout of older text there can still stand for the document.
 - A linked worktree is not listed unless it is pinned itself, so a document that exists only there is not found, and a
   checkout that is behind its remote shows its older text.
 - The OS refuses to eject a removable drive while a pinned folder on it is being watched.

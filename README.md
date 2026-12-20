@@ -68,7 +68,9 @@ in a document, and PDF or print contents **never leave your browser** - not to P
 anyone. The Windows app sends nothing at all; on your own disk it keeps `library.json` (recent, pinned,
 last-opened and last-session file and folder paths with timestamps, never content; capped) besides its display
 settings, and **Clear library** empties it. If you turn on the **Documents** list, it also keeps `index.db` there:
-paths, titles, times and a word index of the Markdown files in your pinned folders, never their text. It is
+the paths, sizes and times of the Markdown files in your pinned folders, their titles, a hash of each
+file's content, and a word index: each word of their names, titles, headings, folders and text with its
+position, from which much of the text could be pieced back together. It keeps no copy of the text. It is
 off by default; **Turn off** and **Clear library** delete it. The desktop web shell (Chromium) keeps the same library
 metadata - file and folder handles, display names, relative paths and timestamps, never content - in
 the browser's IndexedDB store `mdviewer.library.v1`, and **Clear library** empties it while keeping the
