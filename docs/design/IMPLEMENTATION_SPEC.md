@@ -530,7 +530,9 @@ it after `stampAtomicBlocks` and before `awaitFontsAndImages`, so pagination mea
 images and the PDF holds what the reader shows. It maps the App doc id to that document's own
 binding token and calls the same `read_asset`, so it has no wider file access than the reader;
 a document with no file of its own (a new one, say) shows none. Its URLs are revoked when
-the workspace closes. Proof: `tests/desktop-e2e/workspace-images.spec.ts`,
+the workspace closes. A Save As that moves a workspace document to another folder calls
+`App.invalidateRender()` (drop the completed render, schedule a new one), so the pages and any
+export use the new folder's images. Proof: `tests/desktop-e2e/workspace-images.spec.ts`,
 `tests/desktop-local-images.test.ts`.
 
 Session restore (S7): after the first launch drain, `native.session.restore()` reopens the last
