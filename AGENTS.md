@@ -112,7 +112,7 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   resets review and CI evidence. Preserve commits with a merge commit—never squash-merge.
 - Deploy: `.github/workflows/deploy.yml` runs on every push to `main`, docs-only ones included. It builds, runs the
   Chromium E2E suite on those bytes and uploads them to Cloudflare Pages (owner decision 2026-12-20), unless `main`
-  has moved on by then: only the head commit uploads (`scripts/deploy-head-guard.mjs`), and the newer push's own run
+  has moved on by then: only the head commit uploads (`scripts/deploy-is-head.sh`), and the newer push's own run
   deploys it. While the `production` environment has a required reviewer, each upload waits for that approval.
   A merge to `main` is therefore a public web release; review it as one, and confirm its Deploy run went green. A manual dispatch, with `dry_run=true` for other refs, still works. Every native launch,
   install, upgrade or uninstall on the owner's PC follows the one rule in `docs/WINDOWS_DESKTOP.md`, "Protect the

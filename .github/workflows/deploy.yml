@@ -3,7 +3,7 @@ name: Deploy (Pages direct upload)
 # Every push to main promotes automatically (owner decision 2026-12-20), docs-only
 # pushes included: a path filter would let a docs push supersede an app build that then
 # never uploads, and re-uploading the same bytes is harmless. Only main's head uploads
-# (scripts/deploy-head-guard.mjs). A manual dispatch still works, with dry_run for other
+# (scripts/deploy-is-head.sh). A manual dispatch still works, with dry_run for other
 # refs. Build once, prove those bytes in Chromium, then pass the immutable artifact to
 # either the credential-free dry job or production. The production environment allows main only and holds the
 # Cloudflare credentials (docs/DEPLOYMENT.md "Automated deploy").
@@ -163,7 +163,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: node scripts/deploy-head-guard.mjs
+        # A failed lookup leaves head empty; the script then fails the job with no upload.
+        run: |
+          head="$(gh api "repos/$REPO/commits/main" --jq .sha)" || head=""
+          bash scripts/deploy-is-head.sh "$head" "$GITHUB_SHA"
       - name: Upload tested dist/ to the mdviewer Pages project
         if: ${{ steps.current.outputs.latest == 'true' }}
         env:

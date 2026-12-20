@@ -90,7 +90,7 @@ Git-integrated Pages project and plan the URL or custom-domain migration explici
 owner decision of 2026-12-20 it runs on **every push to `main`**, docs-only pushes included. It has no path filter
 because a filtered docs push could supersede an app build that then never uploads; a docs
 push just uploads the same bytes again. The live job uploads only if its commit is still
-`main`'s head when it reaches the upload (`scripts/deploy-head-guard.mjs`). The queue does not
+`main`'s head when it reaches the upload (`scripts/deploy-is-head.sh`). The queue does not
 guarantee order, so an older queued or re-run build skips with a notice and never replaces a
 newer one; the newer push's own run deploys. If the guard cannot read `main`'s head, the job
 fails and nothing is uploaded. Whether a person must approve is an

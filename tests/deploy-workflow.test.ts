@@ -70,8 +70,11 @@ describe("deploy workflow (automatic promotion from main)", () => {
   it("uploads only while this commit is still main's head", () => {
     const guard = step(/still main's head/);
     expect(guard.step.id).toBe("current");
-    // The guard's behaviour is tested by running it: tests/deploy-head-guard.test.ts.
-    expect(guard.step.run).toBe("node scripts/deploy-head-guard.mjs");
+    // The check's behaviour is tested by running it: tests/deploy-is-head.test.ts.
+    expect(guard.step.run).toBe(
+      'head="$(gh api "repos/$REPO/commits/main" --jq .sha)" || head=""\n' +
+        'bash scripts/deploy-is-head.sh "$head" "$GITHUB_SHA"\n',
+    );
     expect(guard.step.env).toEqual({ GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}" });
     const gated = "${{ steps.current.outputs.latest == 'true' }}";
     const upload = step(/^Upload tested dist/);
