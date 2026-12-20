@@ -2,7 +2,7 @@
 
 How an MDviewer release is prepared, who does each step, what proof each step needs and when that
 proof goes stale. The step-by-step build list is the maintained template
-[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). Every merge to `main` that changes the app deploys the web app
+[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). Every merge to `main` deploys the web app
 automatically (owner decision 2026-12-20; `docs/DEPLOYMENT.md`). No agent tags, publishes a GitHub
 release or dispatches a deploy by hand.
 

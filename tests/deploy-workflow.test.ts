@@ -9,6 +9,7 @@ import { parse } from "yaml";
  */
 interface Step {
   name?: string;
+  env?: Record<string, string>;
   id?: string;
   if?: string;
   run?: string;
@@ -22,27 +23,12 @@ interface Job {
 
 const workflow = parse(readFileSync(".github/workflows/deploy.yml", "utf8")) as {
   on: {
-    push?: Record<string, unknown> & { branches?: string[]; paths?: string[] };
+    push?: Record<string, unknown>;
     workflow_dispatch?: { inputs?: Record<string, Record<string, unknown>> };
   };
   concurrency: { group: string; "cancel-in-progress": boolean };
   jobs: Record<string, Job>;
 };
-
-/** GitHub's `paths` rule for the globs used here: the last matching pattern wins. */
-function deploys(file: string): boolean {
-  let included = false;
-  for (const raw of workflow.on.push?.paths ?? []) {
-    const negated = raw.startsWith("!");
-    const glob = negated ? raw.slice(1) : raw;
-    const source = glob
-      .split("**")
-      .map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*"))
-      .join(".*");
-    if (new RegExp(`^${source}$`).test(file)) included = !negated;
-  }
-  return included;
-}
 
 function liveJob(): Job {
   const live = Object.values(workflow.jobs).filter((job) => job.environment === "production");
@@ -58,30 +44,10 @@ function step(name: RegExp): { step: Step; index: number } {
 }
 
 describe("deploy workflow (automatic promotion from main)", () => {
-  it("is triggered only by pushes to main and manual dispatch (no tags, PRs or schedules)", () => {
+  it("is triggered by every push to main and by manual dispatch only (no tags, paths, PRs or schedules)", () => {
     expect(Object.keys(workflow.on).sort()).toEqual(["push", "workflow_dispatch"]);
-    expect(workflow.on.push).toEqual({
-      branches: ["main"],
-      paths: ["**", "!docs/**", "!autodoc/**", "!*.md", "docs/licenses/**", "THIRD_PARTY_NOTICES.md"],
-    });
-  });
-
-  it("skips docs-only pushes but deploys every file the build ships", () => {
-    // Every repo file under docs/ or at the root that the licence bundle reads into dist/.
-    const script = readFileSync("scripts/generate-license-bundle.mjs", "utf8");
-    const shippedInputs = [...script.matchAll(/join\(repoRoot, ((?:"[^"]+",? ?)+)\)/g)].map((m) =>
-      [...m[1]!.matchAll(/"([^"]+)"/g)].map((part) => part[1]).join("/"),
-    );
-    expect(shippedInputs).toEqual(
-      expect.arrayContaining(["THIRD_PARTY_NOTICES.md", "docs/licenses/PDFIUM_THIRD_PARTY_NOTICES.txt"]),
-    );
-    for (const file of shippedInputs) expect(deploys(file), file).toBe(true);
-    for (const file of ["src/app/App.ts", "package.json", ".github/workflows/deploy.yml"]) {
-      expect(deploys(file), file).toBe(true);
-    }
-    for (const file of ["docs/design/RECOVERY.md", "autodoc/AGENT_INDEX.md", "README.md", "CHANGELOG.md"]) {
-      expect(deploys(file), file).toBe(false);
-    }
+    // No path filter: a filtered docs push could supersede an app build that then never uploads.
+    expect(workflow.on.push).toEqual({ branches: ["main"] });
   });
 
   it("keeps the manual dispatch with a boolean dry_run that defaults to off", () => {
@@ -104,8 +70,9 @@ describe("deploy workflow (automatic promotion from main)", () => {
   it("uploads only while this commit is still main's head", () => {
     const guard = step(/still main's head/);
     expect(guard.step.id).toBe("current");
-    expect(guard.step.run).toContain('gh api "repos/$REPO/commits/main" --jq .sha');
-    expect(guard.step.run).toContain('if [ "$head" = "$GITHUB_SHA" ]');
+    // The guard's behaviour is tested by running it: tests/deploy-head-guard.test.ts.
+    expect(guard.step.run).toBe("node scripts/deploy-head-guard.mjs");
+    expect(guard.step.env).toEqual({ GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}" });
     const gated = "${{ steps.current.outputs.latest == 'true' }}";
     const upload = step(/^Upload tested dist/);
     const confirm = step(/^Confirm Cloudflare recorded/);
