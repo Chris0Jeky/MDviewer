@@ -19,6 +19,8 @@ list.
 - [ ] Toolchain: Node 24 (`engines` in `package.json`), Rust from `src-tauri/rust-toolchain.toml` (with
       rustfmt and clippy), the Microsoft C++ build tools, WebView2, PowerShell 7 and Windows
       PowerShell 5.1.
+- [ ] Crash recovery: if the build writes recovery copies (#197 R3), it also offers them back (R4).
+      No release carries R3 without R4 (owner decision 2026-12-20).
 - [ ] A **clean** checkout of the merge commit: `git status --porcelain` prints nothing. The
       licence-bundle provenance guard refuses to label a dirty tree (`scripts/lib/revision.mjs`).
 
@@ -73,8 +75,9 @@ else { 'NOT_QA_ACCOUNT: stop; this is not the QA account' }
 - [ ] `SOURCE.txt` next to the installed app names the merge commit.
 - [ ] Open an invented `.md`, a data file and a PDF; Edit, Save and Save As; Export PDF; print.
 - [ ] Uninstall removes the app and its file association and leaves user documents alone.
-- [ ] SmartScreen shows the unknown-publisher prompt for an unsigned installer (expected until the
-      signing decision in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169)).
+- [ ] SmartScreen shows the unknown-publisher prompt for the unsigned installer, and the release notes
+      say so (1.0 ships unsigned, owner decision 2026-12-20 in
+      [#169](https://github.com/Chris0Jeky/MDviewer/issues/169)).
 
 ## 5. Release (owner only)
 

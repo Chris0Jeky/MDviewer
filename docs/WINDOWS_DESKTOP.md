@@ -287,8 +287,8 @@ behavior and your preferred print driver still need acceptance on a normal Windo
 desktop. [Issue #169](https://github.com/Chris0Jeky/MDviewer/issues/169) tracks those
 checks, representative performance measurements and the signing/distribution decision.
 The hands-on checks are agent QA work (owner decision 2026-11-13, `docs/qa/ACCEPTANCE.md`);
-only the signing decision stays with the owner. Web items AI-6/AI-7/AI-8 are delegated the same
-way and AI-9 stays with the owner; all remain open.
+the owner decided on 2026-12-20 that 1.0 ships unsigned. Web items AI-6/AI-7/AI-8 are delegated
+the same way; AI-9 is done (2026-12-20).
 
 ## Local Windows builds and native checks
 
