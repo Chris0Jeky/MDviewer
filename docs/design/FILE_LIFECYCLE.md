@@ -207,8 +207,10 @@ Hardening after S1b (#229, #313, #328), each with a Windows test in `replace.rs`
       real dialog with a Unicode path, byte-identical UTF-16LE BOM output (Windows smoke);
       byte-exact UTF-8/BOM/UTF-16 × LF/CRLF/CR round trips, conflict/missing/locked,
       stale and revoked completions, cancel, close/release and handoff (unit and Rust
-      tests). Open: an in-place Save after a typed edit driven through the real app,
-      and single-instance routing while a save is pending.
+      tests); an in-place Save after an edit made through the real app (the Windows smoke
+      sets the editor's text through UI Automation's ValuePattern, presses Save, and the
+      bound UTF-16LE BOM file holds exactly the edited bytes; #441). Open: single-instance
+      routing while a save is pending.
 - [x] Update `AGENTS.md`, `CLAUDE.md`, canonical implementation/native contracts,
       agent index, privacy text and Windows guide (S1b). The web/PWA source download is
       unchanged and the reader entry stays lazy.
