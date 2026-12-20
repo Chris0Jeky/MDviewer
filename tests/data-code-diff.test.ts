@@ -93,6 +93,8 @@ describe("source code readable view (D7)", () => {
     expect(dataKindOf("a.xml")).toBe("xml");
     expect(dataKindOf("a.SRT")).toBe("subtitle");
     expect(dataKindOf("a.vtt")).toBe("subtitle");
+    expect(dataKindOf("a.ipynb")).toBe("notebook");
+    expect(dataKindOf("a.IPYNB")).toBe("notebook");
     expect(dataKindOf("a.svg")).toBeNull();
     expect(dataKindOf("a.ini")).toBeNull();
     expect(dataKindOf("a.md")).toBeNull();

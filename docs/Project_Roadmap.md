@@ -45,8 +45,8 @@ and navigate pages; P1c weight (#354) is a parked draft; P2b, P3 annotate, P4 ed
 Markdown and P6 page source are not started. **PDF editing is not in the app yet.**
 
 **Complete push resumed 2026-12-17.** Web parity: W0 `Host` (#310), W1 browser host (#323), W2a shell entry (#355),
-W3 following the file (#357) and W4 granted folders (#359) are merged on `main`; W5 library/session persistence
-is in review (PR #402) and the W2b default flip is not started. Also merged: local HTML pages (D7 `.html` #347),
+W3 following the file (#357), W4 granted folders (#359) and W5 library/session persistence (#402) are merged on
+`main`; the W2b default flip is not started. Also merged: local HTML pages (D7 `.html` #347),
 D7 source code and `.diff`/`.patch` (#400), D7 XML and `.srt`/`.vtt` subtitles (#403), owner bugs #334/#335 (#345),
 actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace recovery #328, native window background
 #304 and the e2e Playwright lock #362. Not in the app yet: D7 notebooks (PR #404 in review), D7 config files,

@@ -39,8 +39,12 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(["a.yaml", "a.yml", "a.toml", "a.csv", "a.tsv"].map(dataDocumentKind)).toEqual(["yaml", "yaml", "toml", "csv", "csv"]);
     expect(["a.html", "a.htm", "a.ts", "a.py", "a.diff", "a.patch"].map(dataDocumentKind))
       .toEqual(["html", "html", "code", "code", "diff", "diff"]);
-    expect(["a.xml", "a.srt", "a.vtt"].map(dataDocumentKind)).toEqual(["xml", "subtitle", "subtitle"]);
+    expect(["a.xml", "a.srt", "a.vtt", "a.ipynb"].map(dataDocumentKind)).toEqual(["xml", "subtitle", "subtitle", "notebook"]);
     expect(["a.md", "a.ini", "a.svg", "a"].map(dataDocumentKind)).toEqual([null, null, null, null]);
+    const notebook = renderTextOf("demo.ipynb", '{"nbformat": 4, "metadata": {"language_info": {"name": "python"}}, "cells": [{"cell_type": "code", "execution_count": 2, "source": "print(1)", "outputs": []}]}');
+    expect(notebook.data?.kind).toBe("notebook");
+    expect(notebook.data?.label).toBe("Jupyter Notebook");
+    expect(notebook.text).toContain("**In [2]** · python");
     const code = renderTextOf("app.ts", "export const answer = 42;\n");
     expect(code.data?.kind).toBe("code");
     expect(code.data?.label).toBe("Source code");
@@ -55,6 +59,7 @@ describe("renderTextOf, the one seam from document text to render text", () => {
     expect(isMarkdownFile("notes.txt", "text/plain")).toBe(true);
     expect(isMarkdownFile("sheet.csv", "text/csv")).toBe(true);
     expect(isMarkdownFile("feed.xml", "application/xml")).toBe(true);
+    expect(isMarkdownFile("demo.ipynb", "")).toBe(true);
     expect(isMarkdownFile("config.ini", "text/plain")).toBe(false);
   });
 });

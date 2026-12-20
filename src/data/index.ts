@@ -10,6 +10,7 @@ import { CODE_LANGUAGES, codeView } from "./code";
 import { diffView } from "./diff";
 import { xmlView } from "./xml";
 import { subtitleView } from "./subtitle";
+import { notebookView } from "./notebook";
 import type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export type { DataKind, Problem, Readable, ReadableOptions } from "./types";
 export { valueAt, copyValue, subtreeJson, pathForms } from "./copy";
@@ -32,6 +33,7 @@ export function dataKindOf(fileName: string): DataKind | null {
     case "diff": case "patch": return "diff";
     case "xml": return "xml";
     case "srt": case "vtt": return "subtitle";
+    case "ipynb": return "notebook";
     default: return Object.hasOwn(CODE_LANGUAGES, extension ?? "") ? "code" : null;
   }
 }
@@ -56,6 +58,7 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
   if (kind === "diff") return diffView(text, size(text), lens, options);
   if (kind === "xml") return xmlView(text, size(text), lens, options);
   if (kind === "subtitle") return subtitleView(text, size(text), lens, options);
+  if (kind === "notebook") return notebookView(text, size(text), lens, options);
   if (kind !== "json" && kind !== "jsonl") {
     return structured(text, kind, options, lens);
   }
