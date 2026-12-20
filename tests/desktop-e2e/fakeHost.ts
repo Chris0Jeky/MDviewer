@@ -42,6 +42,8 @@ export interface FakeSeed {
    * answer `null` (as every unknown command does), and the shell's recovery writer stays inert.
    */
   recovery?: { enabled?: boolean; noticeSeen?: boolean; damaged?: number;
+    /** Delay `recovery_read` this long, so a second Restore click lands while the first reads. */
+    readDelayMs?: number;
     /** Undecided entries on disk at launch; `text` is what `recovery_read` returns for each. */
     entries?: Array<{ id: string; name: string; bytes: number; snapshotMs: number; text?: string }> };
 }
@@ -110,7 +112,8 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         return recoveryStatus();
       },
       recovery_notice_seen: () => { fake.recovery.noticeSeen = true; return true; },
-      recovery_read: ({ id }) => {
+      recovery_read: async ({ id }) => {
+        if (seed.recovery?.readDelayMs) await new Promise(resolve => setTimeout(resolve, seed.recovery?.readDelayMs));
         const entry = fake.recovery.enabled ? seed.recovery?.entries?.find(candidate => candidate.id === id) : undefined;
         return entry?.text === undefined ? null : { name: entry.name, text: entry.text };
       },

@@ -89,11 +89,11 @@ test("after the last Restore from the empty start, focus is on the restored docu
 });
 
 test("a double click on Restore opens one copy", async ({ page }) => {
-  await installFakeHost(page, { recovery: { noticeSeen: true, entries: [crashed(Date.now()).entries[1]!] } });
+  await installFakeHost(page, { recovery: { noticeSeen: true, readDelayMs: 400, entries: [crashed(Date.now()).entries[1]!] } });
   await page.goto("/desktop.html");
   const panel = page.getByRole("region", { name: "Recovered work" });
   await expect(panel).toBeVisible({ timeout: 30_000 });
-  await panel.getByRole("button", { name: "Restore notes.md" }).dblclick();
+  await panel.getByRole("button", { name: "Restore notes.md" }).dblclick(); // both clicks land while the read is pending
   await expect(page.locator("#reader-document h1")).toHaveText("Notes");
   await page.waitForTimeout(500);
   await expect(documentTabs(page)).toHaveText(["notes (recovered).md, unsaved changes"]);
