@@ -48,8 +48,16 @@ for (const [name, resolve] of [
     // **/.. expansions produce 64 rows when the explicit budget is ignored.
     const pattern = Array.from({ length: 6 }, (_, index) =>
       "p" + index + "/**/../q" + index + "/").join("") + "a/b.js";
-    const matcher = new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 8 });
-    expect(matcher.globParts.length).toBeLessThanOrEqual(8);
+    // Bounded either way: minimatch 11.0.4 caps the rows at the budget, and later 11.0.x releases
+    // (11.0.6 onwards checked) refuse an over-budget pattern with a RangeError instead.
+    let rows: number | "refused";
+    try {
+      rows = new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 8 }).globParts.length;
+    } catch (error) {
+      expect(error).toBeInstanceOf(RangeError);
+      rows = "refused";
+    }
+    expect(rows === "refused" || rows <= 8, "globstar rows: " + rows).toBe(true);
     const ordinary = new Minimatch("assets/**/*.{js,css}", { optimizationLevel: 2 });
     expect(ordinary.match("assets/deep/app.js")).toBe(true);
     expect(ordinary.match("assets/app.css")).toBe(true);
