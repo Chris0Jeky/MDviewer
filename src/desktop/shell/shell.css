@@ -148,3 +148,23 @@
 .desktop-reader .shell-template-create { background: var(--reader-accent); border-color: var(--reader-accent); color: var(--reader-paper); }
 .shell-template-note { margin: 0; color: var(--reader-muted); font-size: 13px; }
 .shell-template-note:empty { display: none; }
+
+/* ---- Documents: the list and search over every pinned folder ---- */
+.shell-panel:has(> #shell-panel-body-documents:not([hidden])) { width: min(380px, 45vw); }
+.shell-docs-on, .shell-docs-off { display: flow-root; }
+.shell-docs-on[hidden], .shell-docs-off[hidden], .shell-docs-filters[hidden] { display: none; }
+.desktop-reader .shell-docs-box { box-sizing: border-box; width: calc(100% - 16px); height: 32px; margin: 4px 8px 8px; padding: 0 10px; border: 1px solid var(--reader-line); border-radius: 6px; background: var(--reader-bg); color: var(--reader-fg); font: inherit; font-size: 13px; }
+.shell-docs-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 4px; }
+.desktop-reader .shell-docs-filter { min-height: 24px; padding: 2px 10px; border: 1px solid var(--reader-line); border-radius: 12px; background: none; color: var(--reader-muted); font-size: 12px; }
+.desktop-reader .shell-docs-filter:hover { background: var(--reader-hover); }
+.desktop-reader .shell-docs-filter[aria-pressed="true"] { background: var(--reader-sel); border-color: var(--reader-accent); color: var(--reader-fg); }
+.desktop-reader .shell-library-open.shell-docs-open { display: block; padding: 6px 8px; }
+.shell-docs-head { display: flex; align-items: baseline; gap: 8px; }
+.shell-docs-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.shell-docs-mark { flex: none; margin-left: auto; padding: 0 6px; border: 1px solid var(--reader-accent); border-radius: 8px; color: var(--reader-fg); font-size: 11px; line-height: 16px; }
+.shell-docs-place { display: block; margin-top: 1px; color: var(--reader-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-docs-line { margin-top: 3px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.shell-docs-line mark { background: var(--reader-sel); color: inherit; font-weight: 600; border-radius: 2px; }
+.shell-docs-foot { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--reader-line); }
+@media (max-width: 860px) { .shell-panel:has(> #shell-panel-body-documents:not([hidden])) { width: min(380px, 100vw - 48px); } }
+@media (forced-colors: active) { .shell-docs-line mark { background: Highlight; color: HighlightText; } .shell-docs-filter[aria-pressed="true"] { border: 2px solid Highlight; } }

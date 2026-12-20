@@ -4,13 +4,13 @@
  * through `openLibraryEntry`, which the entry wires to the same batch, admission
  * and notice path as the Open picker.
  */
-let opener: ((id: string) => Promise<void>) | null = null;
+let opener: ((id: string) => Promise<boolean>) | null = null;
 
-export function setLibraryOpener(next: ((id: string) => Promise<void>) | null): void {
+export function setLibraryOpener(next: ((id: string) => Promise<boolean>) | null): void {
   opener = next;
 }
 
-/** Open a recent, pinned or scanned library entry. A no-op without the native host. */
-export function openLibraryEntry(id: string): Promise<void> {
-  return opener ? opener(id) : Promise.resolve();
+/** Open a recent, pinned or scanned library entry. Whether the host handed it over; `false` without one. */
+export function openLibraryEntry(id: string): Promise<boolean> {
+  return opener ? opener(id) : Promise.resolve(false);
 }
