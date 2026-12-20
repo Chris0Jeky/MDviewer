@@ -1,6 +1,6 @@
 # Crash recovery and session restore: implementation plan
 
-Status: **draft for review; nothing implemented; no document content is persisted.**
+Status: **R2 (pure admission policy, `src/desktop/recovery/policy.ts`) landed, not wired into the app; no document content is persisted.**
 Issue [#197](https://github.com/Chris0Jeky/MDviewer/issues/197). Prepared 2026-12-20
 against main `57bef69`.
 
