@@ -674,4 +674,35 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(cutRoot.querySelector("details")?.textContent).not.toContain("Showing");
     expect(textOf(cutRoot)).toContain("Showing 3 of");
   });
+
+  it("keeps the label scan linear on a 1 MB hostile cell and still rewrites ordinary cells", () => {
+    // Each pattern opens a construct whose closer never comes, which made the per-opener
+    // look-ahead quadratic (` $a` took 34 s at 100 KB). The budget falls back to leaving that
+    // one cell's labels unrewritten. Timing 256 KB against 1 MB keeps the check independent of
+    // runner speed: linear work grows about 4x, quadratic work 16x.
+    const run = (pattern: string, size: number) => {
+      const paragraph = pattern.repeat(Math.ceil(size / pattern.length));
+      const source = JSON.stringify({
+        nbformat: 4, metadata: {},
+        cells: [
+          { cell_type: "markdown", source: `[x]: http://a\n\n[x] ${paragraph}` },
+          { cell_type: "markdown", source: "[x]\n\n[x]: http://b" },
+        ],
+      });
+      const started = performance.now();
+      const view = toReadable(source, "notebook", { fileName: "hostile.ipynb" });
+      const elapsed = performance.now() - started;
+      expect(view.markdown).toContain(paragraph.slice(0, 64));
+      // The ordinary second cell is still namespaced so its [x] keeps its own target.
+      expect(view.markdown).toMatch(/\[mdviewer-ref-[^\]]+\]: http:\/\/b/u);
+      return elapsed;
+    };
+    for (const pattern of [" $a", '<a "', '[y](http://a "', " $$$", "[a]("]) {
+      const small = run(pattern, 256 * 1024);
+      const large = run(pattern, 1024 * 1024);
+      const label = `${JSON.stringify(pattern)}: 256 KB ${Math.round(small)} ms, 1 MB ${Math.round(large)} ms`;
+      expect(large / small, label).toBeLessThan(8);
+      expect(large, label).toBeLessThan(5000);
+    }
+  }, 60_000);
 });
