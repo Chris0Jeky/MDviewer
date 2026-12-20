@@ -9,7 +9,9 @@ The identity, revocation, capacity and deletion contracts were independently
 reviewed with #196 and merged in [#209](https://github.com/Chris0Jeky/MDviewer/pull/209),
 commit `2aec9104c7f35f4ac230705e4ba6775e0ee3e7ec`. No recovery storage was enabled.
 The implementation, fault-injection and measurement gates below remain open;
-see the [current checkpoint](2026-11-05-editor-followup-checkpoint.md).
+see the [current checkpoint](2026-11-05-editor-followup-checkpoint.md). The proposed
+slices and their reconciliation with what has shipped since (owned Save, session
+restore) are in the [implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md), a draft.
 
 ## User contract
 
