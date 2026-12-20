@@ -110,7 +110,7 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     // Payloads written and flushed, then the process stops before publishing.
-    let staged = stage_payloads(
+    let (staged, _) = stage_payloads(
         &lock,
         &[entry("a", "a.md", b"lost"), entry("b", "b.md", b"lost too")],
     )
@@ -283,6 +283,93 @@ fn a_damaged_payload_still_counts_against_the_read_bound() {
         damage,
         [("a", &Damage::DigestMismatch), ("c", &Damage::OverBound)]
     );
+}
+
+#[test]
+fn a_newer_builds_manifest_is_never_written_over_or_collected() {
+    // A rollback: a newer build left a version-2 manifest and its payloads.
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"v2 text")]).unwrap();
+    let mut value = manifest_json(&dir);
+    value["version"] = serde_json::json!(2);
+    write_manifest_json(&dir, &value);
+    let before = listing(&dir);
+    match write_generation(&lock, &[entry("b", "b.md", b"v1 text")]) {
+        Err(RecoveryError::UnknownVersion(2)) => {}
+        other => panic!("expected UnknownVersion(2), got {other:?}"),
+    }
+    assert_eq!(listing(&dir), before, "nothing written, nothing collected");
+    assert_eq!(manifest_json(&dir)["version"], 2);
+    assert_eq!(
+        enumerate(&dir).unwrap().manifest,
+        ManifestState::UnknownVersion(2)
+    );
+}
+
+#[test]
+fn a_write_over_a_damaged_manifest_collects_nothing() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+    let old = manifest_json(&dir)["entries"][0]["file"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::write(dir.join(MANIFEST), b"{ not json").unwrap();
+    let written = write_generation(&lock, &[entry("b", "b.md", b"new")]).unwrap();
+    assert_eq!(written.generation, 1);
+    // Nothing was known to be unreferenced, so the old payload is still there.
+    assert!(dir.join(&old).exists());
+    assert_eq!(ids(&enumerate(&dir).unwrap()), ["b"]);
+}
+
+#[test]
+fn a_failed_directory_sync_before_publish_keeps_the_previous_generation() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::BeforePublish)));
+    let result = write_generation(&lock, &[entry("a", "a.md", b"lost")]);
+    FAIL_SYNC.with(|fail| fail.set(None));
+    assert!(matches!(result, Err(RecoveryError::Io(_))), "{result:?}");
+    let found = enumerate(&dir).unwrap();
+    assert_eq!(found.manifest, ManifestState::Valid { generation: 1 });
+    assert_eq!(found.entries[0].source, b"kept");
+    assert!(!listing(&dir)
+        .iter()
+        .any(|name| name.starts_with(TEMP_PREFIX)));
+}
+
+#[test]
+fn a_failed_directory_sync_after_publish_is_reported_and_collects_nothing() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+    let old = manifest_json(&dir)["entries"][0]["file"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::AfterPublish)));
+    let result = write_generation(&lock, &[entry("a", "a.md", b"new")]);
+    FAIL_SYNC.with(|fail| fail.set(None));
+    assert!(
+        matches!(result, Err(RecoveryError::NotDurable { generation: 2 })),
+        "{result:?}"
+    );
+    // The previous generation's payload was not collected.
+    assert!(dir.join(&old).exists());
+}
+
+#[test]
+fn a_failed_directory_sync_after_deletion_is_reported() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"a")]).unwrap();
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::AfterDelete)));
+    let result = delete_all(&lock);
+    FAIL_SYNC.with(|fail| fail.set(None));
+    assert!(matches!(result, Err(RecoveryError::Io(_))), "{result:?}");
 }
 
 #[test]
@@ -547,6 +634,36 @@ mod links {
             .leftovers
             .is_empty());
         assert!(!dir.join(&old).exists());
+    }
+
+    #[test]
+    fn a_file_symlink_is_refused_for_reading() {
+        let (root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(
+            &lock,
+            &[entry("a", "a.md", b"0123456789"), entry("b", "b.md", b"b")],
+        )
+        .unwrap();
+        let outside = root.path().join("outside.bin");
+        fs::write(&outside, b"0123456789").unwrap();
+        let file = manifest_json(&dir)["entries"][0]["file"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        fs::remove_file(dir.join(&file)).unwrap();
+        // File symlinks need the create-symbolic-link privilege (or Developer Mode).
+        if let Err(error) = std::os::windows::fs::symlink_file(&outside, dir.join(&file)) {
+            eprintln!("skipped: cannot create a file symlink here ({error})");
+            return;
+        }
+        let found = enumerate(&dir).unwrap();
+        assert_eq!(ids(&found), ["b"]);
+        assert_eq!(found.damaged[0].damage, Damage::Link);
+        let real = dir.join("real-manifest.json");
+        fs::rename(dir.join(MANIFEST), &real).unwrap();
+        std::os::windows::fs::symlink_file(&real, dir.join(MANIFEST)).unwrap();
+        assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Damaged);
     }
 
     #[test]
