@@ -53,11 +53,11 @@ describe("desktop library seam", () => {
   it("opens an entry by id through the same batch path as the picker", async () => {
     const { openLibraryEntry } = await import("../src/desktop/library");
     boundary.libraryOpen.mockResolvedValueOnce(batch("CLAUDE.md", "# Project rules"));
-    await openLibraryEntry("l7");
+    expect(await openLibraryEntry("l7")).toBe(true);
     expect(boundary.libraryOpen).toHaveBeenCalledWith("l7");
     await vi.waitFor(() => expect(shown()).toBe("# Project rules"));
     boundary.libraryOpen.mockResolvedValueOnce({ documents: [], errors: [{ name: "gone.md", message: "Could not read this file." }], canceled: false });
-    await openLibraryEntry("l8");
+    expect(await openLibraryEntry("l8"), "the New mark stays on a file that did not open").toBe(false);
     expect(notice()).toContain("gone.md: Could not read this file.");
   });
 
