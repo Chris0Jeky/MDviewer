@@ -256,7 +256,7 @@ const headingLead = new WeakMap<HTMLElement, number>();
 export function shrinkToFit(content: ParentNode, area: PageArea): void {
   const candidates = content.querySelectorAll<HTMLElement>(SHRINK_SELECTOR);
   for (const el of candidates) {
-    const nested = el.parentElement?.closest(ATOMIC_SELECTOR) != null;
+    const nested = (el.parentElement?.closest(ATOMIC_SELECTOR) ?? null) !== null;
     const measured = recordedHeight(el) === null || nested ? measureInContext([el], area)[0]! : null;
     const naturalHeight = recordedHeight(el) ?? measured!.height;
     // Leave a 2px safety gap so rounding never pushes the scaled block over. A block nested in
