@@ -9,7 +9,8 @@
  *
  * Hooks:
  *   filter(content)         -> undo Paged.js's bogus "undisplayed" marks (restoreDisplayedElements).
- *   afterParsed(parsed)     -> in-context heights, Tier-3 shrink, Tier-4 split marking.
+ *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
+ *                              Tier-4 split marking.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
  */

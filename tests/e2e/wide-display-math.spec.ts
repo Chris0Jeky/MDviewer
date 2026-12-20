@@ -27,6 +27,12 @@ const DOC = [
   "E = mc^2",
   "$$",
   "",
+  "> Quoted:",
+  ">",
+  "> $$",
+  `> T = ${terms}`,
+  "> $$",
+  "",
 ].join("\n");
 
 test("a display equation twice the page width is fitted to the column, not clipped", async ({ page }) => {
@@ -36,27 +42,33 @@ test("a display equation twice the page width is fitted to the column, not clipp
 
   const blocks = await page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display")).map((block) => {
-      const column = block.closest(".pagedjs_page_content")!.getBoundingClientRect();
-      const content = block.querySelector<HTMLElement>(".katex")!.getBoundingClientRect();
+      const area = block.getBoundingClientRect();
+      // The glyphs, not the `.katex` box: KaTeX makes that a block as wide as the column whether
+      // or not the equation fits, so only its pieces show where the equation is drawn.
+      const pieces = Array.from(block.querySelectorAll(".katex-html > .katex-base, .katex-html > .base")).map((piece) => piece.getBoundingClientRect());
       return {
         overflow: block.scrollWidth - block.clientWidth,
-        right: content.right - column.right,
-        width: content.width,
-        columnWidth: column.width,
+        left: Math.min(...pieces.map((rect) => rect.left)) - area.left,
+        right: Math.max(...pieces.map((rect) => rect.right)) - area.right,
+        inked: (Math.max(...pieces.map((rect) => rect.right)) - Math.min(...pieces.map((rect) => rect.left))) / area.width,
         zoom: block.style.zoom,
       };
     }),
   );
-  expect(blocks).toHaveLength(2);
-  const [wide, short] = blocks;
-  // The equation really is wider than the page before fitting (it fills the column after).
-  expect(wide!.width).toBeGreaterThan(wide!.columnWidth * 0.9);
-  expect(wide!.overflow).toBeLessThanOrEqual(2);
-  expect(wide!.right).toBeLessThanOrEqual(2);
-  expect(Number(wide!.zoom)).toBeLessThan(1);
+  expect(blocks).toHaveLength(3);
+  const [wide, short, quoted] = blocks;
+  for (const [label, fitted] of [["top-level", wide!], ["in a blockquote", quoted!]] as const) {
+    // About twice the column, so about half the size, and drawn across the column, not shrunk away.
+    expect(Number(fitted.zoom), label).toBeGreaterThan(0.35);
+    expect(Number(fitted.zoom), label).toBeLessThan(0.65);
+    expect(fitted.inked, label).toBeGreaterThan(0.9);
+    expect(fitted.left, label).toBeGreaterThanOrEqual(-1);
+    expect(fitted.right, label).toBeLessThanOrEqual(1);
+    expect(fitted.overflow, label).toBe(0);
+  }
   // An equation that fits is left alone.
   expect(short!.zoom).toBe("");
-  expect(short!.overflow).toBeLessThanOrEqual(2);
+  expect(short!.overflow).toBe(0);
 
   // The paragraph after the fitted equation is still laid out below it, on the page.
   const after = page.locator("#paged-output p", { hasText: "After the equation." });

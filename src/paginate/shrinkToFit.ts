@@ -4,6 +4,8 @@
  * Runs in the Paged.js `afterParsed` hook (pre-layout, on the parsed source) before the
  * chunker measures heights:
  *
+ *   fitWideMath           display math wider than the column is zoomed to the column width
+ *                         (after KaTeX's web fonts have loaded), so it is never clipped.
  *   recordSourceHeights   measure every keep-whole block IN CONTEXT (same `.doc` styles,
  *                         same ancestor insets, the printable width) and record it.
  *   shrinkToFit (Tier 3)  a code block or diagram that overflows one page only modestly
@@ -86,14 +88,17 @@ function fittedMathScale(probe: HTMLElement): number {
   const box = probe.clientWidth;
   if (!(box > 0) || probe.scrollWidth <= box + FIT_TOLERANCE_PX) return 1;
   let scale = Math.floor((box / probe.scrollWidth) * 1000) / 1000;
-  for (let attempt = 0; attempt < 6 && scale > 0.001; attempt++) {
+  // Both widths are in the probe's own (unzoomed) units. Any overflow at all would paint a
+  // scrollbar on screen (`overflow-x: auto`), so the zoomed equation must fit exactly.
+  const overflows = (): boolean => {
     probe.style.zoom = String(scale);
-    // Both widths are in the probe's zoomed coordinates; the overflow in page pixels is their
-    // difference times the scale.
-    const over = probe.scrollWidth - probe.clientWidth;
-    if (over * scale <= 1) break;
+    return probe.scrollWidth > probe.clientWidth;
+  };
+  for (let attempt = 0; attempt < 6 && scale > 0.001 && overflows(); attempt++) {
     scale = Math.floor(scale * (probe.clientWidth / probe.scrollWidth) * 1000) / 1000;
   }
+  // Still over after the refinements (it converges in one or two): step down until it fits.
+  while (scale > 0.001 && overflows()) scale = Math.floor(scale * 0.98 * 1000) / 1000;
   return Math.max(scale, 0.001);
 }
 
