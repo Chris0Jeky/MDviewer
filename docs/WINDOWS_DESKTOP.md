@@ -317,8 +317,9 @@ and the [release checklist](RELEASE_CHECKLIST.md) link here instead of restating
 
 The owner's state is the whole `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder of the owner's Windows
 account: `library.json` (the remembered session, which the app reopens at start-up), `index.db`,
-`index.db-wal` and `index.db-shm` (the Documents panel index), and the WebView2 profile, which holds the
-reader's `Settings` and the Pulseboard keys.
+`index.db-wal` and `index.db-shm` (the Documents panel index), the `recovery` folder (copies of the
+owner's unsaved edits, #197), and the WebView2 profile, which holds the reader's `Settings` and the
+Pulseboard keys.
 
 1. **Always.** The app is single-instance: before any launch, check that no `mdviewer` process is running.
    If one is, it is the owner's: stop. Open only invented files; never read, copy or screenshot the

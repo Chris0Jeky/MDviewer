@@ -30,7 +30,7 @@ No new editor or Markdown-parser dependency was added.
 
 Today, document/session content stays in memory. Explicit Markdown/PDF saving is
 available; **Save Markdown saves a copy and does not clear the original-source
-dirty baseline**. There is no automatic document storage or crash recovery. On Windows, Save/Save
+dirty baseline**. On Windows, crash recovery keeps copies of unsaved edits (on by default; restore is next, #197); there is no other automatic document storage. On Windows, Save/Save
 As write in place (#231), open files follow changes on disk (#233) and the Library keeps
 recent paths (#235). The reader already has an
 outline, and PDF progress remains visible even when the preview is hidden. Future issues
@@ -58,7 +58,7 @@ identifies a dependency; **Deferred** is deliberately lower priority.
 | Priority / stage | Issue | Completion target and dependency |
 | --- | --- | --- |
 | Shipped on Windows (#226, #231) | [#196 — Save / Save As and file ownership](https://github.com/Chris0Jeky/MDviewer/issues/196) | Implement the reviewed [file-lifecycle contract](design/FILE_LIFECYCLE.md) after proving conflict-safe Windows compare/replace. A hash check followed by atomic replacement alone is insufficient; current Save Copy remains available. |
-| Next · Design merged; depends on #196 | [#197 — Optional crash/session recovery](https://github.com/Chris0Jeky/MDviewer/issues/197) | Implement the reviewed [recovery contract](design/RECOVERY.md) in the slices drafted in the [implementation plan](design/RECOVERY_IMPLEMENTATION_PLAN.md), after bounded-write measurements and Windows fault/restart/deletion evidence. Owner decisions 2026-12-20: approved, on by default with a one-time notice ([plan](design/RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20)); no recovery storage has shipped. |
+| Next · R1–R3 landed | [#197 — Crash/session recovery](https://github.com/Chris0Jeky/MDviewer/issues/197) | Finish the reviewed [recovery contract](design/RECOVERY.md) in the slices in the [implementation plan](design/RECOVERY_IMPLEMENTATION_PLAN.md): restore (R4), then Windows crash/restart tests and bounded-write measurements (R5). Owner decisions 2026-12-20: approved, on by default with a one-time notice ([plan](design/RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20)). Copies of unsaved edits are kept on Windows since R3. |
 | Done · closed | [#201 — Bounded raster cancellation](https://github.com/Chris0Jeky/MDviewer/issues/201) | Cooperative cancel and a per-page progress bound shipped on #200's status row; a hard bound for the renderer's uninterruptible waits would need isolation (see `RASTER_OFFLINE_CAPTURE.md`). |
 | Soon · Measure first | [#202 — Measured authoring responsiveness](https://github.com/Chris0Jeky/MDviewer/issues/202) | Refresh workloads and profile actual bottlenecks before choosing an optimization; preserve output/ownership and demonstrate improvement against the same baseline. Native comparisons stay in #169. |
 | Done · #351 | [#204 — Unicode heading/TOC identity](https://github.com/Chris0Jeky/MDviewer/issues/204) | Consistent heading IDs and encoded fragments across reader, TOC/page numbers and vector/Print PDF links; preserve raster visual output. Include duplicates and compatibility. CSS selector escaping already exists. |

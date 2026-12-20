@@ -19,6 +19,8 @@ $S = $PSScriptRoot
 # From the signed-in account, not $env:LOCALAPPDATA (qa-account.ps1 says why).
 $appData = Get-QaAppDataPath
 $stateNames = @('library.json', 'index.db', 'index.db-wal', 'index.db-shm')
+# Crash-recovery copies (#197): a folder of the app's own files, never a link.
+$stateFolders = @('recovery')
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 
 # Older versions of this script moved the owner's library aside into the temp folder. If one was
@@ -54,6 +56,15 @@ function Clear-QaState {
     if ($reparse) { Write-Host "${name}: refused, $reparse is a junction or link"; $ok = $false; continue }
     if (-not (Test-Path -LiteralPath $live)) { continue }
     try { Remove-Item -LiteralPath $live -Force -ErrorAction Stop }
+    catch { Write-Host "${name}: could not be cleared: $($_.Exception.Message)"; $ok = $false }
+  }
+  foreach ($name in $stateFolders) {
+    $live = Join-Path $appData $name
+    $reparse = Get-QaReparsePoint $live
+    if ($reparse) { Write-Host "${name}: refused, $reparse is a junction or link"; $ok = $false; continue }
+    if (-not (Test-Path -LiteralPath $live)) { continue }
+    # [IO.Directory]::Delete removes a link found inside the folder without following it.
+    try { [IO.Directory]::Delete($live, $true) }
     catch { Write-Host "${name}: could not be cleared: $($_.Exception.Message)"; $ok = $false }
   }
   return $ok
