@@ -37,6 +37,18 @@ export interface FakeSeed {
   assets?: Record<string, string>;
   /** Emit `mdviewer:files-changed` when a patch writes, as the native watcher can before the reply (#345). */
   watch?: boolean;
+  /**
+   * Crash recovery (#197): answer the recovery commands like `commands/recovery.rs`. Unseeded, they
+   * answer `null` (as every unknown command does), and the shell's recovery writer stays inert.
+   */
+  recovery?: { enabled?: boolean; noticeSeen?: boolean; entries?: Array<{ id: string; bytes: number; snapshotMs: number }> };
+}
+export interface FakeRecovery {
+  enabled: boolean;
+  noticeSeen: boolean;
+  epoch: number;
+  /** The published generation: documents by recovery id, and carried ids. */
+  published: { documents: Array<{ id: string; name: string; text: string }>; carried: string[] } | null;
 }
 export interface FakeState {
   calls: Array<[string, Record<string, unknown>]>;
@@ -50,6 +62,7 @@ export interface FakeState {
   index: { on: boolean; indexing: boolean; done: number; total: number; version: number; failed: boolean; hits: FakeHit[] };
   /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
   forward(files: Array<[string, string]>): void;
+  recovery: FakeRecovery;
 }
 declare global { interface Window { __fake: FakeState } }
 
@@ -76,7 +89,39 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       calls: [], files: {}, savedExports: [], emit,
       index: { on: seed.documents?.on ?? false, indexing: false, done: 0, total: 0, version: 1, failed: false, hits: [...(seed.documents?.hits ?? [])] },
       forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
+      recovery: { enabled: seed.recovery?.enabled ?? true, noticeSeen: seed.recovery?.noticeSeen ?? false, epoch: 1, published: null },
     };
+    const staged = new Map<number, NonNullable<FakeRecovery["published"]>>();
+    let stageSequence = 0;
+    const recoveryStatus = () => ({
+      enabled: fake.recovery.enabled, state: fake.recovery.enabled ? "ready" : "off", epoch: fake.recovery.epoch,
+      noticeSeen: fake.recovery.noticeSeen, persisted: true, entries: fake.recovery.enabled ? (seed.recovery?.entries ?? []) : [], damaged: 0,
+    });
+    const recoveryHandlers: Record<string, (args: Record<string, unknown>) => unknown> = seed.recovery ? {
+      recovery_status: () => recoveryStatus(),
+      recovery_set: ({ enabled }) => {
+        fake.recovery.enabled = enabled as boolean;
+        fake.recovery.epoch += 1;
+        if (!enabled) { fake.recovery.published = null; staged.clear(); }
+        return recoveryStatus();
+      },
+      recovery_notice_seen: () => { fake.recovery.noticeSeen = true; return true; },
+      recovery_stage: ({ epoch, documents, carried }) => {
+        if (!fake.recovery.enabled) return { outcome: "refused", code: "off" };
+        if (epoch !== fake.recovery.epoch) return { outcome: "refused", code: "stale" };
+        const docs = (documents as Array<{ id: string; name: string; text: string }>).map(({ id, name, text }) => ({ id, name, text }));
+        staged.set(++stageSequence, { documents: docs, carried: [...(carried as string[])] });
+        return { outcome: "staged", stage: stageSequence };
+      },
+      recovery_commit: ({ stage, publish }) => {
+        const generation = staged.get(stage as number);
+        staged.delete(stage as number);
+        if (!generation) return { outcome: "stale" };
+        if (!publish) return { outcome: "abandoned" };
+        fake.recovery.published = generation;
+        return { outcome: "published", leftovers: 0 };
+      },
+    } : {};
     window.__fake = fake;
     let callback = 0;
     let saved = 0;
@@ -231,7 +276,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
           // Byte bodies (Save) are not recorded; only command names and object arguments.
           fake.calls.push([cmd, args instanceof Uint8Array ? {} : args]);
-          const handler = handlers[cmd];
+          const handler = handlers[cmd] ?? recoveryHandlers[cmd];
           return handler ? handler(args) : null;
         },
       },

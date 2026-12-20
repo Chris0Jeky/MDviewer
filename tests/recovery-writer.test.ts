@@ -1,0 +1,248 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RecoveryWriter, utf8Length, type RecoveryCondition, type RecoveryDocument } from "../src/desktop/recovery/writer";
+import type { RecoveryCommitResult, RecoveryHost, RecoveryStageDocument, RecoveryStageResult, RecoveryStatus } from "../src/desktop/native";
+
+/**
+ * #197 slice R3: the writer drives the R2 policy against the open documents and the native
+ * host. The host here is an in-memory fake of `commands/recovery.rs`: staged generations
+ * become the published one only on `commit(stage, true)`.
+ */
+
+interface Published { documents: RecoveryStageDocument[]; carried: string[] }
+
+function fakeHost(initial: Partial<RecoveryStatus> = {}) {
+  const status: RecoveryStatus = {
+    enabled: true, state: "ready", epoch: 1, noticeSeen: true, persisted: true, entries: [], damaged: 0, ...initial,
+  };
+  let nextStage = 0;
+  const staged = new Map<number, Published>();
+  const host = {
+    status,
+    published: [] as Published[],
+    stages: [] as Published[],
+    abandoned: 0,
+    sets: [] as boolean[],
+    noticeAnswers: 0,
+    stageResult: null as RecoveryStageResult | null,
+    commitResult: null as RecoveryCommitResult | null,
+    api: {
+      status: async (): Promise<RecoveryStatus> => ({ ...status }),
+      set: async (enabled: boolean): Promise<RecoveryStatus> => {
+        host.sets.push(enabled);
+        status.enabled = enabled;
+        status.state = enabled ? "ready" : "off";
+        status.epoch += 1;
+        if (!enabled) { host.published.length = 0; status.entries = []; }
+        return { ...status };
+      },
+      noticeSeen: async (): Promise<boolean> => { host.noticeAnswers += 1; status.noticeSeen = true; return true; },
+      stage: async (epoch: number, documents: RecoveryStageDocument[], carried: string[]): Promise<RecoveryStageResult> => {
+        if (host.stageResult) return host.stageResult;
+        if (!status.enabled) return { outcome: "refused", code: "off" };
+        if (epoch !== status.epoch) return { outcome: "refused", code: "stale" };
+        const generation = { documents: documents.map(doc => ({ ...doc })), carried: [...carried] };
+        host.stages.push(generation);
+        staged.set(++nextStage, generation);
+        return { outcome: "staged", stage: nextStage };
+      },
+      commit: async (stage: number, publish: boolean): Promise<RecoveryCommitResult> => {
+        const generation = staged.get(stage);
+        staged.delete(stage);
+        if (!generation) return { outcome: "stale" };
+        if (!publish) { host.abandoned += 1; return { outcome: "abandoned" }; }
+        if (host.commitResult) return host.commitResult;
+        host.published.push(generation);
+        return { outcome: "published", leftovers: 0 };
+      },
+    } satisfies RecoveryHost,
+  };
+  return host;
+}
+
+function setup(initial: Partial<RecoveryStatus> = {}, docs: RecoveryDocument[] = []) {
+  const host = fakeHost(initial);
+  const open = { docs, transitioning: false };
+  const conditions: RecoveryCondition[] = [];
+  let notices = 0;
+  let id = 0;
+  const writer = new RecoveryWriter({
+    host: host.api,
+    list: () => (open.transitioning ? null : open.docs.map(doc => ({ ...doc }))),
+    newId: () => `r${++id}`,
+    onCondition: condition => conditions.push(condition),
+    onNotice: () => { notices += 1; },
+  });
+  return { host, open, writer, conditions, notices: () => notices };
+}
+
+const latest = (host: ReturnType<typeof fakeHost>): Published | undefined => host.published.at(-1);
+const names = (generation: Published | undefined): string[] => (generation?.documents ?? []).map(doc => doc.name).sort();
+
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
+afterEach(() => { vi.useRealTimers(); });
+
+describe("recovery writer (R3)", () => {
+  it("writes a dirty document after the idle time, with its exact text", async () => {
+    const t = setup({}, [{ key: "k1", name: "notes.md", text: "caf\u00e9\r\n", dirty: true }]);
+    await t.writer.start();
+    expect(t.host.published).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(latest(t.host)?.documents).toEqual([{ id: "r1", name: "notes.md", snapshotMs: expect.any(Number), text: "caf\u00e9\r\n" }]);
+  });
+
+  it("coalesces typing: one generation after the edits settle, not one per keystroke", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "a", dirty: false }]);
+    await t.writer.start();
+    for (const text of ["ab", "abc", "abcd"]) {
+      t.open.docs[0] = { key: "k1", name: "a.md", text, dirty: true };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(t.host.stages).toHaveLength(1);
+    expect(latest(t.host)?.documents[0]?.text).toBe("abcd");
+  });
+
+  it("drops a document once it is saved (clean) or closed", async () => {
+    const t = setup({}, [
+      { key: "k1", name: "saved.md", text: "x", dirty: true },
+      { key: "k2", name: "closed.md", text: "y", dirty: true },
+      { key: "k3", name: "kept.md", text: "z", dirty: true },
+    ]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(names(latest(t.host))).toEqual(["closed.md", "kept.md", "saved.md"]);
+    t.open.docs = [{ key: "k1", name: "saved.md", text: "x", dirty: false }, { key: "k3", name: "kept.md", text: "z", dirty: true }];
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(names(latest(t.host))).toEqual(["kept.md"]);
+  });
+
+  it("never revokes work while a mode transition owns the documents", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "edited", dirty: true }]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    const before = t.host.stages.length;
+    t.open.transitioning = true;
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.host.stages).toHaveLength(before);
+    t.open.transitioning = false;
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+  });
+
+  it("carries undecided entries from an earlier run unchanged", async () => {
+    const t = setup({ entries: [{ id: "crash1", bytes: 12, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "new", dirty: true }]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(latest(t.host)?.carried).toEqual(["crash1"]);
+  });
+
+  it("writes nothing while the setting is off, and turning off stops further writes", async () => {
+    const off = setup({ enabled: false, state: "off" }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await off.writer.start();
+    off.writer.touch();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(off.host.stages).toEqual([]);
+
+    const on = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await on.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    await on.writer.setEnabled(false);
+    expect(on.host.sets).toEqual([false]);
+    on.open.docs[0] = { key: "k1", name: "a.md", text: "xy", dirty: true };
+    on.writer.touch();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(on.host.stages).toHaveLength(1);
+    expect(on.conditions.at(-1)).toEqual({ kind: "off" });
+  });
+
+  it("a generation staged before turning off is never published", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    // Stage resolves, then the setting flips before the commit decision is applied.
+    const stage = t.host.api.stage;
+    t.host.api.stage = async (...args) => { const result = await stage(...args); await t.writer.setEnabled(false); return result; };
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(t.host.published).toEqual([]);
+    expect(t.host.abandoned).toBe(1);
+  });
+
+  it("shows the one-time notice on the first unsaved edit, and Turn off turns recovery off", async () => {
+    const t = setup({ noticeSeen: false }, [{ key: "k1", name: "a.md", text: "x", dirty: false }]);
+    await t.writer.start();
+    expect(t.notices()).toBe(0);
+    t.open.docs[0] = { key: "k1", name: "a.md", text: "xy", dirty: true };
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(400);
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(t.notices()).toBe(1);
+    await t.writer.answerNotice(true);
+    expect(t.host.noticeAnswers).toBe(1);
+    expect(t.host.sets).toEqual([false]);
+    expect(t.writer.enabled).toBe(false);
+
+    const seen = setup({ noticeSeen: true }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await seen.writer.start();
+    expect(seen.notices()).toBe(0);
+  });
+
+  it("on a clean exit keeps only the undecided entries from an earlier crash", async () => {
+    const t = setup({ entries: [{ id: "crash1", bytes: 3, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+    // The exit guard discarded the edit; the final generation drops this run's documents.
+    await t.writer.finalize();
+    expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
+  });
+
+  it("pauses visibly when the host refuses for capacity, and resumes after a retry", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    t.host.stageResult = { outcome: "refused", code: "capacity" };
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(t.conditions).toContainEqual({ kind: "paused", reason: "capacity" });
+    t.host.stageResult = null;
+    t.writer.retry();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+    expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
+  it("is paused when another window holds the folder, and reports a failed deletion", async () => {
+    const locked = setup({ state: "locked" }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await locked.writer.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(locked.host.stages).toEqual([]);
+    expect(locked.writer.current).toEqual({ kind: "paused", reason: "locked" });
+
+    const failed = setup({ enabled: false, state: "deletion-failed" });
+    await failed.writer.start();
+    expect(failed.writer.current).toEqual({ kind: "deletion-failed" });
+  });
+
+  it("writes again after a publish that was not durable", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    t.host.commitResult = { outcome: "not-durable" };
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+    t.host.commitResult = null;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+    expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
+  it("counts UTF-8 bytes the way the native store does", () => {
+    expect(utf8Length("caf\u00e9\r\n")).toBe(7);
+    expect(utf8Length("\u{1F600}")).toBe(4);
+    expect(utf8Length("\u6587")).toBe(3);
+  });
+});

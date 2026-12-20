@@ -1,0 +1,296 @@
+/**
+ * Recovery writer (#197, slice R3): drives the R2 admission policy against the open documents
+ * and writes its generations through the native host (`commands/recovery.rs`).
+ *
+ * It never reads or stores a path or a token. It reconciles the open set (key, name, text,
+ * dirty) against what it last saw, debounced, so the policy hears about edits, saves (a
+ * document turning clean), closes (a key disappearing) and Undo Close (a key coming back
+ * dirty) from one place. A mode transition (Read, Edit, PDF) reports no list at all, so a
+ * transiently empty set never revokes recoverable work.
+ *
+ * A generation is staged natively (payloads written and flushed), then the policy decides
+ * whether it is still current, and only then is it published or abandoned. On a clean exit the
+ * final generation keeps only undecided entries from an earlier crash. While the setting is
+ * off nothing here runs and nothing is written; turning it off deletes every copy natively.
+ */
+import { RecoveryPolicy, type RecoveryTicket } from "./policy";
+import type { RecoveryHost, RecoveryStatus } from "../native";
+
+export interface RecoveryDocument {
+  key: string;
+  name: string;
+  text: string;
+  dirty: boolean;
+}
+
+/** What the shell shows: `paused` and `deletion-failed` are visible states, never silent. */
+export type RecoveryCondition =
+  | { kind: "off" }
+  | { kind: "on" }
+  | { kind: "paused"; reason: "locked" | "capacity" | "write-failed" | "unavailable" | "unknown-version" }
+  | { kind: "deletion-failed" };
+
+export interface RecoveryWriterOptions {
+  host: RecoveryHost;
+  /** The open text documents, or `null` while a mode transition owns them. */
+  list: () => RecoveryDocument[] | null;
+  now?: () => number;
+  newId?: () => string;
+  setTimer?: (run: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+  /** Called on every change of condition (paused, off, deletion failed, on). */
+  onCondition?: (condition: RecoveryCondition) => void;
+  /** Called once, the first time a document has unsaved edits while the notice is unanswered. */
+  onNotice?: () => void;
+}
+
+/** Reconcile after this much quiet, and at least this often while edits keep coming. */
+const SETTLE_MS = 300;
+const SETTLE_MAX_MS = 1_000;
+
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; index += 1; } else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+function randomId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export class RecoveryWriter {
+  private readonly host: RecoveryHost;
+  private readonly list: () => RecoveryDocument[] | null;
+  private readonly now: () => number;
+  private readonly setTimer: (run: () => void, ms: number) => unknown;
+  private readonly clearTimer: (handle: unknown) => void;
+  private readonly onCondition: (condition: RecoveryCondition) => void;
+  private readonly onNotice: () => void;
+  private readonly policy: RecoveryPolicy;
+
+  private status: RecoveryStatus | null = null;
+  private condition: RecoveryCondition = { kind: "off" };
+  private readonly seen = new Map<string, { text: string; dirty: boolean }>();
+  private settleTimer: unknown = null;
+  private settleSince = 0;
+  private decideTimer: unknown = null;
+  private noticeShown = false;
+  private exiting = false;
+  /** The write in progress, so exit can wait for it before writing the final generation. */
+  private writing: Promise<void> = Promise.resolve();
+
+  constructor(options: RecoveryWriterOptions) {
+    this.host = options.host;
+    this.list = options.list;
+    this.now = options.now ?? Date.now;
+    this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
+    this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.onCondition = options.onCondition ?? (() => {});
+    this.onNotice = options.onNotice ?? (() => {});
+    this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId });
+  }
+
+  /** Whether the setting is on (the folder may still be paused). */
+  get enabled(): boolean {
+    return this.status?.enabled ?? false;
+  }
+
+  get current(): RecoveryCondition {
+    return this.condition;
+  }
+
+  /** Read the setting and the folder; when on, admit the dirty documents and carry earlier entries. */
+  async start(): Promise<void> {
+    const status = await this.host.status();
+    // A host that answers nothing (an older native build) leaves recovery inert.
+    if (status && typeof status === "object") this.apply(status);
+  }
+
+  /** Turn the setting on or off. Off revokes in memory first, then deletes natively. */
+  async setEnabled(enabled: boolean): Promise<RecoveryStatus> {
+    if (!enabled) {
+      this.policy.disable();
+      this.cancelTimers();
+    }
+    const status = await this.host.set(enabled);
+    this.apply(status);
+    return status;
+  }
+
+  /** The one-time notice was answered: OK keeps recovery on, Turn off turns it off. */
+  async answerNotice(turnOff: boolean): Promise<void> {
+    if (this.status) this.status = { ...this.status, noticeSeen: true };
+    await this.host.noticeSeen().catch(() => false);
+    if (turnOff) await this.setEnabled(false);
+  }
+
+  /** Something may have changed (typing, a save, a close, a mode transition ending). */
+  touch(): void {
+    if (!this.policyOn()) return;
+    const now = this.now();
+    if (this.settleTimer === null) this.settleSince = now;
+    else this.clearTimer(this.settleTimer);
+    const wait = Math.max(0, Math.min(SETTLE_MS, this.settleSince + SETTLE_MAX_MS - now));
+    this.settleTimer = this.setTimer(() => { this.settleTimer = null; this.reconcile(); }, wait);
+  }
+
+  /**
+   * The app is closing after its exit guard (every document saved or discarded): write the final
+   * generation, which keeps only undecided entries from an earlier crash.
+   */
+  async finalize(): Promise<void> {
+    if (this.exiting) return;
+    this.exiting = true;
+    this.cancelTimers();
+    await this.writing.catch(() => undefined);
+    const ticket = this.policy.cleanExit();
+    if (!ticket || !this.status) return;
+    await this.write(ticket);
+  }
+
+  private policyOn(): boolean {
+    return !this.exiting && this.status?.enabled === true && this.status.state === "ready";
+  }
+
+  private apply(status: RecoveryStatus): void {
+    this.status = status;
+    if (!status.enabled) {
+      this.policy.disable();
+      this.seen.clear();
+      this.cancelTimers();
+      this.setCondition(status.state === "deletion-failed" ? { kind: "deletion-failed" } : { kind: "off" });
+      return;
+    }
+    if (status.state !== "ready") {
+      this.setCondition({ kind: "paused", reason: status.state === "locked" ? "locked" : "unavailable" });
+      return;
+    }
+    this.seen.clear();
+    const open = this.list() ?? [];
+    for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
+    this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
+    this.policy.discovered(status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })));
+    this.setCondition({ kind: "on" });
+    this.maybeNotice(open);
+    this.decide();
+  }
+
+  private reconcile(): void {
+    if (!this.policyOn()) return;
+    const open = this.list();
+    if (!open) return; // a mode transition owns the documents; try again when it ends
+    const keys = new Set<string>();
+    for (const doc of open) {
+      keys.add(doc.key);
+      const before = this.seen.get(doc.key);
+      // Same object first: an unchanged document costs nothing.
+      if (before && before.dirty === doc.dirty && (before.text === doc.text)) continue;
+      this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
+      if (!before && !doc.dirty) continue;
+      this.policy.changed(doc.key, { dirty: doc.dirty, bytes: doc.dirty ? utf8Length(doc.text) : 0 });
+    }
+    for (const key of [...this.seen.keys()]) {
+      if (keys.has(key)) continue;
+      this.seen.delete(key);
+      this.policy.closed(key);
+    }
+    this.maybeNotice(open);
+    this.decide();
+  }
+
+  private maybeNotice(open: readonly RecoveryDocument[]): void {
+    if (this.noticeShown || !this.status || this.status.noticeSeen || !open.some(doc => doc.dirty)) return;
+    this.noticeShown = true;
+    this.onNotice();
+  }
+
+  private decide(): void {
+    if (this.decideTimer !== null) { this.clearTimer(this.decideTimer); this.decideTimer = null; }
+    const decision = this.policy.next();
+    switch (decision.kind) {
+      case "due": {
+        const ticket = this.policy.begin();
+        if (ticket) this.writing = this.write(ticket).finally(() => this.decide());
+        return;
+      }
+      case "wait":
+        this.decideTimer = this.setTimer(() => { this.decideTimer = null; this.decide(); }, Math.max(0, decision.at - this.now()));
+        return;
+      case "paused":
+        this.setCondition({ kind: "paused", reason: decision.reason });
+        return;
+      default:
+        if (this.condition.kind === "paused" && decision.kind === "idle") this.setCondition({ kind: "on" });
+    }
+  }
+
+  /** Stage, ask the policy, then publish or abandon. Never throws. */
+  private async write(ticket: RecoveryTicket): Promise<void> {
+    const status = this.status;
+    if (!status) return;
+    const open = new Map((this.list() ?? []).map(doc => [doc.key, doc]));
+    const documents = [];
+    for (const entry of ticket.documents) {
+      const doc = open.get(entry.key);
+      if (!doc) continue; // closed while admitted: the next generation drops it
+      documents.push({ id: entry.recoveryId, name: doc.name, snapshotMs: ticket.at, text: doc.text });
+    }
+    let staged;
+    try {
+      staged = await this.host.stage(status.epoch, documents, ticket.carried);
+    } catch {
+      staged = { outcome: "failed" as const };
+    }
+    if (staged.outcome !== "staged") {
+      this.policy.complete(ticket, "failed");
+      this.setCondition({ kind: "paused", reason: staged.outcome === "refused" && staged.code === "capacity" ? "capacity"
+        : staged.outcome === "refused" && staged.code === "unknown-version" ? "unknown-version" : "write-failed" });
+      return;
+    }
+    const verdict = this.policy.complete(ticket, "ok");
+    let committed;
+    try {
+      committed = await this.host.commit(staged.stage, verdict === "committed");
+    } catch {
+      committed = { outcome: "failed" as const };
+    }
+    if (verdict !== "committed") return;
+    if (committed.outcome === "published") {
+      if (this.condition.kind === "paused") this.setCondition({ kind: "on" });
+      return;
+    }
+    // Published in memory but not on disk (or not durably): write again soon.
+    this.setCondition({ kind: "paused", reason: "write-failed" });
+    for (const [key, doc] of open) if (doc.dirty) this.policy.changed(key, { dirty: true, bytes: utf8Length(doc.text) });
+  }
+
+  /** Retry after a pause (disk full, access denied). */
+  retry(): void {
+    this.policy.resume();
+    this.decide();
+  }
+
+  private cancelTimers(): void {
+    if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
+    if (this.decideTimer !== null) { this.clearTimer(this.decideTimer); this.decideTimer = null; }
+  }
+
+  private setCondition(condition: RecoveryCondition): void {
+    const same = condition.kind === this.condition.kind
+      && (condition.kind !== "paused" || (this.condition.kind === "paused" && condition.reason === this.condition.reason));
+    this.condition = condition;
+    if (!same) this.onCondition(condition);
+  }
+}
+
+export { utf8Length };

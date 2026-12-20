@@ -28,6 +28,7 @@ import { mountSelectionCopy } from "./reader/copy";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
 import { setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
+import { RecoveryWriter, type RecoveryCondition } from "./recovery/writer";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
 import { downloadMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
@@ -73,6 +74,17 @@ let detachWorkspace: (() => void) | null = null;
 /** The workspace's local images; its pages show these blob URLs until the workspace closes. */
 let workspaceImages: LocalImages | null = null;
 let changingMode = false;
+/**
+ * Crash recovery (#197): copies of unsaved edits in a native-owned folder, on by default on
+ * Windows. The browser host has no `recovery`, so the web/PWA stores no content.
+ */
+const recoveryWriter: RecoveryWriter | null = native.recovery ? new RecoveryWriter({
+  host: native.recovery,
+  // A mode transition owns the documents: report none rather than an empty set.
+  list: () => (changingMode ? null : docs.list().docs.flatMap(doc => doc.key ? [{ key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty }] : [])),
+  onCondition: condition => reportRecovery(condition),
+  onNotice: () => showRecoveryNotice(),
+}) : null;
 let generation = 0;
 let renderGeneration = 0;
 let noticeGeneration = 0;
@@ -149,6 +161,57 @@ function showActionNotice(notice: Notice | null): void {
   const hide = (): void => { if (actionNotice.matches(":hover, :focus-within")) { actionNoticeTimer = setTimeout(hide, 2000); return; }
     showActionNotice(null); writeback.forget(); };
   actionNoticeTimer = setTimeout(hide, 10_000);
+}
+/** The owner-approved wording (RECOVERY_IMPLEMENTATION_PLAN.md, owner decision 2). */
+const RECOVERY_SENTENCE = "MDviewer will save copies of your unsaved edits to this Windows account so you can get them back after a crash. "
+  + "Anyone or anything that can read this account's files, including administrators and backup tools, could read them. Nothing is sent anywhere.";
+// The one-time recovery notice: non-modal, never takes focus, stays until answered.
+const recoveryNotice = document.createElement("div");
+recoveryNotice.className = "recovery-notice";
+recoveryNotice.setAttribute("role", "status");
+recoveryNotice.hidden = true;
+document.body.append(recoveryNotice);
+function showRecoveryNotice(): void {
+  const text = document.createElement("span");
+  text.className = "recovery-notice-text";
+  text.textContent = RECOVERY_SENTENCE;
+  const choice = (label: string, turnOff: boolean): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = turnOff ? "recovery-notice-off" : "recovery-notice-ok";
+    button.textContent = label;
+    button.addEventListener("click", () => { void answerRecoveryNotice(turnOff); });
+    return button;
+  };
+  recoveryNotice.replaceChildren(text, choice("Turn off", true), choice("OK", false));
+  recoveryNotice.hidden = false;
+}
+async function answerRecoveryNotice(turnOff: boolean): Promise<void> {
+  const hadFocus = recoveryNotice.contains(document.activeElement);
+  recoveryNotice.hidden = true;
+  recoveryNotice.replaceChildren();
+  // Removing a focused button drops focus to <body>; give it back to the document.
+  if (hadFocus) (workspace.hidden ? content : returnButton)?.focus({ preventScroll: true });
+  if (!recoveryWriter) return;
+  await recoveryWriter.answerNotice(turnOff);
+  if (turnOff) report(recoveryWriter.current.kind === "deletion-failed" ? RECOVERY_DELETION_FAILED : "Recovery copies are off. None are kept.");
+}
+const RECOVERY_DELETION_FAILED = "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.";
+/** Recovery states are never silent: a pause or a failed deletion is reported. */
+function reportRecovery(condition: RecoveryCondition): void {
+  switch (condition.kind) {
+    case "deletion-failed": report(RECOVERY_DELETION_FAILED); return;
+    case "paused":
+      report({
+        locked: "Recovery paused: another MDviewer window holds it.",
+        capacity: "Recovery paused: the open documents are over the recovery limit (32 documents, 25 MB). Your edits are still open; save them to keep them.",
+        "write-failed": "Recovery paused: copies could not be written. Your edits are still open. Run \u201cRetry recovery copies\u201d to try again.",
+        unavailable: "Recovery copies are unavailable on this computer. Your edits are still open; save them to keep them.",
+        "unknown-version": "Recovery paused: the copies were made by a newer MDviewer and are kept as they are.",
+      }[condition.reason]);
+      return;
+    default:
+  }
 }
 const writeback = createWriteback({
   active: () => (app || changingMode ? undefined : docs.reader.active),
@@ -329,6 +392,14 @@ async function flushSession(): Promise<void> {
   clearTimeout(timer);
 }
 
+/** Clean exit: keep only undecided recovery entries from an earlier crash, bounded like the session flush. */
+async function finalizeRecovery(): Promise<void> {
+  if (!recoveryWriter) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([recoveryWriter.finalize().catch(() => undefined), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
+  clearTimeout(timer);
+}
+
 /** Back to clean while the file changed (Keep mine, then undo): follow the file, once per change (#234). */
 function followIfClean(target = docs.saveTarget()): void {
   if (target?.binding?.disk === "changed" && !target.dirty && !changingMode && !refollowed.has(target.binding.token)) {
@@ -338,6 +409,7 @@ function followIfClean(target = docs.saveTarget()): void {
 }
 
 function syncDocuments(): void {
+  recoveryWriter?.touch();
   const { docs: open, active } = docs.list();
   const labels = documentLabels(open);
   const pdfItems = app ? [] : pdfs.tabs.map(tab => ({ id: tab.id, label: tab.name, dirty: !!tab.dirty }));
@@ -935,7 +1007,7 @@ async function enterWorkspace(revealEditor = false): Promise<void> {
     app = mounted.app;
     docs.adoptReaderInto(app);
     if (revealEditor && app.settings.viewMode === "preview") app.updateSettings({ viewMode: "editor" });
-    const offText = app.store.on("text", () => { generation += 1; followIfClean(); });
+    const offText = app.store.on("text", () => { generation += 1; followIfClean(); recoveryWriter?.touch(); });
     let activeId = app.store.activeId;
     const offChange = app.store.on("change", () => {
       if (!app) return;
@@ -1616,6 +1688,7 @@ const moreMenu: MenuEntry[] = [
   { command: "view.textSmaller" },
   { command: "view.textLarger" },
   { command: "view.pinOnTop", role: "menuitemcheckbox", checked: () => pinnedOnTop },
+  { command: "recovery.toggle", id: "reader-recovery", role: "menuitemcheckbox", checked: () => !!recoveryWriter?.enabled, hidden: () => !recoveryWriter },
   "separator",
   { command: "palette.open" },
   { command: "document.close", id: "reader-close" },
@@ -1851,6 +1924,19 @@ if (native.available) {
       if (!next.persisted) { report("The preference could not be saved; it applies until MDviewer closes."); return; }
       report(next.restore ? "MDviewer will reopen your open files next time." : "MDviewer will start empty next time.");
     } });
+  if (recoveryWriter) {
+    const writer = recoveryWriter;
+    registerCommand({ id: "recovery.toggle", title: "Keep recovery copies of unsaved edits",
+      run: async () => {
+        // Off deletes every copy; a failed deletion keeps it off and running this again retries.
+        const status = await writer.setEnabled(writer.current.kind === "deletion-failed" ? false : !writer.enabled);
+        if (status.state === "deletion-failed") { report(RECOVERY_DELETION_FAILED); return; }
+        const kept = status.persisted ? "" : " The preference could not be saved; it applies until MDviewer closes.";
+        report(status.enabled ? `Recovery copies are on. ${RECOVERY_SENTENCE}${kept}` : `Recovery copies are off. None are kept.${kept}`);
+      } });
+    registerCommand({ id: "recovery.retry", title: "Retry recovery copies", enabled: () => writer.current.kind === "paused",
+      run: () => { writer.retry(); } });
+  }
   registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {
       if (!window.confirm(documentSearch
@@ -1896,7 +1982,7 @@ if (native.available) {
         return false;
       }
       return !hasUnsavedWork() || window.confirm("Close MDviewer and discard unsaved edits? Use Save (Ctrl+S) to keep them.");
-    }, flushSession);
+    }, async () => { await Promise.all([flushSession(), finalizeRecovery()]); });
     await native.onPending(() => { void drain(); });
     await native.onFilesChanged(tokens => { for (const token of tokens) void followChange(token); });
     await drain();
@@ -1919,6 +2005,8 @@ if (native.available) {
       // Startup restore has settled (documents committed or none), so tests and the shell can observe it.
       document.documentElement.dataset.session = "ready";
     }
+    // Crash recovery reads its setting and folder off the first paint, after the session.
+    await recoveryWriter?.start().catch(() => undefined);
   })().catch(error => report(`Desktop integration failed: ${errorText(error)}`));
 }
 syncDocuments();
