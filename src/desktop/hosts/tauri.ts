@@ -90,8 +90,8 @@ export const tauriHost: Host = {
     status: (): Promise<RecoveryStatus> => invoke("recovery_status"),
     set: (enabled: boolean): Promise<RecoveryStatus> => invoke("recovery_set", { enabled }),
     noticeSeen: (): Promise<boolean> => invoke("recovery_notice_seen"),
-    stage: (epoch: number, documents: RecoveryStageDocument[], carried: string[]): Promise<RecoveryStageResult> =>
-      invoke("recovery_stage", { epoch, documents, carried }),
+    stage: (epoch: number, documents: RecoveryStageDocument[], carried: string[], last = false): Promise<RecoveryStageResult> =>
+      invoke("recovery_stage", { epoch, documents, carried, last }),
     commit: (stage: number, publish: boolean): Promise<RecoveryCommitResult> => invoke("recovery_commit", { stage, publish }),
   },
   /** Changed files arrive as capability tokens only, never paths or contents. */

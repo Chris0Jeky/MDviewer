@@ -11,7 +11,8 @@
 //! before any file is removed, then deletes and verifies, and only then clears "deleting".
 //! An interrupted deletion therefore resumes at the next status call, before anything is
 //! admitted. A folder another MDviewer process holds is never written or deleted.
-//! All disk work runs on a blocking task, off WebView2's UI thread.
+//! All disk work runs on a blocking task, off WebView2's UI thread. The persisted flags are
+//! read and written only while the slot is held, so commands never act on a stale setting.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::commands::library::{recovery_flags, set_recovery_flags};
+use crate::commands::library::{recovery_flags, set_recovery_flags, set_recovery_notice_seen};
 use crate::recovery::{self, EntryInput, RecoveryError, RecoveryLock, StagedGeneration};
 use crate::DesktopState;
 
@@ -35,6 +36,9 @@ struct Inner {
     epoch: u64,
     staged: Option<Pending>,
     next_stage: u64,
+    /// The clean-exit generation was staged: a later ordinary stage, still in flight from
+    /// before, must never replace it and bring this run's saved or discarded text back.
+    closed: bool,
 }
 
 struct Pending {
@@ -254,12 +258,13 @@ fn stage_documents(
     epoch: u64,
     documents: &[StageDocument],
     carried: &[String],
+    last: bool,
 ) -> StageResult {
     let refused = |code| StageResult::Refused { code };
     if flags.off || flags.deleting || dir.is_none() {
         return refused("off");
     }
-    if epoch != inner.epoch {
+    if epoch != inner.epoch || (inner.closed && !last) {
         return refused("stale");
     }
     let Some(lock) = &inner.lock else {
@@ -267,6 +272,9 @@ fn stage_documents(
     };
     if let Some(previous) = inner.staged.take() {
         recovery::abandon(lock, previous.generation);
+    }
+    if last {
+        inner.closed = true;
     }
     // Carried entries are kept exactly as they are on disk.
     let on_disk = if carried.is_empty() {
@@ -372,8 +380,8 @@ fn with_slot<T>(app: &AppHandle, act: impl FnOnce(&mut Inner) -> T) -> T {
 pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, String> {
     blocking(app, |app| {
         let dir = recovery_dir(app);
-        let mut flags = read_flags(app);
         with_slot(app, |inner| {
+            let mut flags = read_flags(app);
             status_of(dir.as_deref(), inner, &mut flags, true, &mut |flags| {
                 write_flags(app, flags)
             })
@@ -387,8 +395,8 @@ pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, St
 pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<RecoveryStatus, String> {
     blocking(app, move |app| {
         let dir = recovery_dir(app);
-        let mut flags = read_flags(app);
         with_slot(app, |inner| {
+            let mut flags = read_flags(app);
             set_enabled(dir.as_deref(), inner, &mut flags, enabled, &mut |flags| {
                 write_flags(app, flags)
             })
@@ -400,12 +408,8 @@ pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<Recove
 /// The one-time notice was answered (OK or Turn off).
 #[tauri::command]
 pub(crate) async fn recovery_notice_seen(app: AppHandle) -> Result<bool, String> {
-    blocking(app, |app| {
-        let mut flags = read_flags(app);
-        flags.notice_seen = true;
-        write_flags(app, flags)
-    })
-    .await
+    // Only this flag changes, under the slot, so it can never undo a concurrent turn-off.
+    blocking(app, |app| with_slot(app, |_| set_recovery_notice_seen(app))).await
 }
 
 /// Write a generation's payloads; nothing is published until [`recovery_commit`].
@@ -415,12 +419,21 @@ pub(crate) async fn recovery_stage(
     epoch: u64,
     documents: Vec<StageDocument>,
     carried: Vec<String>,
+    last: Option<bool>,
 ) -> Result<StageResult, String> {
     blocking(app, move |app| {
         let dir = recovery_dir(app);
-        let flags = read_flags(app);
         with_slot(app, |inner| {
-            stage_documents(dir.as_deref(), inner, flags, epoch, &documents, &carried)
+            let flags = read_flags(app);
+            stage_documents(
+                dir.as_deref(),
+                inner,
+                flags,
+                epoch,
+                &documents,
+                &carried,
+                last.unwrap_or(false),
+            )
         })
     })
     .await
@@ -508,6 +521,7 @@ mod tests {
                 epoch,
                 documents,
                 &carried,
+                false,
             )
         }
         fn write(&mut self, documents: &[StageDocument], carried: &[&str]) -> CommitResult {
@@ -657,8 +671,45 @@ mod tests {
             old,
             &[doc("a", "x")],
             &[],
+            false,
         );
         assert_eq!(result, StageResult::Refused { code: "stale" });
+    }
+
+    #[test]
+    fn an_ordinary_stage_after_the_clean_exit_stage_is_refused_and_never_replaces_it() {
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("a", "this run")], &[]);
+        let epoch = world.inner.epoch;
+        let last = stage_documents(
+            Some(&world.dir),
+            &mut world.inner,
+            world.flags,
+            epoch,
+            &[],
+            &[],
+            true,
+        );
+        let StageResult::Staged { stage } = last else {
+            panic!("not staged: {last:?}")
+        };
+        // An ordinary stage still in flight from before the exit arrives late.
+        let late = stage_documents(
+            Some(&world.dir),
+            &mut world.inner,
+            world.flags,
+            epoch,
+            &[doc("a", "late")],
+            &[],
+            false,
+        );
+        assert_eq!(late, StageResult::Refused { code: "stale" });
+        assert!(matches!(
+            commit_stage(&mut world.inner, stage, true),
+            CommitResult::Published { .. }
+        ));
+        assert!(world.on_disk().is_empty());
     }
 
     #[test]

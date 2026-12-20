@@ -650,6 +650,14 @@ pub(crate) fn recovery_flags(app: &AppHandle) -> (bool, bool, bool) {
     })
 }
 
+/// Record that the recovery notice was answered, leaving the other flags as they are.
+pub(crate) fn set_recovery_notice_seen(app: &AppHandle) -> bool {
+    with_library(app, |library| {
+        library.store.recovery_notice_seen = true;
+        library.persist()
+    })
+}
+
 /// Store the crash-recovery flags; `false` when `library.json` could not be written.
 pub(crate) fn set_recovery_flags(
     app: &AppHandle,

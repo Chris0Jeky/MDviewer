@@ -24,6 +24,9 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
     sets: [] as boolean[],
     noticeAnswers: 0,
     stageResult: null as RecoveryStageResult | null,
+    /** While set, ordinary (not last) stages wait for it: a slow write still in flight. */
+    hold: null as Promise<void> | null,
+    closed: false,
     commitResult: null as RecoveryCommitResult | null,
     api: {
       status: async (): Promise<RecoveryStatus> => ({ ...status }),
@@ -36,10 +39,13 @@ function fakeHost(initial: Partial<RecoveryStatus> = {}) {
         return { ...status };
       },
       noticeSeen: async (): Promise<boolean> => { host.noticeAnswers += 1; status.noticeSeen = true; return true; },
-      stage: async (epoch: number, documents: RecoveryStageDocument[], carried: string[]): Promise<RecoveryStageResult> => {
+      stage: async (epoch: number, documents: RecoveryStageDocument[], carried: string[], last = false): Promise<RecoveryStageResult> => {
+        if (!last && host.hold) await host.hold;
         if (host.stageResult) return host.stageResult;
         if (!status.enabled) return { outcome: "refused", code: "off" };
-        if (epoch !== status.epoch) return { outcome: "refused", code: "stale" };
+        // Like commands/recovery.rs: nothing ordinary after the clean-exit stage.
+        if (epoch !== status.epoch || (host.closed && !last)) return { outcome: "refused", code: "stale" };
+        if (last) host.closed = true;
         const generation = { documents: documents.map(doc => ({ ...doc })), carried: [...carried] };
         host.stages.push(generation);
         staged.set(++nextStage, generation);
@@ -286,6 +292,28 @@ describe("recovery writer (R3)", () => {
     expect(t.writer.current).toEqual({ kind: "on" });
     await vi.advanceTimersByTimeAsync(1_100);
     expect(names(latest(t.host))).toEqual(["a.md"]);
+  });
+
+  it("writes the clean-exit generation without waiting for a slow write, which can never land after it", async () => {
+    const t = setup({ entries: [{ id: "crash1", bytes: 3, snapshotMs: 5 }] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    let release = (): void => {};
+    t.host.hold = new Promise<void>(resolve => { release = resolve; });
+    await vi.advanceTimersByTimeAsync(1_100); // the first generation is due and now stuck staging
+    expect(t.host.published).toEqual([]);
+    await t.writer.finalize(); // resolves although the earlier write has not finished
+    expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
+    release();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.host.published).toHaveLength(1);
+    expect(latest(t.host)).toEqual({ documents: [], carried: ["crash1"] });
+    expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
+  it("reports copies left from a failed deletion when recovery is turned back on", async () => {
+    const t = setup({ enabled: true, state: "deletion-failed" });
+    await t.writer.start();
+    expect(t.writer.current).toEqual({ kind: "deletion-failed" });
   });
 
   it("counts UTF-8 bytes the way the native store does", () => {

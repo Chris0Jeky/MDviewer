@@ -127,7 +127,8 @@ export interface RecoveryHost {
   status(): Promise<RecoveryStatus>;
   set(enabled: boolean): Promise<RecoveryStatus>;
   noticeSeen(): Promise<boolean>;
-  stage(epoch: number, documents: RecoveryStageDocument[], carried: string[]): Promise<RecoveryStageResult>;
+  /** `last` marks the clean-exit generation: no ordinary stage may replace it afterwards. */
+  stage(epoch: number, documents: RecoveryStageDocument[], carried: string[], last?: boolean): Promise<RecoveryStageResult>;
   commit(stage: number, publish: boolean): Promise<RecoveryCommitResult>;
 }
 

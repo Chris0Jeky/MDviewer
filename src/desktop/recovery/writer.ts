@@ -86,8 +86,6 @@ export class RecoveryWriter {
   private decideTimer: unknown = null;
   private noticeShown = false;
   private exiting = false;
-  /** The write in progress, so exit can wait for it before writing the final generation. */
-  private writing: Promise<void> = Promise.resolve();
 
   constructor(options: RecoveryWriterOptions) {
     this.host = options.host;
@@ -152,7 +150,9 @@ export class RecoveryWriter {
     if (this.exiting) return;
     this.exiting = true;
     this.cancelTimers();
-    await this.writing.catch(() => undefined);
+    // Do not wait for a write in flight (a large one could outlast the close): the final
+    // ticket supersedes it in the policy, and the host refuses any ordinary stage after the
+    // final one, so it can never land afterwards and bring this run's text back.
     const ticket = this.policy.cleanExit();
     if (!ticket || !this.status) return;
     await this.write(ticket);
@@ -169,6 +169,11 @@ export class RecoveryWriter {
       this.seen.clear();
       this.cancelTimers();
       this.setCondition(status.state === "deletion-failed" ? { kind: "deletion-failed" } : { kind: "off" });
+      return;
+    }
+    if (status.state === "deletion-failed") {
+      // Turned back on while copies from an earlier turn-off could not be deleted.
+      this.setCondition({ kind: "deletion-failed" });
       return;
     }
     if (status.state !== "ready") {
@@ -215,6 +220,7 @@ export class RecoveryWriter {
   }
 
   private decide(): void {
+    if (this.exiting) return; // only the final generation is written from now on
     if (this.decideTimer !== null) { this.clearTimer(this.decideTimer); this.decideTimer = null; }
     const decision = this.policy.next();
     switch (decision.kind) {
@@ -226,7 +232,7 @@ export class RecoveryWriter {
           return;
         }
         const ticket = this.policy.begin();
-        if (ticket) this.writing = this.write(ticket).finally(() => this.decide());
+        if (ticket) void this.write(ticket).finally(() => this.decide());
         return;
       }
       case "wait":
@@ -254,12 +260,13 @@ export class RecoveryWriter {
     }
     let staged;
     try {
-      staged = await this.host.stage(status.epoch, documents, ticket.carried);
+      staged = await this.host.stage(status.epoch, documents, ticket.carried, ticket.final);
     } catch {
       staged = { outcome: "failed" as const };
     }
     if (staged.outcome !== "staged") {
-      this.policy.complete(ticket, "failed");
+      // An ordinary write overtaken by the clean exit is refused by design: not a failure.
+      if (this.policy.complete(ticket, "failed") === "stale" && this.exiting) return;
       this.setCondition({ kind: "paused", reason: staged.outcome === "refused" && staged.code === "capacity" ? "capacity"
         : staged.outcome === "refused" && staged.code === "unknown-version" ? "unknown-version" : "write-failed" });
       return;

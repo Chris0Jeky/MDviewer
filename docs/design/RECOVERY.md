@@ -30,8 +30,9 @@ typing, and offers **Turn off** and **OK**. The notice and the setting use this 
 > administrators and backup tools, could read them. Nothing is sent anywhere.
 
 Do not imply encryption or cloud sync. While the setting is off, no recovery code runs and no
-document bytes are written. Recovery is on after any install unless the user turned it off; the
-uninstaller asks whether to delete the recovery folder or keep it, and says where it is if kept.
+document bytes are written. Recovery is on after any install unless the user turned it off. The uninstaller
+asking whether to delete the recovery folder or keep it (and saying where it is if kept) is not
+built yet: it comes with R5.
 Web/PWA storage behavior is unchanged: it stores no document content. Markdown, plain text and
 every readable data kind the editor can change are included; PDFs are not.
 
@@ -94,7 +95,12 @@ Use an enable/disable epoch plus session/document generations to reject stale
 async completions, including ones crossing a settings toggle or process restart.
 The on-disk enabled flag cannot outrun the revocation/cleanup ordering: turning off persists
 "off, deleting" before any file is removed. An interrupted disable must resume deletion on next
-launch before any recovery admission. No background process continues after the app exits.
+launch before any recovery admission. If `library.json` cannot be written at all, turning off
+still deletes the copies (privacy first) and says the setting could not be saved; an
+interruption in that case leaves recovery on at the next launch over what remains. The flags
+are read and written only under the recovery folder's lock, so a stale read never undoes a
+turn-off. The clean-exit generation is staged as the last one: an ordinary write still in flight
+from before is refused and can never replace it. No background process continues after the app exits.
 
 Keep unresolved crash recoveries for **seven days from their last successful
 snapshot**, then offer explicit cleanup on the next launch. Do not silently expire
