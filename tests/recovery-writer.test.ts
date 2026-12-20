@@ -235,9 +235,57 @@ describe("recovery writer (R3)", () => {
     await vi.advanceTimersByTimeAsync(1_100);
     expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
     t.host.commitResult = null;
+    // Paused visibly: nothing more is written until Retry.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.host.published).toEqual([]);
+    await t.writer.retry();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(names(latest(t.host))).toEqual(["a.md"]);
     expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
+  it("retries a failed removal-only generation, so saved text does not stay on disk", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "secret", dirty: true }]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+    // Saved: the next generation only removes it, and its publish fails.
+    t.open.docs = [{ key: "k1", name: "a.md", text: "secret", dirty: false }];
+    t.host.commitResult = { outcome: "failed" };
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+    expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+    t.host.commitResult = null;
+    await t.writer.retry();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(latest(t.host)).toEqual({ documents: [], carried: [] });
+    expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
+  it("defers a due generation while a mode transition owns the documents, then writes them", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    // The generation becomes due mid-transition: nothing is staged, least of all an empty set.
+    t.open.transitioning = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(t.host.stages).toEqual([]);
+    t.open.transitioning = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
+    expect(t.host.stages.every(stage => stage.documents.length > 0)).toBe(true);
+  });
+
+  it("asks the host again on Retry after the folder was locked at start", async () => {
+    const t = setup({ state: "locked" }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    expect(t.writer.current).toEqual({ kind: "paused", reason: "locked" });
+    // The other window closed.
+    t.host.status.state = "ready";
+    await t.writer.retry();
+    expect(t.writer.current).toEqual({ kind: "on" });
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(names(latest(t.host))).toEqual(["a.md"]);
   });
 
   it("counts UTF-8 bytes the way the native store does", () => {

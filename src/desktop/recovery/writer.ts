@@ -219,6 +219,12 @@ export class RecoveryWriter {
     const decision = this.policy.next();
     switch (decision.kind) {
       case "due": {
+        // A mode transition owns the documents: their text is not readable now, and an empty
+        // set would publish a generation without them. Wait; the transition's end touches.
+        if (this.list() === null) {
+          this.decideTimer = this.setTimer(() => { this.decideTimer = null; this.decide(); }, SETTLE_MS);
+          return;
+        }
         const ticket = this.policy.begin();
         if (ticket) this.writing = this.write(ticket).finally(() => this.decide());
         return;
@@ -238,6 +244,7 @@ export class RecoveryWriter {
   private async write(ticket: RecoveryTicket): Promise<void> {
     const status = this.status;
     if (!status) return;
+    // decide() admits a ticket only while the documents are listed, and calls this at once.
     const open = new Map((this.list() ?? []).map(doc => [doc.key, doc]));
     const documents = [];
     for (const entry of ticket.documents) {
@@ -269,13 +276,24 @@ export class RecoveryWriter {
       if (this.condition.kind === "paused") this.setCondition({ kind: "on" });
       return;
     }
-    // Published in memory but not on disk (or not durably): write again soon.
+    // Not on disk (or not durably): the previous generation stands, so this one, removals
+    // included, is pending again behind a visible pause until Retry.
+    this.policy.notPublished(ticket);
     this.setCondition({ kind: "paused", reason: "write-failed" });
-    for (const [key, doc] of open) if (doc.dirty) this.policy.changed(key, { dirty: true, bytes: utf8Length(doc.text) });
   }
 
-  /** Retry after a pause (disk full, access denied). */
-  retry(): void {
+  /**
+   * Retry after a pause. A folder that was locked or unavailable at start is asked again
+   * (the other window may have closed); a failed write is written again.
+   */
+  async retry(): Promise<void> {
+    if (this.exiting) return;
+    if (this.status?.enabled && this.status.state !== "ready") {
+      let status: RecoveryStatus | null = null;
+      try { status = await this.host.status(); } catch { status = null; }
+      if (status && typeof status === "object") this.apply(status);
+      return;
+    }
     this.policy.resume();
     this.decide();
   }

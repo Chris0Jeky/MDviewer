@@ -1935,7 +1935,7 @@ if (native.available) {
         report(status.enabled ? `Recovery copies are on. ${RECOVERY_SENTENCE}${kept}` : `Recovery copies are off. None are kept.${kept}`);
       } });
     registerCommand({ id: "recovery.retry", title: "Retry recovery copies", enabled: () => writer.current.kind === "paused",
-      run: () => { writer.retry(); } });
+      run: () => writer.retry() });
   }
   registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {

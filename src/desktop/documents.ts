@@ -72,6 +72,11 @@ export function bindingOf(doc: IncomingDocument): Binding | undefined {
 export class DesktopDocuments {
   reader = new ReaderSession();
   baselines = new Map<string, WorkspaceBaseline>();
+  /**
+   * Keys minted for workspace documents that arrived without a baseline (Undo Close in the
+   * workspace), so crash recovery and the reader snapshot still see one logical document.
+   */
+  private readonly workspaceKeys = new Map<string, string>();
   workspace: App | null = null;
   /** Called with a closed document's token so the host can revoke it. */
   onRelease: (token: string) => void = () => {};
@@ -84,7 +89,7 @@ export class DesktopDocuments {
       if (!doc) return null;
       const baseline = this.baselines.get(doc.id);
       const binding = baseline?.binding;
-      return { owner: "workspace", id: doc.id, key: baseline?.key ?? "", name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(binding ? { binding } : {}) };
+      return { owner: "workspace", id: doc.id, key: this.workspaceKey(doc.id), name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(binding ? { binding } : {}) };
     }
     const doc = this.reader.active;
     if (!doc) return null;
@@ -103,13 +108,12 @@ export class DesktopDocuments {
     } : undefined;
     const app = this.workspace;
     if (target.owner === "workspace") {
-      const baseline = this.baselines.get(target.id);
       const doc = app?.store.openDocs.find(open => open.id === target.id);
       // A still-open document without a baseline (Undo Close, typed into an empty
       // workspace) adopts the saved file like any other.
       if (!app || !doc) return this.discard(result.token);
       this.baselines.set(doc.id, {
-        name: result.name, text: captured, dirty: false, key: baseline?.key ?? nextDocumentKey(), ...(binding ? { binding } : {}),
+        name: result.name, text: captured, dirty: false, key: this.workspaceKey(doc.id), ...(binding ? { binding } : {}),
       });
       app.store.rename(doc.id, result.name);
       return doc.text === captured ? "saved" : "saved-newer-edits";
@@ -144,7 +148,7 @@ export class DesktopDocuments {
       for (const doc of app.store.openDocs) {
         const baseline = this.baselines.get(doc.id);
         if (baseline?.binding?.token === token) {
-          return { owner: "workspace", id: doc.id, key: baseline.key ?? "", name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), binding: baseline.binding };
+          return { owner: "workspace", id: doc.id, key: this.workspaceKey(doc.id), name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), binding: baseline.binding };
         }
       }
       return null;
@@ -158,7 +162,7 @@ export class DesktopDocuments {
     if (!key) return null;
     const app = this.workspace;
     if (app) {
-      const doc = app.store.openDocs.find(open => this.baselines.get(open.id)?.key === key);
+      const doc = app.store.openDocs.find(open => this.workspaceKey(open.id) === key);
       if (!doc) return null;
       const baseline = this.baselines.get(doc.id);
       return { owner: "workspace", id: doc.id, key, name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), ...(baseline?.binding ? { binding: baseline.binding } : {}) };
@@ -240,6 +244,18 @@ export class DesktopDocuments {
     if (token) this.onRelease(token);
   }
 
+  /** The stable key of a workspace document: its baseline's, or one minted once for it. */
+  private workspaceKey(id: string): string {
+    const known = this.baselines.get(id)?.key;
+    if (known) return known;
+    let minted = this.workspaceKeys.get(id);
+    if (!minted) {
+      minted = nextDocumentKey();
+      this.workspaceKeys.set(id, minted);
+    }
+    return minted;
+  }
+
   /** True when a workspace document has no clean baseline or differs from it. */
   workspaceDirty(doc: Doc): boolean {
     const original = this.baselines.get(doc.id);
@@ -250,7 +266,7 @@ export class DesktopDocuments {
     const app = this.workspace;
     if (!app) return { docs: this.reader.documents, active: this.reader.active };
     return {
-      docs: app.store.openDocs.map(doc => ({ ...doc, dirty: this.workspaceDirty(doc), key: this.baselines.get(doc.id)?.key })),
+      docs: app.store.openDocs.map(doc => ({ ...doc, dirty: this.workspaceDirty(doc), key: this.workspaceKey(doc.id) })),
       active: app.store.active,
     };
   }
@@ -339,6 +355,7 @@ export class DesktopDocuments {
     for (const [id, baseline] of this.baselines) {
       if (openIds.has(id)) continue;
       this.baselines.delete(id);
+      this.workspaceKeys.delete(id);
       // Undo Close restores an unbound document; it cannot revive this capability.
       if (release && baseline.binding) this.onRelease(baseline.binding.token);
     }
@@ -349,7 +366,7 @@ export class DesktopDocuments {
     const next = new ReaderSession();
     const errors = next.append(app.store.openDocs.map(doc => {
       const baseline = this.baselines.get(doc.id);
-      return { name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), key: baseline?.key, binding: baseline?.binding };
+      return { name: doc.name, text: doc.text, dirty: this.workspaceDirty(doc), key: this.workspaceKey(doc.id), binding: baseline?.binding };
     }));
     if (errors.length) throw new Error(errors.join(" "));
     for (const [index, doc] of app.store.openDocs.entries()) {
@@ -364,6 +381,7 @@ export class DesktopDocuments {
   /** The workspace was torn down: the snapshot becomes the only owner. */
   returnToReader(next: ReaderSession): void {
     this.baselines.clear();
+    this.workspaceKeys.clear();
     this.workspace = null;
     this.reader = next;
   }
