@@ -7,3 +7,4 @@ pub(crate) mod patch;
 pub(crate) mod pdf;
 pub(crate) mod reload;
 pub(crate) mod save;
+pub(crate) mod search;
