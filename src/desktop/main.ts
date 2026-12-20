@@ -687,12 +687,15 @@ async function open(): Promise<void> {
 }
 
 /** Open a library entry exactly like a picked file (same admission and notices). */
-async function openFromLibrary(id: string): Promise<void> {
-  if (changingMode || !native.available) return;
+async function openFromLibrary(id: string): Promise<boolean> {
+  if (changingMode || !native.available) return false;
   const request = ++generation;
   report("");
-  try { commitBatch(await native.library.open(id), request); }
-  catch (error) { report(`Could not open this file: ${errorText(error)}`); }
+  try {
+    const batch = await native.library.open(id);
+    commitBatch(batch, request);
+    return batch.documents.length > 0;
+  } catch (error) { report(`Could not open this file: ${errorText(error)}`); return false; }
 }
 
 /** New: an untitled note in Edit. `text` (from a template) starts it with content, unsaved. */
@@ -1448,6 +1451,19 @@ if (native.available) {
     return () => teardown?.();
   } });
 }
+const documentSearch = native.available ? native.search : undefined;
+if (documentSearch) {
+  registerPanel({ id: "documents", title: "Documents", mount: host => {
+    let teardown: (() => void) | null = null;
+    void import("./shell/documents-panel").then(module => { teardown = module.mountDocuments(host, documentSearch); },
+      error => { host.textContent = `The document list could not load: ${errorText(error)}`; });
+    return () => teardown?.();
+  } });
+  registerCommand({ id: "view.documents", title: "Search all documents", keys: ["Mod+Shift+F"], enabled: () => !app, run: async () => {
+    await openPanel("documents");
+    try { (await import("./shell/documents-panel")).focusDocuments(); } catch { /* The panel itself says why. */ }
+  } });
+}
 registerPanel({ id: "outline", title: "Outline", mount: host => { host.append(outline); return () => panel.append(outline); } });
 registerCommand({ id: "view.panel", title: "Show or hide the library and outline", keys: ["Mod+B"], enabled: () => !app,
   run: () => { if (panel.hidden) void openPanel(undefined, true); else closePanel(); } });
@@ -1850,9 +1866,11 @@ if (native.available) {
       if (!next.persisted) { report("The preference could not be saved; it applies until MDviewer closes."); return; }
       report(next.restore ? "MDviewer will reopen your open files next time." : "MDviewer will start empty next time.");
     } });
-  registerCommand({ id: "library.clear", title: "Clear library (recent files, pins and projects)",
+  registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {
-      if (!window.confirm("Clear the library? Recent files, pinned files and pinned projects are forgotten. No file is deleted.")) return;
+      if (!window.confirm(documentSearch
+        ? "Clear the library? Recent files, pinned files, pinned projects and the document index are forgotten. None of your files is deleted."
+        : "Clear the library? Recent files, pinned files and pinned projects are forgotten. No file is deleted.")) return;
       try { await native.library.clear(); report("Library cleared."); window.dispatchEvent(new Event("mdviewer:library-changed")); }
       catch (error) { report(errorText(error)); }
     } });
@@ -1912,7 +1930,10 @@ if (native.available) {
       }
       sessionReady = true;
       recordSession();
-    } catch { /* A missing or unreadable library never blocks startup; nothing is recorded. */ }
+    } catch { /* A missing or unreadable library never blocks startup; nothing is recorded. */ } finally {
+      // Startup restore has settled (documents committed or none), so tests and the shell can observe it.
+      document.documentElement.dataset.session = "ready";
+    }
   })().catch(error => report(`Desktop integration failed: ${errorText(error)}`));
 }
 syncDocuments();

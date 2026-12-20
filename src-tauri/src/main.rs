@@ -8,6 +8,7 @@ mod library;
 mod linepatch;
 mod registry;
 mod replace;
+mod search;
 mod watch;
 
 use std::path::Path;
@@ -84,6 +85,8 @@ struct DesktopState {
     watch: std::sync::OnceLock<watch::FileWatch>,
     /// Recent/pinned paths and timestamps, loaded on first library use.
     library: commands::library::LibrarySlot,
+    /// The document index's thread and connection, made when the Documents panel is first shown.
+    search: commands::search::SearchSlot,
     /// Bumped when a webview page (re)load clears every binding. In-flight commands capture it
     /// on entry and drop results (tokens, watcher follows, session writes) from an older page.
     epoch: AtomicU64,
@@ -209,7 +212,12 @@ fn main() {
             commands::pdf::release_pdf,
             commands::library::session_record,
             commands::library::session_restore,
-            commands::library::session_setting
+            commands::library::session_setting,
+            commands::search::search_status,
+            commands::search::search_turn,
+            commands::search::search_documents,
+            commands::search::search_snippets,
+            commands::search::search_mark_read
         ])
         .setup(|app| {
             let emitter = app.handle().clone();

@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Host, LibraryView, LinePatch, OpenBatch, PatchResult, ProjectScan, ReadResult, SaveResult } from "../native";
+import type { DocumentFilter, DocumentHit, DocumentStatus, Host, LibraryView, LinePatch, OpenBatch, PatchResult, ProjectScan, ReadResult, SaveResult, Snippet } from "../native";
 
 const SAVE_LIMIT = 25_000_000;
 // An unpaired surrogate cannot be encoded faithfully; never write U+FFFD in its place.
@@ -62,6 +62,15 @@ export const tauriHost: Host = {
     clear: (): Promise<void> => invoke("library_clear"),
     /** A template's text (A4): read-only; no binding, Recent entry, seen mark or library write. */
     readTemplate: (id: string): Promise<{ name: string; text: string }> => invoke("library_read_template", { id }),
+  },
+  /** The document index; ids are library ids. */
+  search: {
+    status: (wake: boolean): Promise<DocumentStatus> => invoke("search_status", { wake }),
+    turn: (on: boolean): Promise<void> => invoke("search_turn", { on }),
+    documents: (text: string, filter: DocumentFilter, limit: number): Promise<DocumentHit[]> =>
+      invoke("search_documents", { text, filter, limit }),
+    snippets: (ids: string[], text: string): Promise<Array<Snippet | null>> => invoke("search_snippets", { ids, text }),
+    markRead: (): Promise<void> => invoke("search_mark_read"),
   },
   /** Open a relative Markdown link or @import from the bound document `token`. */
   openRelative: (token: string, href: string): Promise<OpenBatch> => invoke("open_relative", { token, href }),

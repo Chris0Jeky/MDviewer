@@ -34,6 +34,15 @@ impl Library {
             ids: Ids::default(),
         }
     }
+    pub(crate) fn project_paths(&self) -> Vec<PathBuf> {
+        self.store.projects.iter().map(|p| p.path.clone()).collect()
+    }
+    pub(crate) fn opened(&self) -> std::collections::HashMap<String, u64> {
+        self.store.opened_map()
+    }
+    pub(crate) fn path_of(&self, id: &str) -> Option<PathBuf> {
+        self.ids.path(id).map(Path::to_path_buf)
+    }
     fn persist(&self) -> bool {
         match &self.file {
             // A failed write keeps the in-memory library; the next change retries.
@@ -116,6 +125,13 @@ pub(crate) fn with_library<T>(app: &AppHandle, act: impl FnOnce(&mut Library) ->
         )
     });
     act(library)
+}
+
+/// The opaque ids of files another panel lists, so they open like a library entry.
+pub(crate) fn listed<'a>(app: &AppHandle, paths: impl Iterator<Item = &'a Path>) -> Vec<String> {
+    with_library(app, |library| {
+        paths.map(|path| library.ids.id(path)).collect()
+    })
 }
 
 /// Record successful opens and saves as recent files. Runs off the open path:
@@ -344,16 +360,17 @@ pub(crate) fn library_pin(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn library_unpin(app: AppHandle, id: String) -> Result<(), String> {
-    match with_library(&app, |l| l.ids.path(&id).map(Path::to_path_buf)) {
-        Some(path) => mutate(&app, |store, _| {
-            store.unpin(&path);
-            true
-        })
-        .map(|_| ()),
-        None => Ok(()),
-    }
+    let Some(path) = with_library(&app, |l| l.path_of(&id)) else {
+        return Ok(());
+    };
+    let unpinned = mutate(&app, |store, _| {
+        store.unpin(&path);
+        true
+    });
+    crate::commands::search::projects_changed(&app);
+    unpinned.map(|_| ())
 }
 
 #[tauri::command]
@@ -437,13 +454,15 @@ pub(crate) async fn library_add_project(
     if !mutate(&app, |store, at| store.pin_project(&folder, at))? {
         return Err("Unpin a project first: at most 64 can be pinned.".into());
     }
+    crate::commands::search::projects_changed(&app);
     Ok(Some(with_library(&app, |l| l.ids.id(&folder))))
 }
 
-/// "Clear library": forget every recent file, pin, project and seen stamp.
-#[tauri::command]
+/// "Clear library": forget every recent file, pin, project and seen stamp, and the document index.
+#[tauri::command(async)]
 pub(crate) fn library_clear(app: AppHandle) -> Result<(), String> {
-    with_library(&app, Library::clear)
+    let cleared = with_library(&app, Library::clear);
+    crate::commands::search::discard(&app).and(cleared)
 }
 
 pub(crate) type LibrarySlot = Mutex<Option<Library>>;

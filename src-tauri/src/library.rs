@@ -184,6 +184,15 @@ impl Store {
             .map(|e| (seen_key(&e.path), e.at))
             .collect()
     }
+    /// When each file was last looked at, by `seen_key`: marked seen, or opened any other way.
+    pub fn opened_map(&self) -> HashMap<String, u64> {
+        let mut opened = self.seen_map();
+        for entry in &self.recent {
+            let at = opened.entry(seen_key(&entry.path)).or_default();
+            *at = entry.at.max(*at);
+        }
+        opened
+    }
     /// Forget every path; the reopen-on-launch preference is kept.
     pub fn clear(&mut self) {
         *self = Store {
@@ -361,7 +370,7 @@ fn redirects(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-fn is_markdown(path: &Path) -> bool {
+pub fn is_markdown(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))

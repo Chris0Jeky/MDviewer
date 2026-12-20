@@ -1,6 +1,8 @@
 import type { Host, OpenBatch, PatchResult, ReadResult, SaveResult } from "../native";
 import { applyPatches, type LinePatch } from "../../render/actionable";
 import { createFolders, type DirHandle } from "./folders";
+import { createBrowserLibrary } from "./library";
+import { indexedDbStore } from "./handle-store";
 import { hasPdfSignature } from "../pdfs";
 import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, encodeRaw, encodeText, type Encoding, type Eol } from "./codec";
 
@@ -10,8 +12,8 @@ import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, enc
  * Save re-reads the file and compares its bytes (size, then SHA-256) with what this document
  * last read or wrote before writing: it checks for outside changes before writing,
  * but a write by another program between that check and the commit is not excluded (the
- * native host holds the file open across that window; a browser cannot). Nothing here is
- * persisted: tokens and handles live in page memory until W5 adds the handle store.
+ * native host holds the file open across that window; a browser cannot). Document tokens live
+ * in page memory; only handles and display metadata are persisted (W5 `handle-store.ts`).
  */
 
 // The parts of the File System Access API this host uses (Chromium; not in lib.dom yet).
@@ -56,6 +58,8 @@ const pdfBindings = new Map<string, { handle: Handle; size: number; modified: nu
 interface Binding {
   handle: Handle;
   size: number;
+  /** Decoded text bytes, charged against the reader's aggregate memory limit. */
+  textBytes: number;
   modified: number;
   digest: string;
   encoding: Encoding;
@@ -81,49 +85,105 @@ async function permitted(handle: Handle, mode: "read" | "readwrite"): Promise<bo
 }
 
 interface Snapshot { size: number; modified: number; bytes: Uint8Array; digest: string }
-async function snapshot(handle: Handle): Promise<Snapshot> {
+async function snapshot(handle: Handle, limit: number | null = null): Promise<Snapshot> {
   const file = await handle.getFile();
-  if (file.size > MAX_FILE_BYTES) throw new Error("This selection exceeds the 25 MB limit. Open fewer or smaller files.");
+  if (file.size > MAX_FILE_BYTES || (limit !== null && limit + file.size > MAX_FILE_BYTES)) {
+    throw new Error("This selection exceeds the 25 MB limit. Open fewer or smaller files.");
+  }
   const bytes = new Uint8Array(await file.arrayBuffer());
   return { size: file.size, modified: file.lastModified, bytes, digest: await digestOf(bytes) };
 }
 
+/** Permission check without a prompt (startup restore): never calls `requestPermission`. */
+async function queryOnly(handle: Handle): Promise<boolean> {
+  if (!handle.queryPermission) return true; // Engines without the permission model grant picked handles.
+  try { return await handle.queryPermission({ mode: "read" }) === "granted"; } catch { return false; }
+}
+
+/**
+ * Read one handle as a fresh bound document. `request` may prompt for permission (a picker,
+ * drop, link or library click); `query` only checks an already granted permission and fails
+ * for a prompt/denied handle, so automatic session restore can never raise a browser prompt.
+ */
+interface ReadOutcome {
+  document: OpenBatch["documents"][number];
+  /** Bytes charged against the 25 MB aggregate text limit: max(raw, decoded UTF-8); 0 for PDFs. */
+  chargedBytes: number;
+}
+
+async function readOneWithCharge(handle: Handle, prompt: "request" | "query", limit: number | null = null): Promise<ReadOutcome> {
+  if (handle.kind !== "file") throw new Error("Choose a regular file, not a folder or device.");
+  if (/\.pdf$/i.test(handle.name)) {
+    const allowed = prompt === "query" ? await queryOnly(handle) : await permitted(handle, "read");
+    if (!allowed) {
+      throw new Error(prompt === "query" ? "Open this file from the Library to grant access again."
+        : "Could not read this file. Check that you have access.");
+    }
+    const file = await handle.getFile();
+    if (file.size > MAX_PDF_BYTES) throw new Error("PDFs larger than 200 MB cannot be opened.");
+    const head = new Uint8Array(await file.slice(0, 1028).arrayBuffer());
+    if (!hasPdfSignature(head)) throw new Error("This file is not a PDF.");
+    const token = newToken();
+    pdfBindings.set(token, { handle, size: file.size, modified: file.lastModified });
+    return {
+      document: { name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" },
+      chargedBytes: 0,
+    };
+  }
+  if (!documentExtension(handle.name)) {
+    throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle, notebook and config files are supported.");
+  }
+  const allowed = prompt === "query" ? await queryOnly(handle) : await permitted(handle, "read");
+  if (!allowed) {
+    throw new Error(prompt === "query" ? "Open this file from the Library to grant access again."
+      : "Could not read this file. Check that you have access.");
+  }
+  const read = await snapshot(handle, limit);
+  const { text, encoding, eol } = decodeText(read.bytes);
+  const decodedBytes = new TextEncoder().encode(text).length;
+  if (decodedBytes > MAX_FILE_BYTES || (limit !== null && limit + decodedBytes > MAX_FILE_BYTES)) {
+    throw new Error("Decoded text exceeds the 25 MB limit. Open fewer or smaller files.");
+  }
+  const token = newToken();
+  bindings.set(token, { handle, size: read.size, textBytes: decodedBytes, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
+  return {
+    document: { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol },
+    chargedBytes: Math.max(read.size, decodedBytes),
+  };
+}
+
+async function readOne(handle: Handle, prompt: "request" | "query", limit: number | null = null): Promise<OpenBatch["documents"][number]> {
+  return (await readOneWithCharge(handle, prompt, limit)).document;
+}
+
 /** Read handles as one batch, under the native read's file-type, count and size rules. */
-async function readHandles(handles: readonly Handle[]): Promise<OpenBatch> {
+async function readHandles(handles: readonly Handle[], options: { startedEpoch?: number; prompt?: "request" | "query"; recordRecent?: boolean } = {}): Promise<OpenBatch> {
   const batch: OpenBatch = { documents: [], errors: [], canceled: false };
+  const opened: Handle[] = [];
+  const record = options.recordRecent !== false;
+  // Start reading the epoch alongside the files: reading picked handles never waits on the store first,
+  // and the epoch still dates the start of the batch so a Clear before it is respected.
+  const epoch = options.startedEpoch ?? (record && handles.length ? library.epoch() : 0);
   let total = 0;
   for (const handle of handles.slice(0, MAX_BATCH_FILES)) {
     try {
-      if (handle.kind !== "file") throw new Error("Choose a regular file, not a folder or device.");
-      if (/\.pdf$/i.test(handle.name)) {
-        if (!await permitted(handle, "read")) throw new Error("Could not read this file. Check that you have access.");
-        const file = await handle.getFile();
-        if (file.size > MAX_PDF_BYTES) throw new Error("PDFs larger than 200 MB cannot be opened.");
-        const head = new Uint8Array(await file.slice(0, 1028).arrayBuffer());
-        if (!hasPdfSignature(head)) throw new Error("This file is not a PDF.");
-        const token = newToken();
-        pdfBindings.set(token, { handle, size: file.size, modified: file.lastModified });
-        batch.documents.push({ name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" });
-        continue;
-      }
-      if (!documentExtension(handle.name)) {
-        throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle, notebook and config files are supported.");
-      }
-      if (!await permitted(handle, "read")) throw new Error("Could not read this file. Check that you have access.");
-      const read = await snapshot(handle);
-      if (total + read.size > MAX_FILE_BYTES) throw new Error("This selection exceeds the 25 MB limit. Open fewer or smaller files.");
-      total += read.size;
-      const { text, encoding, eol } = decodeText(read.bytes);
-      if (new TextEncoder().encode(text).length > MAX_FILE_BYTES) throw new Error("Decoded text exceeds the 25 MB limit. Open fewer or smaller files.");
-      const token = newToken();
-      bindings.set(token, { handle, size: read.size, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
-      batch.documents.push({ name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol });
+      const { document, chargedBytes } = await readOneWithCharge(handle, options.prompt ?? "request", documentExtension(handle.name) ? total : null);
+      if (document.kind !== "pdf") total += chargedBytes;
+      batch.documents.push(document);
+      opened.push(handle);
     } catch (error) {
       batch.errors.push({ name: handle?.name ?? "Dropped file", message: error instanceof Error ? error.message : String(error) });
     }
   }
   if (handles.length > MAX_BATCH_FILES) {
     batch.errors.push({ name: "Extra files", message: `${handles.length - MAX_BATCH_FILES} more files were not opened. Open at most 32 files at once.` });
+  }
+  if (record && opened.length) {
+    // Recording the Recent entry is best-effort and never blocks the opened document.
+    void (async () => {
+      const startedEpoch = await epoch;
+      await library.recordOpened(opened.map(handle => ({ handle })), startedEpoch, false);
+    })().catch(() => undefined);
   }
   return batch;
 }
@@ -205,10 +265,75 @@ const folders = createFolders({
   pick: () => picker().showDirectoryPicker!({ id: "mdviewer-project", mode: "read" }),
 });
 
+// Session ownership across tabs (W5): each page holds a Web Lock for its lifetime; locks are
+// released automatically when a tab closes or reloads, so stale owners are pruned without a
+// heartbeat. Without Web Locks every stored owner is treated as live.
+const TAB_LOCK_PREFIX = "mdviewer-tab:";
+const sessionTabId = newToken();
+interface WebLocks {
+  request(name: string, callback: () => Promise<unknown>): Promise<unknown>;
+  query(): Promise<{ held?: ReadonlyArray<{ name?: string | null }> }>;
+}
+function webLocks(): WebLocks | undefined {
+  if (typeof navigator === "undefined") return undefined;
+  const locks = (navigator as Navigator & { locks?: Partial<WebLocks> }).locks;
+  return locks && typeof locks.request === "function" && typeof locks.query === "function" ? locks as WebLocks : undefined;
+}
+let sessionLock: Promise<void> | null = null;
+function holdSessionLock(): Promise<void> {
+  if (!sessionLock) {
+    const locks = webLocks();
+    sessionLock = locks
+      ? new Promise<void>(resolve => {
+        void locks.request(`${TAB_LOCK_PREFIX}${sessionTabId}`, () => {
+          resolve();
+          return new Promise<void>(() => {});
+        }).catch(() => resolve());
+      })
+      : Promise.resolve();
+  }
+  return sessionLock;
+}
+async function liveSessionTabs(): Promise<ReadonlySet<string> | null> {
+  const locks = webLocks();
+  if (!locks) return null;
+  await holdSessionLock();
+  try {
+    const live = new Set<string>([sessionTabId]);
+    for (const lock of (await locks.query()).held ?? []) {
+      const name = lock.name ?? "";
+      if (!name.startsWith(TAB_LOCK_PREFIX)) continue;
+      const id = name.slice(TAB_LOCK_PREFIX.length);
+      if (/^[A-Za-z0-9_-]{1,128}$/.test(id)) live.add(id);
+    }
+    return live;
+  } catch {
+    return null;
+  }
+}
+
+// The persisted library and session (W5): IndexedDB lazy store, handles and metadata only.
+// Session restore and pin-by-token cover bound text documents; PDF tabs have their own token
+// registry and stay out of the session/pin claim until the PDF workbench adds that contract.
+const library = createBrowserLibrary({
+  store: indexedDbStore(),
+  folders,
+  tabId: sessionTabId,
+  liveTabs: liveSessionTabs,
+  readHandle: handle => readOne(handle as Handle, "request"),
+  restoreHandle: (handle, limit) => readOne(handle as Handle, "query", limit),
+  openHandles: () => [...bindings.values()].map(binding => binding.handle),
+  openBytes: () => [...bindings.values()].reduce((total, binding) => total + binding.textBytes, 0),
+  tokenHandle: token => bindings.get(token)?.handle ?? null,
+  releaseToken: token => { bindings.delete(token); pdfBindings.delete(token); },
+});
+
 export const browserHost: Host = {
   available: typeof picker().showOpenFilePicker === "function" && typeof picker().showSaveFilePicker === "function",
 
   async open() {
+    // The epoch is captured after the picker returns (inside readHandles), so opening the
+    // library store never delays the picker's user activation.
     let handles: Handle[];
     try { handles = await picker().showOpenFilePicker!({ multiple: true, types: DOCUMENT_TYPES }); }
     catch (error) { if (isAbort(error)) return { documents: [], errors: [], canceled: true }; throw error; }
@@ -216,6 +341,8 @@ export const browserHost: Host = {
   },
 
   async takePending() {
+    // Startup calls this even where File System Access is absent; never touch storage there.
+    if (!browserHost.available) return { documents: [], errors: [], canceled: false };
     return readHandles(pending.splice(0));
   },
 
@@ -304,7 +431,9 @@ export const browserHost: Host = {
         if (bindings.get(token) !== binding) return { outcome: "failed", code: "revoked-after-write" };
         binding.encoding = decoded.encoding;
         adopt(binding, written.snapshot, detectEol(text));
+        binding.textBytes = new TextEncoder().encode(text).length;
         binding.generation += 1;
+        void library.touch([{ handle: binding.handle }]).catch(() => undefined);
         return { outcome: "saved", generation: binding.generation, text };
       }
       return { outcome: "failed", code: "conflict" };
@@ -328,7 +457,9 @@ export const browserHost: Host = {
       if (!written.ok) return written.result;
       if (bindings.get(token) !== binding || binding.generation !== generation) return { outcome: "failed", code: "revoked-after-write" };
       adopt(binding, written.snapshot, savedEol(eol));
+      binding.textBytes = new TextEncoder().encode(text).length;
       binding.generation += 1;
+      void library.touch([{ handle: binding.handle }]).catch(() => undefined);
       return savedResult(token, binding);
     });
   },
@@ -352,15 +483,17 @@ export const browserHost: Host = {
       // file when it returns, so refusing now could leave an empty file where the user confirmed
       // a replacement: every refusal happens before the picker, and from here the text is written.
       // (Natively, Save As onto the document's own changed file is refused; here it replaces it.)
-      const binding: Binding = { handle, size: 0, modified: 0, digest: "", encoding: style.encoding, eol: style.eol, generation: 0 };
+      const binding: Binding = { handle, size: 0, textBytes: 0, modified: 0, digest: "", encoding: style.encoding, eol: style.eol, generation: 0 };
       const written = await writeIfUnchanged(binding, null, bytes);
       if (!written.ok) return written.result;
       adopt(binding, written.snapshot, savedEol(style.eol));
+      binding.textBytes = new TextEncoder().encode(text).length;
       // The document closed while the picker was open: the text is on disk, nothing is bound.
       if (token && bindings.get(token) !== own) return { outcome: "failed", code: "revoked-after-write" };
       if (token) bindings.delete(token);
       const next = newToken();
       bindings.set(next, binding);
+      void library.touch([{ handle: binding.handle }]).catch(() => undefined);
       return savedResult(next, binding);
     });
   },
@@ -411,27 +544,28 @@ export const browserHost: Host = {
     if (!adoptChange) return { outcome: "changed", text: null, generation: binding.generation, encoding: binding.encoding, eol: binding.eol };
     let decoded: ReturnType<typeof decodeText>;
     try { decoded = decodeText(read.bytes); } catch { return { outcome: "failed", code: "unreadable" }; }
-    Object.assign(binding, { size: read.size, modified: read.modified, digest: read.digest, encoding: decoded.encoding, eol: decoded.eol });
+    Object.assign(binding, { size: read.size, textBytes: new TextEncoder().encode(decoded.text).length, modified: read.modified, digest: read.digest, encoding: decoded.encoding, eol: decoded.eol });
     binding.generation += 1;
     return { outcome: "changed", text: decoded.text, generation: binding.generation, encoding: binding.encoding, eol: binding.eol };
   },
 
   library: {
-    list: async () => ({ recent: [], pinned: [], projects: folders.list() }),
-    scan: id => folders.scan(id),
+    // Without File System Access (Firefox/Safari) no database is opened and the Library stays empty;
+    // the shell does not advertise these commands there.
+    list: async () => browserHost.available ? library.list() : { recent: [], pinned: [], projects: [] },
+    scan: id => browserHost.available ? library.scan(id) : Promise.reject(new Error("This project is no longer in the library.")),
     open: async id => {
-      const batch = await folders.open(id);
-      if (!batch) throw new Error("This library entry is no longer available.");
-      return batch;
+      if (!browserHost.available) throw new Error("This library entry is no longer available.");
+      return library.open(id);
     },
-    pinDocument: async () => false,
-    pinEntry: async () => false,
-    unpin: async id => { folders.remove(id); },
-    forget: async () => undefined,
-    markSeen: async () => undefined,
-    markSeenMany: async () => undefined,
-    addProject: () => folders.add(),
-    clear: async () => { folders.clear(); },
+    pinDocument: async token => browserHost.available ? library.pinDocument(token) : false,
+    pinEntry: async id => browserHost.available ? library.pinEntry(id) : false,
+    unpin: async id => { if (browserHost.available) await library.unpin(id); else folders.remove(id); },
+    forget: async id => { if (browserHost.available) await library.forget(id); },
+    markSeen: async id => { if (browserHost.available) await library.markSeen(id); },
+    markSeenMany: async ids => { if (browserHost.available) await library.markSeenMany(ids); },
+    addProject: async () => browserHost.available ? library.addProject() : null,
+    clear: async () => { if (browserHost.available) await library.clear(); else folders.clear(); },
     readTemplate: id => folders.readTemplate(id),
   },
   openRelative: (token, href) => folders.openRelative(token, href),
@@ -449,9 +583,9 @@ export const browserHost: Host = {
     pdfBindings.delete(token);
   },
   session: {
-    record: async () => undefined,
-    restore: async () => ({ documents: [], errors: [], canceled: false }),
-    setting: async () => ({ restore: false, persisted: false }),
+    record: async tokens => { if (browserHost.available) await library.session.record(tokens); },
+    restore: async () => browserHost.available ? library.session.restore() : { documents: [], errors: [], canceled: false },
+    setting: async restore => browserHost.available ? library.session.setting(restore) : { restore: false, persisted: false },
   },
   async onFilesChanged(callback) {
     changeListeners.add(callback);
