@@ -1,8 +1,9 @@
 # Optional desktop crash recovery design
 
-Status: **R1 (native store), R2 (admission policy) and R3 (setting, notice and writer) landed: on
-Windows the app keeps copies of unsaved edits, on by default. Restore (R4) and the Windows
-crash/measurement gates (R5) remain**. Issue
+Status: **R1 (native store), R2 (admission policy), R3 (setting, notice and writer) and R4
+(Recovered work panel) landed: on Windows the app keeps copies of unsaved edits, on by default, and
+offers them back after a crash. The Windows crash/measurement gates and the uninstaller prompt (R5)
+remain**. Issue
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197), depending on the reviewed
 [file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05. Current
 documents, latest-close recovery and session positions remain memory-only.
@@ -148,5 +149,5 @@ the narrowly opted-in desktop exception, while retaining the default and web rul
 - [x] Coordinate `AGENTS.md`, `CLAUDE.md`, implementation/native/privacy contracts,
       agent index and Windows guide (R3). Exact-head CI and independent review per PR.
 
-R3 adds the disk persistence this contract describes. Keep #197 open until restore (R4) and the
-remaining checks above are complete.
+R3 adds the disk persistence this contract describes and R4 the restore UX. Keep #197 open until
+the remaining checks above (R5) are complete.
