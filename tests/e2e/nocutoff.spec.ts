@@ -8,6 +8,7 @@ import {
   waitForPagination,
   blockStraddles,
   splitAtomicOffenders,
+  splitShrunkOffenders,
   type PageRect,
 } from "../helpers/pagedDom";
 
@@ -187,3 +188,20 @@ test("a 16-column record table stays inside the page's content box", async ({ pa
   expect(bad.count).toBe(16 * 9);
   expect(bad.out).toEqual([]);
 });
+
+/**
+ * #434: a block Tier 3 shrank to fit one page is never split, at any depth. The outermost
+ * check above sees only stamped atomics, so a shrunk listing inside a splittable quote went
+ * unchecked while Paged.js sliced its last lines onto the next page.
+ */
+for (const fixture of ["shrunk-nested.md", "shrunk-figure.md", "nocutoff.md"]) {
+  test(`no shrunk block is split, at any depth: ${fixture}`, async ({ page }) => {
+    await page.goto("/");
+    await loadMarkdownIntoApp(page, readFileSync(join(here, "..", "fixtures", fixture), "utf8"), fixture);
+    await waitForPagination(page);
+    if (fixture !== "nocutoff.md") {
+      expect(await page.locator("#paged-output [data-shrunk]").count(), "the fixture shrinks a block").toBeGreaterThan(0);
+    }
+    expect(await splitShrunkOffenders(page)).toEqual([]);
+  });
+}
