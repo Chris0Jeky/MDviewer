@@ -21,7 +21,9 @@ param(
     # Internal out-of-process UIA worker. It uses Windows PowerShell's framework UIA.
     [switch]$Probe,
     [long]$WindowHandle,
-    [ValidateSet('heading', 'button', 'toggle', 'locate', 'save-dialog', 'screenshot')][string]$ProbeAction = 'heading',
+    [ValidateSet('heading', 'button', 'toggle', 'locate', 'type', 'save-dialog', 'screenshot')][string]$ProbeAction = 'heading',
+    # 'type': the editor's full new text, as base64 of its UTF-8 bytes (newlines survive the command line).
+    [string]$EditText,
     [string]$ButtonName,
     [string]$SavePath,
     [string]$DialogTitle = 'Save export',
@@ -144,6 +146,37 @@ public static class SmokeWindow {
             Write-ProbePhase 'getting-window-element'
             $window = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$WindowHandle)
             Write-ProbePhase 'window-element-ready'
+            if ($ProbeAction -eq 'type') {
+                # #196: edit the source through the real app. The editor textarea (#editor-input) takes
+                # its new text through UI Automation's ValuePattern, the path assistive technology uses;
+                # Chromium turns it into an input event, so the app sees an edit, not a reload.
+                Write-ProbePhase 'finding-editor'
+                $editorCondition = [System.Windows.Automation.AndCondition]::new(
+                    [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'editor-input'),
+                    [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::IsEnabledProperty, $true),
+                    [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false))
+                $editor = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editorCondition)
+                if ($null -eq $editor) { throw 'The source editor is not visible and enabled yet.' }
+                $value = $null
+                if (-not $editor.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+                    throw 'The source editor offers no ValuePattern.'
+                }
+                if ($value.Current.IsReadOnly) { throw 'The source editor is read-only.' }
+                $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EditText))
+                $result.editor = Get-ControlMetadata $editor
+                $result.lengthBefore = $value.Current.Value.Length
+                Write-ProbePhase 'focusing-editor'
+                $editor.SetFocus()
+                Write-ProbePhase 'setting-editor-value'
+                $value.SetValue($text)
+                $result.lengthAfter = $value.Current.Value.Length
+                $result.found = $true
+                Write-ProbeResult
+                exit 0
+            }
             if ($ProbeAction -eq 'locate') {
                 # Where a named element is on screen, and whether it lies inside the window (#334, #335).
                 Write-ProbePhase 'locating'
@@ -643,7 +676,7 @@ function Wait-ForHeading([string]$Heading, [string]$ScreenshotName) {
     throw "Rendered heading was not verified within $TimeoutSeconds seconds. $lastReason"
 }
 
-function Invoke-SmokeAction([string]$Action, [string]$Name = '', [string]$Destination = '', [string]$Title = '') {
+function Invoke-SmokeAction([string]$Action, [string]$Name = '', [string]$Destination = '', [string]$Title = '', [string]$Text = '') {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $lastReason = 'No accessibility result was returned.'
     while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -657,6 +690,7 @@ function Invoke-SmokeAction([string]$Action, [string]$Name = '', [string]$Destin
         if ($Name) { $arguments += @('-ButtonName', $Name) }
         if ($Destination) { $arguments += @('-SavePath', $Destination) }
         if ($Title) { $arguments += @('-DialogTitle', $Title) }
+        if ($Text) { $arguments += @('-EditText', [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Text))) }
         $worker = Start-OwnedProcess $workerShell $arguments $out -CaptureOutput
         $wait = Wait-ProbeWorker $worker $probeFile $watch -ReturnOnResult
         $timedOut = $wait.decision.EndsWith('-timeout')
@@ -799,11 +833,27 @@ try {
         $bytes.Length -eq $expectedOwnedBytes.Length -and
             [Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String($expectedOwnedBytes)
     }
+    # #196 acceptance: an in-place Save after an edit made through the real app. Save As bound the
+    # document to $ownedPath; edit the source in the editor, then Save (no dialog) must rewrite that
+    # file with exactly the new text, still UTF-16LE with its BOM and LF endings.
+    $typedText = $secondText + "Edited in the native smoke, then saved in place.`n"
+    $expectedTypedBytes = [byte[]](@(0xFF, 0xFE) + [System.Text.Encoding]::Unicode.GetBytes($typedText))
+    Invoke-SmokeAction 'type' -Text $typedText
+    $typedProbe = $script:lastProbeResult
+    Invoke-SmokeAction 'button' 'Save'
+    $typedEvidence = Wait-ExportFile $ownedPath {
+        param([byte[]]$bytes)
+        $bytes.Length -eq $expectedTypedBytes.Length -and
+            [Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String($expectedTypedBytes)
+    }
     $metrics.exports = [ordered]@{
         workspaceOpened = $true
         nativeSaveDialogsVerified = 3
         ownedSaveAsExactSourceBytes = $true
         ownedSaveAs = $ownedEvidence
+        ownedSaveAfterEditExactBytes = $true
+        ownedSaveAfterEdit = $typedEvidence
+        ownedSaveAfterEditEditor = [ordered]@{ lengthBefore = $typedProbe.lengthBefore; lengthAfter = $typedProbe.lengthAfter }
         markdownExactUtf8Bytes = $true
         markdown = $markdownEvidence
         pdfHeaderAndEofVerified = $true

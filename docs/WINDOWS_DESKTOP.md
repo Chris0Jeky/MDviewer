@@ -258,6 +258,9 @@ WebView2 descendants**. The `windows-desktop-smoke` artifact contains `metrics.j
 and screenshots where the runner supports capture. The same smoke enters the
 editing workspace, verifies both actual native Save dialogs, compares every saved
 Markdown UTF-8 byte with its fixture, and checks the saved PDF header and EOF marker.
+It then edits the Save As file's source through the editor (UI Automation's
+ValuePattern, the path assistive technology uses) and presses Save, and the file
+must hold exactly the edited text, still UTF-16LE with its BOM (#196).
 Those file checks are separate from the production browser's saved-PDF visual tests.
 Browser tests cover the reading path, absent initial editor/pagination, hostile
 Markdown, file limits, repeated edit/read transitions, and both PDF paths under the
