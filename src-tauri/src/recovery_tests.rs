@@ -538,7 +538,7 @@ mod links {
             .unwrap();
         let written = write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
         assert_eq!(written.generation, 2);
-        assert_eq!(written.leftovers, [old.clone()]);
+        assert_eq!(written.leftovers, std::slice::from_ref(&old));
         assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"new");
         drop(held);
         // The next write collects it.
