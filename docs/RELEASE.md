@@ -57,7 +57,7 @@ On a scoped branch off `main`:
 Both workflows run on every pull request to `main`. A release PR is not ready until the runs **for its
 current head** are green:
 
-- **CI**: `Typecheck · Lint · Unit · Build`, `Authoring (Firefox · production builds)`,
+- **CI**: `Typecheck · Lint · Unit · Build` (a Node 22 and Node 24 matrix: both count), `Authoring (Firefox · production builds)`,
   `Web host (Playwright · Chromium · Firefox)` and `E2E (Playwright · Chromium · production build)`,
   which holds the no-cutoff guarantee test.
 - **Windows Desktop**: `Desktop reader (production Chromium)` and `Windows build and native smoke`. The
