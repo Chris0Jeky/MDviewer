@@ -171,8 +171,9 @@ public static class SmokeWindow {
                 Write-ProbePhase 'focusing-editor'
                 $editor.SetFocus()
                 Write-ProbePhase 'setting-editor-value'
+                # The ValuePattern reads back before the editor updates, so the saved file's bytes,
+                # checked by the parent, are the proof that the edit took effect.
                 $value.SetValue($text)
-                $result.lengthAfter = $value.Current.Value.Length
                 $result.found = $true
                 Write-ProbeResult
                 exit 0
@@ -853,7 +854,7 @@ try {
         ownedSaveAs = $ownedEvidence
         ownedSaveAfterEditExactBytes = $true
         ownedSaveAfterEdit = $typedEvidence
-        ownedSaveAfterEditEditor = [ordered]@{ lengthBefore = $typedProbe.lengthBefore; lengthAfter = $typedProbe.lengthAfter }
+        ownedSaveAfterEditEditor = [ordered]@{ lengthBefore = $typedProbe.lengthBefore }
         markdownExactUtf8Bytes = $true
         markdown = $markdownEvidence
         pdfHeaderAndEofVerified = $true
