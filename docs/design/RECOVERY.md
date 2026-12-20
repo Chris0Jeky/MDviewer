@@ -1,42 +1,62 @@
-# Optional desktop crash recovery design
+# Desktop crash recovery design
 
-Status: **design reviewed and merged; native store (R1, `src-tauri/src/recovery.rs`) landed,
-unreachable from the app; nothing is persisted**. Issue
+Status: **R3 landed: on Windows, while the setting is on (the default), the app keeps
+copies of unsaved edits.** Restoring them (R4) is not built yet. Issue
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197), depending on the reviewed
-[file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05. Current
-documents, latest-close recovery and session positions remain memory-only.
+[file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05; contract
+rewritten with R3 on 2026-12-20 to take in the owner's decisions.
 
 The identity, revocation, capacity and deletion contracts were independently
 reviewed with #196 and merged in [#209](https://github.com/Chris0Jeky/MDviewer/pull/209),
-commit `2aec9104c7f35f4ac230705e4ba6775e0ee3e7ec`. No recovery storage was enabled.
-The implementation, fault-injection and measurement gates below remain open;
-see the [current checkpoint](2026-11-05-editor-followup-checkpoint.md). The proposed
-slices and their reconciliation with what has shipped since (owned Save, session
-restore) are in the [implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md), a draft.
+commit `2aec9104c7f35f4ac230705e4ba6775e0ee3e7ec`. R1 (native store), R2 (admission
+policy) and R3 (setting, notice, commands, lock and writer) have landed; R4 (restore)
+and R5 (Windows crash tests and measurement) remain. The slices and their reconciliation
+with what has shipped since (owned Save, session restore) are in the
+[implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md).
 
 ## User contract
 
-> **Owner decisions, 2026-12-20:** recovery is approved and **on by default**, with a
-> one-time notice instead of a consent prompt. The uninstaller asks whether to keep the
-> folder. Readable data kinds are included. Paths are still never stored, and the
-> seven-day reminder stays. Where a decision differs from the text below, the decision
-> wins; R3 rewrites this section. The decisions and the notice wording are in
-> [RECOVERY_IMPLEMENTATION_PLAN.md](RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20).
+The owner decided on 2026-12-20 that recovery is **on by default**, with a one-time
+notice instead of a consent prompt
+([decisions](RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20)).
 
-Offer a Windows-only setting **Keep local recovery copies**, off by default. The
-description must say that enabling it writes unsaved document content and names
-to this Windows account's local application-data folder; those copies may remain
-after a crash and may be readable by the account, administrators or backup tools.
-Do not imply encryption or cloud sync. Settings persistence alone does not grant
-permission to start this writer. Web/PWA storage behavior remains unchanged.
+The Windows-only setting **Keep recovery copies of unsaved edits** is on for new installs
+and upgrades unless the user turned it off. It is a checkbox in the reader's **More** menu
+(the desktop's settings surface) and a command in the command palette. Its description and
+the notice use the owner's sentence, word for word:
+
+> MDviewer will save copies of your unsaved edits to this Windows account so you can get
+> them back after a crash. Anyone or anything that can read this account's files,
+> including administrators and backup tools, could read them. Nothing is sent anywhere.
+
+followed by the limit: "Recovery keeps your edits up to the last copy, usually a few
+seconds before a crash. It is not a backup of the file." Do not imply encryption or cloud
+sync.
+
+Because nobody is asked first, a one-time, non-modal notice appears the first time a
+document has unsaved edits. It never takes focus from the editor or blocks typing, and it
+offers **Turn off** (deletes every copy and turns the setting off) and **OK**. Either
+answer is remembered; the notice does not come back.
+
+The setting and the notice state live natively in `recovery.json` beside `library.json`
+(`{version, off, noticeSeen}`). A missing file means on, notice unseen. A file that cannot
+be read means off for this run, and deletes nothing: only an explicit turn-off deletes.
+While the setting is off, no recovery code runs and nothing is written. Web/PWA storage
+behavior is unchanged: it stores no document content.
+
+Covered documents are every text document with unsaved edits: Markdown, plain text and
+every readable data kind the editor can change (JSON, JSON Lines, YAML, TOML, CSV, TSV).
+PDFs, positions, undo history, bindings and paths are never copied.
 
 The recovery writer only preserves recoverable edits. It does not save originals,
 clear dirty state, bind files, reopen arbitrary native paths, watch files or count
-as a successful Save. A recovered document is a fresh, unbound, dirty document;
-even if its former original still exists, saving it requires explicit Save As.
-Restore, Discard and Discard All must be keyboard accessible and clearly distinguish
-the recoverable snapshot from the on-disk original. Do not auto-open recovered
-content into an ordinary reader session without a user choice.
+as a successful Save. A recovered document (R4) is a fresh, unbound, dirty document
+that opens beside any reopened original as `name (recovered)`; saving it requires
+explicit Save As. Restore, Discard and Discard All must be keyboard accessible and
+clearly distinguish the recoverable snapshot from the on-disk original. Do not
+auto-open recovered content into an ordinary reader session without a user choice.
+Until R4 lands, copies left by a crash are kept unchanged (carried into every new
+generation), are not offered, and are deleted only by turning the setting off.
 
 ## Bounded writer
 
@@ -76,11 +96,11 @@ snapshot generation and never writes a transient empty session over recoverable 
 
 | Event | Required behavior |
 | --- | --- |
-| Enable | Explain local storage, enable the native epoch, then snapshot existing recoverable edits within the bounds. |
+| Start-up or enable | On by default. Start a new native epoch; take the directory lock lazily, at the first copy due, so a run without unsaved edits creates nothing. Show the one-time notice the first time a document has unsaved edits. Turning it back on snapshots existing recoverable edits within the bounds. |
 | Disable | Revoke the epoch first, stop admissions, cancel/drain the current writer, delete committed and temporary recovery files, and verify deletion. A late writer cannot recreate them. If deletion fails, keep recovery disabled and offer Retry deletion with an honest warning. |
 | Successful Save | Remove recovery only for the exact source revision saved; newer edits remain recoverable. Do not treat Save Copy as Save. |
 | Explicit close/discard of unsaved document | After discard confirmation, remove its recovery in a committed manifest update and revoke pending snapshots for that identity. A crash during deletion must not silently resurrect dismissed content without explaining the incomplete cleanup. |
-| Ordinary clean close | Delete recovery for clean documents; finish or visibly handle pending recovery cleanup. Existing unsaved close protection remains. |
+| Ordinary clean close | Write a final generation that holds only entries still undecided from an earlier crash; if none remain, delete the directory. Release the lock. Existing unsaved close protection remains. |
 | Restore | Import a bounded copy as a fresh dirty document; retain the recovery until successful owned save or explicit discard so another crash during review does not lose the only copy. |
 | Startup after crash | Offer valid recoveries with source name, last successful snapshot time and size. Report damaged entries separately and preserve other valid entries. No content goes to logs. |
 | Disk full/access denial | Keep live editor text and the previous valid generation, show that recovery is paused, and offer retry/disable. Do not show “protected” for an unsuccessful snapshot. |
@@ -96,9 +116,13 @@ snapshot**, then offer explicit cleanup on the next launch. Do not silently expi
 unreviewed content. The storage cap still applies: until the user restores/discards
 old data or disables recovery, new snapshotting may be paused with an explanation.
 This is a retention/reminder policy, not a promise of automatic secure erasure.
-Uninstall must state whether recovery data remains and provide a deliberate deletion
-choice; it must not leave the user guessing. Reinstallation cannot silently enable
-recovery from an old settings file.
+The uninstaller asks whether to delete the recovery folder or keep it, and says where
+it is if kept (owner decision 6). As of R3 the installer's standard uninstall page offers
+an unticked **Delete the application data** checkbox, which removes `recovery\` with the
+rest of `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\`; it does not yet name the recovery
+folder or its location. A dedicated question is a tracked follow-up in the
+[plan](RECOVERY_IMPLEMENTATION_PLAN.md). Because recovery is on by default, a reinstall
+keeps it on unless `recovery.json` says the user turned it off.
 
 ## Trust and failure boundaries
 
@@ -113,25 +137,29 @@ Crash recovery is best-effort protection since the last completed snapshot, not
 lossless autosave or an original-file backup. State that limit in the UI. Power loss,
 storage damage, user deletion and external modification can still prevent recovery.
 Do not add network requests, telemetry content, file paths, titles or source bytes.
-The implementation PR must update all existing memory-only/privacy statements for
-the narrowly opted-in desktop exception, while retaining the default and web rules.
+R3 updated the memory-only and privacy statements (`AGENTS.md`, `CLAUDE.md`,
+IMPLEMENTATION_SPEC, `docs/WINDOWS_DESKTOP.md`, README) for this Windows exception,
+keeping the web rules unchanged.
 
 ## Required proof before enabling the feature
 
 - [x] Review #196's identity/revision design first (#209). Recovery must never serialize its
       writable capabilities or change original-file behavior.
-- [ ] Pure generation/epoch and bounded-admission tests, with an old writer completing
-      after disable, discard, Save, Save Copy and reader/workspace transitions.
+- [x] Pure generation/epoch and bounded-admission tests, with an old writer completing
+      after disable, discard, Save, Save Copy and reader/workspace transitions (R2
+      `tests/recovery-policy.test.ts`, R3 `tests/recovery-writer.test.ts`).
 - [ ] Real native filesystem fault injection: corrupt/truncated manifests and payloads,
       length/hash mismatch, unknown versions, reparse paths, disk full, denied deletion,
       interruption before/after manifest commit, and restart during disable cleanup.
+      Covered by `cargo test` on a temporary directory (R1 `recovery_tests.rs`, R3
+      `commands/recovery_tests.rs`) except disk full, which is not injected yet.
 - [ ] Actual Windows two-process crash/restart tests with exact Unicode source bytes,
-      first-run off, opt-in, restore/discard, repeated restore, cleanup and uninstall.
+      on by default with the notice, turn-off deletion, restore/discard, repeated restore,
+      cleanup and uninstall (R5, never on the owner's account).
 - [ ] Observe steady-state CPU, input latency, source-copy/retained memory and disk
       bytes on #202's workloads; preserve reader startup and use #169 for whole-process
       representative hardware acceptance.
-- [ ] Coordinate `AGENTS.md`, `CLAUDE.md`, implementation/native/privacy contracts,
-      agent index and Windows guide; exact-head CI and independent review.
+- [x] Coordinate `AGENTS.md`, `CLAUDE.md`, implementation/native/privacy contracts,
+      agent index and Windows guide (R3); exact-head CI and independent review per PR.
 
-This reviewed design advances the storage/retention decision without adding disk persistence.
-Keep #197 open until the reviewed implementation and these checks are complete.
+Keep #197 open until restore (R4) and these checks are complete.

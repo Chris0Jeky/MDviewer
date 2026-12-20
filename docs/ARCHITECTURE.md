@@ -21,11 +21,13 @@ export bytes plus a safe basename; it cannot supply an arbitrary write path. Exp
 native saves use a dialog and atomic replacement. The ordinary web build uses browser
 downloads. Save Markdown writes a copy and does not adopt an original-file binding or
 clear the dirty baseline. Open document contents and latest-close recovery stay in
-memory; there is no automatic/app-managed document-content storage. Settings, the
+memory. The one automatic/app-managed store of document content is Windows crash recovery
+(#197, [RECOVERY.md](design/RECOVERY.md)): while **Keep recovery copies of unsaved edits** is on
+(the default) it keeps copies of unsaved text documents in `recovery/` beside `library.json`,
+switch in `recovery.json`, never a path. Settings, the
 approved Pulseboard keys, the Windows `library.json` (paths/timestamps only) and the
 browser host's IndexedDB handle store `mdviewer.library.v1` (handles, display metadata
-and session-entry handles only, never content) are the existing exceptions for
-app-managed user state.
+and session-entry handles only, never content) are the other app-managed user state.
 
 The next scopes are indexed in [Future work](FUTURE_WORK.md) and
 [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Save ownership

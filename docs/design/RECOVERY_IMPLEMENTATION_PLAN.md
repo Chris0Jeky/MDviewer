@@ -1,6 +1,6 @@
 # Crash recovery and session restore: implementation plan
 
-Status: **R1 (native store, `src-tauri/src/recovery.rs`) and R2 (pure admission policy, `src/desktop/recovery/policy.ts`) landed, neither reachable from the app; no document content is persisted.**
+Status: **R1 (native store, `src-tauri/src/recovery.rs`), R2 (pure admission policy, `src/desktop/recovery/policy.ts`) and R3 (setting, notice, Tauri commands, lock and writer) landed. On Windows the app keeps copies of unsaved edits while the setting is on (the default); restoring them (R4) is next.**
 Issue [#197](https://github.com/Chris0Jeky/MDviewer/issues/197). Prepared 2026-12-20
 against main `57bef69`.
 
@@ -16,7 +16,7 @@ contract could not do when it was written on 2026-11-05:
    its tests spelled out.
 3. List the choices only the owner can make.
 
-Where this plan and RECOVERY.md disagree, RECOVERY.md wins until a reviewed PR changes it.
+Where this plan and RECOVERY.md disagree, RECOVERY.md wins until a reviewed PR changes it. R3 rewrote RECOVERY.md's user contract with the owner's decisions.
 
 ## What exists today
 
@@ -25,7 +25,7 @@ Where this plan and RECOVERY.md disagree, RECOVERY.md wins until a reviewed PR c
 | Session restore (#305) | Shipped, on by default, command **Reopen last session on launch**. `library.json` keeps the open bound files' paths only. | The files as they are on disk. |
 | Undo Close (IMPLEMENTATION_SPEC §13) | Shipped, memory only, latest close. | Nothing. |
 | Owned Save / Save As (#196) | Shipped. `documents.ts` save returns `saved` or `saved-newer-edits` against the captured text. | Whatever was saved. |
-| Unsaved and untitled text | Memory only. `docs/WINDOWS_DESKTOP.md`: "Unsaved edits are not kept between runs; save before closing." | Nothing. |
+| Unsaved and untitled text | Before R3: memory only. Since R3: copied to `recovery/` while the setting is on (the default). | Before R3, nothing. Since R3, the last copy, but nothing offers it until R4. |
 
 So "session restore" for saved files is done. The gap #197 covers is unsaved text: new
 documents, and edits on top of a reopened file.
@@ -194,7 +194,27 @@ second review lens.
      `CLAUDE.md`, IMPLEMENTATION_SPEC, `docs/WINDOWS_DESKTOP.md`, AGENT_INDEX), because
      this is the first slice that can write document bytes.
    - Owner questions 1 and 2 were decided on 2026-12-20; R3 is unblocked by them.
-4. **R4: restore UX**, discovery and the seven-day flag.
+   - **Landed.** Native: `src-tauri/src/commands/recovery.rs` (`recovery_setting`,
+     `recovery_start`, `recovery_stage`, `recovery_publish`; `recovery.json`; lazy lock;
+     two-phase stage then publish guarded by an epoch and a stage id). Frontend:
+     `src/desktop/recovery/writer.ts` (`RecoveryWriter`), wired in `src/desktop/main.ts`
+     (More menu checkbox, palette commands, the notice in `desktop.html`, clean exit in
+     the window's before-close). Assumption recorded: the desktop has no separate
+     Settings screen, so "Settings" is the More menu, which holds the reader's settings.
+   - **Follow-ups from R3**, tracked here until each lands:
+     - Uninstaller question (owner decision 6). The standard Tauri NSIS uninstall page
+       has an unticked **Delete the application data** checkbox that removes the whole
+       app-data folder, `recovery\` included, but it does not name the recovery folder
+       or say where it is. A custom uninstall page that asks about recovery by name is
+       still to do.
+     - Disk-full fault injection is not tested; a failed publish pauses recovery and is
+       covered with an injected failure.
+     - The QA state reset in `scripts/qa/run-all.ps1` now clears `recovery.json` and
+       `recovery\`; it has not been run (no PowerShell in the agent container) and is
+       checked on the next QA-account pass.
+4. **R4: restore UX**, discovery and the seven-day flag. Until it lands, copies from a
+   crash are carried unchanged into each new generation, never offered, and deleted only
+   by turning the setting off.
 5. **R5: two-process crash tests on Windows and measurement** on #202's workloads, then
    acceptance. These run under the QA account (AI-14) or in Sandbox, never on the
    owner's account (`docs/WINDOWS_DESKTOP.md` "Protect the owner's state").

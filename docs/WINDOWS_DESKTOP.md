@@ -87,8 +87,19 @@ an `@path` import resolves against the folder of the document you are reading. *
 links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again. It remembers
-only their paths. Turn this off with the command **Reopen last session on launch**. Unsaved
-edits are not kept between runs; save before closing.
+only their paths. Turn this off with the command **Reopen last session on launch**.
+
+**Recovery copies.** While **Keep recovery copies of unsaved edits** is on (it is on unless you
+turn it off, in the **More** menu or the command palette), MDviewer saves copies of your unsaved
+edits to this Windows account so you can get them back after a crash. Anyone or anything that can
+read this account's files, including administrators and backup tools, could read them. Nothing is
+sent anywhere. A short notice says so, with **Turn off** and **OK**, the first time a document has
+unsaved edits. Copies are taken a second or so after you stop typing (at most every 5 seconds, and
+at least every 30 while you keep typing), so a crash can lose the last few seconds; it is not a
+backup of the file. A copy goes away when you save the document, or close it and discard the
+edits, and when MDviewer closes normally. Turning the setting off deletes every copy. Getting
+copies back after a crash is not in this build yet: until it is, they stay where they are, and
+turning the setting off deletes them.
 
 The library remembers recent files and lets you pin files and project folders. A pinned
 project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
@@ -189,9 +200,13 @@ coverage and the remaining human Windows checks.
 
 ## Local files and limits
 
-Documents stay in memory until you save or export them. Save (Ctrl+S) writes a bound document
-back to its own file; Save As writes it to a file you choose. The app has no account, document
-uploads, autosave or document telemetry. It saves display settings and, on Windows, a Library
+Documents stay in memory until you save or export them, apart from the recovery copies of unsaved
+edits described above. Save (Ctrl+S) writes a bound document back to its own file; Save As writes
+it to a file you choose. The app has no account, document uploads, autosave of your files or
+document telemetry. Recovery copies live in the `recovery` folder beside `library.json`, with the
+switch in `recovery.json`; they hold the document's name and text, never its path. Uninstalling
+offers **Delete the application data**, which removes them with the library; left unticked, the
+`%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder stays. It saves display settings and, on Windows, a Library
 file (`library.json`: recent and pinned paths, pinned projects, seen times and the last session's
 files; paths and timestamps only) and, if you turn on the Documents panel, the word index
 `index.db` described above. Bundled rendering assets work without a network connection
@@ -307,7 +322,8 @@ and the [release checklist](RELEASE_CHECKLIST.md) link here instead of restating
 
 The owner's state is the whole `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\` folder of the owner's Windows
 account: `library.json` (the remembered session, which the app reopens at start-up), `index.db`,
-`index.db-wal` and `index.db-shm` (the Documents panel index), and the WebView2 profile, which holds the
+`index.db-wal` and `index.db-shm` (the Documents panel index), `recovery.json` and the `recovery`
+folder (copies of the owner's unsaved edits, #197), and the WebView2 profile, which holds the
 reader's `Settings` and the Pulseboard keys.
 
 1. **Always.** The app is single-instance: before any launch, check that no `mdviewer` process is running.
@@ -340,11 +356,10 @@ inside the app, not with these scripts.
 
 [Future work](FUTURE_WORK.md) and [tracker #195](https://github.com/Chris0Jeky/MDviewer/issues/195)
 record the remaining improvements and product decisions. Native file saving
-([#196](https://github.com/Chris0Jeky/MDviewer/issues/196)) and optional recovery
-([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) have reviewed designs merged
-in #209. Safe native replacement, measured recovery overhead and fault/restart tests
-remain implementation gates.
-This preview continues to save copies and does not store documents automatically.
+([#196](https://github.com/Chris0Jeky/MDviewer/issues/196)) is implemented. Crash recovery
+([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) keeps copies of unsaved edits (R3);
+restoring them (R4), Windows crash/restart tests and measured overhead (R5) remain. Apart from those
+recovery copies, this preview does not store documents automatically.
 
 See [the design](design/WINDOWS_READER.md) and [native host contract](../src-tauri/README.md)
 for implementation details.
