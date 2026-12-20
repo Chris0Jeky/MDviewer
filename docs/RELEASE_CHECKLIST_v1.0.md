@@ -12,9 +12,11 @@ Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
 - [ ] `main` after the merge is green in **CI** and **Windows Desktop**. Note the merge commit SHA;
       every step below uses it.
 - [ ] **Protect the owner's state** ([`WINDOWS_DESKTOP.md`](WINDOWS_DESKTOP.md)): no `mdviewer`
-      process is running (if one is, it is the owner's: stop). Copy
-      `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json`, and `index.db`, `index.db-wal` and
-      `index.db-shm` if present, aside. Record their SHA-256.
+      process is running (if one is, it is the owner's: stop). Record the SHA-256 of
+      `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\library.json`, and of `index.db`, `index.db-wal` and
+      `index.db-shm` if present, then **move** them out of that folder. Do not copy them: a copy
+      left in place lets the app restore the owner's last session and reopen real documents.
+      Every launch below opens invented files only.
 - [ ] Toolchain: Node 24 (`^24.15.0`), Rust 1.99.1 (`src-tauri/rust-toolchain.toml`, with
       rustfmt and clippy), the Microsoft C++ build tools, WebView2, PowerShell 7 and Windows
       PowerShell 5.1.
@@ -54,9 +56,12 @@ Run from the repository root unless a step says `src-tauri`.
 
 ## 4. Install, upgrade and uninstall (agent QA on a Windows desktop; charters in `docs/qa/ACCEPTANCE.md`)
 
-- [ ] Upgrade **over the 0.2.0 install**: the installer replaces it in place (same identifier
-      `dev.chris0jeky.mdviewer`). `library.json` and the Reopen-last-session setting survive, and
-      Apps & features shows one MDviewer at 1.0.0.
+- [ ] Upgrade **over a 0.2.0 install**, using an **invented** library only. With the owner's files
+      moved out (section 1), run 0.2.0, open and pin a few invented files, and close it so its
+      `library.json` holds an invented session. Then install 1.0.0 over it (same identifier
+      `dev.chris0jeky.mdviewer`). That invented library and the Reopen-last-session setting
+      survive, and Apps & features shows one MDviewer at 1.0.0. An isolated Windows account works
+      too.
 - [ ] A clean install on an account without MDviewer: `.md`/`.markdown` appear under **Open
       with**, and WebView2 is fetched if missing.
 - [ ] Open an invented `.md`, a data file and a PDF; Edit, Save and Save As; Export PDF; print.
@@ -66,8 +71,8 @@ Run from the repository root unless a step says `src-tauri`.
 
 ## 5. Restore and release (owner only)
 
-- [ ] Restore the exact bytes of `library.json` (and the index files) and compare SHA-256 with
-      step 1.
+- [ ] With no `mdviewer` process running, delete the invented `library.json` and index files, move
+      the owner's originals back, and compare their SHA-256 with section 1.
 - [ ] Tag the merge commit `v1.0.0` and push the tag.
 - [ ] Create the GitHub release from `docs/RELEASE_NOTES_v1.0.md` (remove the draft banner). Attach
       the installer, the portable ZIP and the SHA-256 list.
