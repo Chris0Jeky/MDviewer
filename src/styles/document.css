@@ -536,8 +536,8 @@
 
 /* -----------------------------------------------------------------------------
  * Table of contents (nav.toc / .toc + a.toc-link). Dot-leader rows; the page
- * number is filled by Paged.js target-counter (print) and as a fallback by a
- * data-page attribute the handler can write for the screen preview.
+ * number is the data-page attribute fillTocPageNumbers writes once layout ends,
+ * the same on screen, in print and in the rasterized export.
  * -------------------------------------------------------------------------- */
 .doc nav.toc,
 .doc .toc {
@@ -579,8 +579,8 @@
 }
 
 /* The leader dots: a flexible filler between title and page number. The print
- * page number is injected by Paged.js via the target-counter rule in
- * cssBuilder; on screen we fall back to attr(data-page). */
+ * page number is attr(data-page) (see the section comment above); cssBuilder
+ * only hides it when the TOC is switched off. */
 .doc a.toc-link::after {
   content: leader(". ") attr(data-page);
   flex: 1 0 auto;

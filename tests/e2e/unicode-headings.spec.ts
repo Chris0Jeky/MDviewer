@@ -35,8 +35,8 @@ test.describe("Unicode heading ids, TOC and PDF links (#204)", () => {
           id: decodeURIComponent(a.getAttribute("href")!.slice(1)),
           text: a.querySelector(".toc-text")!.textContent!.trim(),
           page: a.dataset.page ? Number(a.dataset.page) : null,
-          // Paged.js stamps data-target-counter-* only once target-counter(attr(href url), page) found its heading.
-          resolved: a.getAttributeNames().some((n) => n.startsWith("data-target-counter-")),
+          // The number the reader sees: document.css renders attr(data-page) after the title (#202).
+          shown: getComputedStyle(a, "::after").content,
         })),
       };
     });
@@ -47,8 +47,10 @@ test.describe("Unicode heading ids, TOC and PDF links (#204)", () => {
     // Heading text is untouched by slugging.
     expect(snapshot.toc.map((t) => t.text)).toEqual(snapshot.headings.map((h) => h.text));
     expect(snapshot.headings[2]!.text).toBe("Café");
-    expect(snapshot.toc.every((t) => t.resolved), "every TOC entry resolved by target-counter").toBe(true);
     expect(snapshot.toc.map((t) => t.page)).toEqual(snapshot.headings.map((h) => h.sheet));
+    expect(snapshot.toc.map((t) => t.shown), "each TOC row shows its heading's sheet").toEqual(
+      snapshot.headings.map((h) => `"${h.sheet}"`),
+    );
     expect(new Set(snapshot.toc.map((t) => t.page)).size, "headings land on different sheets").toBeGreaterThan(2);
   });
 

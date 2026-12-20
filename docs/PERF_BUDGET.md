@@ -6,7 +6,7 @@ deterministic stress documents from `tests/perf/generateLargeDoc.ts` through the
 real file-input path and times load to paginated.
 
 This budget covers the web/editing workspace's render and pagination pipeline.
-The table is a historical reference, not a measurement of main `203c0979` or the
+The ladder table is a historical reference, not a measurement of main `203c0979` or the
 native Windows process tree. [#202](https://github.com/Chris0Jeky/MDviewer/issues/202)
 tracks a current production baseline, durable measurements and improvements to
 measured main-thread stalls. Representative native startup, WebView2 memory and
@@ -57,6 +57,34 @@ confirm gate below exists. Retained JS heap grows with input (+20 to
 The dev target shows the same scaling curve (per-rung wall within ~40%,
 dominated by run-to-run load variance rather than the target) — layout
 dominates, not module loading — so the ladder is valid on either target.
+
+## Authoring hotspots (2026-12-20)
+
+Machine: a 4-vCPU, 15 GB Linux container, headless Chromium (Playwright), production
+bundle (`E2E_TARGET=preview`), one run per cell, so read each figure as ±20%. Main is
+`f7c859c`; "after" is the same tree with the TOC `target-counter` rule removed (#202).
+Each row loads a `generateLargeDoc` fixture, types 30 characters at the end of the
+source 80 ms apart, then waits for the debounced re-render. Load is time to pagination
+settled; re-render is last key to settled, which repaginates the whole document.
+
+| Input | Pages | Load, main → after | Re-render, main → after | Typing p95, main → after |
+| --- | --- | --- | --- | --- |
+| 101 kB | 67 | 4.1 → 4.2 s | 3.0 → 3.4 s | 30 → 34 ms |
+| 251 kB | 168 | 11.4 → 8.7 s | 10.4 → 6.4 s | 28 → 27 ms |
+| 501 kB | 335 | 27.3 → 20.4 s | 32.0 → 22.5 s | 43 → 63 ms |
+| 1.0 MB | 665 | 97.5 → 49.6 s | 88.2 → 59.5 s | 100 → 86 ms |
+
+The 501 kB and 1.0 MB main figures were re-run back to back with the "after" run;
+the smaller rows come from an earlier run on the same container. Typing latency
+(input to the next frame) is not changed by this fix: its variance is run noise.
+A CPU profile of a 501 kB re-render on main put Paged.js's `TargetCounters`
+handler at about 22% of the CPU: after each page it re-queried every TOC link and
+re-read styles on every page. Chromium drops the `leader()`/`target-counter()`
+content declaration, so the visible TOC number has always been document.css's
+`attr(data-page)`; removing the rule leaves page count, TOC numbers and TOC
+geometry unchanged (byte-identical TOC page screenshots at 251 kB). What remains is
+Paged.js layout itself (`getBoundingClientRect` in page creation and overflow
+checks) and the whole-document repagination after every pause in typing.
 
 ## The budget
 

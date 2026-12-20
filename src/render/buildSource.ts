@@ -4,7 +4,7 @@
  * This is step 3 of the load-bearing render order: it takes the synchronous markdown-it
  * HTML and prepares it for Paged.js by (a) wrapping it in the `.doc` root that carries the
  * document typography tokens, (b) normalising / synthesizing the table-of-contents `nav.toc`
- * so Paged.js can fill in `target-counter` page numbers, and (c) converting markdown-it's
+ * so the paged TOC gets its page numbers, and (c) converting markdown-it's
  * end-of-document footnote section into inline `float:footnote` spans so each note sits at
  * the bottom of the page where it is referenced.
  *
@@ -186,7 +186,7 @@ export function transformFootnotesToInline(root: ParentNode): void {
  * markdown-it-toc-done-right emits a `<nav class="toc">` (or a bare `.toc` list) wherever the
  * source had `[[toc]]`. When present we normalise it in place — the author chose where it
  * goes: wrap in `nav.toc` if needed, tag each intra-document link with `a.toc-link` so the
- * paged `target-counter` leader rule applies, wrap each title in `span.toc-text`, and
+ * TOC row styling and page number apply, wrap each title in `span.toc-text`, and
  * re-point each entry at the heading it names (see `retargetTocLinks`).
  * When the source had no `[[toc]]` marker, we synthesize a TOC from the rendered h1–h3 ids
  * (the very ids markdown-it-anchor produced) and insert it immediately AFTER the first `h1`
@@ -301,11 +301,12 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
 }
 
 /**
- * Whether Paged.js's `target-counter` can look this href up. It runs
+ * Whether Paged.js's `target-counter` could look this href up. It ran
  * `querySelector(querySelectorEscape(href))`, and that escape treats index 0 (here the `#`)
  * as the first character, so an id starting with a digit, `-` and a digit, or a lone `-`
- * (and an empty `#`) stays an invalid selector and throws mid-pagination; it also passes `#`
- * through, so any `#` after index 0 starts a second, invalid id selector. Such a link keeps
+ * (and an empty `#`) stayed an invalid selector and threw mid-pagination; it also passed `#`
+ * through, so any `#` after index 0 started a second, invalid id selector. cssBuilder no
+ * longer emits `target-counter` (#202), so this guard is now conservative. Such a link keeps
  * its href but not `a.toc-link`, so it still works as a link but loses its page number and
  * the TOC row styling (flex row, dot leader).
  */
@@ -315,7 +316,7 @@ function pagedSafeTocHref(href: string | null): boolean {
 
 /**
  * Normalise an existing TOC: ensure it is wrapped in `nav.toc`, and stamp every in-document
- * anchor with the `toc-link` class so the paged leader/target-counter rule targets it.
+ * anchor with the `toc-link` class so the TOC row styling and page number target it.
  */
 function normalizeToc(tocEl: Element, root: ParentNode): void {
   let nav: Element;
