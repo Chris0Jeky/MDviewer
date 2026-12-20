@@ -29,16 +29,19 @@ URL should remain private or when you specifically want this machine to be the h
 - Cloudflare Pages project: `mdviewer`
 - Production branch: `main`
 - First production deployment: `e3bd9770` from merge commit `7f4eedf`
-- Current production deployment: `bf04155f` from merge commit
-  `51b9758fa4e6b265f4376edf02d3f56821b9de8e` (2026-10-02 — persistent ingestion
-  notices, privacy regression coverage, SDK 3.3.1 and tested-artifact deployment) —
-  immutable URL **https://bf04155f.mdviewer-c9r.pages.dev/**, deployment id
-  `bf04155f-f343-4f8a-b5cd-9bc78fff2977`
-- Previous production deployment / rollback target: `f97778db` from `df50e7a` —
-  **https://f97778db.mdviewer-c9r.pages.dev/**, id
-  `f97778db-22ac-4637-b40c-758ecd96885e`. Rollback is available through Pages →
+- Current production deployment: `491cca03` from merge commit
+  `88ceb56ea920a593dca1f25a478ec46e6c3207d5` (2026-12-20). This was the first **automatic** deploy:
+  the push of #445's merge started
+  [run 50666334663](https://github.com/Chris0Jeky/MDviewer/actions/runs/50666334663), whose
+  freshness check found `88ceb56` was `main`'s head and uploaded. Immutable URL
+  **https://491cca03.mdviewer-c9r.pages.dev/**.
+- Previous production deployment / rollback target: `bf04155f` from `51b9758` (2026-10-02) —
+  **https://bf04155f.mdviewer-c9r.pages.dev/**, id
+  `bf04155f-f343-4f8a-b5cd-9bc78fff2977`. Rollback is available through Pages →
   `mdviewer` → Deployments → All deployments → this target's actions →
   “Rollback to this deployment”; it was not exercised.
+- Earlier production deployment: `f97778db` from `df50e7a` —
+  **https://f97778db.mdviewer-c9r.pages.dev/**, id `f97778db-22ac-4637-b40c-758ecd96885e`.
 - Earlier production deployment: `c3509120` from merge commit `a56b2f5` (2026-09-27,
   performance budget + 250 kB confirm gate on all ingestion paths, Pulseboard
   SDK 3.3.0) —
@@ -47,7 +50,14 @@ URL should remain private or when you specifically want this machine to be the h
   `cdc831b1` from `0da2e26` (2026-09-26), `c3dee6ad` from `578590c`
   (2026-09-26), `f353480c` from `4e7d99a` (2026-09-26) and `3378378d` from
   `8a9c942` (2026-08-16, QA-sweep + PWA release).
-- Last automated verification: 2026-10-02 — stable/immutable URLs return HTTP 200 with
+- Live smoke of `491cca03` (2026-12-20, agent, from a cloud session): the stable and immutable URLs
+  return HTTP 200 with the entry title `MDviewer — Markdown to PDF`. The four security headers
+  above are present. `/sw.js` and `/manifest.webmanifest` return `max-age=0, must-revalidate`, and
+  hashed `/assets/*` are `immutable`. `/pulseboard.js` is byte-identical to `public/pulseboard.js`
+  (SHA-256 `da773b93…c4a2c4`), and `/SOURCE.txt` names `88ceb56`. `npm run smoke:egress` passed
+  on both URLs: 734 requests, all same-origin, across load, sample pagination, vector export and
+  PDF download. That probe needed the fix in this change to run against the current app.
+- Previous automated verification: 2026-10-02 — stable/immutable URLs return HTTP 200 with
   bytes matching the qualified directory and the entry title; security headers
   (`Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy: no-referrer`,
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`) present;
@@ -124,13 +134,14 @@ ID `11256367413` (SHA-256
 all 230 files and full SOURCE revision. A second dry dispatch,
 [37076144920](https://github.com/Chris0Jeky/MDviewer/actions/runs/37076144920), also
 passed with live skipped and unchanged records; no live dispatch was made. This
-closes #120's dry-path acceptance, while AI-9 remains OPEN.
+closes #120's dry-path acceptance. (AI-9 stayed open until the first automatic live deploy;
+the owner closed it on 2026-12-20.)
 
 1. Dispatch the reviewed branch with `dry_run=true` and record the run URL and actual head SHA.
 2. Confirm the build/E2E and dry jobs pass, the live job is skipped, and the downloaded
    artifact ID, file inventory and `SOURCE.txt` identify that run's SHA.
 3. Confirm the run has no pending environment approvals and creates no new `production`
-   deployment record. Keep AI-9 open: a dry run does not satisfy its live-promotion gate.
+   deployment record. A dry run never counts as a live promotion.
 
 One-time operator setup (the credentials gate stays human — never commit these):
 
@@ -153,10 +164,11 @@ One-time operator setup (the credentials gate stays human — never commit these
      `CLOUDFLARE_ACCOUNT_ID` (Manage Account → Account ID). Keep them out of
      repository secrets: those are readable by a workflow on any branch, which the
      two controls above do not cover.
-3. Prove the dry path above (no secrets needed), then dispatch once live from `main`, approve
-   production and run the live smoke. AI-9 holds the first live automated upload until this
-   operator setup is complete; the established authenticated-maintainer direct-upload
-   fallback above remains available for an approved, verified build.
+3. Prove the dry path above (no secrets needed), then let a merge to `main` deploy and run the
+   live smoke. This setup is done: the first automatic upload (`491cca03`, 2026-12-20) passed
+   the live smoke and the owner closed AI-9 the same day, with no required reviewer. The
+   established authenticated-maintainer direct-upload fallback above remains available for an
+   approved, verified build.
 
 Upgrade the pinned Wrangler as a single reviewed change spanning the workflow and
 this runbook. Keep the direct-upload notes below: they remain the fallback when
