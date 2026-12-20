@@ -54,7 +54,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    files out of the list and the search at once (another pinned copy then stands for a document)
    and removes their words at the walk it starts.
 6. **The webview sends no path.** Results carry opaque library ids and open through
-   `library_open`. An id opens only while its file is a library entry or inside a pinned folder.
+   `library_open`. An id opens only while its file is a library entry or really inside a pinned
+   folder (compared after links and junctions are resolved). Git's own files are read only when no
+   folder between the checkout's `.git` and the file is a link or junction.
    Titles, names and snippets reach the page through `textContent`.
 7. **Derived and disposable.** An index that cannot be opened, or one from another schema, is
    rebuilt. Damage found later is reported; turning the list off and on rebuilds it. A rebuild
@@ -112,6 +114,9 @@ changed file, because it writes a segment per commit.
 - A clone's files count by the time of its current commit, not of the last commit that changed each
   file. Of two clones that went separate ways, one that kept an older version of a file but committed
   something else later counts as newer for that file.
+- A file's version is taken when the file is read. A checkout that leaves a file as it was does not
+  read it again, so the file keeps the version of the commit it was read under, even after its
+  clone moves to a later commit.
 - Until the walk that unpinning starts has run, a document whose name and folders were taken from a
   copy in the unpinned folder is still found by those words; it is shown at its copy in a pinned
   folder.

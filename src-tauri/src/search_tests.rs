@@ -976,3 +976,103 @@ fn a_git_index_that_expands_too_far_is_not_used() {
         "one path past 4 KB"
     );
 }
+
+/// Make `link` a folder link (a junction on Windows) to `target`.
+fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+    }
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// A checkout's git folders are read only where they are: a link or junction inside `.git` could
+/// lead out of the pinned folder.
+#[test]
+fn git_files_behind_a_link_are_not_read() {
+    let world = World::new();
+    let repo = world.root().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, Some("2021-06-01T00:00:00Z"), &["init", "-q"]);
+    fs::write(repo.join("a.md"), "# A").unwrap();
+    git(&repo, Some("2021-06-01T00:00:00Z"), &["add", "a.md"]);
+    git(
+        &repo,
+        Some("2021-06-01T00:00:00Z"),
+        &["commit", "-qm", "one"],
+    );
+    assert!(head(&repo).is_some());
+    let away = world.dir.path().join("away");
+    fs::rename(repo.join(".git/objects"), &away).unwrap();
+    link_folder(&repo.join(".git/objects"), &away);
+    assert_eq!(
+        head(&repo),
+        None,
+        "the commit is read only inside the checkout"
+    );
+}
+
+/// A time far in the future in git's log must not overflow.
+#[test]
+fn a_checkout_time_at_the_end_of_time_does_not_overflow() {
+    let head = Head {
+        commit: 1_000,
+        moved: i64::MAX - 5,
+        hash: 20,
+    };
+    let repo = Arc::new(Repo {
+        root: PathBuf::from("nowhere"),
+        origin: "example.com/me/repo".into(),
+        head: Some(head),
+    });
+    let file = Found {
+        path: PathBuf::from("nowhere").join("a.md"),
+        size: 1,
+        modified: 5_000,
+        repo: Some(repo),
+    };
+    // No index to compare with: the file's own time.
+    assert_eq!(version(&file), 5_000);
+}
+
+/// Parsed indexes are kept within a budget, the least recently used dropped first.
+#[test]
+fn parsed_git_indexes_stay_within_their_budget() {
+    let world = World::new();
+    let cache = ParsedCache::default();
+    let mut roots = Vec::new();
+    for name in ["one", "two", "three"] {
+        let repo = world.root().join(name);
+        fs::create_dir(&repo).unwrap();
+        git(&repo, None, &["init", "-q"]);
+        fs::write(repo.join("readme.md"), "# R").unwrap();
+        git(&repo, None, &["add", "readme.md"]);
+        roots.push(repo);
+    }
+    // Room for two.
+    let budget = 2 * ("readme.md".len() + 64);
+    for root in &roots {
+        let staged = staged_in(&cache, budget, root, 20).unwrap();
+        assert!(staged.contains_key("readme.md"));
+    }
+    let kept = |cache: &ParsedCache| {
+        let mut kept: Vec<PathBuf> = cache.lock().unwrap().1.keys().cloned().collect();
+        kept.sort();
+        kept
+    };
+    let mut want = vec![roots[1].clone(), roots[2].clone()];
+    want.sort();
+    assert_eq!(kept(&cache), want, "the first was dropped");
+    // Using the second makes the third the oldest.
+    staged_in(&cache, budget, &roots[1], 20).unwrap();
+    staged_in(&cache, budget, &roots[0], 20).unwrap();
+    let mut want = vec![roots[0].clone(), roots[1].clone()];
+    want.sort();
+    assert_eq!(kept(&cache), want);
+}

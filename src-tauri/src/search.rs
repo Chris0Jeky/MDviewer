@@ -140,8 +140,6 @@ struct Repo {
     root: PathBuf,
     origin: String,
     head: Option<Head>,
-    /// What git's index says of its Markdown files; read when first needed.
-    staged: OnceLock<Option<Arc<Staged>>>,
 }
 
 enum Git {
@@ -157,7 +155,7 @@ fn git_text(path: &Path) -> String {
 
 /// Up to `limit` bytes of a git file from `offset`; `None` for a link or a missing file.
 fn git_bytes(path: &Path, offset: u64, limit: u64) -> Option<Vec<u8>> {
-    if !fs::symlink_metadata(path).ok()?.is_file() {
+    if !fs::symlink_metadata(path).ok()?.is_file() || linked_in_git(path) {
         return None;
     }
     let mut file = File::open(path).ok()?;
@@ -165,6 +163,27 @@ fn git_bytes(path: &Path, offset: u64, limit: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes).ok()?;
     Some(bytes)
+}
+
+/// Whether a folder on the way from the checkout's `.git` down to `path` is a link or a junction,
+/// which could lead out of the pinned folder. The checkout itself was reached without one.
+fn linked_in_git(path: &Path) -> bool {
+    // The `.git` file of a linked worktree, in the checkout itself.
+    if path.file_name().is_some_and(|name| name == ".git") {
+        return false;
+    }
+    for folder in path.ancestors().skip(1) {
+        match fs::symlink_metadata(folder) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+        if folder.file_name().is_some_and(|name| name == ".git") {
+            return false;
+        }
+    }
+    // Every git file is below a `.git` folder.
+    true
 }
 
 /// What git says about a checkout: when its current commit was made, and when the checkout last
@@ -211,27 +230,68 @@ const MAX_INDEX: u64 = 64 << 20;
 const MAX_PATH: usize = 4_096;
 const MAX_KEPT: usize = 16 << 20;
 
+/// Bytes of parsed indexes kept between files: a pinned folder of many large repositories must
+/// not hold them all at once. The least recently used go first.
+const STAGED_BUDGET: usize = 32 << 20;
+
+/// One parsed index: the file's size and time when read, its cost, and when it was last used.
+struct Parsed {
+    stamp: (u64, std::time::SystemTime),
+    cost: usize,
+    used: u64,
+    staged: Arc<Staged>,
+}
+
 /// The index of the checkout at `root`, read once for each version of the file: a run of change
 /// notices must not read it again for every file.
 fn staged(root: &Path, hash: usize) -> Option<Arc<Staged>> {
-    type Cache = Mutex<HashMap<PathBuf, (u64, std::time::SystemTime, Arc<Staged>)>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
+    static CACHE: OnceLock<ParsedCache> = OnceLock::new();
+    staged_in(
+        CACHE.get_or_init(Default::default),
+        STAGED_BUDGET,
+        root,
+        hash,
+    )
+}
+
+/// A clock for least recently used, and the parsed indexes by checkout.
+type ParsedCache = Mutex<(u64, HashMap<PathBuf, Parsed>)>;
+
+fn staged_in(cache: &ParsedCache, budget: usize, root: &Path, hash: usize) -> Option<Arc<Staged>> {
     let file = root.join(".git").join("index");
     let metadata = fs::symlink_metadata(&file).ok()?;
     let stamp = (metadata.len(), metadata.modified().ok()?);
-    let cache = CACHE.get_or_init(Default::default);
-    let known = cache.lock().ok()?.get(root).cloned();
-    if let Some((size, at, staged)) = known {
-        if (size, at) == stamp {
-            return Some(staged);
+    {
+        let mut cache = cache.lock().ok()?;
+        let (clock, parsed) = &mut *cache;
+        *clock += 1;
+        if let Some(known) = parsed.get_mut(root).filter(|known| known.stamp == stamp) {
+            known.used = *clock;
+            return Some(known.staged.clone());
         }
     }
     let staged = Arc::new(read_index(&git_bytes(&file, 0, MAX_INDEX)?, hash)?);
+    let cost = staged.keys().map(|name| name.len() + 64).sum::<usize>();
     let mut cache = cache.lock().ok()?;
-    if cache.len() >= 64 {
-        cache.clear();
+    let (clock, parsed) = &mut *cache;
+    parsed.remove(root);
+    while parsed.values().map(|known| known.cost).sum::<usize>() + cost > budget {
+        let Some(oldest) = parsed.iter().min_by_key(|(_, known)| known.used) else {
+            break;
+        };
+        let oldest = oldest.0.clone();
+        parsed.remove(&oldest);
     }
-    cache.insert(root.to_path_buf(), (stamp.0, stamp.1, staged.clone()));
+    let (stamp, used, kept) = (stamp, *clock, staged.clone());
+    parsed.insert(
+        root.to_path_buf(),
+        Parsed {
+            stamp,
+            cost,
+            used,
+            staged: kept,
+        },
+    );
     Some(staged)
 }
 
@@ -483,7 +543,6 @@ fn git(dir: &Path, marker_is_dir: bool) -> Git {
             root: dir.to_path_buf(),
             origin,
             head: head(dir),
-            staged: OnceLock::new(),
         })
     }))
 }
@@ -937,10 +996,10 @@ fn version(file: &Found) -> i64 {
         return at;
     };
     // Staged later than the last checkout: newer than its commit.
-    if file.modified > head.moved + CHECKOUT_SLACK {
+    if file.modified > head.moved.saturating_add(CHECKOUT_SLACK) {
         return at;
     }
-    let staged = repo.staged.get_or_init(|| staged(&repo.root, head.hash));
+    let staged = staged(&repo.root, head.hash);
     let inside = file.path.strip_prefix(&repo.root).ok().map(|inside| {
         let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
         parts.join("/")

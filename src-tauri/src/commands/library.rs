@@ -44,8 +44,8 @@ impl Library {
         self.ids.path(id).map(Path::to_path_buf)
     }
     /// The path of an id the reader can still reach: a library entry, or a file inside a pinned
-    /// project. Ids live as long as the app, so the files of an unpinned folder that a panel
-    /// listed would otherwise stay openable.
+    /// project, where it really is now. Ids live as long as the app, so the files of an unpinned
+    /// folder that a panel listed would otherwise stay openable.
     pub(crate) fn reachable(&self, id: &str) -> Option<PathBuf> {
         let path = self.ids.path(id)?;
         let store = &self.store;
@@ -54,11 +54,17 @@ impl Library {
             .into_iter()
             .flatten()
             .any(|entry| library::seen_key(&entry.path) == key);
-        let inside = store
-            .projects
-            .iter()
-            .any(|project| Path::new(&key).starts_with(library::seen_key(&project.path)));
-        (entry || inside).then(|| path.to_path_buf())
+        // A folder of a project replaced by a link or junction since it was listed must not
+        // lead outside: compare where the path really is.
+        let inside = || {
+            let real = std::fs::canonicalize(path).ok()?;
+            let inside = store.projects.iter().any(|project| {
+                Path::new(&key).starts_with(library::seen_key(&project.path))
+                    && std::fs::canonicalize(&project.path).is_ok_and(|root| real.starts_with(root))
+            });
+            inside.then_some(())
+        };
+        (entry || inside().is_some()).then(|| path.to_path_buf())
     }
     fn persist(&self) -> bool {
         match &self.file {
@@ -706,6 +712,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
         let (inside, recent) = (project.join("docs").join("a.md"), dir.path().join("b.md"));
+        fs_write(&inside, "# A");
         let mut library = Library::load(None);
         assert!(library.store.pin_project(&project, 1));
         library.store.opened(&recent, 1);
@@ -718,6 +725,36 @@ mod tests {
         assert_eq!(library.reachable(&ids[1]), Some(recent));
         assert_eq!(library.reachable(&ids[2]), None);
         assert_eq!(library.reachable("l999"), None);
+    }
+
+    /// Issue #414: an id checks where its file really is when it is opened. A listed folder
+    /// replaced by a link or junction to a folder outside the project does not open.
+    #[test]
+    fn a_listed_folder_replaced_by_a_link_does_not_open_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let file = project.join("docs").join("a.md");
+        fs_write(&file, "# Inside");
+        fs_write(&dir.path().join("outside").join("a.md"), "# Outside");
+        let mut library = Library::load(None);
+        assert!(library.store.pin_project(&project, 1));
+        let id = library.ids.id(&file);
+        assert_eq!(library.reachable(&id), Some(file.clone()));
+        std::fs::remove_dir_all(project.join("docs")).unwrap();
+        let (link, target) = (project.join("docs"), dir.path().join("outside"));
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .args([&link, &target])
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+        }
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(file.exists(), "the old path now leads outside");
+        assert_eq!(library.reachable(&id), None);
     }
 
     fn fs_write(path: &Path, text: &str) {
