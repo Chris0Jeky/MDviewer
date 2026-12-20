@@ -35,8 +35,8 @@ follow-ups (#254) closed via #378 and #398.
 readable view derived on the device. D0 to D4 and the D6 readability pass are merged on main, and JSON,
 JSON Lines, YAML, TOML, CSV, TSV and plain text open as readable views; D5 (copy) is merged (#316). D7 `.html` is
 merged (#347); D7 source code and `.diff`/`.patch` views merged (#400); D7 XML and `.srt`/`.vtt`
-subtitles merged (#403); D7 notebooks are in review (PR #404), D7 config files (`.env`/`.ini`/`.properties`/`.conf`)
-are in review after it, and the remaining D7 kinds (`.svg`/raster images) and D8 containers are not merged yet.
+subtitles merged (#403); D7 notebooks merged (#404); D7 config files (`.env`/`.ini`/`.properties`/`.conf`)
+are in review (PR #419), and the remaining D7 kinds (`.svg`/raster images) and D8 containers are not merged yet.
 
 [PDF workbench](design/PDF_WORKBENCH.md) (owner direction, 2026-11-13; contract
 [complete push](design/2026-11-13-complete-push.md), track P): P0 design and engine decision merged
@@ -49,7 +49,7 @@ W3 following the file (#357), W4 granted folders (#359) and W5 library/session p
 `main`; the W2b default flip is not started. Also merged: local HTML pages (D7 `.html` #347),
 D7 source code and `.diff`/`.patch` (#400), D7 XML and `.srt`/`.vtt` subtitles (#403), owner bugs #334/#335 (#345),
 actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace recovery #328, native window background
-#304 and the e2e Playwright lock #362. Not in the app yet: D7 notebooks (PR #404 in review), D7 config files (in review after #404),
+#304 and the e2e Playwright lock #362. Not in the app yet: D7 config files (PR #419 in review),
 `.svg`/raster images, D8 containers, W2b, the context-aware weight table and PDF editing. Resume order:
 `ORCHESTRATOR.md` current checkpoint.
 
@@ -218,8 +218,8 @@ export paths.
   module [#289](https://github.com/Chris0Jeky/MDviewer/pull/289) is merged; the D5 webview copy menu
   and Save readable view as Markdown [#299](https://github.com/Chris0Jeky/MDviewer/issues/299) are merged. Those
   follow-up issues (#276, #277, #278, #282, #291, #292, #296) are closed. D7 `.html` merged (#347); D7 source code
-  and `.diff`/`.patch` merged (#400); D7 XML and `.srt`/`.vtt` subtitles merged (#403); D7 notebooks are in review
-  (PR #404), D7 config files are in review after it; the remaining D7 kinds and D8 containers are not started.
+  and `.diff`/`.patch` merged (#400); D7 XML and `.srt`/`.vtt` subtitles merged (#403); D7 notebooks merged
+  (#404); D7 config files are in review (PR #419); the remaining D7 kinds and D8 containers are not started.
 - **Merged (2026-11-12): S9 performance and polish.** Part 1 (tab switch back in about 50 ms, one sanitizer
   pass for code blocks) [#294](https://github.com/Chris0Jeky/MDviewer/pull/294) is merged. The polish pass
   [#298](https://github.com/Chris0Jeky/MDviewer/pull/298) is merged. Part 2
