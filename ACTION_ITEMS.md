@@ -583,8 +583,9 @@ says when a delegated item closes.
 
 - **AI-9 — Harden the `production` environment before the first live automated deploy** — DONE
   2026-12-20. The owner confirmed in chat that `production` is set up (main only, the owner as required
-  reviewer, the two Cloudflare secrets). Every merge to `main` now deploys (#445), and each upload waits
-  for that approval.
+  reviewer, the two Cloudflare secrets). Every merge to `main` now deploys (#445). Observed on the first
+  one, Deploy run 50672511599 for `4b02379`: the upload ran 19 s after its tests passed and GitHub
+  recorded no approval, so a required reviewer was not in effect then.
 
 - **#169 (signing box) — Code-signing and distribution policy** — DECIDED 2026-12-20. The owner chose to
   ship 1.0 unsigned: the release notes document the SmartScreen unknown-publisher prompt, and signing is
