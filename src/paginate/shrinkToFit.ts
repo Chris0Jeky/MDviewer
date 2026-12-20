@@ -38,6 +38,64 @@ export const SPLITTABLE_SELECTOR = "pre, .shiki, figure.code-figure, table, bloc
 
 /** Rounding slack: a block this close to the page height still fits it. */
 const FIT_TOLERANCE_PX = 2;
+/** Display math: KaTeX's block, which spans the column while its equation cannot wrap. */
+const DISPLAY_MATH_SELECTOR = ".katex-display";
+
+/**
+ * Display math wider than the column is zoomed to the column width before layout. An
+ * equation cannot wrap the way code or a table does, and its block spans the column, so an
+ * over-wide one otherwise scrolls sideways in the preview and is clipped off the sheet in
+ * print. `zoom`, as in Tier 3, so the fragmenter sees the smaller height too. There is no
+ * floor: a smaller equation is still whole, a clipped one is not. Runs before heights are
+ * recorded, so the later tiers measure the fitted block.
+ *
+ * The parsed source is detached, so nothing has asked for KaTeX's web fonts yet and
+ * `document.fonts.ready` (awaited before pagination) resolves without them; a probe measured
+ * then uses narrower fallback glyphs. The probes are laid out first, which requests the fonts
+ * these equations use, and measured only once those have loaded.
+ */
+export async function fitWideMath(content: ParentNode, area: PageArea): Promise<void> {
+  const blocks = Array.from(content.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR)).filter(
+    (el) => !el.parentElement?.closest(DISPLAY_MATH_SELECTOR),
+  );
+  if (blocks.length === 0) return;
+  const { probes, detach } = attachProbes(blocks, area);
+  let scales: number[];
+  try {
+    for (const { probe } of probes) probe.getBoundingClientRect();
+    if (typeof document.fonts?.ready?.then === "function") await document.fonts.ready.catch(() => undefined);
+    scales = probes.map(({ probe }) => fittedMathScale(probe));
+  } finally {
+    detach();
+  }
+  blocks.forEach((el, index) => {
+    const scale = scales[index]!;
+    if (scale >= 1) return;
+    el.style.zoom = String(scale);
+    el.setAttribute(ATTRS.mathFit, scale.toFixed(3));
+  });
+}
+
+/**
+ * The zoom that fits a laid-out display-math probe to its column, or 1 when it already fits.
+ * Glyph advances do not shrink linearly at small effective sizes (an equation at a quarter
+ * scale is set in ~4 px type), so the first ratio is checked at the applied zoom and refined
+ * until the zoomed equation fits. Scales are rounded down, so rounding never overflows.
+ */
+function fittedMathScale(probe: HTMLElement): number {
+  const box = probe.clientWidth;
+  if (!(box > 0) || probe.scrollWidth <= box + FIT_TOLERANCE_PX) return 1;
+  let scale = Math.floor((box / probe.scrollWidth) * 1000) / 1000;
+  for (let attempt = 0; attempt < 6 && scale > 0.001; attempt++) {
+    probe.style.zoom = String(scale);
+    // Both widths are in the probe's zoomed coordinates; the overflow in page pixels is their
+    // difference times the scale.
+    const over = probe.scrollWidth - probe.clientWidth;
+    if (over * scale <= 1) break;
+    scale = Math.floor(scale * (probe.clientWidth / probe.scrollWidth) * 1000) / 1000;
+  }
+  return Math.max(scale, 0.001);
+}
 
 /**
  * Record each outermost keep-whole block's natural height as `data-mdv-source-height`.
@@ -114,6 +172,25 @@ function measureInContext(
   area: PageArea,
 ): Array<{ height: number; lead: number }> {
   if (blocks.length === 0) return [];
+  const { probes, detach } = attachProbes(blocks, area);
+  try {
+    return probes.map(({ probe, first }) => {
+      const rect = probe.getBoundingClientRect();
+      return { height: rect.height, lead: first ? rect.top - first.getBoundingClientRect().top : 0 };
+    });
+  } finally {
+    detach();
+  }
+}
+
+/**
+ * Attach in-context probes of `blocks` (see measureInContext) to one hidden host at the
+ * printable width; `detach` removes them. `first` is the first keep-with-next heading above.
+ */
+function attachProbes(
+  blocks: HTMLElement[],
+  area: PageArea,
+): { probes: Array<{ probe: HTMLElement; first: HTMLElement | undefined }>; detach: () => void } {
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.setAttribute("data-mdv-measure", ""); // print.css sizes wide tables here as on the sheet
@@ -142,14 +219,7 @@ function measureInContext(
     return { probe, first: wrapped ? headings[0] : undefined };
   });
   document.body.appendChild(host);
-  try {
-    return probes.map(({ probe, first }) => {
-      const rect = probe.getBoundingClientRect();
-      return { height: rect.height, lead: first ? rect.top - first.getBoundingClientRect().top : 0 };
-    });
-  } finally {
-    host.remove();
-  }
+  return { probes, detach: () => host.remove() };
 }
 
 /** `data-shrunk` -> `shrunk` (dataset key form), derived from the canonical attr name. */

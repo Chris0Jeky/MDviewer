@@ -279,6 +279,45 @@ function unzoomShrunkBlocks(sheet: HTMLElement): void {
   }
 }
 
+/**
+ * Display math zoomed to the column (`fitWideMath`) meets the same html2canvas `zoom` defect as
+ * a Tier 3 block, but unlike Tier 3 it has content after it on the page. So the block keeps the
+ * footprint the preview lays out (its zoomed height, margins and padding) and only its equation
+ * is drawn as the equivalent scale transform; nothing after it moves.
+ */
+function unzoomFittedMath(sheet: HTMLElement): void {
+  for (const block of sheet.querySelectorAll<HTMLElement>(`[${ATTRS.mathFit}]`)) {
+    const zoom = Number(block.style.zoom);
+    const equation = block.firstElementChild as HTMLElement | null;
+    if (!(zoom > 0) || zoom === 1 || !equation) continue;
+    const view = block.ownerDocument.defaultView!;
+    const footprint = block.getBoundingClientRect();
+    const drawn = equation.getBoundingClientRect();
+    // Computed lengths are the unzoomed values; the zoomed block lays them out times `zoom`.
+    const style = view.getComputedStyle(block);
+    const zoomed = (value: string): string => `${(parseFloat(value) || 0) * zoom}px`;
+    const box = {
+      "margin-top": zoomed(style.marginTop),
+      "margin-bottom": zoomed(style.marginBottom),
+      "padding-top": zoomed(style.paddingTop),
+      "padding-bottom": zoomed(style.paddingBottom),
+    };
+    block.style.removeProperty("zoom");
+    for (const [property, value] of Object.entries(box)) block.style.setProperty(property, value, "important");
+    block.style.setProperty("box-sizing", "border-box", "important");
+    block.style.setProperty("height", `${footprint.height}px`, "important");
+    block.style.setProperty("overflow", "visible", "important");
+    equation.style.setProperty("width", `${drawn.width / zoom}px`, "important");
+    equation.style.setProperty("max-width", "none", "important");
+    equation.style.setProperty("transform-origin", "0 0", "important");
+    equation.style.setProperty("transform", `scale(${zoom})`, "important");
+    const scaled = equation.getBoundingClientRect();
+    const dx = drawn.left - scaled.left;
+    const dy = drawn.top - scaled.top;
+    equation.style.setProperty("transform", `translate(${dx}px, ${dy}px) scale(${zoom})`, "important");
+  }
+}
+
 async function capturePage(page: HTMLElement, scale: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
   signal.throwIfAborted();
   const container = page.ownerDocument.createElement("div");
@@ -321,6 +360,7 @@ async function capturePage(page: HTMLElement, scale: number, signal: AbortSignal
         await waitForClonedFonts(cloneDocument, Date.now() + 10_000, signal);
         // Measures settled geometry, so it runs once the fonts have loaded.
         unzoomShrunkBlocks(sheet);
+        unzoomFittedMath(sheet);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
         prepared = true;

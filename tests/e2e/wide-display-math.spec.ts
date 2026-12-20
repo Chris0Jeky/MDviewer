@@ -1,0 +1,131 @@
+import { test, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
+import { readRasterPdf } from "../helpers/rasterPdf";
+
+/**
+ * Display math cannot wrap, and its block spans the column, so an equation wider than the page
+ * used to pass the pagination audit (which checks a block's left edge and bottom) while its
+ * content ran past the right edge: a scrollbar in the preview and a clipped equation in print.
+ * Wide display math is now zoomed to the column width before layout, as Tier 3 zooms an
+ * over-tall code block onto one page, so nothing is clipped and the text after it follows.
+ */
+// About twice the column width at the default A4 page and 11 pt type.
+const terms = Array.from({ length: 35 }, (_, i) => `a_{${i + 1}}`).join(" + ");
+const DOC = [
+  "# Wide equation",
+  "",
+  "Before the equation.",
+  "",
+  "$$",
+  `S = ${terms}`,
+  "$$",
+  "",
+  "After the equation.",
+  "",
+  "$$",
+  "E = mc^2",
+  "$$",
+  "",
+].join("\n");
+
+test("a display equation twice the page width is fitted to the column, not clipped", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, DOC, "wide-math.md");
+  await waitForPagination(page);
+
+  const blocks = await page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>("#paged-output .katex-display")).map((block) => {
+      const column = block.closest(".pagedjs_page_content")!.getBoundingClientRect();
+      const content = block.querySelector<HTMLElement>(".katex")!.getBoundingClientRect();
+      return {
+        overflow: block.scrollWidth - block.clientWidth,
+        right: content.right - column.right,
+        width: content.width,
+        columnWidth: column.width,
+        zoom: block.style.zoom,
+      };
+    }),
+  );
+  expect(blocks).toHaveLength(2);
+  const [wide, short] = blocks;
+  // The equation really is wider than the page before fitting (it fills the column after).
+  expect(wide!.width).toBeGreaterThan(wide!.columnWidth * 0.9);
+  expect(wide!.overflow).toBeLessThanOrEqual(2);
+  expect(wide!.right).toBeLessThanOrEqual(2);
+  expect(Number(wide!.zoom)).toBeLessThan(1);
+  // An equation that fits is left alone.
+  expect(short!.zoom).toBe("");
+  expect(short!.overflow).toBeLessThanOrEqual(2);
+
+  // The paragraph after the fitted equation is still laid out below it, on the page.
+  const after = page.locator("#paged-output p", { hasText: "After the equation." });
+  await expect(after).toHaveCount(1);
+});
+
+/** Fractions of a sheet a painted edge may move between the preview and the raster PDF. */
+const EDGE_TOLERANCE = 0.01;
+
+/** Ink extents in a PNG: the horizontal span within a band of rows, or the first inked row in a band. */
+async function inkIn(page: Page, png: Buffer, band: { v0: number; v1: number }): Promise<{ left: number; right: number; top: number }> {
+  return page.evaluate(async ({ data, band }) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const y0 = Math.floor(band.v0 * canvas.height);
+    const y1 = Math.ceil(band.v1 * canvas.height);
+    const pixels = context.getImageData(0, y0, canvas.width, y1 - y0).data;
+    let left = canvas.width;
+    let right = -1;
+    let top = -1;
+    for (let y = 0; y < y1 - y0; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        const i = (y * canvas.width + x) * 4;
+        if (pixels[i]! + pixels[i + 1]! + pixels[i + 2]! >= 450) continue;
+        if (top < 0) top = y;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+      }
+    }
+    return { left: left / canvas.width, right: (right + 1) / canvas.width, top: (y0 + top) / canvas.height };
+  }, { data: `data:image/png;base64,${png.toString("base64")}`, band });
+}
+
+test("Download PDF draws a fitted equation as wide as the preview and keeps the text after it in place", async ({ page }) => {
+  // html2canvas misplaces glyphs inside a zoomed element (#258): the fitted equation was drawn
+  // at about half the column with overlapping glyphs until the capture swapped its zoom for a
+  // scale transform while keeping the block's footprint.
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, DOC, "wide-math.md");
+  await waitForPagination(page);
+
+  const bands = await page.evaluate(() => {
+    const sheet = document.querySelector(".pagedjs_page")!.getBoundingClientRect();
+    const v = (rect: DOMRect) => ({ v0: (rect.top - sheet.top) / sheet.height, v1: (rect.bottom - sheet.top) / sheet.height });
+    const math = document.querySelector<HTMLElement>("#paged-output [data-mdv-math-fit] .katex")!.getBoundingClientRect();
+    const after = Array.from(document.querySelectorAll("#paged-output p")).find((p) => p.textContent === "After the equation.")!;
+    return { math: v(math), after: v(after.getBoundingClientRect()) };
+  });
+  const preview = await page.locator(".pagedjs_page").first().screenshot();
+
+  const downloading = page.waitForEvent("download", { timeout: 200_000 });
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const path = test.info().outputPath("wide-math.pdf");
+  await (await downloading).saveAs(path);
+  const raster = readRasterPdf(await readFile(path))[0]!.png;
+
+  const [mathPreview, mathRaster] = await Promise.all([inkIn(page, preview, bands.math), inkIn(page, raster, bands.math)]);
+  expect(mathPreview.right - mathPreview.left, "the preview draws the fitted equation across the column").toBeGreaterThan(0.6);
+  expect(Math.abs(mathRaster.left - mathPreview.left), "left edge of the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
+  expect(Math.abs(mathRaster.right - mathPreview.right), "right edge of the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
+
+  const [afterPreview, afterRaster] = await Promise.all([inkIn(page, preview, bands.after), inkIn(page, raster, bands.after)]);
+  expect(Math.abs(afterRaster.top - afterPreview.top), "the paragraph after the equation").toBeLessThanOrEqual(EDGE_TOLERANCE);
+});

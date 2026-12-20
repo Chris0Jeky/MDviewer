@@ -105,6 +105,7 @@ export const ATTRS = {
   appTheme: "data-app-theme", // on <html>: light | dark | sepia
   codeTheme: "data-code-theme", // on .doc: active Shiki theme family
   shrunk: "data-shrunk", // on a shrink-to-fit block: the applied scale
+  mathFit: "data-mdv-math-fit", // on display math zoomed to the column width: the applied scale
   atomicSourceHeight: "data-mdv-source-height", // pristine pre/table height before Paged.js splits it
   viewMode: "data-view-mode", // on #workspace: editor | split | preview
   highlightState: "data-highlight", // on #editor-pane: on | off (syntax backdrop active?)

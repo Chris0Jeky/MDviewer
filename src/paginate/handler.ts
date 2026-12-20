@@ -15,7 +15,7 @@
  */
 
 import type { PageArea } from "./measure";
-import { markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
+import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
 import { PAGEDJS, CLASSES } from "../app/dom";
 
 /** Set by registerHandlersOnce: how the handler reads the current printable area. */
@@ -74,10 +74,11 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           restoreDisplayedElements(content);
         }
 
-        /** Pre-layout: measure in context, then Tier 3 shrink and Tier 4 split marking. */
-        afterParsed(parsed: ParentNode): void {
+        /** Pre-layout: fit wide math, measure in context, then Tier 3 shrink and Tier 4 split marking. */
+        async afterParsed(parsed: ParentNode): Promise<void> {
           if (areaProvider) {
             const area = areaProvider();
+            await fitWideMath(parsed, area);
             recordSourceHeights(parsed, area);
             shrinkToFit(parsed, area);
             markOverTallSplittable(parsed, area);
