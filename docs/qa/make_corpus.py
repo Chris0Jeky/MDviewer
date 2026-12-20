@@ -8,7 +8,8 @@ def w(name, text, crlf=False, bom=False):
     data = text.replace('\n', '\r\n') if crlf else text
     b = data.encode('utf-8')
     if bom: b = b'\xef\xbb\xbf' + b
-    open(os.path.join(out, name), 'wb').write(b)
+    with open(os.path.join(out, name), 'wb') as f:
+        f.write(b)
 verbs = ['Wire', 'Test', 'Document', 'Refactor', 'Measure', 'Review', 'Ship', 'Audit', 'Port', 'Draft']
 nouns = ['the parser', 'session restore', 'the export path', 'library scan', 'the watcher', 'focus order',
          'the toolbar', 'CSV preview', 'theme tokens', 'the installer', 'print CSS', 'undo stack']
