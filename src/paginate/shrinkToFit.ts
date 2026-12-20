@@ -256,9 +256,13 @@ const headingLead = new WeakMap<HTMLElement, number>();
 export function shrinkToFit(content: ParentNode, area: PageArea): void {
   const candidates = content.querySelectorAll<HTMLElement>(SHRINK_SELECTOR);
   for (const el of candidates) {
-    const naturalHeight = recordedHeight(el) ?? measureInContext([el], area)[0]!.height;
-    // Leave a 2px safety gap so rounding never pushes the scaled block over.
-    const room = area.heightPx - 2 - (headingLead.get(el) ?? 0);
+    const nested = el.parentElement?.closest(ATOMIC_SELECTOR) != null;
+    const measured = recordedHeight(el) === null || nested ? measureInContext([el], area)[0]! : null;
+    const naturalHeight = recordedHeight(el) ?? measured!.height;
+    // Leave a 2px safety gap so rounding never pushes the scaled block over. A block nested in
+    // another keep-whole block (a listing in a quote) shares its page with that block's padding
+    // and border, which the fragmenter must fit too (#434).
+    const room = area.heightPx - 2 - (headingLead.get(el) ?? 0) - (nested ? measured!.chrome : 0);
     const scale = room / naturalHeight;
 
     // Shrink a block that does not fit the page room left under its keep-with-next
@@ -291,6 +295,24 @@ export function markOverTallSplittable(content: ParentNode, area: PageArea): voi
   }
 }
 
+/**
+ * The vertical padding and border of the keep-whole blocks a laid-out probe sits in, up to the
+ * outermost one (0 for a block that is not nested). They lay out on the probe's page with it.
+ */
+function atomicChrome(probe: HTMLElement): number {
+  const shells: HTMLElement[] = [];
+  for (let shell = probe.parentElement; shell; shell = shell.parentElement) shells.push(shell);
+  const outermost = shells.map((shell) => shell.matches(ATOMIC_SELECTOR)).lastIndexOf(true);
+  let chrome = 0;
+  for (const shell of shells.slice(0, outermost + 1)) {
+    const style = getComputedStyle(shell);
+    for (const value of [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]) {
+      chrome += parseFloat(value) || 0;
+    }
+  }
+  return chrome;
+}
+
 function recordedHeight(el: HTMLElement): number | null {
   const value = Number(el.getAttribute(ATTRS.atomicSourceHeight));
   return Number.isFinite(value) && value > 0 ? value : null;
@@ -305,13 +327,13 @@ function recordedHeight(el: HTMLElement): number | null {
 function measureInContext(
   blocks: HTMLElement[],
   area: PageArea,
-): Array<{ height: number; lead: number }> {
+): Array<{ height: number; lead: number; chrome: number }> {
   if (blocks.length === 0) return [];
   const { probes, detach } = attachProbes(blocks, area);
   try {
     return probes.map(({ probe, first }) => {
       const rect = probe.getBoundingClientRect();
-      return { height: rect.height, lead: first ? rect.top - first.getBoundingClientRect().top : 0 };
+      return { height: rect.height, lead: first ? rect.top - first.getBoundingClientRect().top : 0, chrome: atomicChrome(probe) };
     });
   } finally {
     detach();
