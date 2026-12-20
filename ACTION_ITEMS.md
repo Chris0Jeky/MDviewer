@@ -46,7 +46,9 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
   decided **1.0 ships unsigned** (#169 signing). Crash recovery R3
   ([#446](https://github.com/Chris0Jeky/MDviewer/pull/446)) passed two independent reviews and merged as `4b02379`; no
   Windows release is cut with R3 unless R4 (restore) is in it. The inbox question on search by meaning was
-  answered **"Start it now"** in chat; the agent-hq decision record still needs that answer (this list is
+  answered in chat: **measure word search first; search by meaning may start in parallel** (lighter setup and
+  licence terms first, optional, off by default; nothing from it ships before the word-search measurements). The
+  agent-hq decision record still needs that answer (this list is
   generated from it). **OPEN owner items: AI-14** (create the QA account; until then no native check runs on
   your own account). Delegated, not accepted: as below.
 - **2026-12-20 (release workflow)** — the 1.0 preparation
