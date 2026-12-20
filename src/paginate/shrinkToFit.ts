@@ -167,8 +167,14 @@ function fittedMathScale(probe: HTMLElement): number {
   for (let attempt = 0; attempt < 8 && scale > MIN_MATH_SCALE && !fits(); attempt++) {
     const ink = inkExtent(probe)!;
     const box = probe.getBoundingClientRect();
-    // Shrink the drawn width onto the block; a tag clash alone steps down 2%.
-    const ratio = Math.min(0.98, box.width / Math.max(ink.right - box.left, 1));
+    // Shrink the drawn width exactly onto the block (as near a fit as the 1:1000 zoom grain
+    // allows, so the equation still spans its column), or the overflow onto the box; a tag
+    // clash alone steps down 2%.
+    const tagged = probe.querySelector(MATH_TAG) !== null;
+    const overflow = probe.scrollWidth - probe.clientWidth > (tagged ? STRUCTURAL_OVERFLOW_PX : 0);
+    const ratio = ink.right > box.right + 0.5
+      ? box.width / (ink.right - box.left)
+      : overflow ? probe.clientWidth / probe.scrollWidth : 0.98;
     scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * ratio * 1000) / 1000);
   }
   while (scale > MIN_MATH_SCALE && !fits()) scale = Math.max(MIN_MATH_SCALE, Math.floor(scale * 0.98 * 1000) / 1000);
