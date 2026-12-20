@@ -86,6 +86,22 @@ describe("auditPagination", () => {
       auditPagination(source, html(twice + page('<p data-ref="9">x</p>') + twice))?.problem,
     ).toBe("content repeats on page 3");
   });
+
+  it("accepts a tight list item carried with no text of its own across split code", () => {
+    // markdown-it renders `1. Create the file:` + fence + `Save it.` with no blank lines as one li
+    // around the pre; a Tier 4 split clones the li onto every page the code crosses.
+    const source = html(
+      '<ol data-ref="1"><li data-ref="2">Create the file:<pre data-ref="3" data-mdv-atomic-id="atomic-1">' +
+        '<code data-ref="4">L1\nL2\nL3</code></pre>\nSave it.</li></ol>',
+    );
+    const item = (inner: string): string => page(`<ol data-ref="1"><li data-ref="2">${inner}</li></ol>`);
+    const host = html(
+      item('Create the file:<pre data-ref="3"><code data-ref="4">L1</code></pre>') +
+        item('<pre data-ref="3"><code data-ref="4">L2</code></pre>') +
+        item('<pre data-ref="3"><code data-ref="4">L3</code></pre>\nSave it.'),
+    );
+    expect(auditPagination(source, host)).toBeNull();
+  });
 });
 
 describe("auditPagination and collapsed content", () => {
