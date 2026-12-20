@@ -1,4 +1,5 @@
-import { test as base, expect, type FileChooser, type Page } from "@playwright/test";
+import { expect, type FileChooser, type Page } from "@playwright/test";
+import { test as base } from "../helpers/firefoxWarmUp";
 
 interface Audit { requests: string[]; external: string[]; errors: string[]; allowedCsp: string[] }
 interface BrowserEvidence {

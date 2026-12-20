@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 import { loadFilesIntoApp } from "../helpers/pagedDom";
 
 // The first lazy Mermaid request is the deterministic preparation gate. A PWA

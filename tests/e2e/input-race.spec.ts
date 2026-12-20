@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../helpers/firefoxWarmUp";
 
 test("late file reads preserve the newer editor's focus, selection and native undo", async ({ page }) => {
   await page.goto("/");
