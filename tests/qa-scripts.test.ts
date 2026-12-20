@@ -78,6 +78,17 @@ describe("Windows QA scripts", () => {
     expect(text).toContain("Get-QaReparsePoint $work");
     expect(text).toContain("Get-QaReparsePoint $path");
     expect(text).toContain("Get-QaReparsePoint (Doc $name)");
+    // Fixtures are checked before the copy and the copies before any is opened.
+    const source = text.indexOf("Get-StagingProblem $source");
+    const copy = text.indexOf("Copy-Item -LiteralPath $source");
+    const copies = text.indexOf("Get-StagingProblem $work");
+    const firstCheck = text.indexOf("Invoke-Check \"writeback");
+    expect(source).toBeGreaterThan(0);
+    expect(copy).toBeGreaterThan(source);
+    expect(copies).toBeGreaterThan(copy);
+    expect(firstCheck).toBeGreaterThan(copies);
+    // A linked work folder found mid-run exits 6, not an escaped error (exit 1).
+    expect(text).not.toMatch(/throw 'REPARSE_POINT/);
     // Every delete names its path literally ($work can hold wildcard characters).
     expect(text).not.toMatch(/Remove-Item(?! -LiteralPath)/);
     expect(text).not.toMatch(/Copy-Item(?! -LiteralPath)/);

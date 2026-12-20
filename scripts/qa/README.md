@@ -27,8 +27,9 @@ Rules these scripts follow, and any new one must:
   from the signed-in account, never from environment variables, so a spoofed environment cannot
   pass the guard. Anywhere else it exits 5 (`NOT_QA_ACCOUNT`) without launching anything. **Agents never create, copy or edit that file**; only the owner does, in the
   QA account (AI-14). None of these scripts moves, copies or deletes the owner's app data.
-- Every script that launches the app or deletes anything sets `$ErrorActionPreference = 'Stop'`
-  and runs the account guard as its first statement. A guard that cannot load or run refuses too (exit 5), so nothing launches, is read or
+- Every script that launches the app or deletes anything (`run-all.ps1` and the three check
+  scripts; not `test-qa-account.ps1`, which tests the guard on an account without the marker) sets
+  `$ErrorActionPreference = 'Stop'` and runs the account guard as its first statement. A guard that cannot load or run refuses too (exit 5), so nothing launches, is read or
   is deleted; `run-all.ps1` checks the account before it even looks for leftover backups.
 - Each check script exits 1 (`CHECK_FAILED`, naming what failed) when an expectation is false, the
   file changed, an error stopped it, or the window stayed open after the check (it is then
@@ -36,7 +37,10 @@ Rules these scripts follow, and any new one must:
 - Before any delete, `run-all.ps1` refuses a path that is, or sits under, a junction or symbolic
   link (`Get-QaReparsePoint`): a junction from a QA folder to the owner's would make the delete
   follow it. Deletes name their paths literally, and the temp work folder is removed with
-  `[IO.Directory]::Delete`, which never follows a link inside it.
+  `[IO.Directory]::Delete`, which never follows a link inside it. Every fixture is checked
+  (`Get-StagingProblem`) before it is copied, and the copies once more before any is opened: a link
+  or folder among them, or a work folder behind a link, exits 6 (`REPARSE_POINT`) with no fixture
+  opened, whether found before the run or mid-run.
 - Extra arguments to `run-all.ps1` name more fixtures to open: plain file names of ordinary files
   inside `native-check/` only, never paths, junctions or links. Anything else fails that check.
 - `run-all.ps1` exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed

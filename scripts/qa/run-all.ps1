@@ -7,8 +7,8 @@ param([string]$Exe)
 # Exit codes: 0 every check passed and QA state was cleared; 1 the run itself failed (an error
 # escaped, or the temp work folder could not be removed); 3 an mdviewer is running; 4 an older
 # version of this script left the owner's state in the temp folder; 5 not the QA account; 6 QA
-# state could not be cleared (or the app stayed open, or a folder to clean is behind a junction or
-# link); 7 a check failed or skipped.
+# state could not be cleared (or the app stayed open, or a folder to clean or a fixture is a
+# junction or link, or behind one); 7 a check failed or skipped.
 $ErrorActionPreference = 'Stop'
 # The account guard runs before anything else, the leftover-backup check included. If it cannot
 # even load or run, that refuses too (exit 5): nothing is read, launched or deleted.
@@ -76,6 +76,18 @@ function Remove-WorkFolder {
   return $true
 }
 function Doc($n) { return (Join-Path $work $n) }
+# The first problem in a fixture folder, or $null: the folder or any part above it is a junction or
+# link, or an entry in it is a link or a folder (the fixtures are plain files).
+function Get-StagingProblem([string]$Folder) {
+  $reparse = Get-QaReparsePoint $Folder
+  if ($reparse) { return "$reparse is a junction or link" }
+  foreach ($entry in [IO.Directory]::GetFileSystemEntries($Folder)) {
+    $reparse = Get-QaReparsePoint $entry
+    if ($reparse) { return "$reparse is a junction or link" }
+    if ([IO.Directory]::Exists($entry)) { return "$entry is a folder, not a fixture file" }
+  }
+  return $null
+}
 # Checked before the run starts, so nothing is launched or deleted under a link (exit 6).
 $reparse = Get-QaReparsePoint $work
 if ($reparse) { 'REPARSE_POINT'; "Refused: $reparse is a junction or link, so the temp work folder under it is not used or deleted."; exit 6 }
@@ -96,32 +108,43 @@ function Invoke-DataCheck([string]$Name, [string[]]$Expect) {
 
 $exitCode = 0
 try {
-  if (-not (Remove-WorkFolder)) { throw 'REPARSE_POINT: the temp work folder is now behind a junction or link' }
-  New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
-  Copy-Item -LiteralPath (Join-Path $S 'native-check') -Destination $work -Recurse
-  foreach ($name in 'lf.md', 'crlf.md', 'run-card.md') {
-    Invoke-Check "writeback $name" 'writeback-check.ps1' @{ Exe = $Exe; Doc = (Doc $name) }
+  # Every fixture is checked before it is copied, and the copies once more before any is opened.
+  $source = Join-Path $S 'native-check'
+  $problem = if (-not (Remove-WorkFolder)) { "$work is behind a junction or link" } else { Get-StagingProblem $source }
+  if (-not $problem) {
+    New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+    Copy-Item -LiteralPath $source -Destination $work -Recurse
+    $problem = Get-StagingProblem $work
   }
-  Invoke-Check 'edit lf.md' 'edit-check.ps1' @{ Exe = $Exe; Doc = (Doc 'lf.md') }
-  Invoke-DataCheck 'config.json' 'docs-sweep', '1234567890123456789', '1.0', 'collect', 'running', 'Keep it short', '<b>bold</b>', '# not a heading - [ ] not a task', 'nightly', '(2026-11-12'
-  Invoke-DataCheck 'chat.jsonl' 'Please list the open items.', 'Fix the footer', 'Update the changelog', 'ReadFile', 'Both are confirmed in the file.', 'Check the tracker first.'
-  Invoke-DataCheck 'notes.txt' '# not a heading', '- [ ] not a task', '    indented line', '**not bold**'
-  Invoke-DataCheck 'broken.json' 'broken', 'items'
-  Invoke-DataCheck 'workflow.yml' 'ubuntu-latest', 'npm ci', 'actions/checkout@v5', 'npm run typecheck', 'windows-latest'
-  Invoke-DataCheck 'Cargo.toml' 'notes-sync', 'src/sync.rs', 'derive', 'Local notes.', 'opt-level', '"2021"'
-  Invoke-DataCheck 'people.csv' 'Leeds, UK', 'likes | pipes', 'O"Neil', '<b>x</b>', 'second line'
-  Invoke-DataCheck 'events.jsonl' 'server started', 'upload failed', 'E_SIZE', '25000000', 'not json at all', 'at upload (server.js:41:9)', '1 not valid JSON'
-  # Extra arguments name more fixtures to open: plain file names inside native-check/ only, never a
-  # path, so a check cannot open a file outside the invented fixtures.
-  foreach ($extra in $args) {
-    $name = [string]$extra
-    $plain = $name -and $name -ne '.' -and $name -ne '..' -and $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0
-    if (-not $plain -or (Get-QaReparsePoint (Doc $name)) -or -not (Test-Path -LiteralPath (Doc $name) -PathType Leaf)) {
-      "=== data ${name}: refused, not an ordinary file in native-check/"
-      $failed.Add("data $name (not an ordinary file in native-check/)")
-      continue
+  if ($problem) {
+    'REPARSE_POINT'
+    "Refused: $problem, so no fixture was opened."
+    $exitCode = 6
+  } else {
+    foreach ($name in 'lf.md', 'crlf.md', 'run-card.md') {
+      Invoke-Check "writeback $name" 'writeback-check.ps1' @{ Exe = $Exe; Doc = (Doc $name) }
     }
-    Invoke-DataCheck $name @()
+    Invoke-Check 'edit lf.md' 'edit-check.ps1' @{ Exe = $Exe; Doc = (Doc 'lf.md') }
+    Invoke-DataCheck 'config.json' 'docs-sweep', '1234567890123456789', '1.0', 'collect', 'running', 'Keep it short', '<b>bold</b>', '# not a heading - [ ] not a task', 'nightly', '(2026-11-12'
+    Invoke-DataCheck 'chat.jsonl' 'Please list the open items.', 'Fix the footer', 'Update the changelog', 'ReadFile', 'Both are confirmed in the file.', 'Check the tracker first.'
+    Invoke-DataCheck 'notes.txt' '# not a heading', '- [ ] not a task', '    indented line', '**not bold**'
+    Invoke-DataCheck 'broken.json' 'broken', 'items'
+    Invoke-DataCheck 'workflow.yml' 'ubuntu-latest', 'npm ci', 'actions/checkout@v5', 'npm run typecheck', 'windows-latest'
+    Invoke-DataCheck 'Cargo.toml' 'notes-sync', 'src/sync.rs', 'derive', 'Local notes.', 'opt-level', '"2021"'
+    Invoke-DataCheck 'people.csv' 'Leeds, UK', 'likes | pipes', 'O"Neil', '<b>x</b>', 'second line'
+    Invoke-DataCheck 'events.jsonl' 'server started', 'upload failed', 'E_SIZE', '25000000', 'not json at all', 'at upload (server.js:41:9)', '1 not valid JSON'
+    # Extra arguments name more fixtures to open: plain file names inside native-check/ only, never a
+    # path, so a check cannot open a file outside the invented fixtures.
+    foreach ($extra in $args) {
+      $name = [string]$extra
+      $plain = $name -and $name -ne '.' -and $name -ne '..' -and $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0
+      if (-not $plain -or (Get-QaReparsePoint (Doc $name)) -or -not (Test-Path -LiteralPath (Doc $name) -PathType Leaf)) {
+        "=== data ${name}: refused, not an ordinary file in native-check/"
+        $failed.Add("data $name (not an ordinary file in native-check/)")
+        continue
+      }
+      Invoke-DataCheck $name @()
+    }
   }
 } finally {
   Start-Sleep -Seconds 2
