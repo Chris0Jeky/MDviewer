@@ -234,65 +234,87 @@ const MAX_KEPT: usize = 16 << 20;
 /// not hold them all at once. The least recently used go first.
 const STAGED_BUDGET: usize = 32 << 20;
 
-/// One parsed index: the file's size and time when read, its cost, and when it was last used.
+/// The least an entry counts against the budget, so that many small or empty indexes are dropped
+/// too.
+const MIN_COST: usize = 4_096;
+
+/// One index as last read: the file's size and time then, its cost, when it was last used, and
+/// what it said. `None` too is kept, so a damaged or oversized index is not read again for every
+/// file while it stays the same.
 struct Parsed {
     stamp: (u64, std::time::SystemTime),
     cost: usize,
     used: u64,
-    staged: Arc<Staged>,
+    staged: Option<Arc<Staged>>,
+}
+
+/// Indexes as last read, by checkout, with a clock for least recently used.
+#[derive(Default)]
+struct ParsedCache {
+    state: Mutex<CacheState>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    clock: u64,
+    /// How many times an index file was read, for the tests.
+    reads: usize,
+    parsed: HashMap<PathBuf, Parsed>,
+}
+
+fn global_cache() -> &'static ParsedCache {
+    static CACHE: OnceLock<ParsedCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
 }
 
 /// The index of the checkout at `root`, read once for each version of the file: a run of change
-/// notices must not read it again for every file.
-fn staged(root: &Path, hash: usize) -> Option<Arc<Staged>> {
-    static CACHE: OnceLock<ParsedCache> = OnceLock::new();
-    staged_in(
-        CACHE.get_or_init(Default::default),
-        STAGED_BUDGET,
-        root,
-        hash,
-    )
-}
-
-/// A clock for least recently used, and the parsed indexes by checkout.
-type ParsedCache = Mutex<(u64, HashMap<PathBuf, Parsed>)>;
-
+/// notices must not read it again for every file. An entry over `budget` is not kept.
 fn staged_in(cache: &ParsedCache, budget: usize, root: &Path, hash: usize) -> Option<Arc<Staged>> {
     let file = root.join(".git").join("index");
     let metadata = fs::symlink_metadata(&file).ok()?;
     let stamp = (metadata.len(), metadata.modified().ok()?);
     {
-        let mut cache = cache.lock().ok()?;
-        let (clock, parsed) = &mut *cache;
-        *clock += 1;
-        if let Some(known) = parsed.get_mut(root).filter(|known| known.stamp == stamp) {
-            known.used = *clock;
-            return Some(known.staged.clone());
+        let mut state = cache.state.lock().ok()?;
+        let state = &mut *state;
+        state.clock += 1;
+        if let Some(known) = state
+            .parsed
+            .get_mut(root)
+            .filter(|known| known.stamp == stamp)
+        {
+            known.used = state.clock;
+            return known.staged.clone();
         }
+        state.reads += 1;
     }
-    let staged = Arc::new(read_index(&git_bytes(&file, 0, MAX_INDEX)?, hash)?);
-    let cost = staged.keys().map(|name| name.len() + 64).sum::<usize>();
-    let mut cache = cache.lock().ok()?;
-    let (clock, parsed) = &mut *cache;
-    parsed.remove(root);
-    while parsed.values().map(|known| known.cost).sum::<usize>() + cost > budget {
-        let Some(oldest) = parsed.iter().min_by_key(|(_, known)| known.used) else {
+    let staged = git_bytes(&file, 0, MAX_INDEX)
+        .and_then(|bytes| read_index(&bytes, hash))
+        .map(Arc::new);
+    let size = staged.as_ref().map_or(0, |staged| {
+        staged.keys().map(|name| name.len() + 64).sum::<usize>()
+    });
+    let cost = size.max(MIN_COST);
+    let mut state = cache.state.lock().ok()?;
+    let state = &mut *state;
+    state.parsed.remove(root);
+    if cost > budget {
+        return staged;
+    }
+    while state.parsed.values().map(|known| known.cost).sum::<usize>() + cost > budget {
+        let Some(oldest) = state.parsed.iter().min_by_key(|(_, known)| known.used) else {
             break;
         };
         let oldest = oldest.0.clone();
-        parsed.remove(&oldest);
+        state.parsed.remove(&oldest);
     }
-    let (stamp, used, kept) = (stamp, *clock, staged.clone());
-    parsed.insert(
-        root.to_path_buf(),
-        Parsed {
-            stamp,
-            cost,
-            used,
-            staged: kept,
-        },
-    );
-    Some(staged)
+    let parsed = Parsed {
+        stamp,
+        cost,
+        used: state.clock,
+        staged: staged.clone(),
+    };
+    state.parsed.insert(root.to_path_buf(), parsed);
+    staged
 }
 
 /// Git's index file, versions 2 to 4: a header, then for each file its stat data, object name,
@@ -577,6 +599,8 @@ struct Found {
     size: i64,
     modified: i64,
     repo: Option<Arc<Repo>>,
+    /// When its text was written, among clones: the file's time until `stamp_versions`.
+    version: i64,
 }
 
 fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Found {
@@ -590,6 +614,7 @@ fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Fou
         size: metadata.len() as i64,
         modified,
         repo,
+        version: modified.min(now_ms() as i64),
     }
 }
 
@@ -765,6 +790,7 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
     // not leave its words behind: before the reading starts, which can take a while.
     tidy(db, control)?;
     fresh.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
+    stamp_versions(fresh.iter_mut(), global_cache(), STAGED_BUDGET);
     let total = fresh.len();
     (control.progress)(0, total);
     for (n, batch) in fresh.chunks(BATCH).enumerate() {
@@ -883,6 +909,11 @@ pub fn touch(
                 _ => {}
             }
         }
+        stamp_versions(
+            pages.iter_mut().map(|(file, _)| file),
+            global_cache(),
+            STAGED_BUDGET,
+        );
         let tx = db.transaction()?;
         for id in &gone {
             forget(&tx, *id)?;
@@ -990,7 +1021,7 @@ fn lines(text: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
 
 /// When the text of this copy was written, to choose among clones: for a file git wrote and
 /// nobody changed since, the time of its commit (or its own, if older); otherwise its own time.
-fn version(file: &Found) -> i64 {
+fn version(file: &Found, cache: &ParsedCache, budget: usize) -> i64 {
     let at = file.modified.min(now_ms() as i64);
     let Some((repo, head)) = file.repo.as_ref().and_then(|r| Some((r, r.head?))) else {
         return at;
@@ -999,7 +1030,7 @@ fn version(file: &Found) -> i64 {
     if file.modified > head.moved.saturating_add(CHECKOUT_SLACK) {
         return at;
     }
-    let staged = staged(&repo.root, head.hash);
+    let staged = staged_in(cache, budget, &repo.root, head.hash);
     let inside = file.path.strip_prefix(&repo.root).ok().map(|inside| {
         let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
         parts.join("/")
@@ -1022,6 +1053,23 @@ fn version(file: &Found) -> i64 {
         head.commit.min(at)
     } else {
         at
+    }
+}
+
+/// Set the version of each file, one checkout after another, so that each index is read once
+/// however the files' times interleave.
+fn stamp_versions<'a>(
+    files: impl Iterator<Item = &'a mut Found>,
+    cache: &ParsedCache,
+    budget: usize,
+) {
+    let mut files: Vec<&mut Found> = files.collect();
+    files.sort_by(|a, b| {
+        let root = |file: &Found| file.repo.as_ref().map(|repo| repo.root.clone());
+        root(a).cmp(&root(b))
+    });
+    for file in files {
+        file.version = version(file, cache, budget);
     }
 }
 
@@ -1085,7 +1133,7 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
         file.modified,
         doc,
         twin(file),
-        version(file)
+        file.version
     ])?;
     match before {
         Some(before) if before != doc => settle(db, before),

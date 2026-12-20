@@ -1039,9 +1039,11 @@ fn a_checkout_time_at_the_end_of_time_does_not_overflow() {
         size: 1,
         modified: 5_000,
         repo: Some(repo),
+        version: 5_000,
     };
     // No index to compare with: the file's own time.
-    assert_eq!(version(&file), 5_000);
+    let cache = ParsedCache::default();
+    assert_eq!(version(&file, &cache, STAGED_BUDGET), 5_000);
 }
 
 /// Parsed indexes are kept within a budget, the least recently used dropped first.
@@ -1059,13 +1061,14 @@ fn parsed_git_indexes_stay_within_their_budget() {
         roots.push(repo);
     }
     // Room for two.
-    let budget = 2 * ("readme.md".len() + 64);
+    let budget = 2 * MIN_COST;
     for root in &roots {
         let staged = staged_in(&cache, budget, root, 20).unwrap();
         assert!(staged.contains_key("readme.md"));
     }
     let kept = |cache: &ParsedCache| {
-        let mut kept: Vec<PathBuf> = cache.lock().unwrap().1.keys().cloned().collect();
+        let state = cache.state.lock().unwrap();
+        let mut kept: Vec<PathBuf> = state.parsed.keys().cloned().collect();
         kept.sort();
         kept
     };
@@ -1078,4 +1081,80 @@ fn parsed_git_indexes_stay_within_their_budget() {
     let mut want = vec![roots[0].clone(), roots[1].clone()];
     want.sort();
     assert_eq!(kept(&cache), want);
+}
+
+fn reads(cache: &ParsedCache) -> usize {
+    cache.state.lock().unwrap().reads
+}
+
+/// A damaged index is read once while it stays the same, not again for every file; an entry
+/// larger than the whole budget is not kept.
+#[test]
+fn a_damaged_or_oversized_git_index_is_read_once() {
+    let world = World::new();
+    let repo = world.root().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, None, &["init", "-q"]);
+    fs::write(repo.join("readme.md"), "# R").unwrap();
+    git(&repo, None, &["add", "readme.md"]);
+    let cache = ParsedCache::default();
+    assert!(staged_in(&cache, STAGED_BUDGET, &repo, 20).is_some());
+    fs::write(repo.join(".git").join("index"), b"DIRC not an index").unwrap();
+    for _ in 0..5 {
+        assert!(staged_in(&cache, STAGED_BUDGET, &repo, 20).is_none());
+    }
+    assert_eq!(
+        reads(&cache),
+        2,
+        "read once before and once after the damage"
+    );
+    // A budget smaller than one entry keeps nothing.
+    let small = ParsedCache::default();
+    for _ in 0..2 {
+        assert!(staged_in(&small, MIN_COST - 1, &repo, 20).is_none());
+    }
+    assert!(small.state.lock().unwrap().parsed.is_empty());
+}
+
+/// Files of several checkouts whose times interleave read each index once, with room for one.
+#[test]
+fn interleaved_files_of_several_checkouts_read_each_index_once() {
+    let world = World::new();
+    let mut files = Vec::new();
+    for name in ["one", "two", "three"] {
+        let repo = world.root().join(name);
+        fs::create_dir(&repo).unwrap();
+        git(&repo, None, &["init", "-q"]);
+        for k in 0..3 {
+            fs::write(repo.join(format!("{k}.md")), format!("# {k}")).unwrap();
+        }
+        git(&repo, None, &["add", "."]);
+        git(&repo, None, &["commit", "-qm", "one"]);
+        let url = format!("https://example.com/me/{name}");
+        git(&repo, None, &["remote", "add", "origin", &url]);
+        let Git::Repo(Some(checkout)) = super::git(&repo, true) else {
+            panic!("{name} is a checkout with an origin");
+        };
+        assert!(checkout.head.is_some(), "{name} has a commit");
+        let found = |k: usize| {
+            let path = repo.join(format!("{k}.md"));
+            let metadata = fs::metadata(&path).unwrap();
+            super::found(path, &metadata, Some(checkout.clone()))
+        };
+        files.extend((0..3).map(found));
+    }
+    // Newest first across checkouts, as a walk reads them.
+    files.sort_by_key(|file| (file.path.file_name().unwrap().to_owned(), file.path.clone()));
+    let cache = ParsedCache::default();
+    stamp_versions(files.iter_mut(), &cache, MIN_COST);
+    assert_eq!(reads(&cache), 3, "one read for each checkout");
+    for file in &files {
+        let head = file.repo.as_ref().unwrap().head.unwrap();
+        assert_eq!(
+            file.version,
+            head.commit.min(file.modified),
+            "{:?}",
+            file.path
+        );
+    }
 }
