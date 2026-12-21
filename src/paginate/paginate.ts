@@ -151,6 +151,13 @@ async function layoutCompletely(
     let flow: PaginatedFlow;
     try {
       flow = await new Previewer().preview(attempt, [blobUrl], host);
+    } catch (error) {
+      // The old pages are gone and the new ones stop partway: never leave a truncated,
+      // unaudited document on screen as if it were the last good render.
+      teardownPagination(host);
+      throw new PaginationIncompleteError(
+        `the layout stopped: ${error instanceof Error ? error.message : String(error)}`,
+      );
     } finally {
       URL.revokeObjectURL(blobUrl);
     }

@@ -172,6 +172,21 @@ describe("paginate cleanup when layout throws", () => {
     expect(host.style.getPropertyValue(PREVIEW_ZOOM_VAR)).toBe("");
     expect(host.style.visibility).toBe("");
   });
+
+  it("removes the partial pages and refuses the document, so no earlier render is kept", async () => {
+    const host = document.createElement("div");
+    host.innerHTML = '<div class="pagedjs_pages"><div class="pagedjs_page" id="old">old document</div></div>';
+    layout.mockImplementation(async (_attempt: DocumentFragment, _sheets: string[], target: HTMLElement) => {
+      await lay(target, page('<p data-ref="p1">intro</p>'));
+      throw new Error("layout blew up");
+    });
+
+    const run = paginate(fragment(SOURCE), "css", host);
+    await expect(run).rejects.toBeInstanceOf(PaginationIncompleteError);
+    await expect(run).rejects.toThrow("layout blew up");
+    expect(host.querySelector(".pagedjs_page")).toBeNull();
+    expect(layout).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("auditPagination geometry", () => {
