@@ -57,3 +57,20 @@ it("captures styled task checkboxes as static paint without changing live contro
   expect(paint.style.position).toBe("absolute");
   expect(host.outerHTML).toBe(original);
 });
+
+it("captures the sheet without the screen's paper-edge border and shadow", async () => {
+  const host = document.createElement("div");
+  host.innerHTML = '<div class="pagedjs_page" style="border:1px solid rgba(17, 24, 39, 0.1)"><p>ink</p></div>';
+  document.body.append(host);
+  const original = host.outerHTML;
+  let sheet!: HTMLElement;
+  capture.mockImplementationOnce((page, options) => simulateRasterCapture(page, options, ({ copy }) => {
+    copy.body.innerHTML = original;
+    sheet = copy.querySelector<HTMLElement>(".pagedjs_page")!;
+  }));
+  await exportPaginatedToPdf(host, DEFAULT_SETTINGS);
+  expect(sheet.style.getPropertyValue("border-top-width")).toBe("0px");
+  expect(sheet.style.getPropertyPriority("border-top-width")).toBe("important");
+  expect(sheet.style.getPropertyValue("box-shadow")).toBe("none");
+  expect(host.outerHTML).toBe(original);
+});
