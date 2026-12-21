@@ -58,7 +58,7 @@ it("captures styled task checkboxes as static paint without changing live contro
   expect(host.outerHTML).toBe(original);
 });
 
-it("captures the sheet without the screen's paper-edge border and shadow", async () => {
+it("captures the sheet without painting the screen's paper-edge border or shadow", async () => {
   const host = document.createElement("div");
   host.innerHTML = '<div class="pagedjs_page" style="border:1px solid rgba(17, 24, 39, 0.1)"><p>ink</p></div>';
   document.body.append(host);
@@ -69,8 +69,10 @@ it("captures the sheet without the screen's paper-edge border and shadow", async
     sheet = copy.querySelector<HTMLElement>(".pagedjs_page")!;
   }));
   await exportPaginatedToPdf(host, DEFAULT_SETTINGS);
-  expect(sheet.style.getPropertyValue("border-top-width")).toBe("0px");
-  expect(sheet.style.getPropertyPriority("border-top-width")).toBe("important");
+  expect(sheet.style.getPropertyValue("border-top-color")).toBe("transparent");
+  expect(sheet.style.getPropertyPriority("border-top-color")).toBe("important");
+  // The border keeps its width, so nothing inside the sheet moves against the preview.
+  expect(sheet.style.getPropertyValue("border-top-width")).toBe("1px");
   expect(sheet.style.getPropertyValue("box-shadow")).toBe("none");
   expect(host.outerHTML).toBe(original);
 });

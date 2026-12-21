@@ -160,8 +160,9 @@ function prepareRasterClone(cloneDocument: Document, sheet: HTMLElement, sourceS
   sheet.style.setProperty("visibility", "visible", "important");
   // The screen sheet's hairline border and shadow are paper-edge affordances, not
   // document ink. The border sits inside the sheet's border box, so the capture
-  // would frame every PDF page with it; print drops both the same way (preview.css).
-  sheet.style.setProperty("border", "0", "important");
+  // would frame every PDF page with it. Paint it transparent rather than remove it:
+  // its width stays, so every block keeps the place it has in the preview.
+  sheet.style.setProperty("border-color", "transparent", "important");
   sheet.style.setProperty("box-shadow", "none", "important");
 
   // The cloner materializes ::before/::after before onclone, copying their
