@@ -274,6 +274,9 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
   const saveBtn = el("button", { type: "button", class: CLASSES.workspaceAction,
     attrs: { "data-document-command": "save" },
     title: "Download the current source. Documents are not saved by this app." }, "Save Markdown");
+  // On Windows, saving the Markdown shares the one native save dialog with a running PDF
+  // export, which would fail at its end; a browser download has no such dialog.
+  const saveWaitsForExport = (busy: boolean): boolean => busy && getDownloadDestination() !== null;
   const sessionStatus = el("span", { class: "workspace-session-status", attrs: { role: "status" } });
   saveBtn.addEventListener("click", async () => {
     const doc = app.store.active;
@@ -283,7 +286,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     try { await downloadMarkdown(doc.name, doc.text); sessionStatus.textContent = nativeSave ? "Markdown saved." : "Markdown download requested."; }
     catch (error) { sessionStatus.textContent = error instanceof SaveCanceled
       ? "Save canceled. Your document is still open." : "Download failed. Copy your Markdown before closing."; }
-    finally { saveBtn.disabled = !app.store.active; }
+    finally { saveBtn.disabled = !app.store.active || saveWaitsForExport(app.exportState.busy); }
   });
 
   // ---- Group A2: which panes are visible (screen layout only) ----
@@ -508,7 +511,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     }
     // Identity and local saving are useful from the first open document.
     docField.hidden = docs.length < 1;
-    saveBtn.disabled = docs.length < 1;
+    saveBtn.disabled = docs.length < 1 || saveWaitsForExport(app.exportState.busy);
     sessionStatus.textContent = docs.length ? `${docs.length} ${docs.length === 1 ? "document" : "documents"} open` : "No document open";
     // The whole document group disappears only when the session is empty.
     docGroup.hidden = docs.length < 1;
@@ -526,6 +529,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     const disabled = state.busy || !state.hasDocument;
     printBtn.disabled = disabled;
     downloadBtn.disabled = disabled;
+    saveBtn.disabled = !app.store.active || saveWaitsForExport(state.busy);
     if (!state.hasDocument) {
       printBtn.title = NO_DOC_TITLE;
       downloadBtn.title = NO_DOC_TITLE;

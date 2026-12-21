@@ -1439,7 +1439,8 @@ async function saveDocument(as: boolean): Promise<void> {
 
 function saveCopy(): void {
   const target = docs.saveTarget();
-  if (!target || changingMode || nativeSaveBusy) return;
+  // A copy shares the one native save dialog with a running PDF export: wait for it.
+  if (!target || changingMode || nativeSaveBusy || app?.exportState.busy) return;
   void Promise.resolve(downloadMarkdown(target.name, target.text)).then(
     () => report(`Saved a copy of ${target.name}. The open document is unchanged.`),
     error => { if (!(error instanceof SaveCanceled)) report(`Could not save a copy: ${errorText(error)}`); },
@@ -1635,7 +1636,7 @@ const saving = (): boolean => native.available && !changingMode && !nativeSaveBu
 const somethingToSave = (): boolean => { const target = docs.saveTarget(); return !!target && (target.dirty || !target.binding); };
 registerCommand({ id: "document.save", title: "Save", keys: native.available ? ["Mod+S"] : [], enabled: saving, run: () => saveDocument(false) });
 registerCommand({ id: "document.saveAs", title: "Save As…", keys: ["Mod+Shift+S"], enabled: saving, run: () => saveDocument(true) });
-registerCommand({ id: "document.saveCopy", title: "Save a copy…", keys: native.available ? [] : ["Mod+S"], enabled: () => !changingMode && !nativeSaveBusy, run: saveCopy });
+registerCommand({ id: "document.saveCopy", title: "Save a copy…", keys: native.available ? [] : ["Mod+S"], enabled: () => !changingMode && !nativeSaveBusy && !app?.exportState.busy, run: saveCopy });
 installShortcuts(window, command => native.available && !modalOpen() && command.id.startsWith("document.save"), { capture: true });
 // Without the host (web build), Ctrl+S in the reader or Edit downloads the Markdown, as the workspace does.
 installShortcuts(window, command => !native.available && !app && !modalOpen() && command.id === "document.saveCopy");
@@ -1801,10 +1802,10 @@ for (const [kind, title] of DATA_COPY) {
   } });
 }
 const savingReadable = (): boolean => { const target = docs.saveTarget(); return !!target && !!readableCopy(target); };
-registerCommand({ id: "document.saveReadable", title: "Save readable view as Markdown…", enabled: () => !changingMode && !nativeSaveBusy && savingReadable(),
+registerCommand({ id: "document.saveReadable", title: "Save readable view as Markdown…", enabled: () => !changingMode && !nativeSaveBusy && !app?.exportState.busy && savingReadable(),
   run: () => {
     const target = docs.saveTarget();
-    const copy = target && !changingMode && !nativeSaveBusy ? readableCopy(target) : null;
+    const copy = target && !changingMode && !nativeSaveBusy && !app?.exportState.busy ? readableCopy(target) : null;
     if (!copy) return;
     void Promise.resolve(downloadMarkdown(copy.name, copy.text)).then(
       () => report(`Saved the readable view of ${target!.name} as ${copy.name}. The open document is unchanged.`),
