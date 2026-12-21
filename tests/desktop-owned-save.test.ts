@@ -105,6 +105,19 @@ describe("desktop owned Save", () => {
     expect(boundary.saveDocument).toHaveBeenCalledTimes(2);
   });
 
+  it("offers no Markdown copy while a PDF export holds the one save dialog", async () => {
+    const app = await workspaceWith(bound("notes.md", "# One"));
+    const { isEnabled, listCommands, runCommand } = await import("../src/desktop/commands");
+    const copy = listCommands().find(command => command.id === "document.saveCopy")!;
+    expect(isEnabled(copy)).toBe(true);
+    app.exportState.busy = true;
+    expect(isEnabled(copy)).toBe(false);
+    expect(runCommand("document.saveCopy")).toBe(false);
+    expect(runCommand("document.saveReadable")).toBe(false);
+    app.exportState.busy = false;
+    expect(isEnabled(copy)).toBe(true);
+  });
+
   it("keeps the text and baseline on a conflict and points to Save As", async () => {
     const app = await workspaceWith(bound("notes.md", "# One"));
     app.store.updateText(app.store.active!.id, "# Mine");
