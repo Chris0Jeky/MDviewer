@@ -74,6 +74,7 @@ function Uninstall-App([string[]]$Arguments, [int]$Answer) {
     if ($Arguments) { $start.ArgumentList = $Arguments }
     Start-Process @start
     $messages = @()
+    $answered = @{} # a box that is slow to close is seen, and pressed, again: one message
     $gone = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # The uninstaller runs from a copy in the temp folder, so its windows are found by title.
@@ -86,7 +87,7 @@ function Uninstall-App([string[]]$Arguments, [int]$Answer) {
         foreach ($window in $windows) {
             $message = [SetupWindows]::Message($window)
             if ($message) {
-                $messages += $message
+                if (-not $answered[$window]) { $messages += $message; $answered[$window] = $true }
                 $button = if ($message -like '*Delete these copies now?*') { $Answer } else { $ButtonOk }
                 [void][SetupWindows]::Press($window, $button)
                 Start-Sleep -Milliseconds 500
