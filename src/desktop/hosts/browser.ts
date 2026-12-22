@@ -14,7 +14,8 @@ import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, enc
  * last read or wrote before writing: it checks for outside changes before writing,
  * but a write by another program between that check and the commit is not excluded (the
  * native host holds the file open across that window; a browser cannot). Document tokens live
- * in page memory; only handles and display metadata are persisted (W5 `handle-store.ts`).
+ * in page memory; this host persists only handles and display metadata (W5 `handle-store.ts`). Copies of
+ * unsaved text are the business of `web-recovery.ts`.
  */
 
 // The parts of the File System Access API this host uses (Chromium; not in lib.dom yet).

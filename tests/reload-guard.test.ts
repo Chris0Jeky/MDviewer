@@ -44,18 +44,26 @@ describe("update reload consent (#58)", () => {
     } finally { guard.destroy(); }
   });
 
-  it("asks once more when the text could not be stored, and a refusal protects the page again", () => {
+  it("stays protected while the text is stored, and asks once more when that failed", async () => {
     const confirm = vi.fn(() => true);
-    const guard = installReloadGuard(() => true, { confirm, copies: () => true, reload: vi.fn() });
+    let stored = (_question: string | null): void => {};
+    const reload = vi.fn(() => { expect(beforeUnload().defaultPrevented).toBe(false); });
+    const guard = installReloadGuard(() => true, { confirm, reload, prepare: () => new Promise(resolve => { stored = resolve; }) });
     try {
-      guard.tryReload();
+      expect(guard.tryReload()).toBe(true);
+      expect(beforeUnload().defaultPrevented, "another navigation meanwhile").toBe(true);
       confirm.mockReturnValueOnce(false);
-      expect(guard.confirmAgain("could not be kept")).toBe(false);
-      expect(confirm).toHaveBeenLastCalledWith("could not be kept");
-      expect(beforeUnload().defaultPrevented).toBe(true);
+      stored("could not be kept");
+      await vi.waitFor(() => expect(confirm).toHaveBeenLastCalledWith("could not be kept"));
+      expect(reload).not.toHaveBeenCalled();
       guard.tryReload();
-      expect(guard.confirmAgain("could not be kept")).toBe(true);
-      expect(beforeUnload().defaultPrevented).toBe(false);
+      stored("could not be kept");
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      guard.tryReload();
+      stored(null);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+      expect(confirm).toHaveBeenCalledTimes(5);
+      expect(beforeUnload().defaultPrevented).toBe(true);
     } finally { guard.destroy(); }
   });
 

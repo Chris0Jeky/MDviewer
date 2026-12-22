@@ -34,7 +34,8 @@ export function mountPageRecovery(app: App): PageRecovery {
   const recovery = mountRecoveryUi({
     host: createWebRecovery(),
     words: WEB_WORDS,
-    list: () => store.openDocs.map(doc => ({ key: doc.id, name: doc.name, text: doc.text, dirty: store.isUnsaved(doc) })),
+    list: () => store.openDocs.map(doc =>
+      ({ key: doc.id, name: doc.name, text: doc.text, dirty: store.isUnsaved(doc), reopened: store.reopened.has(doc.id) })),
     report: message => { problem.textContent = message; },
     busy: () => app.exportState.busy,
     open: doc => store.add(doc.name, doc.text, undefined, null).id,

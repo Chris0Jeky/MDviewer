@@ -85,7 +85,8 @@ const recovery: RecoveryUi | null = native.recovery ? mountRecoveryUi({
   host: native.recovery,
   words: native.recovery.browser ? WEB_WORDS : WINDOWS_WORDS,
   // A mode transition owns the documents: report none rather than an empty set.
-  list: () => (changingMode ? null : docs.list().docs.flatMap(doc => doc.key ? [{ key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty }] : [])),
+  list: () => (changingMode ? null : docs.list().docs.flatMap(doc => doc.key
+    ? [{ key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty, reopened: app?.store.reopened.has(doc.id) }] : [])),
   report: message => report(message),
   busy: () => changingMode || nativeSaveBusy || !!app?.exportState.busy,
   open: doc => {

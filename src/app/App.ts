@@ -219,10 +219,11 @@ export class App {
 
     // A reload closes whatever is open. Warn, but only when there is real work to lose,
     // never for the pristine bundled sample (UX-6).
-    app.reloadGuard = installReloadGuard(() => hasProtectableWork(app.store.openDocs, SAMPLE_MARKDOWN), {
+    app.reloadGuard = installReloadGuard(() => app.hasWork(), {
       confirm: message => window.confirm(message),
       copies: () => app.unsavedCopies?.protects,
-      reload: () => { void app.reloadWithCopies(); },
+      prepare: () => app.storeCopies(),
+      reload: () => window.location.reload(),
     });
 
     return app;
@@ -473,18 +474,21 @@ export class App {
     this.fileInput?.click();
   }
 
-  /** After an accepted reload: store what is waiting, for at most a second, and ask again if that was promised and failed. */
-  private async reloadWithCopies(): Promise<void> {
+  /** Text a reload would destroy; a file that was emptied counts too. */
+  private hasWork(): boolean {
+    return hasProtectableWork(this.store.openDocs, SAMPLE_MARKDOWN) || this.store.openDocs.some(doc => this.store.isUnsaved(doc));
+  }
+
+  /** Before an accepted reload: store what is waiting, for at most a second. Asks again if that was promised and failed. */
+  private async storeCopies(): Promise<string | null> {
     const copies = this.unsavedCopies;
-    if (copies) {
-      const promised = copies.protects && hasProtectableWork(this.store.openDocs, SAMPLE_MARKDOWN);
-      const kept = await Promise.race([
-        copies.flush().then(() => copies.protects, () => false),
-        new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
-      ]);
-      if (promised && !kept && !this.reloadGuard?.confirmAgain(COPIES_FAILED)) return;
-    }
-    window.location.reload();
+    if (!copies) return null;
+    const promised = copies.protects && this.hasWork();
+    const kept = await Promise.race([
+      copies.flush().then(() => copies.protects, () => false),
+      new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
+    ]);
+    return promised && !kept ? COPIES_FAILED : null;
   }
 
   /** Explicit update acceptance; never abandon an in-flight export. */

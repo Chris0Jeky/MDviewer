@@ -51,7 +51,7 @@ export function mountDocumentRecovery(
     // Consume once before store events can re-enter. A new identity cannot
     // overwrite another document that was opened or edited after this close.
     clear();
-    store.add(snapshot.name, snapshot.text, snapshot.position, snapshot.file);
+    store.add(snapshot.name, snapshot.text, snapshot.position, snapshot.file, true);
     returnFocus();
   }
 

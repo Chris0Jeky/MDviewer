@@ -4,8 +4,6 @@ export const COPIES_FAILED = "The latest unsaved text could not be kept in this 
 /** Navigation protection and the single explicitly accepted service-worker reload. */
 export interface ReloadGuard {
   tryReload(): boolean;
-  /** Before the accepted reload goes ahead, something changed: ask once more. A refusal ends the acceptance. */
-  confirmAgain(message: string): boolean;
   destroy(): void;
 }
 
@@ -13,6 +11,8 @@ interface ReloadActions {
   confirm(message: string): boolean;
   /** Whether unsaved text is being kept in this browser, so the reload offers it again; none where nothing keeps copies. */
   copies?(): boolean | undefined;
+  /** What an accepted reload waits for. Resolves to a question when it must be confirmed again. */
+  prepare?(): Promise<string | null>;
   reload(): void;
 }
 
@@ -31,12 +31,13 @@ export function installReloadGuard(
     if (expiry !== undefined) clearTimeout(expiry);
     expiry = undefined;
   }
-  function accept(): void {
+  function reload(): void {
     reset();
     acceptedReload = true;
-    // Usually consumed by beforeunload within a second (the reload first stores unsaved
-    // text). Bound the bypass if a host blocks navigation without dispatching that event.
-    expiry = setTimeout(reset, 2000);
+    // Usually consumed synchronously by beforeunload. Bound the bypass if a
+    // host blocks navigation without dispatching that event.
+    expiry = setTimeout(reset, 1000);
+    try { actions.reload(); } catch (error) { reset(); throw error; }
   }
   const onBeforeUnload = (event: BeforeUnloadEvent): void => {
     if (acceptedReload) { reset(); return; }
@@ -46,11 +47,6 @@ export function installReloadGuard(
   };
   window.addEventListener("beforeunload", onBeforeUnload);
   return {
-    confirmAgain(message: string): boolean {
-      const go = !disposed && actions.confirm(message);
-      if (go) accept(); else reset();
-      return go;
-    },
     tryReload(): boolean {
       if (disposed) return false;
       // Check now, not when the worker was asked to activate: editing may continue
@@ -62,8 +58,11 @@ export function installReloadGuard(
           : `Reload MDviewer and discard all open documents? ${copies === undefined ? "Your Markdown is only in memory." : "Unsaved text is not being kept now."} ` +
             "Cancel to download your Markdown before reloading.",
       )) return false;
-      accept();
-      try { actions.reload(); } catch (error) { reset(); throw error; }
+      if (!actions.prepare) { reload(); return true; }
+      // The page stays protected while this waits: only the reload itself passes unasked.
+      void actions.prepare().then(question => {
+        if (!disposed && (question === null || actions.confirm(question))) reload();
+      });
       return true;
     },
     destroy(): void {

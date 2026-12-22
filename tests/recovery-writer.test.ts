@@ -561,11 +561,11 @@ describe("recovery writer (R3)", () => {
       t.open.docs = [];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(400);
-      t.open.docs = [{ ...mine, key: "k9" }];
+      t.open.docs = [{ ...mine, key: "k9", reopened: true }];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents).toEqual([]);
-      t.open.docs = [{ ...mine, key: "k9", text: "typed on" }];
+      t.open.docs = [{ ...mine, key: "k9", text: "typed on", reopened: true }];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed on"]);
@@ -577,7 +577,7 @@ describe("recovery writer (R3)", () => {
       await t.writer.flush();
       t.writer.savedCopy("typed");
       await t.writer.flush();
-      t.open.docs = [{ ...mine, key: "k9" }];
+      t.open.docs = [{ ...mine, key: "k9", reopened: true }];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents).toEqual([]);
@@ -595,10 +595,10 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents).toEqual([]);
       t.open.docs = [];
       await t.writer.flush();
-      t.open.docs = [{ ...file, key: "k9", dirty: true }];
+      t.open.docs = [{ ...file, key: "k9", dirty: true, reopened: true }];
       await t.writer.flush();
       expect(latest(t.host)?.documents).toEqual([]);
-      t.open.docs = [{ ...file, key: "k9", text: "edited", dirty: true }];
+      t.open.docs = [{ ...file, key: "k9", text: "edited", dirty: true, reopened: true }];
       await t.writer.flush();
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["edited"]);
     });
@@ -637,19 +637,17 @@ describe("recovery writer (R3)", () => {
       t.open.docs = [];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(1_000);
-      t.open.docs = [{ ...mine, key: "k9", text: "typed more" }];
+      t.open.docs = [{ ...mine, key: "k9", text: "typed more", reopened: true }];
       await t.writer.flush();
       expect(latest(t.host)?.documents).toEqual([]);
     });
 
-    it("a new document shortened to the text of a file closed before keeps its copy", async () => {
+    it("a new document with the text of a file closed before has its own copy", async () => {
       const t = setupTabs({}, [{ ...mine, text: "# Notes", dirty: false }]);
       await t.writer.start();
       await t.writer.flush();
       t.open.docs = [];
       await t.writer.flush();
-      t.open.docs = [{ ...mine, key: "k9", text: "# Notes from clipboard" }];
-      t.writer.touch(); // as on every change; the next edit comes before the writer settles
       t.open.docs = [{ ...mine, key: "k9", text: "# Notes" }];
       await t.writer.flush();
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["# Notes"]);
