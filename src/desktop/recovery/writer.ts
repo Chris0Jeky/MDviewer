@@ -345,7 +345,7 @@ export class RecoveryWriter {
       if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
       this.reconcile();
       await this.ending;
-      if (this.list() === null) return;
+      if (!this.policyOn() || this.list() === null) return;
       const ticket = this.policy.begin(true);
       if (ticket) this.run(ticket);
       if (!this.writing) return;
@@ -418,6 +418,7 @@ export class RecoveryWriter {
     }
     if (status.state !== "ready") {
       this.cancelTimers();
+      this.setOffers([], 0); // Neither Restore nor Discard could be carried out: Retry shows them again.
       this.setCondition({ kind: "paused", reason: status.state === "locked" ? "locked" : "unavailable" });
       return;
     }

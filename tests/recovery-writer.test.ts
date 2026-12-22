@@ -731,6 +731,33 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.current).toEqual({ kind: "on" });
     });
 
+    it("offers are not shown while the storage does not answer, and come back with Retry", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.host.status.state = "unavailable";
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+    });
+
+    it("flush writes nothing once the storage is unavailable", async () => {
+      const t = setupTabs({}, [mine, { ...mine, key: "k2", text: "to close" }]);
+      await t.writer.start();
+      await t.writer.flush();
+      const written = t.host.published.length;
+      let release = (): void => {};
+      t.store.discard = () => new Promise(resolve => { release = () => { resolve(true); }; });
+      t.open.docs = [{ ...mine, text: "edited" }];
+      const flushed = t.writer.flush();
+      t.host.status.state = "unavailable";
+      await t.changed();
+      release();
+      await flushed;
+      expect(t.host.published).toHaveLength(written);
+    });
+
     it("one Retry is enough after a failed write and an unavailable status", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();

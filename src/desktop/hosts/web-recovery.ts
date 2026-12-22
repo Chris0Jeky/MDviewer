@@ -240,6 +240,7 @@ export function createWebRecovery(): RecoveryHost {
       if (readSettings(await done(settings.get(SETTINGS_KEY))).turns !== found.settings.turns) return null;
       const entries: RecoveryEntryMeta[] = [];
       let unreadable = 0;
+      let expired = false;
       for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
         // Decided on in another tab since, unless this tab read it for a Restore meanwhile.
@@ -255,6 +256,7 @@ export function createWebRecovery(): RecoveryHost {
         if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
           copies.delete(raw.id);
           texts.delete(raw.id);
+          expired = true;
           continue;
         }
         // The clock was ahead when this was kept: count from today, or it would never expire.
@@ -262,11 +264,12 @@ export function createWebRecovery(): RecoveryHost {
         entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: raw.snapshotMs });
         now.set(raw.id, raw.owner);
       }
-      return { entries, unreadable };
+      return { entries, unreadable, expired };
     });
     if (!looked) return look(); // Turned off or on meanwhile.
     offered = now;
     damaged += looked.unreadable;
+    if (looked.expired) tell(); // Another tab may be offering it.
     return { ...report("ready", found.settings), entries: looked.entries, damaged };
   }
 
@@ -286,7 +289,7 @@ export function createWebRecovery(): RecoveryHost {
 
   /** Keep this tab's copies from ageing, and delete the ones that expired while it was open. */
   async function keepAlive(): Promise<void> {
-    if (off) return;
+    if (off || offHere) return;
     try {
       const live = await liveOwners();
       const at = Date.now();
