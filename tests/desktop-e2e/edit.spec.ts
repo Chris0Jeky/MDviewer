@@ -265,4 +265,20 @@ test("after a slow redraw the reader waits longer before the next one, per docum
   expect(await scroll.evaluate(element => element.scrollTop)).toBe(500);
   await selectDocument(page, "slow.md");
   await expect(page.locator("#reader-document")).toContainText("K");
+  // The same when the redraw is already under way: switch in the moment its text appears.
+  await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+  await edit(page).focus();
+  await page.evaluate(() => {
+    const reader = document.querySelector("#reader-document")!;
+    const seen = new MutationObserver(() => {
+      if (!reader.textContent!.includes("W")) return;
+      seen.disconnect();
+      [...document.querySelectorAll<HTMLElement>('#shell-tabs [role="tab"]')].find(tab => tab.textContent!.includes("other.md"))!.click();
+    });
+    seen.observe(reader, { childList: true, subtree: true, characterData: true });
+  });
+  await page.keyboard.type("W");
+  await readyReader(page, "Other");
+  await page.waitForTimeout(2_000);
+  expect(await scroll.evaluate(element => element.scrollTop)).toBe(500);
 });

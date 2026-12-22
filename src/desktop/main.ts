@@ -1088,8 +1088,13 @@ function editInput(text: string): void {
   syncDocuments();
   clearTimeout(editTimer);
   // The reader then follows the caret, now that the edited block exists.
-  editTimer = setTimeout(() => { editTimer = undefined; void render([], true).then(followCaret); },
-    liveDelay(liveCost.get(doc.id) ?? 0));
+  editTimer = setTimeout(() => {
+    editTimer = undefined;
+    const painted = render([], true);
+    const own = renderGeneration;
+    // Not when another render took over: that one keeps its own position.
+    void painted.then(() => { if (own === renderGeneration) followCaret(); });
+  }, liveDelay(liveCost.get(doc.id) ?? 0));
 }
 
 /** Paint a pending edit now (before hiding Edit, saving or leaving for the workspace). */
