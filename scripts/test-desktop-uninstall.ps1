@@ -119,7 +119,7 @@ Remove-Item -LiteralPath $other -Force; Remove-Item -LiteralPath $recovery -Forc
 
 # A folder that leads elsewhere: nothing behind the link is deleted.
 Install-App; Reset-Copies
-$real = Join-Path $data 'elsewhere'
+$real = Join-Path $data ('elsewhere-' + [guid]::NewGuid().ToString('N')) # never an existing folder
 Move-Item -LiteralPath $recovery -Destination $real
 [void](New-Item -ItemType Junction -Path $recovery -Target $real)
 $shown = Uninstall-App @() $ButtonYes
