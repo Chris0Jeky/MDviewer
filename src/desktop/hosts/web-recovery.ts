@@ -1,6 +1,6 @@
 import type { RecoveryEntryMeta, RecoveryHost, RecoveryStageDocument, RecoveryStatus } from "../native";
 import { RECOVERY_BOUNDS } from "../recovery/policy";
-import { utf8Length } from "../recovery/writer";
+import { randomId, utf8Length } from "../recovery/writer";
 
 /**
  * Recovery copies of unsaved text in this browser (#197, docs/design/WEB_RECOVERY.md): the
@@ -51,16 +51,6 @@ interface Staged {
 }
 interface Stores { copies: IDBObjectStore; texts: IDBObjectStore; settings: IDBObjectStore }
 
-export interface WebRecoveryOptions {
-  factory?: IDBFactory;
-  locks?: LockManager;
-  now?: () => number;
-}
-
-export function randomId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
 function validCopy(raw: unknown): raw is Copy {
   const copy = raw as Partial<Copy> | null;
   return !!copy && typeof copy === "object" && typeof copy.id === "string" && typeof copy.owner === "string"
@@ -77,8 +67,7 @@ const done = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, re
   request.onerror = () => reject(request.error ?? new Error("The recovery copies could not be read."));
 });
 
-export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHost {
-  const now = options.now ?? Date.now;
+export function createWebRecovery(): RecoveryHost {
   const owner = randomId();
   let opening: Promise<IDBDatabase> | null = null;
   let present: Promise<void> | null = null;
@@ -89,7 +78,8 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
   /** Turned off, but the browser could not store that: it holds for this tab. */
   let offHere = false;
   const listeners = new Set<() => void>();
-  /** The owner each offered copy had: only a copy that still has it is this tab's to decide on. */
+  /** The owner each offered copy had: only a copy that still has it is this tab's to decide on. This tab
+   * itself once Restore read it, until the restored document is written. */
   const offered = new Map<string, string>();
   /** Unreadable copies counted at the last look: the next write leaves them out. */
   let damaged: IDBValidKey[] = [];
@@ -100,8 +90,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
     if (opening) return opening;
     const attempt = new Promise<IDBDatabase>((resolve, reject) => {
       // Reading the property throws where the browser blocks storage.
-      const factory = options.factory ?? indexedDB;
-      const request = factory.open(RECOVERY_DB, DB_VERSION);
+      const request = indexedDB.open(RECOVERY_DB, DB_VERSION);
       request.onupgradeneeded = () => {
         request.result.createObjectStore(COPIES, { keyPath: "id" });
         request.result.createObjectStore(TEXTS);
@@ -147,8 +136,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
   function announce(): Promise<void> {
     if (present) return present;
     const attempt = new Promise<void>((resolve, reject) => {
-      const locks = options.locks ?? navigator.locks;
-      locks.request(LOCK_PREFIX + owner, () => {
+      navigator.locks.request(LOCK_PREFIX + owner, () => {
         resolve();
         setInterval(() => { void keepAlive(); }, KEEP_ALIVE_MS);
         return new Promise<void>(() => undefined);
@@ -160,7 +148,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
   }
 
   async function liveOwners(): Promise<Set<string>> {
-    const held = (await (options.locks ?? navigator.locks).query()).held ?? [];
+    const held = (await navigator.locks.query()).held ?? [];
     return new Set(held.flatMap(lock => lock.name?.startsWith(LOCK_PREFIX) ? [lock.name.slice(LOCK_PREFIX.length)] : []));
   }
 
@@ -169,12 +157,12 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
 
   /** Which of `records` belong to no open tab. */
   async function leftBehind(records: unknown[]): Promise<Copy[]> {
-    const until = Date.now() + HANDOVER_MS;
+    const until = performance.now() + HANDOVER_MS;
     for (;;) {
       const live = await liveOwners();
       const left = records.filter(raw => !live.has((raw as Partial<Copy>).owner ?? "")) as Copy[];
       const others = records.some(raw => (raw as Partial<Copy>).owner !== owner && !left.includes(raw as Copy));
-      if (!others || Date.now() >= until) return left;
+      if (!others || performance.now() >= until) return left;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
@@ -186,15 +174,17 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
     const found = await inOne("readonly", async ({ copies, settings }) =>
       ({ records: await done(copies.getAll()) as unknown[], settings: readSettings(await done(settings.get(SETTINGS_KEY))) }));
     off = found.settings.off;
+    // Read for a Restore that was then refused: still undecided, and still offered.
+    const claimed = found.records.filter(raw => (raw as Copy).owner === owner && offered.get((raw as Copy).id) === owner) as Copy[];
     offered.clear();
     damaged = [];
     if (off) return report("off", found.settings);
     const left = await leftBehind(found.records);
-    const at = now();
+    const at = Date.now();
     return inOne("readwrite", async ({ copies, texts }) => {
       const entries: RecoveryEntryMeta[] = [];
       const unreadable: IDBValidKey[] = [];
-      for (const seen of left) {
+      for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
         if (!raw || (raw as Copy).owner !== seen.owner) continue; // decided in another tab since
         if (!validCopy(raw) || await done(texts.getKey(raw.id)) === undefined) { unreadable.push(seen.id); continue; }
@@ -229,7 +219,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
     if (off) return;
     try {
       const live = await liveOwners();
-      const at = now();
+      const at = Date.now();
       await inOne("readwrite", async ({ copies, texts }) => {
         for (const raw of await done(copies.getAll()) as unknown[]) {
           if (!validCopy(raw)) continue;
@@ -307,7 +297,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
       staged = null;
       if (!publish) return { outcome: "abandoned" };
       const forEpoch = epoch;
-      const at = now();
+      const at = Date.now();
       const ids = new Set(documents.map(doc => doc.id));
       let decided = false;
       try {
@@ -337,7 +327,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
       }
       damaged = [];
       written.clear();
-      for (const doc of documents) written.set(doc.id, doc.text);
+      for (const doc of documents) { written.set(doc.id, doc.text); offered.delete(doc.id); }
       if (decided) tell();
       return { outcome: "published", leftovers: 0 };
     },
@@ -350,7 +340,7 @@ export function createWebRecovery(options: WebRecoveryOptions = {}): RecoveryHos
         const raw = await done(copies.get(id)) as unknown;
         const text = await done(texts.get(id)) as unknown;
         if (!validCopy(raw) || raw.owner !== from || typeof text !== "string") return null;
-        copies.put({ ...raw, owner, keptMs: now() });
+        copies.put({ ...raw, owner, keptMs: Date.now() });
         return { name: raw.name, text };
       });
       if (read) { offered.set(id, owner); written.set(id, read.text); tell(); }

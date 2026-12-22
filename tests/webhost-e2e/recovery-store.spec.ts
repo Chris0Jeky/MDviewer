@@ -1,0 +1,276 @@
+import type { BrowserContext, Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { build } from "vite";
+import type { RecoveryHost, RecoveryStatus } from "../../src/desktop/native";
+
+/**
+ * The browser recovery store (#197, `src/desktop/hosts/web-recovery.ts`) in real browsers: real
+ * IndexedDB, real Web Locks, one page per tab. Nothing in the app uses it here; the module is
+ * bundled on its own and put on an empty page of the same origin.
+ */
+declare global {
+  interface Window { MdvRecovery: { createWebRecovery(): RecoveryHost }; host: RecoveryHost; changes: number }
+}
+const DAY = 24 * 60 * 60 * 1000;
+let bundle = "";
+test.beforeAll(async () => {
+  const built = await build({
+    configFile: false, logLevel: "silent",
+    build: { write: false, minify: false, lib: { entry: "src/desktop/hosts/web-recovery.ts", formats: ["iife"], name: "MdvRecovery" } },
+  });
+  const output = Array.isArray(built) ? built[0]! : built;
+  if (!("output" in output)) throw new Error("not a build");
+  bundle = output.output[0].code;
+});
+
+async function emptyPage(context: BrowserContext): Promise<Page> {
+  const page = await context.newPage();
+  await page.route("**/empty", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>empty</title>" }));
+  await page.goto("/empty");
+  return page;
+}
+async function start(page: Page): Promise<RecoveryStatus> {
+  await page.addScriptTag({ content: bundle });
+  return page.evaluate(() => {
+    window.host = window.MdvRecovery.createWebRecovery();
+    window.changes = 0;
+    window.host.onChange!(() => { window.changes += 1; });
+    return window.host.status();
+  });
+}
+async function tab(context: BrowserContext): Promise<{ page: Page; status: RecoveryStatus }> {
+  const page = await emptyPage(context);
+  return { page, status: await start(page) };
+}
+/** Write one generation as the writer does; answers the last outcome. */
+function write(page: Page, documents: Array<[id: string, text: string]>, carried: string[] = []): Promise<string> {
+  return page.evaluate(async ({ documents, carried }) => {
+    const { epoch } = await window.host.status();
+    const staged = await window.host.stage(epoch, documents.map(([id, text]) => ({ id, name: `${id}.md`, snapshotMs: Date.now(), text })), carried);
+    if (staged.outcome !== "staged") return staged.outcome === "refused" ? staged.code : staged.outcome;
+    return (await window.host.commit(staged.stage, true)).outcome;
+  }, { documents, carried });
+}
+const read = (page: Page, id: string) => page.evaluate(id => window.host.read(id), id);
+const ids = (status: RecoveryStatus): string[] => status.entries.map(entry => entry.id).sort();
+/** Everything in the database, read without the store. */
+function raw(page: Page): Promise<{ copies: Array<Record<string, unknown>>; texts: unknown[]; settings: unknown[] }> {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open("mdviewer.recovery.v1");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction(["copies", "texts", "settings"]);
+      const [copies, texts, settings] = ["copies", "texts", "settings"].map(name => tx.objectStore(name).getAll());
+      tx.oncomplete = () => { open.result.close(); resolve({ copies: copies!.result, texts: texts!.result, settings: settings!.result }); };
+    };
+  }));
+}
+
+test("a closed tab's text is offered, restored once and kept until it is saved", async ({ context }) => {
+  const first = await tab(context);
+  expect(first.status).toMatchObject({ enabled: true, state: "ready", noticeSeen: false, entries: [] });
+  expect(await write(first.page, [["a", "typed \u00e9 \ud83d\ude00"], ["b", "second"]])).toBe("published");
+  // Only what the contract names is stored.
+  expect((await raw(first.page)).copies.map(copy => Object.keys(copy).sort())[0]).toEqual(["bytes", "id", "keptMs", "name", "owner", "snapshotMs"]);
+
+  const second = await tab(context);
+  expect(ids(second.status), "an open tab's copies are not offered").toEqual([]);
+  await first.page.close();
+  const third = await tab(context);
+  expect(ids(third.status)).toEqual(["a", "b"]);
+  expect(third.status.entries.find(entry => entry.id === "a")).toMatchObject({ name: "a.md", bytes: 13 });
+  expect(await read(third.page, "a")).toEqual({ name: "a.md", text: "typed \u00e9 \ud83d\ude00" });
+  // Restored, then edited: kept under the same id. Undecided ones are carried.
+  expect(await write(third.page, [["a", "typed more"]], ["b"])).toBe("published");
+  expect((await raw(third.page)).texts.sort()).toEqual(["second", "typed more"]);
+  // Saved: its copy goes. Discarded: that one too.
+  expect(await write(third.page, [], ["b"])).toBe("published");
+  expect((await raw(third.page)).texts).toEqual(["second"]);
+  expect(await write(third.page, [])).toBe("published");
+  expect(await raw(third.page)).toMatchObject({ copies: [], texts: [] });
+});
+
+test("a reload offers the page's own text, every time", async ({ context }) => {
+  const { page } = await tab(context);
+  for (let round = 0; round < 8; round += 1) {
+    expect(await write(page, [[`r${round}`, "text"]])).toBe("published");
+    await page.reload();
+    expect(ids(await start(page)), `round ${round}`).toEqual([`r${round}`]);
+    expect(await write(page, [])).toBe("published");
+  }
+});
+
+test("two tabs with the same file keep their own copies, and only one can restore each", async ({ context }) => {
+  const one = await tab(context);
+  const two = await tab(context);
+  expect(await write(one.page, [["one", "same file, first tab"]])).toBe("published");
+  expect(await write(two.page, [["two", "same file, second tab"]])).toBe("published");
+  expect(await write(one.page, [["one", "same file, first tab, more"]])).toBe("published");
+  expect((await raw(one.page)).texts.sort()).toEqual(["same file, first tab, more", "same file, second tab"]);
+  await one.page.close();
+  await two.page.close();
+
+  const left = await tab(context);
+  const right = await tab(context);
+  expect(ids(left.status)).toEqual(["one", "two"]);
+  expect(ids(right.status)).toEqual(["one", "two"]);
+  const both = await Promise.all([read(left.page, "one"), read(right.page, "one")]);
+  expect(both.filter(Boolean)).toHaveLength(1);
+  // The tab that lost cannot delete it either, and what it does not know of stays.
+  const [winner, loser] = both[0] ? [left.page, right.page] : [right.page, left.page];
+  expect(await write(loser, [], ["two"])).toBe("published");
+  expect(ids(await loser.evaluate(() => window.host.status()))).toEqual(["two"]);
+  await expect.poll(() => loser.evaluate(() => window.changes)).toBeGreaterThan(0);
+  // A Restore that was refused after reading keeps its offer in that tab.
+  expect(ids(await winner.evaluate(() => window.host.status()))).toEqual(["one", "two"]);
+  await winner.close();
+  expect(ids(await loser.evaluate(() => window.host.status()))).toEqual(["one", "two"]);
+});
+
+test("turning off in one tab deletes every copy and stops the others", async ({ context }) => {
+  const one = await tab(context);
+  const two = await tab(context);
+  expect(await write(one.page, [["one", "first"]])).toBe("published");
+  // Staged in one tab before the other turns recovery off.
+  const staged = await one.page.evaluate(async () => {
+    const { epoch } = await window.host.status();
+    return window.host.stage(epoch, [{ id: "late", name: "late.md", snapshotMs: 1, text: "late" }], []);
+  });
+  expect(staged.outcome).toBe("staged");
+  expect(await two.page.evaluate(() => window.host.set(false))).toMatchObject({ enabled: false, state: "off", persisted: true });
+  expect(await one.page.evaluate(stage => window.host.commit(stage, true), (staged as { stage: number }).stage)).toEqual({ outcome: "stale" });
+  await expect.poll(() => one.page.evaluate(() => window.changes)).toBeGreaterThan(0);
+  expect(await write(one.page, [["one", "again"]])).toBe("off");
+  expect(await raw(one.page)).toEqual({ copies: [], texts: [], settings: [{ off: true, noticeSeen: false }] });
+  // It stays off for the next visit, and turning it on again works.
+  await two.page.reload();
+  expect(await start(two.page)).toMatchObject({ enabled: false, state: "off" });
+  await two.page.evaluate(() => window.host.noticeSeen());
+  expect(await two.page.evaluate(() => window.host.set(true))).toMatchObject({ enabled: true, state: "ready", noticeSeen: true });
+  expect(await write(one.page, [["one", "again"]])).toBe("published");
+});
+
+test("a copy expires seven days after its tab was last open", async ({ context }) => {
+  const clock = Date.UTC(2026, 11, 1);
+  await context.clock.install({ time: clock });
+  const { page } = await tab(context);
+  expect(await write(page, [["a", "text"]])).toBe("published");
+  // Eight days in an open tab do not count.
+  await context.clock.fastForward(8 * DAY);
+  await expect.poll(async () => (await raw(page)).copies[0]!.keptMs).toBeGreaterThanOrEqual(clock + 8 * DAY);
+  await page.close();
+  await context.clock.fastForward(6 * DAY);
+  const early = await tab(context);
+  expect(ids(early.status)).toEqual(["a"]);
+  await early.page.close();
+  await context.clock.fastForward(2 * DAY);
+  const late = await tab(context);
+  expect(ids(late.status)).toEqual([]);
+  expect(await raw(late.page)).toMatchObject({ copies: [], texts: [] });
+});
+
+/** Written by hand as version 1 stores it. Never change this: it is what earlier visits left behind. */
+function seedVersion1(page: Page, kept: number, version = 1): Promise<void> {
+  return page.evaluate(({ kept, version }) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("mdviewer.recovery.v1", version);
+    open.onupgradeneeded = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains("copies")) {
+        db.createObjectStore("copies", { keyPath: "id" });
+        db.createObjectStore("texts");
+        db.createObjectStore("settings");
+      }
+      const tx = open.transaction!;
+      const owner = "0123456789abcdef0123456789abcdef";
+      tx.objectStore("copies").put({ id: "old", owner, name: "notes.md", bytes: 5, snapshotMs: kept, keptMs: kept });
+      tx.objectStore("texts").put("hello", "old");
+      tx.objectStore("copies").put({ id: "future", owner, name: "clock.md", bytes: 5, snapshotMs: kept + 1e12, keptMs: kept + 1e12 });
+      tx.objectStore("texts").put("ahead", "future");
+      tx.objectStore("copies").put({ id: "no-text", owner, name: "lost.md", bytes: 5, snapshotMs: kept, keptMs: kept });
+      tx.objectStore("copies").put({ id: "odd", owner });
+      tx.objectStore("settings").put({ off: false, noticeSeen: true }, "settings");
+    };
+    open.onsuccess = () => { open.result.close(); resolve(); };
+    open.onerror = () => reject(open.error);
+  }), { kept, version });
+}
+
+test("copies of version 1 are read, damaged ones counted and left out by the next write", async ({ context }) => {
+  const page = await emptyPage(context);
+  const kept = Date.now() - DAY;
+  await seedVersion1(page, kept);
+  const status = await start(page);
+  expect(status).toMatchObject({ enabled: true, state: "ready", noticeSeen: true, damaged: 2 });
+  expect(ids(status)).toEqual(["future", "old"]);
+  expect(status.entries.find(entry => entry.id === "old")).toEqual({ id: "old", name: "notes.md", bytes: 5, snapshotMs: kept });
+  const ahead = (await raw(page)).copies.find(copy => copy.id === "future")!;
+  expect(ahead.keptMs, "a clock that was ahead does not keep a copy for ever").toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
+  expect(await read(page, "old")).toEqual({ name: "notes.md", text: "hello" });
+  expect(await write(page, [], ["old", "future"])).toBe("published");
+  expect((await raw(page)).copies.map(copy => copy.id).sort()).toEqual(["future", "old"]);
+});
+
+test("a newer version's copies are neither read nor changed", async ({ context }) => {
+  const old = await tab(context);
+  expect(await write(old.page, [["mine", "text"]])).toBe("published");
+  // The newer version upgrades while this tab is open: it lets go, then pauses.
+  const newer = await emptyPage(context);
+  await seedVersion1(newer, Date.now(), 2);
+  const before = await raw(newer);
+  expect(await old.page.evaluate(() => window.host.status())).toMatchObject({ enabled: true, state: "unavailable", entries: [] });
+  expect(await write(old.page, [["mine", "more"]])).toBe("failed");
+  expect(await raw(newer)).toEqual(before);
+});
+
+test("a write that does not fit leaves the earlier copies, and the limits hold", async ({ context }) => {
+  const { page } = await tab(context);
+  expect(await write(page, [["a", "kept"]])).toBe("published");
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    let calls = 0;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      calls += 1;
+      if (calls === 3) throw new DOMException("full", "QuotaExceededError");
+      return put.apply(this, args);
+    };
+  });
+  expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("failed");
+  expect((await raw(page)).texts).toEqual(["kept"]);
+  expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("published");
+  expect((await raw(page)).texts.sort()).toEqual(["replaced", "second"]);
+
+  expect(await write(page, Array.from({ length: 33 }, (_, index) => [`n${index}`, ""]))).toBe("capacity");
+  expect(await page.evaluate(async () => {
+    const { epoch } = await window.host.status();
+    return window.host.stage(epoch, [{ id: "big", name: "big.md", snapshotMs: 1, text: "x".repeat(25_000_001) }], []);
+  })).toEqual({ outcome: "refused", code: "capacity" });
+  // All tabs together: three that hold 25 MB each leave no room for a fourth.
+  const pages = [page];
+  for (let index = 0; index < 3; index += 1) {
+    const other = (await tab(context)).page;
+    pages.push(other);
+    expect(await other.evaluate(async index => {
+      const { epoch } = await window.host.status();
+      const staged = await window.host.stage(epoch, [{ id: `big${index}`, name: "big.md", snapshotMs: 1, text: "x".repeat(25_000_000) }], []);
+      return staged.outcome === "staged" ? (await window.host.commit(staged.stage, true)).outcome : staged.outcome;
+    }, index)).toBe("published");
+  }
+  expect(await page.evaluate(async () => {
+    const { epoch } = await window.host.status();
+    return window.host.stage(epoch, [{ id: "big", name: "big.md", snapshotMs: 1, text: "x".repeat(10_000_000) }], []);
+  })).toEqual({ outcome: "refused", code: "capacity" });
+});
+
+for (const [what, block] of [
+  ["blocked storage", () => { Object.defineProperty(window, "indexedDB", { get() { throw new DOMException("no", "SecurityError"); } }); }],
+  ["no Web Locks", () => { Object.defineProperty(navigator, "locks", { value: undefined }); }],
+] as const) {
+  test(`${what}: it says so, and nothing throws`, async ({ context }) => {
+    await context.addInitScript(block);
+    const { page, status } = await tab(context);
+    expect(status).toMatchObject({ enabled: true, state: "unavailable", noticeSeen: true, persisted: false, entries: [] });
+    expect(await read(page, "a")).toBeNull();
+    expect(await page.evaluate(() => window.host.set(false))).toMatchObject({ enabled: false });
+    expect(await write(page, [["a", "text"]])).toBe("off");
+  });
+}

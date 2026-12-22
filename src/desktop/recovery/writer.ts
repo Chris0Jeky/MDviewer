@@ -441,4 +441,4 @@ export class RecoveryWriter {
   }
 }
 
-export { utf8Length };
+export { randomId, utf8Length };
