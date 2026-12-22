@@ -37,7 +37,7 @@ describe("update reload consent (#58)", () => {
     const guard = installReloadGuard(() => true, { confirm, copies: () => copies, reload: vi.fn() });
     try {
       guard.tryReload();
-      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("discard all open documents"));
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/discard all open documents\? Unsaved text is not being kept now/));
       copies = true;
       guard.tryReload();
       expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("offered again after the reload"));

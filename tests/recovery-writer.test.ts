@@ -552,6 +552,25 @@ describe("recovery writer (R3)", () => {
       expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
     });
 
+    it("a downloaded document that is closed and brought back is not copied again until it is edited", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.writer.savedCopy("typed");
+      await vi.advanceTimersByTimeAsync(400);
+      t.open.docs = [];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(400);
+      t.open.docs = [{ ...mine, key: "k9" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents).toEqual([]);
+      t.open.docs = [{ ...mine, key: "k9", text: "typed on" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed on"]);
+    });
+
     it("flush writes what is waiting at once, and nothing when nothing waits", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();

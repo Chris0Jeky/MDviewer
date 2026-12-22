@@ -28,7 +28,7 @@ are isolated from application styles and feedback (#213). These changes preserve
 the native textarea, lazy reader/workspace entry and the existing render pipeline.
 No new editor or Markdown-parser dependency was added.
 
-Today, document/session content stays in memory. Explicit Markdown/PDF saving is
+Today, open documents stay in memory. Explicit Markdown/PDF saving is
 available; **Save Markdown saves a copy and does not clear the original-source
 dirty baseline**. Recovery keeps copies of unsaved edits (on by default), on Windows and in the browser, and offers them back after a crash (#197); there is no other automatic document storage. On Windows, Save/Save
 As write in place (#231), open files follow changes on disk (#233) and the Library keeps

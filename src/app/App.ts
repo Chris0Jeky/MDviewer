@@ -221,7 +221,7 @@ export class App {
     // never for the pristine bundled sample (UX-6).
     app.reloadGuard = installReloadGuard(() => hasProtectableWork(app.store.openDocs, SAMPLE_MARKDOWN), {
       confirm: message => window.confirm(message),
-      copies: () => app.unsavedCopies?.protects ?? false,
+      copies: () => app.unsavedCopies?.protects,
       reload: () => { void app.flushCopies().then(() => window.location.reload()); },
     });
 

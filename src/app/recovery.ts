@@ -23,11 +23,12 @@ export function mountPageRecovery(app: App): PageRecovery {
   const text = el("span", { class: "workspace-recovery-text" });
   const control = el("button", { type: "button", class: "workspace-recovery-control" });
   const again = el("button", { type: "button", class: "workspace-recovery-control" }, "Try again");
+  const review = el("button", { type: "button", class: "workspace-recovery-control" }, "Show recovered work");
   const problem = el("span", { class: "workspace-recovery-problem", attrs: { role: "status" } });
   if (line) {
     // The first text node is the sentence; the shortcut hint after it stays.
-    line.firstChild?.replaceWith(text, " ", control, " ", again, " ", problem);
-    control.hidden = again.hidden = true;
+    line.firstChild?.replaceWith(text, " ", control, " ", again, " ", review, " ", problem);
+    control.hidden = again.hidden = review.hidden = true;
   }
 
   const recovery = mountRecoveryUi({
@@ -38,8 +39,9 @@ export function mountPageRecovery(app: App): PageRecovery {
     busy: () => app.exportState.busy,
     open: doc => store.add(doc.name, doc.text, undefined, true).id,
     focus: () => {
-      const target = document.getElementById(IDS.editorInput) ?? document.querySelector<HTMLElement>("[data-document-command='open']");
-      target?.focus({ preventScroll: true });
+      // The editor is hidden in Preview.
+      const targets = [document.getElementById(IDS.editorInput), document.querySelector<HTMLElement>("[data-document-command='open']")];
+      targets.find(target => target?.getClientRects().length)?.focus({ preventScroll: true });
     },
     onChange: sync,
   });
@@ -53,11 +55,13 @@ export function mountPageRecovery(app: App): PageRecovery {
         : "Unsaved text is not being kept. Save a copy before closing.";
     control.hidden = false;
     again.hidden = kind !== "paused";
+    review.hidden = !recovery.waiting;
     control.textContent = kind === "off" ? "Keep unsaved text" : kind === "deletion-failed" ? "Try again to delete" : WEB_WORDS.turnOff;
     if (on || kind === "off") problem.textContent = "";
   }
   control.addEventListener("click", () => { void recovery.turn(writer.current.kind === "off"); });
   again.addEventListener("click", () => { void writer.retry(); });
+  review.addEventListener("click", () => { recovery.review(); });
 
   const touch = (): void => writer.touch();
   const stops = [store.on("change", touch), store.on("text", touch), onMarkdownSaved(saved => writer.savedCopy(saved))];

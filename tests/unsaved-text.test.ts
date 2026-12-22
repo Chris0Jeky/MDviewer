@@ -14,6 +14,8 @@ describe("DocStore.isUnsaved", () => {
     expect(store.isUnsaved(file)).toBe(true);
     store.updateText(file.id, "# A");
     expect(store.isUnsaved(file)).toBe(false);
+    store.updateText(file.id, "");
+    expect(store.isUnsaved(file), "a file that was emptied").toBe(true);
     const typed = store.add("Untitled.md", "typed", undefined, true);
     expect(store.isUnsaved(typed)).toBe(true);
     store.updateText(typed.id, "  \n");

@@ -95,6 +95,23 @@ test("a file that was only opened is not copied; an edit is, and it is offered b
   await expect(page.locator(".workspace-session-status")).toHaveText("2 documents open");
 });
 
+test("Later puts the panel away until it is asked for, and a file that was emptied is offered too", async ({ page }) => {
+  await visit(page);
+  await openFile(page, "notes.md", "# Notes\n");
+  await editor(page).fill("");
+  await eventually(() => texts(page)).toEqual([""]);
+  await page.reload();
+  const show = page.getByRole("button", { name: "Show recovered work" });
+  await expect(panel(page)).toContainText("notes.md");
+  await expect(show).toBeHidden();
+  await panel(page).getByRole("button", { name: "Decide later" }).click();
+  await expect(panel(page)).toBeHidden();
+  await show.click();
+  await expect(panel(page)).toContainText("notes.md");
+  await panel(page).getByRole("button", { name: /^Discard/ }).click();
+  await expect(show).toBeHidden();
+});
+
 test("Discard and closing a document delete its copy", async ({ page }) => {
   await visit(page);
   await editor(page).fill("one");

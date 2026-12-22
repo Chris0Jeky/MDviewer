@@ -81,6 +81,8 @@ export interface RecoveryUiOptions {
 
 export interface RecoveryUi {
   readonly writer: RecoveryWriter;
+  /** Copies wait for a decision and the panel was put away with Later. */
+  readonly waiting: boolean;
   /** Show the panel again, with focus. */
   review(): void;
   /** Turn copies on or off, and say so. */
@@ -110,7 +112,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   // The one-time notice: non-modal, never takes focus, stays until answered.
   const notice = document.createElement("div");
   notice.className = "recovery-notice";
-  notice.setAttribute("role", "status");
+  notice.setAttribute("role", "group");
+  notice.setAttribute("aria-label", "Copies of unsaved text");
   notice.hidden = true;
   /*
    * Recovered work (RECOVERY_IMPLEMENTATION_PLAN.md "Restore UX"): a non-modal panel that offers the undecided
@@ -139,7 +142,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
       options.onChange?.();
     },
     onNotice: showNotice,
-    onOffers: renderPanel,
+    onOffers: offersChanged,
   });
 
   function hideNotice(): void {
@@ -157,6 +160,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
       button(words.turnOff, "recovery-notice-off", null, () => { void answer(true); }),
       button("OK", "recovery-notice-ok", null, () => { void answer(false); }));
     notice.hidden = false;
+    // Filling a hidden region and showing it is not announced reliably; this one is always there.
+    announce.textContent = words.sentence;
   }
   async function answer(turnOff: boolean): Promise<void> {
     hideNotice();
@@ -164,6 +169,13 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     if (turnOff) report(writer.current.kind === "deletion-failed" ? words.deletionFailed : words.off);
   }
 
+  let later = false;
+  const putAway = new Set<string>();
+  /** Another tab decided on something: what was put away with Later stays away, only something new shows the panel. */
+  function offersChanged(): void {
+    if (later && writer.offers.length && writer.offers.every(offer => putAway.has(offer.id))) return;
+    renderPanel();
+  }
   function clearPanel(): void {
     const hadFocus = panel.contains(document.activeElement);
     panel.hidden = true;
@@ -172,6 +184,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   }
   function renderPanel(): void {
     const { offers, damaged } = writer;
+    later = false;
+    options.onChange?.();
     if (!offers.length && !damaged) { clearPanel(); return; }
     const hadFocus = panel.contains(document.activeElement);
     const title = document.createElement("h2");
@@ -225,6 +239,10 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     actions.append(button(offers.length ? "Later" : "Close", "recovered-work-later", offers.length ? "Decide later; the copies are kept" : "Close", () => {
       // The entries stay undecided and are offered again at the next start.
       clearPanel();
+      later = offers.length > 0;
+      putAway.clear();
+      for (const offer of offers) putAway.add(offer.id);
+      options.onChange?.();
       announce.textContent = "Recovered work kept for later.";
     }));
     parts.push(actions);
@@ -261,6 +279,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
 
   return {
     writer,
+    get waiting() { return later; },
     review() {
       renderPanel();
       panel.querySelector<HTMLButtonElement>("button")?.focus();

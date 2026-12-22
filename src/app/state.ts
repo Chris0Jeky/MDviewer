@@ -69,7 +69,9 @@ export class DocStore {
 
   /** Whether the document holds text that differs from the file it was opened from. */
   isUnsaved(doc: Readonly<Doc>): boolean {
-    return doc.text.trim().length > 0 && this.opened.get(doc.id) !== doc.text;
+    const from = this.opened.get(doc.id);
+    // Emptying a file is an edit like any other; a new document that is still empty is not.
+    return from === undefined ? doc.text.trim().length > 0 : from !== doc.text;
   }
 
   setActive(id: string): void {

@@ -113,6 +113,8 @@ export class RecoveryWriter {
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
   /** Text a document was last saved as a file with, where that ends its copy (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
+  /** The saved text of the last closed document. */
+  private savedClosed: string | null = null;
   /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
    * By the time of their text: with a newer one, another tab restored the copy and went on writing. */
   private readonly decided = new Map<string, number | null>();
@@ -128,7 +130,11 @@ export class RecoveryWriter {
 
   constructor(options: RecoveryWriterOptions) {
     this.host = options.host;
-    this.list = () => options.list()?.map(doc => doc.dirty && this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc) ?? null;
+    this.list = () => options.list()?.map(doc => {
+      // Undo close brings a saved text back under a new key: still in its file.
+      if (this.savedClosed === doc.text && !this.seen.has(doc.key)) this.savedTexts.set(doc.key, doc.text);
+      return doc.dirty && this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
+    }) ?? null;
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -458,6 +464,8 @@ export class RecoveryWriter {
     }
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
+      const { text } = this.seen.get(key)!;
+      this.savedClosed = this.savedTexts.get(key) === text ? text : null;
       this.seen.delete(key);
       this.savedTexts.delete(key);
       this.ended(key);
