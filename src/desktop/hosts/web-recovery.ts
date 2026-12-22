@@ -48,7 +48,8 @@ interface Copy {
   /** When its tab was last known to be open. */
   keptMs: number;
 }
-interface Settings { off: boolean; noticeSeen: boolean }
+/** `turns` counts how often any tab turned recovery on or off: what was staged before that is not written after it. */
+interface Settings { off: boolean; noticeSeen: boolean; turns: number }
 interface Staged {
   id: number;
   documents: RecoveryStageDocument[];
@@ -68,7 +69,23 @@ function validCopy(raw: unknown): raw is Copy {
 
 function readSettings(raw: unknown): Settings {
   const settings = raw as Partial<Settings> | undefined;
-  return { off: settings?.off === true, noticeSeen: settings?.noticeSeen === true };
+  return {
+    off: settings?.off === true,
+    noticeSeen: settings?.noticeSeen === true,
+    turns: Number.isSafeInteger(settings?.turns) ? settings!.turns! : 0,
+  };
+}
+
+/** Whether publishing `staged` deletes this copy: this tab's own, or one it had been offered, that is not carried. */
+function dropped(copy: Copy, staged: Staged, owner: string): boolean {
+  return !staged.carried.has(copy.id) && !staged.documents.some(doc => doc.id === copy.id)
+    && (copy.owner === owner || staged.offered.get(copy.id) === copy.owner);
+}
+/** The size of everything once `staged` is published. */
+function sizeWith(records: unknown[], staged: Staged, owner: string): number {
+  const ids = new Set(staged.documents.map(doc => doc.id));
+  return records.reduce<number>((sum, raw) => validCopy(raw) && !ids.has(raw.id) && !dropped(raw, staged, owner) ? sum + raw.bytes : sum,
+    staged.sizes.reduce((sum, bytes) => sum + bytes, 0));
 }
 
 const done = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
@@ -92,6 +109,8 @@ export function createWebRecovery(): RecoveryHost {
   let nextStage = 0;
   let staged: Staged | null = null;
   let off = false;
+  /** {@link Settings.turns} at the last look. */
+  let turns: number | null = null;
   /** Turned off, but the browser could not store that: it holds for this tab. */
   let offHere = false;
   const listeners = new Set<() => void>();
@@ -210,12 +229,14 @@ export function createWebRecovery(): RecoveryHost {
     const found = await inOne("readonly", async ({ copies, settings }) =>
       ({ records: await done(copies.getAll()) as unknown[], settings: readSettings(await done(settings.get(SETTINGS_KEY))) }));
     off = found.settings.off;
+    // Turned off and on again elsewhere, perhaps unseen: a new epoch, so the caller starts over.
+    if (turns !== null && turns !== found.settings.turns) epoch += 1;
+    turns = found.settings.turns;
     // Read for a Restore that was then refused: still undecided, and still offered.
     const claimed = found.records.filter(raw => (raw as Copy).owner === owner && offered.get((raw as Copy).id) === owner) as Copy[];
     // The offers of the last look stand until this one ends: a Discard meanwhile must still find its copy.
     if (off) { offered = new Map(); damaged = []; return report("off", found.settings); }
     const left = await leftBehind(found.records);
-    const at = Date.now();
     const now = new Map<string, string>();
     const status = await inOne("readwrite", async ({ copies, texts }) => {
       const entries: RecoveryEntryMeta[] = [];
@@ -226,6 +247,7 @@ export function createWebRecovery(): RecoveryHost {
         const restoring = (raw as Copy | undefined)?.owner === owner && offered.get(seen.id) === owner;
         if (!raw || ((raw as Copy).owner !== seen.owner && !restoring)) continue;
         if (!validCopy(raw) || await done(texts.getKey(raw.id)) === undefined) { unreadable.push(seen.id); continue; }
+        const at = Date.now(); // The transaction may have waited.
         if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
           copies.delete(raw.id);
           texts.delete(raw.id);
@@ -246,12 +268,12 @@ export function createWebRecovery(): RecoveryHost {
 
   async function status(): Promise<RecoveryStatus> {
     staged = null;
-    if (offHere) return report("off", { off, noticeSeen: true }, false);
+    if (offHere) return report("off", { off, noticeSeen: true, turns: 0 }, false);
     try {
       return await look();
     } catch {
       // No storage, no locks, or a newer MDviewer's format: nothing is written, and editing goes on.
-      return report("unavailable", { off, noticeSeen: true }, false);
+      return report("unavailable", { off, noticeSeen: true, turns: 0 }, false);
     }
   }
 
@@ -288,11 +310,13 @@ export function createWebRecovery(): RecoveryHost {
       if (off) { written.clear(); offered = new Map(); damaged = []; }
       try {
         const settings = await inOne("readwrite", async stores => {
-          const next = { ...readSettings(await done(stores.settings.get(SETTINGS_KEY))), off: !enabled };
+          const before = readSettings(await done(stores.settings.get(SETTINGS_KEY)));
+          const next = { ...before, off: !enabled, turns: before.turns + 1 };
           stores.settings.put(next, SETTINGS_KEY);
           if (!enabled) { stores.copies.clear(); stores.texts.clear(); }
           return next;
         });
+        turns = settings.turns;
         tell();
         if (enabled) return await status();
         const left = await inOne("readonly", async ({ copies, texts }) => await done(copies.count()) + await done(texts.count()));
@@ -300,7 +324,7 @@ export function createWebRecovery(): RecoveryHost {
       } catch {
         // Off holds for this tab at least, and what an earlier visit left may still be there.
         offHere = !enabled;
-        return report(enabled ? "unavailable" : "deletion-failed", { off, noticeSeen: true }, false);
+        return report(enabled ? "unavailable" : "deletion-failed", { off, noticeSeen: true, turns: 0 }, false);
       }
     },
 
@@ -314,44 +338,46 @@ export function createWebRecovery(): RecoveryHost {
     async stage(forEpoch, documents, carried) {
       if (off) return { outcome: "refused", code: "off" };
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
-      const known = { offered, damaged };
-      const sizes = documents.map(doc => utf8Length(doc.text));
-      const total = sizes.reduce((sum, bytes) => sum + bytes, 0);
+      const next: Staged = {
+        id: 0, documents, sizes: documents.map(doc => utf8Length(doc.text)), carried: new Set(carried), offered, damaged,
+      };
+      const total = next.sizes.reduce((sum, bytes) => sum + bytes, 0);
       if (documents.length > RECOVERY_BOUNDS.maxDocuments || total > RECOVERY_BOUNDS.maxGenerationBytes) {
         return { outcome: "refused", code: "capacity" };
       }
       try {
-        const ids = new Set(documents.map(doc => doc.id));
-        const others = await inOne("readonly", async ({ copies }) => (await done(copies.getAll()) as unknown[])
-          .reduce<number>((sum, raw) => validCopy(raw) && !ids.has(raw.id) ? sum + raw.bytes : sum, 0));
-        if (total + others > MAX_TOTAL_BYTES) return { outcome: "refused", code: "capacity" };
+        const found = await inOne("readonly", async ({ copies, settings }) =>
+          ({ records: await done(copies.getAll()) as unknown[], settings: readSettings(await done(settings.get(SETTINGS_KEY))) }));
+        if (found.settings.off || found.settings.turns !== turns) return { outcome: "refused", code: "stale" };
+        if (sizeWith(found.records, next, owner) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "capacity" };
       } catch {
         return { outcome: "failed" };
       }
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
       nextStage += 1;
-      staged = { id: nextStage, documents, sizes, carried: new Set(carried), ...known };
+      staged = { ...next, id: nextStage };
       return { outcome: "staged", stage: nextStage };
     },
 
     async commit(stage, publish) {
       if (staged?.id !== stage) return { outcome: "stale" };
-      const { documents, sizes, carried, offered: told, damaged: broken } = staged;
+      const next = staged;
+      const { documents, sizes, damaged: broken } = next;
       staged = null;
       if (!publish) return { outcome: "abandoned" };
       const forEpoch = epoch;
-      const at = Date.now();
-      const ids = new Set(documents.map(doc => doc.id));
       let decided = false;
       try {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
-          if (forEpoch !== epoch || readSettings(await done(settings.get(SETTINGS_KEY))).off) return false;
+          const now = readSettings(await done(settings.get(SETTINGS_KEY)));
+          if (forEpoch !== epoch || now.off || now.turns !== turns) return false;
+          const records = await done(copies.getAll()) as unknown[];
+          if (sizeWith(records, next, owner) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
+          const at = Date.now();
           const gone: IDBValidKey[] = [...broken];
-          for (const raw of await done(copies.getAll()) as unknown[]) {
-            if (!validCopy(raw) || ids.has(raw.id)) continue;
-            const mine = raw.owner === owner || told.get(raw.id) === raw.owner;
-            if (!mine || carried.has(raw.id)) continue;
+          for (const raw of records) {
+            if (!validCopy(raw) || !dropped(raw, next, owner)) continue;
             gone.push(raw.id);
             decided ||= raw.owner !== owner;
           }

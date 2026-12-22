@@ -151,6 +151,49 @@ test("a copy discarded while the store looks again is deleted and not offered ag
   expect((await raw(page)).texts).toEqual(["still open"]);
 });
 
+test("what was staged before another tab turned recovery off and on again is not written", async ({ context }) => {
+  const one = await tab(context);
+  const two = await tab(context);
+  const stage = await one.page.evaluate(async epoch => {
+    const staged = await window.host.stage(epoch, [{ id: "one", name: "one.md", snapshotMs: Date.now(), text: "before" }], []);
+    return staged.outcome === "staged" ? staged.stage : -1;
+  }, one.status.epoch);
+  await two.page.evaluate(async () => { await window.host.set(false); await window.host.set(true); });
+  expect((await one.page.evaluate(stage => window.host.commit(stage, true), stage)).outcome).toBe("stale");
+  expect((await raw(one.page)).texts).toEqual([]);
+  // The next look says so with a new epoch, and then writing goes on.
+  const again = await one.page.evaluate(() => window.host.status());
+  expect(again).toMatchObject({ enabled: true, state: "ready" });
+  expect(again.epoch).not.toBe(one.status.epoch);
+  expect(await write(one.page, [["one", "after"]])).toBe("published");
+});
+
+test("all tabs together stay under the limit, and a copy that is replaced does not count twice", async ({ context }) => {
+  test.slow();
+  const big = (page: Page, id: string, megabytes: number) => page.evaluate(async ({ id, megabytes }) => {
+    const { epoch } = await window.host.status();
+    const staged = await window.host.stage(epoch, [{ id, name: id, snapshotMs: Date.now(), text: "x".repeat(megabytes * 1024 * 1024) }], []);
+    return staged.outcome === "staged" ? staged.stage : staged.outcome;
+  }, { id, megabytes });
+  const commit = (page: Page, stage: number | string) => page.evaluate(async stage => (await window.host.commit(stage as number, true)).outcome, stage);
+  const tabs = [await tab(context), await tab(context), await tab(context), await tab(context)].map(each => each.page);
+  for (const page of tabs.slice(0, 3)) expect(await commit(page, await big(page, `${tabs.indexOf(page)}`, 23))).toBe("published");
+  // 69 MiB are in use. Another document in place of 23 of them fits.
+  expect(await commit(tabs[0]!, await big(tabs[0]!, "instead", 23))).toBe("published");
+  expect(await big(tabs[3]!, "too big", 12)).toBe("refused");
+  // Two that fit alone and not together: the second is not written.
+  const [a, b] = [await big(tabs[3]!, "a", 10), await big(tabs[0]!, "b", 23 + 10)];
+  expect(b).toBe("refused"); // Over 25,000,000 bytes for one tab.
+  const c = await big(tabs[1]!, "c", 23.5);
+  expect(await commit(tabs[3]!, a)).toBe("published");
+  expect(await commit(tabs[1]!, c)).toBe("published");
+  const d = await big(tabs[2]!, "d", 23.5);
+  expect(typeof d).toBe("number");
+  expect(await commit(tabs[0]!, await big(tabs[0]!, "e", 23.5))).toBe("published");
+  expect(await commit(tabs[2]!, d)).toBe("failed");
+  expect((await raw(tabs[2]!)).copies.map(copy => copy.id).sort()).toEqual(["2", "a", "c", "e"]);
+});
+
 test("a tab that slept past the hour renews its copies within a minute", async ({ context }) => {
   const page = await emptyPage(context);
   await page.clock.install();
@@ -219,7 +262,7 @@ test("turning off in one tab deletes every copy and stops the others", async ({ 
   expect(await one.page.evaluate(stage => window.host.commit(stage, true), (staged as { stage: number }).stage)).toEqual({ outcome: "stale" });
   await expect.poll(() => one.page.evaluate(() => window.changes)).toBeGreaterThan(0);
   expect(await write(one.page, [["one", "again"]])).toBe("off");
-  expect(await raw(one.page)).toEqual({ copies: [], texts: [], settings: [{ off: true, noticeSeen: false }] });
+  expect(await raw(one.page)).toEqual({ copies: [], texts: [], settings: [{ off: true, noticeSeen: false, turns: 1 }] });
   // It stays off for the next visit, and turning it on again works.
   await two.page.reload();
   expect(await start(two.page)).toMatchObject({ enabled: false, state: "off" });

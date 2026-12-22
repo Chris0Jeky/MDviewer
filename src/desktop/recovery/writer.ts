@@ -111,6 +111,10 @@ export class RecoveryWriter {
   private status: RecoveryStatus | null = null;
   private condition: RecoveryCondition = { kind: "off" };
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
+  /** Text a document was last saved as a file with, where that ends its copy (see {@link savedCopy}). */
+  private readonly savedTexts = new Map<string, string>();
+  /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again. */
+  private readonly decided = new Set<string>();
   private settleTimer: unknown = null;
   private settleSince = 0;
   private decideTimer: unknown = null;
@@ -119,7 +123,7 @@ export class RecoveryWriter {
 
   constructor(options: RecoveryWriterOptions) {
     this.host = options.host;
-    this.list = options.list;
+    this.list = () => options.list()?.map(doc => doc.dirty && this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc) ?? null;
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -127,6 +131,7 @@ export class RecoveryWriter {
     this.onNotice = options.onNotice ?? (() => {});
     this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId });
+    this.host.onChange?.(() => { void this.refresh(); });
   }
 
   /** Whether the setting is on (the folder may still be paused). */
@@ -189,6 +194,7 @@ export class RecoveryWriter {
       this.policy.restored(id, doc.key);
       this.seen.set(doc.key, { text: doc.text, dirty: true });
     }
+    this.decided.add(id);
     this.dropOffers(new Set([id]));
   }
 
@@ -197,7 +203,7 @@ export class RecoveryWriter {
     if (!this.policyOn() || this.damagedCount === 0) return;
     this.damagedCount = 0;
     // Through the policy, which also revokes a write in flight that still carries them.
-    for (const id of this.unreadable) this.policy.discardCarried(id);
+    for (const id of this.unreadable) this.drop(id);
     this.unreadable = [];
     this.policy.rewrite();
     this.onOffers();
@@ -207,7 +213,7 @@ export class RecoveryWriter {
   /** Discard one offered entry: the next generation leaves it out. */
   discard(id: string): void {
     if (!this.policyOn()) return;
-    this.policy.discardCarried(id);
+    this.drop(id);
     this.dropOffers(new Set([id]));
     this.decide();
   }
@@ -216,9 +222,23 @@ export class RecoveryWriter {
   discardAll(): void {
     if (!this.policyOn()) return;
     // Offers only: a copy that could not be read was not among what the user saw.
-    for (const offer of this.offerList) this.policy.discardCarried(offer.id);
+    for (const offer of this.offerList) this.drop(offer.id);
     this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
     this.decide();
+  }
+
+  private drop(id: string): void {
+    this.decided.add(id);
+    this.policy.discardCarried(id);
+  }
+
+  /** What the host lists, without what was decided here since; that is written again, so it goes from the disk too. */
+  private undecided(status: RecoveryStatus): RecoveryStatus {
+    const open = (id: string) => !this.decided.has(id);
+    return { ...status, entries: status.entries.filter(entry => open(entry.id)), unreadable: (status.unreadable ?? []).filter(open) };
+  }
+  private rewriteIfDecided(found: RecoveryStatus): void {
+    if ([...found.entries.map(entry => entry.id), ...(found.unreadable ?? [])].some(id => this.decided.has(id))) this.policy.rewrite();
   }
 
   private dropOffers(ids: ReadonlySet<string>): void {
@@ -274,6 +294,44 @@ export class RecoveryWriter {
   }
 
   /**
+   * The same text was saved as a file (a download, where the browser cannot save in place): its copy
+   * goes, until the next edit.
+   */
+  savedCopy(text: string): void {
+    for (const doc of this.list() ?? []) if (doc.dirty && doc.text === text) this.savedTexts.set(doc.key, text);
+    this.touch();
+  }
+
+  /** The page may be going away: write what is waiting now. Resolves when it is stored, or could not be. */
+  async flush(): Promise<void> {
+    if (!this.policyOn()) return;
+    if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
+    this.reconcile();
+    if (this.list() === null) return;
+    const ticket = this.policy.begin(true);
+    if (ticket) await this.write(ticket).finally(() => this.decide());
+  }
+
+  /** Another tab changed the setting or decided on a copy: ask the host again. */
+  async refresh(): Promise<void> {
+    if (this.exiting || !this.status) return;
+    const found = await this.host.status().catch(() => null);
+    if (!found || this.exiting) return;
+    // A new epoch: turned off and on again meanwhile, so what this tab had stored is gone.
+    if (found.epoch !== this.status.epoch) this.policy.disable();
+    if (!this.policyOn() || !found.enabled || found.state !== "ready" || found.epoch !== this.status.epoch) { this.apply(found); return; }
+    const status = this.undecided(found);
+    this.status = status;
+    this.unreadable = status.unreadable ?? [];
+    const left = new Set([...status.entries.map(entry => entry.id), ...this.unreadable]);
+    this.policy.decidedElsewhere(this.policy.undecided().filter(id => !left.has(id)));
+    this.policy.discovered(status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })));
+    this.setOffers(status.entries, status.damaged);
+    this.rewriteIfDecided(found);
+    this.decide();
+  }
+
+  /**
    * The app is closing after its exit guard (every document saved or discarded): write the final
    * generation, which keeps only undecided entries from an earlier crash.
    */
@@ -293,7 +351,8 @@ export class RecoveryWriter {
     return !this.exiting && this.status?.enabled === true && this.status.state === "ready";
   }
 
-  private apply(status: RecoveryStatus): void {
+  private apply(found: RecoveryStatus): void {
+    const status = this.undecided(found);
     this.status = status;
     this.unreadable = status.unreadable ?? [];
     if (!status.enabled) {
@@ -323,6 +382,7 @@ export class RecoveryWriter {
     this.setOffers(status.entries, status.damaged);
     this.setCondition({ kind: "on" });
     this.maybeNotice(open);
+    this.rewriteIfDecided(found);
     this.decide();
   }
 
@@ -343,6 +403,7 @@ export class RecoveryWriter {
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
       this.seen.delete(key);
+      this.savedTexts.delete(key);
       this.policy.closed(key);
     }
     this.maybeNotice(open);
@@ -403,6 +464,9 @@ export class RecoveryWriter {
     } catch {
       staged = { outcome: "failed" as const };
     }
+    if (staged.outcome === "refused" && this.host.onChange && (staged.code === "off" || staged.code === "stale")) {
+      return this.overtaken(ticket, true);
+    }
     if (staged.outcome !== "staged") {
       // An ordinary write overtaken by the clean exit is refused by design: not a failure.
       if (this.policy.complete(ticket, "failed") === "stale" && this.exiting) return;
@@ -422,12 +486,20 @@ export class RecoveryWriter {
       if (this.condition.kind === "paused") this.setCondition({ kind: "on" });
       return;
     }
+    if (committed.outcome === "stale" && this.host.onChange) return this.overtaken(ticket, false);
     // Overtaken by the clean-exit generation (the host keeps that one): not a failure.
     if (this.exiting && !ticket.final) return;
     // Not on disk (or not durably): the previous generation stands, so this one, removals
     // included, is pending again behind a visible pause until Retry.
     this.policy.notPublished(ticket);
     this.setCondition({ kind: "paused", reason: "write-failed" });
+  }
+
+  /** Another tab changed the setting while this was written: nothing was stored, and nothing failed. */
+  private async overtaken(ticket: RecoveryTicket, open: boolean): Promise<void> {
+    if (open) this.policy.complete(ticket, "failed"); else this.policy.notPublished(ticket);
+    this.policy.resume();
+    await this.refresh();
   }
 
   /**

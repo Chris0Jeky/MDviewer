@@ -168,8 +168,9 @@ export class RecoveryPolicy {
   /** Entries found on disk at launch that the user has not yet restored or discarded. */
   discovered(entries: ReadonlyArray<{ recoveryId: string; bytes: number }>): void {
     if (!this.enabled || this.exiting) return;
+    const open = new Set([...this.docs.values()].map(doc => doc.recoveryId));
     for (const entry of entries) {
-      if (!this.carried.has(entry.recoveryId)) this.carried.set(entry.recoveryId, { bytes: entry.bytes });
+      if (!this.carried.has(entry.recoveryId) && !open.has(entry.recoveryId)) this.carried.set(entry.recoveryId, { bytes: entry.bytes });
     }
   }
 
@@ -219,6 +220,11 @@ export class RecoveryPolicy {
     this.docs.set(key, { recoveryId, generation: 0, bytes: entry.bytes });
   }
 
+  /** Another tab decided on these carried entries: nothing is left here to keep or to delete. */
+  decidedElsewhere(recoveryIds: Iterable<string>): void {
+    for (const recoveryId of recoveryIds) this.carried.delete(recoveryId);
+  }
+
   /** The user discarded one undecided carried entry. */
   discardCarried(recoveryId: string): void {
     if (!this.enabled || this.exiting) return;
@@ -254,9 +260,10 @@ export class RecoveryPolicy {
     return this.now() >= due ? { kind: "due" } : { kind: "wait", at: due };
   }
 
-  /** Admit the next generation; `null` unless `next()` is `due`. */
-  begin(): RecoveryTicket | null {
-    if (this.next().kind !== "due") return null;
+  /** Admit the next generation; `null` unless `next()` is `due`, or `now` (the page may be going away) and only waiting. */
+  begin(now = false): RecoveryTicket | null {
+    const { kind } = this.next();
+    if (kind !== "due" && !(now && kind === "wait")) return null;
     const ticket = this.ticket(false);
     this.inFlight = ticket;
     this.pending = false;
