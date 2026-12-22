@@ -150,7 +150,15 @@ const freePort = () => new Promise((done, fail) => {
  * Sandbox), so the machine policy for this one executable name carries the port there.
  */
 const POLICY = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+/** Marks the value as this script's; the browser ignores a switch it does not know. */
+const MARK = "--mdviewer-crash-recovery-test";
+/** A value an administrator set, before the script or while it runs, is never replaced or removed. */
+function policyIsTheirs() {
+  const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
+  return policy.status === 0 && !policy.stdout.includes(MARK);
+}
 function setPolicy(args) {
+  if (policyIsTheirs()) return;
   try {
     execFileSync("reg.exe", args === null ? ["delete", POLICY, "/v", "mdviewer.exe", "/f"]
       : ["add", POLICY, "/v", "mdviewer.exe", "/d", args, "/f"], { stdio: "ignore" });
@@ -158,8 +166,6 @@ function setPolicy(args) {
 }
 // However this script ends (a kill apart), no later start of the app gets a debugging port.
 let policySet = false;
-/** Marks the policy value as this script's; the browser ignores a switch it does not know. */
-const MARK = "--mdviewer-crash-recovery-test";
 process.on("exit", () => { if (policySet) setPolicy(null); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
@@ -589,9 +595,7 @@ if (options.measure !== undefined) {
 }
 
 if (runningApps().length) { console.error("ALREADY_RUNNING"); process.exit(3); }
-// A policy an administrator set for this program is never replaced; one this script left when it was killed is.
-const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
-if (policy.status === 0 && !policy.stdout.includes(MARK)) { console.error("POLICY_IN_USE"); process.exit(3); }
+if (policyIsTheirs()) { console.error("POLICY_IN_USE"); process.exit(3); }
 const chosen = options.only ? options.only.split(",") : Object.keys(scenarios);
 let failed = 0;
 for (const name of chosen) {

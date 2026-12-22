@@ -7,6 +7,7 @@
 ; nor the app-data folder that holds it may be one.
 !macro RECOVERY_DELETE PREFIX SUFFIX
   ; Deletes <PREFIX><32 lower-case hex digits><SUFFIX>: the random names the app gives its files.
+  ; Sets $4 to 1 when one could not be deleted.
   FindFirst $0 $1 "$LOCALAPPDATA\${BUNDLEID}\recovery\${PREFIX}*${SUFFIX}"
   ${DoWhile} $1 != ""
     StrLen $2 "${PREFIX}"
@@ -16,6 +17,9 @@
     ${If} $2 = 32
     ${AndIf} "$1" S== "${PREFIX}$3${SUFFIX}" ; the whole name, case included
       Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\$1"
+      ${If} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\$1"
+        StrCpy $4 1
+      ${EndIf}
     ${EndIf}
     FindNext $0 $1
   ${Loop}
@@ -32,6 +36,8 @@
     Push $1
     Push $2
     Push $3
+    Push $4
+    StrCpy $4 0
     ; 0x400 is FILE_ATTRIBUTE_REPARSE_POINT; a folder that cannot be read answers -1, which has it set.
     System::Call 'kernel32::GetFileAttributesW(w "$LOCALAPPDATA\${BUNDLEID}") i .r0'
     System::Call 'kernel32::GetFileAttributesW(w "$LOCALAPPDATA\${BUNDLEID}\recovery") i .r1'
@@ -40,10 +46,18 @@
     ${If} $0 = 0
       !insertmacro RECOVERY_DELETE "p-" ".bin"
       !insertmacro RECOVERY_DELETE "manifest.tmp-" ""
-      Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
+      ${If} $4 = 1
+        ; Another program holds a copy: a manifest that names none lets a new installation delete it.
+        FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json" w
+        FileWrite $0 '{"version":1,"generation":1,"entries":[]}'
+        FileClose $0
+      ${Else}
+        Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
+      ${EndIf}
       Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\recovery.lock"
       RMDir "$LOCALAPPDATA\${BUNDLEID}\recovery"
     ${EndIf}
+    Pop $4
     Pop $3
     Pop $2
     Pop $1

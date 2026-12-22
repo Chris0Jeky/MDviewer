@@ -122,6 +122,16 @@ $shown = Uninstall-App @() $ButtonYes
 Assert-That ((@(Get-Copies) | Sort-Object) -join ',' -eq (($others | Sort-Object) -join ',') -and $shown.Count -eq 2) "Yes deletes only the app's own names and says what is left ($($shown -join ' | '); $(Get-Copies))"
 foreach ($name in $others) { Remove-Item -LiteralPath (Join-Path $recovery $name) -Force }; Remove-Item -LiteralPath $recovery -Force
 
+# A copy another program holds: the manifest names nothing any more, so a new installation deletes it.
+Install-App; Reset-Copies
+[IO.File]::WriteAllText((Join-Path $recovery 'manifest.json'), '{"version":1,"generation":7,"entries":["invented"]}')
+$held = [IO.File]::Open($copy, 'Open', 'Read', 'None')
+$shown = Uninstall-App @() $ButtonYes
+$held.Dispose()
+$manifest = [IO.File]::ReadAllText((Join-Path $recovery 'manifest.json')) | ConvertFrom-Json
+Assert-That ($shown.Count -eq 2 -and (Test-Path -LiteralPath $copy) -and @($manifest.entries).Count -eq 0) "Yes leaves a held copy unnamed and says so ($($shown -join ' | '); $(Get-Copies))"
+Remove-Item -LiteralPath $recovery -Recurse -Force
+
 # A folder that leads elsewhere: nothing behind the link is deleted.
 Install-App; Reset-Copies
 $real = Join-Path $data ('elsewhere-' + [guid]::NewGuid().ToString('N')) # never an existing folder

@@ -724,7 +724,7 @@ mod tests {
             } else {
                 // Without the manifest nothing is known, so nothing is written or removed.
                 assert_eq!((status.state, status.damaged), ("unavailable", 0));
-                assert_eq!(staged, StageResult::Failed);
+                assert_eq!(staged, StageResult::Refused { code: "locked" });
             }
             drop(held);
             let old = ("old".to_owned(), b"the only copy".to_vec());
