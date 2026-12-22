@@ -46,13 +46,19 @@
     ${If} $0 = 0
       !insertmacro RECOVERY_DELETE "p-" ".bin"
       !insertmacro RECOVERY_DELETE "manifest.tmp-" ""
-      Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       ${If} $4 = 1
-      ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
-        ; Another program holds a copy: a new manifest that names none lets a new installation delete it.
-        FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json" w
+        ; Another program holds a copy: a manifest that names none lets a new installation delete it. It
+        ; takes the old one's place in one step (9 is replace and write through), a link's place included.
+        StrCpy $1 "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.tmp-00000000000000000000000000000000"
+        FileOpen $0 "$1" w
         FileWrite $0 '{"version":1,"generation":1,"entries":[]}'
         FileClose $0
+        System::Call 'kernel32::MoveFileExW(w r1, w "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json", i 9) i .r0'
+        ${If} $0 = 0
+          Delete "$1"
+        ${EndIf}
+      ${Else}
+        Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       ${EndIf}
       Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\recovery.lock"
       RMDir "$LOCALAPPDATA\${BUNDLEID}\recovery"
@@ -66,5 +72,12 @@
       MessageBox MB_OK|MB_ICONEXCLAMATION "Some files were not deleted. They are still in:$\n$\n$LOCALAPPDATA\${BUNDLEID}\recovery" /SD IDOK
     ${EndIf}
     recovery_kept:
+  ${EndIf}
+  ; A folder that may not be listed: whether it holds copies is not known, so say where it is.
+  ${If} $UpdateMode <> 1
+  ${AndIf} $PassiveMode <> 1
+  ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\*.*"
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "This folder may hold copies of unsaved documents, but it could not be opened. Nothing in it was deleted:$\n$\n$LOCALAPPDATA\${BUNDLEID}\recovery" /SD IDOK
   ${EndIf}
 !macroend

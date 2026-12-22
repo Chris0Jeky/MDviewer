@@ -277,7 +277,11 @@ fn a_manifest_that_was_moved_away_costs_no_payload() {
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     let away = dir.join("away");
+    let staged = stage(&lock, &[entry("b", "b.md", b"new")], &[]).unwrap();
     fs::rename(dir.join(MANIFEST), &away).unwrap();
+    // Nor does a write that was already staged.
+    let refused = publish(&lock, staged);
+    assert!(matches!(refused, Err(RecoveryError::Io(_))));
     collect_unpublished(&lock);
     // No write replaces it: this lock knows that there was one.
     for carried in [&["a".to_owned()][..], &[]] {

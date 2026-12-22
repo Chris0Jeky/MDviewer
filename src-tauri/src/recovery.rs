@@ -276,6 +276,11 @@ pub fn stage(
 
 /// Publish a staged generation atomically and durably (see [`write_generation`]).
 pub fn publish(lock: &RecoveryLock, staged: StagedGeneration) -> Result<Written, RecoveryError> {
+    // Gone or replaced since the stage: it may come back, so it is not written over.
+    if let Err(error) = lock.manifest() {
+        abandon(lock, staged);
+        return Err(error.into());
+    }
     let generation = publish_manifest(lock, staged.staged)?;
     let leftovers = match staged.previous {
         ManifestState::Valid { .. } | ManifestState::Empty => collect_garbage(lock),
