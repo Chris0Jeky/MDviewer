@@ -285,12 +285,16 @@ fn stage_payloads(
     if let ManifestState::UnknownVersion(version) = previous {
         return Err(RecoveryError::UnknownVersion(version));
     }
-    // The manifest that named the undecided copies is gone. It may come back, so nothing is
-    // written over it: that would drop them.
-    if previous == ManifestState::Empty && !carried.is_empty() {
+    let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
+    // The manifest that named an undecided copy is gone, or an older one took its place. It may come
+    // back, so nothing is collected or written over it: that would drop the copy.
+    if carried
+        .iter()
+        .any(|id| !published.iter().any(|entry| entry.id == *id))
+    {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
-    let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
+    // A payload that is missing now stays listed too: it may come back as well.
     let kept: Vec<ManifestEntry> = published
         .iter()
         .filter(|entry| {
@@ -298,9 +302,6 @@ fn stage_payloads(
                 && valid_id(&entry.id)
                 && valid_payload_name(&entry.file)
                 && entry.name.len() <= MAX_NAME_BYTES
-                // Gone from the disk: nothing is left to keep.
-                && !fs::symlink_metadata(dir.join(&entry.file))
-                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
         })
         .cloned()
         .collect();

@@ -293,6 +293,40 @@ fn a_manifest_that_was_moved_away_costs_no_payload() {
     assert_eq!(found.entries[0].source, b"kept");
 }
 
+/// A backup can also put an older manifest back, or move a payload away for a moment.
+#[test]
+fn a_carried_copy_an_older_manifest_does_not_name_is_not_collected() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let (old, away) = (dir.join("old"), dir.join("away"));
+    write_generation(&lock, &[entry("b", "b.md", b"first")]).unwrap();
+    fs::copy(dir.join(MANIFEST), &old).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    fs::rename(dir.join(MANIFEST), &away).unwrap();
+    fs::rename(&old, dir.join(MANIFEST)).unwrap();
+    let carried = ["a".to_owned()];
+    let refused = stage(&lock, &[entry("c", "c.md", b"new")], &carried);
+    assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    fs::rename(&away, dir.join(MANIFEST)).unwrap();
+    assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"kept");
+
+    let payload = fs::read_dir(&dir)
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(PAYLOAD_PREFIX)
+        })
+        .unwrap();
+    fs::rename(&payload, &away).unwrap();
+    let staged = stage(&lock, &[entry("c", "c.md", b"new")], &carried).unwrap();
+    publish(&lock, staged).unwrap();
+    fs::rename(&away, &payload).unwrap();
+    assert_eq!(enumerate(&dir).unwrap().entries.len(), 2);
+}
+
 /// A full folder is refused before anything is written, the first manifest included.
 #[test]
 fn a_new_folder_over_the_cap_gets_no_manifest() {
