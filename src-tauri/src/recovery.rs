@@ -516,7 +516,8 @@ fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {
             continue;
         };
         let name = item.file_name().to_string_lossy().into_owned();
-        let ours = valid_payload_name(&name) || name.starts_with(TEMP_PREFIX);
+        let ours =
+            valid_payload_name(&name) || name.strip_prefix(TEMP_PREFIX).is_some_and(is_random_hex);
         if !ours || keep.contains(&name) {
             continue;
         }
@@ -857,12 +858,15 @@ fn valid_id(id: &str) -> bool {
 fn valid_payload_name(name: &str) -> bool {
     name.strip_prefix(PAYLOAD_PREFIX)
         .and_then(|rest| rest.strip_suffix(PAYLOAD_SUFFIX))
-        .is_some_and(|hex| {
-            hex.len() == 32
-                && hex
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        })
+        .is_some_and(is_random_hex)
+}
+
+/// What [`random_hex`] makes: the part of a file name that marks it as this store's own.
+fn is_random_hex(hex: &str) -> bool {
+    hex.len() == 32
+        && hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn random_hex() -> Result<String, RecoveryError> {

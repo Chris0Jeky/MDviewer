@@ -157,10 +157,14 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
             recovery::abandon(lock, pending.generation);
         }
     }
-    if fs::symlink_metadata(dir).is_err() {
-        inner.lock = None;
-        return Ok(());
-    }
+    match fs::symlink_metadata(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            inner.lock = None;
+            return Ok(());
+        }
+        // A folder that cannot be looked at is not a deleted one.
+        found => found?,
+    };
     let lock = match inner.lock.take() {
         Some(lock) => lock,
         None => RecoveryLock::acquire(dir)?,
@@ -748,9 +752,15 @@ mod tests {
         );
         drop(held);
         assert_eq!(payloads(&world).len(), 1);
+        // A manifest that was never published goes too; a file that only looks like one stays.
+        let unpublished = world.dir.join(format!("manifest.tmp-{}", "a".repeat(32)));
+        let notes = world.dir.join("manifest.tmp-notes");
+        fs::write(&unpublished, "{}").unwrap();
+        fs::write(&notes, "not ours").unwrap();
         world.inner = Inner::default();
         assert!(world.status().entries.is_empty());
         assert!(payloads(&world).is_empty());
+        assert!(!unpublished.exists() && notes.exists());
 
         // Without a manifest a launch deletes nothing: a backup may still be putting it back.
         world.write(&[doc("kept", "restored text")], &[]);
@@ -906,6 +916,19 @@ mod tests {
         assert_eq!(status.state, "deletion-failed");
         assert!(!status.enabled);
         assert_eq!(world.on_disk(), [("a".to_owned(), b"text".to_vec())]);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_looked_at_is_not_called_deleted() {
+        // A name the system refuses stands in for a folder it denies access to.
+        let status = set_enabled(
+            Some(Path::new("recovery\0")),
+            &mut Inner::default(),
+            &mut Flags::default(),
+            false,
+            &mut |_| true,
+        );
+        assert_eq!(status.state, "deletion-failed");
     }
 
     #[test]

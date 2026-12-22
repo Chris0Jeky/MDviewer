@@ -53,7 +53,8 @@ $copy = Join-Path $recovery ('p-' + ('a' * 32) + '.bin')
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 
 # Nothing that is already there is written over, uninstalled or deleted.
-if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $recovery) -or (Test-Path -LiteralPath (Join-Path $data 'library.json'))) { "ALREADY_USED: remove $installed and clear $data first."; exit 5 }
+$registered = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MDviewer' # an installation in any folder
+if ((Test-Path -LiteralPath $registered) -or (Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $recovery) -or (Test-Path -LiteralPath (Join-Path $data 'library.json'))) { "ALREADY_USED: uninstall MDviewer and clear $data first."; exit 5 }
 
 function Assert-That([bool]$Condition, [string]$What) { if (-not $Condition) { [Console]::Out.WriteLine("CHECK_FAILED: $What"); exit 1 } }
 function Get-Copies { return @(Get-ChildItem -LiteralPath $recovery -Force -ErrorAction SilentlyContinue | ForEach-Object Name) }
@@ -114,11 +115,12 @@ Assert-That (Test-Path -LiteralPath $library) 'Yes deletes only the recovery fol
 Remove-Item -LiteralPath $library -Force
 
 Install-App; Reset-Copies
-$other = Join-Path $recovery 'p-notes.bin'
-[IO.File]::WriteAllText($other, 'not one of our names')
+$others = 'manifest.tmp-notes', 'p-notes.bin', ('p-' + ('z' * 32) + '.bin')
+foreach ($name in $others) { [IO.File]::WriteAllText((Join-Path $recovery $name), 'not one of our names') }
+[IO.File]::WriteAllText((Join-Path $recovery ('manifest.tmp-' + ('b' * 32))), 'ours')
 $shown = Uninstall-App @() $ButtonYes
-Assert-That ((Get-Copies) -join ',' -eq 'p-notes.bin' -and $shown.Count -eq 2) "Yes deletes only the app's own names and says what is left ($($shown -join ' | '); $(Get-Copies))"
-Remove-Item -LiteralPath $other -Force; Remove-Item -LiteralPath $recovery -Force
+Assert-That ((@(Get-Copies) | Sort-Object) -join ',' -eq ($others -join ',') -and $shown.Count -eq 2) "Yes deletes only the app's own names and says what is left ($($shown -join ' | '); $(Get-Copies))"
+foreach ($name in $others) { Remove-Item -LiteralPath (Join-Path $recovery $name) -Force }; Remove-Item -LiteralPath $recovery -Force
 
 # A folder that leads elsewhere: nothing behind the link is deleted.
 Install-App; Reset-Copies
