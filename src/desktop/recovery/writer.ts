@@ -113,6 +113,8 @@ export class RecoveryWriter {
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
   /** In the browser: the text a document has in its file, as opened or as last saved or downloaded (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
+  /** Documents {@link withoutSaved} has looked at: only at first sight can one be a closed document that came back. */
+  private readonly looked = new Set<string>();
   /** What the file of the last closed document holds. */
   private savedClosed: string | null = null;
   /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
@@ -249,8 +251,10 @@ export class RecoveryWriter {
     const closed = [...this.savedTexts].filter(([key]) => !keys.has(key)).map(([, text]) => text);
     if (!closed.length && this.savedClosed !== null) closed.push(this.savedClosed);
     return docs.map(doc => {
+      const first = !this.looked.has(doc.key);
+      this.looked.add(doc.key);
       if (!doc.dirty) { this.savedTexts.set(doc.key, doc.text); return doc; }
-      if (!this.seen.has(doc.key) && !this.savedTexts.has(doc.key) && closed.includes(doc.text)) this.savedTexts.set(doc.key, doc.text);
+      if (first && closed.includes(doc.text)) this.savedTexts.set(doc.key, doc.text);
       return this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
     });
   }
@@ -494,6 +498,7 @@ export class RecoveryWriter {
       this.savedClosed = this.savedTexts.get(key) ?? null;
       this.seen.delete(key);
       this.savedTexts.delete(key);
+      this.looked.delete(key);
       this.ended(key);
       this.policy.closed(key);
     }

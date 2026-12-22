@@ -649,7 +649,7 @@ describe("recovery writer (R3)", () => {
       t.open.docs = [];
       await t.writer.flush();
       t.open.docs = [{ ...mine, key: "k9", text: "# Notes from clipboard" }];
-      await t.writer.flush();
+      t.writer.touch(); // as on every change; the next edit comes before the writer settles
       t.open.docs = [{ ...mine, key: "k9", text: "# Notes" }];
       await t.writer.flush();
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["# Notes"]);
