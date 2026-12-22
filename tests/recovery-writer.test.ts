@@ -693,6 +693,19 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.keeping).toBe(false);
     });
 
+    it("before a reload it notices that another tab turned recovery off, or off and on", async () => {
+      for (const on of [false, true]) {
+        const t = setupTabs({}, [mine]);
+        await t.writer.start();
+        expect(await t.writer.secure()).toBe(true);
+        t.host.status.epoch += on ? 2 : 1;
+        t.host.status.enabled = on;
+        t.host.status.state = on ? "ready" : "off";
+        expect(await t.writer.flush(), "nothing waits here").toBe(true);
+        expect(await t.writer.secure()).toBe(false);
+      }
+    });
+
     it("a new document with the text of a file closed before has its own copy", async () => {
       const t = setupTabs({}, [{ ...mine, text: "# Notes", dirty: false }]);
       await t.writer.start();

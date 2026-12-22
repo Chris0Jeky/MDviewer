@@ -99,16 +99,16 @@ describe("storeBeforeReload (#197)", () => {
   it("asks again when text a reload would lose could not be stored, also text typed meanwhile", async () => {
     vi.useFakeTimers();
     try {
-      const copies = { protects: true, flush: async () => true };
+      const copies = { protects: true, secure: async () => true };
       expect(await storeBeforeReload(null, () => true)).toBeNull();
       expect(await storeBeforeReload(copies, () => true)).toBeNull();
-      const failing = { protects: true, flush: async () => { failing.protects = false; return false; } };
+      const failing = { protects: true, secure: async () => { failing.protects = false; return false; } };
       expect(await storeBeforeReload(failing, () => true)).toBe(COPIES_FAILED);
       // The first question already said the text is not kept.
       expect(await storeBeforeReload(failing, () => true)).toBeNull();
       for (const typed of [true, false]) {
         let work = false;
-        const slow = storeBeforeReload({ protects: true, flush: () => new Promise(() => {}) }, () => work);
+        const slow = storeBeforeReload({ protects: true, secure: () => new Promise(() => {}) }, () => work);
         work = typed;
         await vi.advanceTimersByTimeAsync(1000);
         expect(await slow).toBe(typed ? COPIES_FAILED : null);

@@ -45,7 +45,7 @@ export const WINDOWS_WORDS: RecoveryWords = {
 export const WEB_WORDS: RecoveryWords = {
   sentence: "MDviewer keeps a copy of your unsaved text in this browser, so you can get it back after a reload or a crash. "
     + "Anyone who uses this browser could read it. A copy is deleted when you save, and expires 7 days after you close MDviewer. Nothing is sent anywhere.",
-  limit: "A copy holds your text up to a few seconds before MDviewer closed. It is deleted when you save, and expires after 7 days.",
+  limit: "A copy holds your text up to a few seconds before MDviewer closed, and expires 7 days after that. It is deleted when you save.",
   turnOff: "Turn off and delete",
   on: "Copies of unsaved text are on.",
   off: "Copies of unsaved text are off, and the ones in this browser are deleted.",

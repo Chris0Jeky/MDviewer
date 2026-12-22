@@ -379,6 +379,12 @@ export class RecoveryWriter {
     await this.writeWaiting();
     return this.keeping && this.settleTimer === null && this.policy.next().kind === "idle";
   }
+  /** Before an accepted reload: like {@link flush}, and asks the host whether another tab changed anything meanwhile. */
+  async secure(): Promise<boolean> {
+    if (!(await this.flush())) return false;
+    await this.refresh();
+    return this.keeping && this.settleTimer === null && this.policy.next().kind === "idle";
+  }
   private async writeWaiting(): Promise<void> {
     // A write under way may hold an older text, and the one that follows it too: until nothing waits.
     for (let round = 0; round < 5; round += 1) {

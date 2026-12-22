@@ -12,8 +12,8 @@ import { IDS, el } from "./dom";
 export interface PageRecovery {
   /** Whether unsaved text is being copied now, so a reload offers it again. */
   readonly protects: boolean;
-  /** Write what is waiting before the page goes away. Resolves to whether all unsaved text is stored. */
-  flush(): Promise<boolean>;
+  /** Before a reload: write what is waiting and look again. Resolves to whether all unsaved text is stored. */
+  secure(): Promise<boolean>;
   destroy(): void;
 }
 
@@ -51,7 +51,7 @@ export function mountPageRecovery(app: App): PageRecovery {
   function sync(): void {
     const { kind } = writer.current;
     const on = kind === "on";
-    text.textContent = on ? "Unsaved text is kept in this browser for up to 7 days."
+    text.textContent = on ? "Unsaved text is kept in this browser until 7 days after you close MDviewer."
       : kind === "off" ? "Unsaved text is not kept. Save a copy before closing."
         : "Unsaved text is not being kept. Save a copy before closing.";
     control.hidden = false;
@@ -76,7 +76,7 @@ export function mountPageRecovery(app: App): PageRecovery {
 
   return {
     get protects() { return writer.keeping; },
-    flush: () => writer.flush(),
+    secure: () => writer.secure(),
     destroy() {
       for (const stop of stops) stop();
       document.removeEventListener("visibilitychange", hidden);

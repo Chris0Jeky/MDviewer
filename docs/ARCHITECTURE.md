@@ -24,7 +24,7 @@ clear the dirty baseline. Open document contents and latest-close recovery stay 
 memory. Automatic document-content storage is limited to recovery copies (#197) of unsaved
 text and display names, on by default, bounded, deleted and verified when turned off: the
 Windows folder written by Rust ([RECOVERY.md](design/RECOVERY.md)), and on the web the
-browser's IndexedDB `mdviewer.recovery.v1` for 7 days ([WEB_RECOVERY.md](design/WEB_RECOVERY.md)).
+browser's IndexedDB `mdviewer.recovery.v1` until 7 days after its tab closes ([WEB_RECOVERY.md](design/WEB_RECOVERY.md)).
 Settings, the approved Pulseboard keys, the Windows `library.json` (paths/timestamps,
 plus the recovery preferences) and the
 browser host's IndexedDB handle store `mdviewer.library.v1` (handles, display metadata
