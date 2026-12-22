@@ -286,9 +286,26 @@ fn a_manifest_that_was_moved_away_costs_no_payload() {
     let staged = stage(&lock, &[entry("b", "b.md", b"new")], &[]).unwrap();
     assert!(!dir.join(MANIFEST).exists());
     abandon(&lock, staged);
+    // Reading the folder says so, instead of reporting that nothing was kept.
+    assert!(matches!(enumerate(&dir), Err(RecoveryError::Io(_))));
     fs::rename(&away, dir.join(MANIFEST)).unwrap();
     let found = enumerate(&dir).unwrap();
     assert_eq!(found.entries[0].source, b"kept");
+}
+
+/// A full folder is refused before anything is written, the first manifest included.
+#[test]
+fn a_new_folder_over_the_cap_gets_no_manifest() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let filler = File::create(dir.join("not-ours")).unwrap();
+    filler.set_len(MAX_DISK_BYTES).unwrap();
+    let refused = write_generation(&lock, &[entry("a", "a.md", b"text")]);
+    assert!(matches!(
+        refused,
+        Err(RecoveryError::DiskCapExceeded { .. })
+    ));
+    assert!(!dir.join(MANIFEST).exists());
 }
 
 #[test]
@@ -334,8 +351,10 @@ fn a_damaged_manifest_is_reported_and_nothing_is_read() {
     )
     .unwrap();
     assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Damaged);
-    // No manifest at all.
+    // Gone, with a payload still there: not the same as nothing kept.
     fs::remove_file(dir.join(MANIFEST)).unwrap();
+    assert!(matches!(enumerate(&dir), Err(RecoveryError::Io(_))));
+    delete_all(&lock).unwrap();
     assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Empty);
 }
 

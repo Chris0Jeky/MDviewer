@@ -341,16 +341,6 @@ fn stage_payloads(
     // A process that died while writing leaves payloads no manifest names. They go before the cap
     // is checked: otherwise a few crashes during large writes fill it and recovery stays paused.
     collect_unpublished(lock);
-    // A new folder gets an empty manifest first, so a crash in its very first write is collected too.
-    if previous == ManifestState::Empty && !holds_payloads(dir)? {
-        let empty = Staged {
-            generation: 0,
-            entries: Vec::new(),
-            written: Vec::new(),
-        };
-        let generation = publish_manifest(lock, empty)?;
-        previous = ManifestState::Valid { generation };
-    }
     // The cap counts everything already on disk (the published generation, files that could not be
     // collected) plus the new payloads and the manifest temporary it will publish.
     let needed = disk_usage(dir)?
@@ -361,6 +351,16 @@ fn stage_payloads(
             needed,
             cap: MAX_DISK_BYTES,
         });
+    }
+    // A new folder gets an empty manifest first, so a crash in its very first write is collected too.
+    if previous == ManifestState::Empty && !holds_payloads(dir)? {
+        let empty = Staged {
+            generation: 0,
+            entries: Vec::new(),
+            written: Vec::new(),
+        };
+        let generation = publish_manifest(lock, empty)?;
+        previous = ManifestState::Valid { generation };
     }
     let generation = match previous {
         ManifestState::Valid { generation } => generation.saturating_add(1),
@@ -548,10 +548,14 @@ fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {
 /// [`MAX_GENERATION_BYTES`] across the generation, damaged ones included), and links are refused. A damaged entry is
 /// listed in `damaged`; the others still enumerate. One that is there but cannot be opened or read now is
 /// listed as [`Damage::Unreadable`]: its text may be intact, so the caller carries it on. A manifest
-/// in that state is an error, because nothing is known without it.
+/// in that state is an error, because nothing is known without it; so is one that is gone while
+/// payloads are there (every payload is written after a manifest), because it may come back.
 pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
     refuse_linked_dir(dir)?;
     let (state, manifest) = read_manifest(dir)?;
+    if state == ManifestState::Empty && holds_payloads(dir)? {
+        return Err(io::Error::from(io::ErrorKind::NotFound).into());
+    }
     let mut result = Enumeration {
         manifest: state,
         entries: Vec::new(),

@@ -158,6 +158,8 @@ function setPolicy(args) {
 }
 // However this script ends (a kill apart), no later start of the app gets a debugging port.
 let policySet = false;
+/** Marks the policy value as this script's; the browser ignores a switch it does not know. */
+const MARK = "--mdviewer-crash-recovery-test";
 process.on("exit", () => { if (policySet) setPolicy(null); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
@@ -166,7 +168,7 @@ async function launch(...documents) {
   const port = await freePort();
   const debugging = `--remote-debugging-port=${port}`;
   policySet = true;
-  setPolicy(debugging);
+  setPolicy(`${debugging} ${MARK}`);
   const child = spawn(exe, documents, { stdio: "ignore",
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging } });
   const exited = new Promise(done => child.once("exit", done));
@@ -589,7 +591,7 @@ if (options.measure !== undefined) {
 if (runningApps().length) { console.error("ALREADY_RUNNING"); process.exit(3); }
 // A policy an administrator set for this program is never replaced; one this script left when it was killed is.
 const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
-if (policy.status === 0 && !policy.stdout.includes("--remote-debugging-port=")) { console.error("POLICY_IN_USE"); process.exit(3); }
+if (policy.status === 0 && !policy.stdout.includes(MARK)) { console.error("POLICY_IN_USE"); process.exit(3); }
 const chosen = options.only ? options.only.split(",") : Object.keys(scenarios);
 let failed = 0;
 for (const name of chosen) {

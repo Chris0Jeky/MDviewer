@@ -239,7 +239,11 @@ fn settle(
                 ));
             ("ready", entries, damaged, unreadable)
         }
-        Err(_) => ("unavailable", Vec::new(), 0, Vec::new()),
+        Err(_) => {
+            // What is in the folder is not known, so nothing may be written over it either.
+            inner.lock = None;
+            ("unavailable", Vec::new(), 0, Vec::new())
+        }
     }
 }
 
@@ -766,14 +770,27 @@ mod tests {
         assert!(payloads(&world).is_empty());
         assert!(!unpublished.exists() && notes.exists());
 
-        // Without a manifest a launch deletes nothing: a backup may still be putting it back.
+        // Without a manifest a launch pauses and deletes nothing: a backup may still be putting it back.
         world.write(&[doc("kept", "restored text")], &[]);
         let manifest = world.dir.join("manifest.json");
         let bytes = fs::read(&manifest).unwrap();
         fs::remove_file(&manifest).unwrap();
         world.inner = Inner::default();
-        assert!(world.status().entries.is_empty());
+        assert_eq!(world.status().state, "unavailable");
+        for last in [false, true] {
+            let refused = stage_documents(
+                Some(&world.dir),
+                &mut world.inner,
+                world.flags,
+                0,
+                &[],
+                &[],
+                last,
+            );
+            assert_eq!(refused, StageResult::Refused { code: "locked" });
+        }
         fs::write(&manifest, bytes).unwrap();
+        assert_eq!(world.status().entries.len(), 1);
         assert_eq!(
             world.on_disk(),
             [("kept".to_owned(), b"restored text".to_vec())]
