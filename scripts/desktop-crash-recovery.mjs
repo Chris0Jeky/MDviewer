@@ -156,7 +156,7 @@ const MARK = "--mdviewer-crash-recovery-test";
 function policyIsTheirs() {
   const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
   // A value that cannot be read (access denied) may be theirs too; only "not found" says there is none.
-  return policy.status === 0 ? !new RegExp(`REG_SZ\\s+${MARK}(\\s|$)`).test(policy.stdout) : !/unable to find/i.test(policy.stderr);
+  return policy.status === 0 ? !new RegExp(`^\\s*mdviewer\\.exe\\s+REG_SZ\\s+${MARK}(\\s|$)`, "m").test(policy.stdout) : !/unable to find/i.test(policy.stderr);
 }
 function setPolicy(args) {
   if (policyIsTheirs()) return;
