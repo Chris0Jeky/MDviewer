@@ -513,13 +513,25 @@ describe("recovery writer (R3)", () => {
     function setupTabs(initial: Partial<RecoveryStatus> = {}, docs: RecoveryDocument[] = []) {
       const t = setup(initial, docs);
       let changed = (): void => {};
+      const store = {
+        discards: [] as string[][],
+        /** What the browser answers to a discard. */
+        discard: async (ids: string[]): Promise<boolean> => {
+          t.host.status.entries = t.host.status.entries.filter(entry => !ids.includes(entry.id));
+          return true;
+        },
+      };
       const writer = new RecoveryWriter({
-        host: { ...t.host.api, onChange: callback => { changed = callback; return () => {}; } },
+        host: {
+          ...t.host.api,
+          onChange: callback => { changed = callback; return () => {}; },
+          discard: ids => { store.discards.push(ids); return store.discard(ids); },
+        },
         list: () => t.open.docs.map(doc => ({ ...doc })),
         newId: () => "mine",
         onCondition: condition => t.conditions.push(condition),
       });
-      return { ...t, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+      return { ...t, store, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
     }
     const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
     const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
@@ -580,14 +592,38 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.carried).toEqual([]);
     });
 
-    it("a discarded copy the host still lists is not offered again, and is left out of the next write", async () => {
+    it("a discarded copy the host still lists is not offered again", async () => {
       const t = setupTabs({ entries: [left, { ...left, id: "other" }] }, []);
+      t.store.discard = () => new Promise(() => undefined);
       await t.writer.start();
       t.writer.discard("old");
       await t.changed(); // Another tab decided on something else before that was on disk.
       expect(t.writer.offers.map(offer => offer.id)).toEqual(["other"]);
+    });
+
+    it("a discard the browser could not store is said, and the copy is offered again", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      t.store.discard = async () => false;
+      await t.writer.start();
+      t.writer.discardAll();
+      expect(t.writer.offers).toEqual([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.conditions.at(-1)).toEqual({ kind: "paused", reason: "write-failed" });
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+    });
+
+    it("copies of closed tabs do not count against this tab's limit, and can be discarded when it is reached", async () => {
+      const large = Array.from({ length: 40 }, (_, at) => ({ ...left, id: `old${at}`, bytes: 1_000_000 }));
+      const t = setupTabs({ entries: large }, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.open.docs = [{ ...mine, text: "x".repeat(25_000_001) }];
+      t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
-      expect(latest(t.host)?.carried).toEqual(["other"]);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "capacity" });
+      t.writer.discard("old3");
+      expect(t.store.discards).toEqual([["old3"]]);
     });
 
     it("a discarded copy that another tab restored and went on writing is offered again when that tab closes", async () => {
@@ -603,14 +639,12 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.carried).toEqual(["old"]);
     });
 
-    it("a discard is written at once, also right after another write", async () => {
+    it("a discard goes to the browser at once, also right after a write", async () => {
       const t = setupTabs({ entries: [left] }, [mine]);
       await t.writer.start();
       await vi.advanceTimersByTimeAsync(1_100);
-      expect(latest(t.host)?.carried).toEqual(["old"]);
       t.writer.discard("old");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(latest(t.host)?.carried).toEqual([]);
+      expect(t.store.discards).toEqual([["old"]]);
     });
 
     it("text typed while the storage did not answer is written after Retry", async () => {
@@ -636,9 +670,12 @@ describe("recovery writer (R3)", () => {
       t.writer.adoptRestored("old", { key: "k1", text: "old" });
       await t.changed();
       expect(t.writer.offers).toEqual([]);
+      t.open.docs = [{ ...mine, text: "old, edited" }];
+      t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents.map(doc => doc.id)).toEqual(["old"]);
       expect(latest(t.host)?.carried).toEqual([]);
+      expect(t.store.discards).toEqual([]);
     });
 
     it("turned off and on again elsewhere, unseen: what is unsaved is written again", async () => {

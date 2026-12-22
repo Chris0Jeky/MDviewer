@@ -55,9 +55,6 @@ interface Staged {
   documents: RecoveryStageDocument[];
   sizes: number[];
   carried: ReadonlySet<string>;
-  /** What the caller had been told of when it staged: a copy found since is not its to delete. */
-  offered: ReadonlyMap<string, string>;
-  damaged: readonly IDBValidKey[];
 }
 interface Stores { copies: IDBObjectStore; texts: IDBObjectStore; settings: IDBObjectStore }
 
@@ -74,18 +71,6 @@ function readSettings(raw: unknown): Settings {
     noticeSeen: settings?.noticeSeen === true,
     turns: Number.isSafeInteger(settings?.turns) ? settings!.turns! : 0,
   };
-}
-
-/** Whether publishing `staged` deletes this copy: this tab's own, or one it had been offered, that is not carried. */
-function dropped(copy: Copy, staged: Staged, owner: string): boolean {
-  return !staged.carried.has(copy.id) && !staged.documents.some(doc => doc.id === copy.id)
-    && (copy.owner === owner || staged.offered.get(copy.id) === copy.owner);
-}
-/** The size of everything once `staged` is published. */
-function sizeWith(records: unknown[], staged: Staged, owner: string): number {
-  const ids = new Set(staged.documents.map(doc => doc.id));
-  return records.reduce<number>((sum, raw) => validCopy(raw) && !ids.has(raw.id) && !dropped(raw, staged, owner) ? sum + raw.bytes : sum,
-    staged.sizes.reduce((sum, bytes) => sum + bytes, 0));
 }
 
 const done = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
@@ -122,8 +107,22 @@ export function createWebRecovery(): RecoveryHost {
     if (from === null) next.delete(id); else next.set(id, from);
     offered = next;
   };
-  /** Unreadable copies counted at the last look: the next write leaves them out. */
-  let damaged: IDBValidKey[] = [];
+  /** The last stage there was when Restore took a copy over: an older one does not know of it. */
+  const claims = new Map<string, number>();
+  /**
+   * Whether publishing `next` deletes this copy: only this tab's own go this way, when their document was saved or closed.
+   * What a closed tab left is deleted by `discard` alone.
+   */
+  const dropped = (copy: Copy, next: Staged): boolean => copy.owner === owner && !next.carried.has(copy.id)
+    && !next.documents.some(doc => doc.id === copy.id) && (claims.get(copy.id) ?? 0) < next.id;
+  /** The size of everything once `next` is published. */
+  const sizeWith = (records: unknown[], next: Staged): number => {
+    const ids = new Set(next.documents.map(doc => doc.id));
+    return records.reduce<number>((sum, raw) => validCopy(raw) && !ids.has(raw.id) && !dropped(raw, next) ? sum + raw.bytes : sum,
+      next.sizes.reduce((sum, bytes) => sum + bytes, 0));
+  };
+  /** Copies found unreadable in this run. They can never be opened, so they are deleted when they are counted. */
+  let damaged = 0;
   /** The text this tab last stored for each copy, so an unchanged document is not written again. */
   const written = new Map<string, string>();
 
@@ -234,19 +233,23 @@ export function createWebRecovery(): RecoveryHost {
     turns = found.settings.turns;
     // Read for a Restore that was then refused: still undecided, and still offered.
     const claimed = found.records.filter(raw => (raw as Copy).owner === owner && offered.get((raw as Copy).id) === owner) as Copy[];
-    // The offers of the last look stand until this one ends: a Discard meanwhile must still find its copy.
-    if (off) { offered = new Map(); damaged = []; return report("off", found.settings); }
+    if (off) { offered = new Map(); damaged = 0; return report("off", found.settings); }
     const left = await leftBehind(found.records);
     const now = new Map<string, string>();
-    const status = await inOne("readwrite", async ({ copies, texts }) => {
+    const looked = await inOne("readwrite", async ({ copies, texts }) => {
       const entries: RecoveryEntryMeta[] = [];
-      const unreadable: IDBValidKey[] = [];
+      let unreadable = 0;
       for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
         // Decided on in another tab since, unless this tab read it for a Restore meanwhile.
         const restoring = (raw as Copy | undefined)?.owner === owner && offered.get(seen.id) === owner;
         if (!raw || ((raw as Copy).owner !== seen.owner && !restoring)) continue;
-        if (!validCopy(raw) || await done(texts.getKey(raw.id)) === undefined) { unreadable.push(seen.id); continue; }
+        if (!validCopy(raw) || await done(texts.getKey(raw.id)) === undefined) {
+          copies.delete(seen.id);
+          texts.delete(seen.id);
+          unreadable += 1;
+          continue;
+        }
         const at = Date.now(); // The transaction may have waited.
         if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
           copies.delete(raw.id);
@@ -258,12 +261,12 @@ export function createWebRecovery(): RecoveryHost {
         entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: Math.min(raw.snapshotMs, at) });
         now.set(raw.id, raw.owner);
       }
-      return { status: { ...report("ready", found.settings), entries, damaged: unreadable.length }, unreadable };
+      return { entries, unreadable };
     });
     if (off) return report("off", { ...found.settings, off });
     offered = now;
-    damaged = status.unreadable;
-    return status.status;
+    damaged += looked.unreadable;
+    return { ...report("ready", found.settings), entries: looked.entries, damaged };
   }
 
   async function status(): Promise<RecoveryStatus> {
@@ -307,7 +310,7 @@ export function createWebRecovery(): RecoveryHost {
       staged = null;
       off = !enabled;
       offHere = false;
-      if (off) { written.clear(); offered = new Map(); damaged = []; }
+      if (off) { written.clear(); offered = new Map(); damaged = 0; }
       try {
         const settings = await inOne("readwrite", async stores => {
           const before = readSettings(await done(stores.settings.get(SETTINGS_KEY)));
@@ -338,9 +341,8 @@ export function createWebRecovery(): RecoveryHost {
     async stage(forEpoch, documents, carried) {
       if (off) return { outcome: "refused", code: "off" };
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
-      const next: Staged = {
-        id: 0, documents, sizes: documents.map(doc => utf8Length(doc.text)), carried: new Set(carried), offered, damaged,
-      };
+      nextStage += 1;
+      const next: Staged = { id: nextStage, documents, sizes: documents.map(doc => utf8Length(doc.text)), carried: new Set(carried) };
       const total = next.sizes.reduce((sum, bytes) => sum + bytes, 0);
       if (documents.length > RECOVERY_BOUNDS.maxDocuments || total > RECOVERY_BOUNDS.maxGenerationBytes) {
         return { outcome: "refused", code: "capacity" };
@@ -349,39 +351,31 @@ export function createWebRecovery(): RecoveryHost {
         const found = await inOne("readonly", async ({ copies, settings }) =>
           ({ records: await done(copies.getAll()) as unknown[], settings: readSettings(await done(settings.get(SETTINGS_KEY))) }));
         if (found.settings.off || found.settings.turns !== turns) return { outcome: "refused", code: "stale" };
-        if (sizeWith(found.records, next, owner) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "capacity" };
+        if (sizeWith(found.records, next) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "capacity" };
       } catch {
         return { outcome: "failed" };
       }
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
-      nextStage += 1;
-      staged = { ...next, id: nextStage };
-      return { outcome: "staged", stage: nextStage };
+      staged = next;
+      return { outcome: "staged", stage: next.id };
     },
 
     async commit(stage, publish) {
       if (staged?.id !== stage) return { outcome: "stale" };
       const next = staged;
-      const { documents, sizes, damaged: broken } = next;
+      const { documents, sizes } = next;
       staged = null;
       if (!publish) return { outcome: "abandoned" };
       const forEpoch = epoch;
-      let decided = false;
       try {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
           const now = readSettings(await done(settings.get(SETTINGS_KEY)));
           if (forEpoch !== epoch || now.off || now.turns !== turns) return false;
           const records = await done(copies.getAll()) as unknown[];
-          if (sizeWith(records, next, owner) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
+          if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
           const at = Date.now();
-          const gone: IDBValidKey[] = [...broken];
-          for (const raw of records) {
-            if (!validCopy(raw) || !dropped(raw, next, owner)) continue;
-            gone.push(raw.id);
-            decided ||= raw.owner !== owner;
-          }
-          for (const id of gone) { copies.delete(id); texts.delete(id); }
+          for (const raw of records) if (validCopy(raw) && dropped(raw, next)) { copies.delete(raw.id); texts.delete(raw.id); }
           for (const [index, doc] of documents.entries()) {
             const same = written.get(doc.id) === doc.text && await done(texts.getKey(doc.id)) !== undefined;
             if (!same) texts.put(doc.text, doc.id);
@@ -394,17 +388,32 @@ export function createWebRecovery(): RecoveryHost {
       } catch {
         return { outcome: "failed" };
       }
-      damaged = damaged.filter(id => !broken.includes(id));
       written.clear();
       for (const doc of documents) { written.set(doc.id, doc.text); offer(doc.id, null); }
-      if (decided) tell();
       return { outcome: "published", leftovers: 0 };
+    },
+
+    /** Only a copy that still has the owner it was offered with: one that another tab restored since is that tab's. */
+    async discard(ids, broken) {
+      if (broken) damaged = 0;
+      const wanted = ids.flatMap(id => { const from = offered.get(id); return from === undefined ? [] : [{ id, from }]; });
+      try {
+        await inOne("readwrite", async ({ copies, texts }) => {
+          for (const { id, from } of wanted) if ((await done(copies.get(id)) as Partial<Copy> | undefined)?.owner === from) { copies.delete(id); texts.delete(id); }
+        });
+      } catch {
+        return false;
+      }
+      for (const { id } of wanted) offer(id, null);
+      tell();
+      return true;
     },
 
     /** Restore takes the copy over in the same step, so two tabs cannot both restore it. */
     async read(id) {
       const from = offered.get(id);
       if (off || from === undefined) return null;
+      claims.set(id, nextStage);
       const read = await inOne("readwrite", async ({ copies, texts }) => {
         const raw = await done(copies.get(id)) as unknown;
         const text = await done(texts.get(id)) as unknown;

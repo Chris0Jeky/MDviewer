@@ -131,7 +131,7 @@ export class RecoveryWriter {
     this.onCondition = options.onCondition ?? (() => {});
     this.onNotice = options.onNotice ?? (() => {});
     this.onOffers = options.onOffers ?? (() => {});
-    this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId });
+    this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
     this.host.onChange?.(() => { void this.refresh(); });
   }
 
@@ -204,46 +204,55 @@ export class RecoveryWriter {
     if (!this.policyOn() || this.damagedCount === 0) return;
     this.damagedCount = 0;
     // Through the policy, which also revokes a write in flight that still carries them.
-    for (const id of this.unreadable) this.drop(id);
+    const ids = this.unreadable;
     this.unreadable = [];
-    this.policy.rewrite();
+    this.drop(ids, true);
     this.onOffers();
-    this.decideNow();
   }
 
   /** Discard one offered entry: the next generation leaves it out. */
   discard(id: string): void {
     if (!this.policyOn()) return;
-    this.drop(id);
+    this.drop([id]);
     this.dropOffers(new Set([id]));
-    this.decideNow();
   }
 
   /** Discard every offered entry. */
   discardAll(): void {
     if (!this.policyOn()) return;
     // Offers only: a copy that could not be read was not among what the user saw.
-    for (const offer of this.offerList) this.drop(offer.id);
-    this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
-    this.decideNow();
+    const ids = this.offerList.map(offer => offer.id);
+    this.drop(ids);
+    this.dropOffers(new Set(ids));
   }
 
-  /** In the browser another tab could still offer what was discarded here, so that is written at once. */
-  private decideNow(): void {
+  /**
+   * Nothing of these is kept. The next generation leaves them out; the browser deletes them at once, because
+   * another tab could still offer them, and no generation touches what a closed tab left.
+   */
+  private drop(ids: readonly string[], damaged = false): void {
+    for (const id of ids) {
+      this.markDecided(id);
+      // Through the policy, which also revokes a write in flight that still carries them.
+      this.policy.discardCarried(id);
+    }
+    if (damaged && !this.host.discard) this.policy.rewrite();
     this.decide();
-    if (this.host.onChange) void this.flush();
-  }
-
-  private drop(id: string): void {
-    this.markDecided(id);
-    this.policy.discardCarried(id);
+    if (!this.host.discard) return;
+    void this.host.discard([...ids], damaged).catch(() => false).then(deleted => {
+      if (deleted) return;
+      // Still there: say so, and offer them again.
+      for (const id of ids) this.decided.delete(id);
+      this.setCondition({ kind: "paused", reason: "write-failed" });
+      void this.refresh();
+    });
   }
 
   private markDecided(id: string): void {
     this.decided.set(id, this.offerList.find(offer => offer.id === id)?.snapshotMs ?? null);
   }
 
-  /** What the host lists, without what was decided here since; that is written again, so it goes from the disk too. */
+  /** What the host lists, without what was decided here since. */
   private undecided(status: RecoveryStatus): RecoveryStatus {
     return {
       ...status,
@@ -254,7 +263,9 @@ export class RecoveryWriter {
   private isDecided({ id, snapshotMs }: RecoveryEntryMeta): boolean {
     return this.decided.has(id) && (this.decided.get(id) ?? snapshotMs) === snapshotMs;
   }
+  /** What was discarded and is still listed goes from the disk with one more write (the browser deletes it itself). */
   private rewriteIfDecided(found: RecoveryStatus): void {
+    if (this.host.discard) return;
     if (found.entries.some(entry => this.isDecided(entry)) || found.unreadable?.some(id => this.decided.has(id))) this.policy.rewrite();
   }
 
@@ -536,6 +547,7 @@ export class RecoveryWriter {
     }
     this.policy.resume();
     this.decide();
+    await (this.host.discard && this.refresh());
   }
 
   private cancelTimers(): void {
