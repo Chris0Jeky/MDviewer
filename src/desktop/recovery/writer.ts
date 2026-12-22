@@ -213,6 +213,7 @@ export class RecoveryWriter {
     }
     // Recovered text is in no file, also when it equals that of a document closed before.
     this.savedTexts.delete(doc.key);
+    this.looked.add(doc.key);
     this.markDecided(id);
     this.dropOffers(new Set([id]));
   }

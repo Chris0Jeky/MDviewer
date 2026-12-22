@@ -655,14 +655,15 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["# Notes"]);
     });
 
-    it("a restored copy with the text of a file closed before is kept until it is saved", async () => {
+    // The web app looks at a document as it opens, the shell only after it is adopted.
+    it.each([true, false])("a restored copy with the text of a file closed before is kept until it is saved (looked at first: %s)", async lookedAt => {
       const t = setupTabs({ entries: [{ ...left }] }, [{ ...mine, text: "same", dirty: false }]);
       await t.writer.start();
       await t.writer.flush();
       t.open.docs = [];
       await t.writer.flush();
       t.open.docs = [{ key: "r", name: "old (recovered).md", text: "same", dirty: true }];
-      t.writer.touch(); // opening a document looks at once, before it is adopted
+      if (lookedAt) t.writer.touch();
       t.writer.adoptRestored("old", { key: "r", text: "same" });
       await t.writer.flush();
       expect(t.store.discards.flat()).not.toContain("old");
