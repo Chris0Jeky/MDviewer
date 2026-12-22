@@ -34,6 +34,8 @@ pub(crate) struct RecoverySlot(Mutex<Inner>);
 #[derive(Default)]
 struct Inner {
     lock: Option<RecoveryLock>,
+    /// The generation the last lock knew: an older manifest found later was put back, and is refused.
+    generation: u64,
     /// Bumped by every change of the setting; a stage or commit from before is refused.
     epoch: u64,
     staged: Option<Pending>,
@@ -162,6 +164,7 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
     match fs::symlink_metadata(dir) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             inner.lock = None;
+            inner.generation = 0;
             return Ok(());
         }
         // A folder that cannot be looked at is not a deleted one.
@@ -176,6 +179,7 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
         return Err(error);
     }
     drop(lock);
+    inner.generation = 0;
     fs::remove_file(dir.join("recovery.lock"))?;
     fs::remove_dir(dir)?;
     Ok(())
@@ -198,7 +202,14 @@ fn settle(
             return ("deletion-failed", Vec::new(), 0, Vec::new());
         }
         flags.deleting = false;
-        persist(*flags);
+        if !persist(*flags) {
+            // Still marked as unfinished on disk: the next start would delete copies made before that.
+            flags.deleting = true;
+            persist(*flags);
+            if !flags.off {
+                return ("deletion-failed", Vec::new(), 0, Vec::new());
+            }
+        }
     }
     if flags.off {
         inner.lock = None;
@@ -207,6 +218,7 @@ fn settle(
     if inner.lock.is_none() {
         match RecoveryLock::acquire(dir) {
             Ok(lock) => {
+                lock.remember(inner.generation);
                 recovery::collect_unpublished(&lock);
                 inner.lock = Some(lock);
             }
@@ -214,7 +226,12 @@ fn settle(
             Err(_) => return ("unavailable", Vec::new(), 0, Vec::new()),
         }
     }
-    match recovery::enumerate(dir) {
+    let Some(lock) = &inner.lock else {
+        return ("unavailable", Vec::new(), 0, Vec::new());
+    };
+    let found = recovery::enumerate(lock);
+    inner.generation = lock.generation();
+    match found {
         Ok(found) => {
             let unreadable = found
                 .damaged
@@ -350,7 +367,7 @@ fn read_entry(inner: &Inner, flags: Flags, id: &str) -> Option<RecoveredText> {
         return None;
     }
     let lock = inner.lock.as_ref()?;
-    let found = recovery::enumerate(lock.dir()).ok()?;
+    let found = recovery::enumerate(lock).ok()?;
     let entry = found.entries.into_iter().find(|entry| entry.id == id)?;
     let text = String::from_utf8(entry.source).ok()?;
     Some(RecoveredText {
@@ -430,8 +447,13 @@ pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, St
 pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<RecoveryStatus, String> {
     blocking(app, move |app| {
         let dir = recovery_dir(app);
+        let known = recovery_flags_known(app);
         with_slot(app, |inner| {
             let mut flags = read_flags(app);
+            if enabled && !known {
+                // A Turn off that was cut short must not be forgotten: pause until the file says.
+                return status_of(None, inner, &mut flags, false, &mut |_| false);
+            }
             set_enabled(dir.as_deref(), inner, &mut flags, enabled, &mut |flags| {
                 write_flags(app, flags)
             })
@@ -579,7 +601,7 @@ mod tests {
             }
         }
         fn on_disk(&self) -> Vec<(String, Vec<u8>)> {
-            recovery::enumerate(&self.dir)
+            recovery::on_disk(&self.dir)
                 .unwrap()
                 .entries
                 .into_iter()
@@ -858,6 +880,62 @@ mod tests {
         let status = world.set(true);
         assert_eq!(status.state, "ready");
         assert!(status.entries.is_empty());
+    }
+
+    /// Otherwise the next start would delete the copies made after turning it on again.
+    #[test]
+    fn a_finished_deletion_that_cannot_be_stored_admits_nothing() {
+        let mut world = World::new();
+        world.flags.deleting = true;
+        let status = status_of(
+            Some(&world.dir),
+            &mut world.inner,
+            &mut world.flags,
+            true,
+            &mut |_| false,
+        );
+        assert_eq!(status.state, "deletion-failed");
+        let refused = StageResult::Refused { code: "off" };
+        assert_eq!(world.stage(&[doc("a", "x")], &[]), refused);
+        assert_eq!(world.status().state, "ready");
+        // The same while recovery is off, and then turned on.
+        world.set(false);
+        world.flags.deleting = true;
+        for enabled in [false, true] {
+            let state = set_enabled(
+                Some(&world.dir),
+                &mut world.inner,
+                &mut world.flags,
+                enabled,
+                &mut |_| false,
+            )
+            .state;
+            let expected = if enabled { "deletion-failed" } else { "off" };
+            assert_eq!((state, world.flags.deleting), (expected, true));
+        }
+    }
+
+    /// A page reload, or a manifest that was away for a moment, must not make the app forget which one is newest.
+    #[test]
+    fn an_older_manifest_put_back_is_refused_across_a_reload() {
+        let mut world = World::new();
+        world.status();
+        let manifest = world.dir.join("manifest.json");
+        world.write(&[doc("a", "first")], &[]);
+        let old = fs::read(&manifest).unwrap();
+        world.write(&[doc("a", "first"), doc("b", "second")], &[]);
+        assert_eq!(world.status().entries.len(), 2);
+        let new = fs::read(&manifest).unwrap();
+        for away in [false, true] {
+            if away {
+                fs::remove_file(&manifest).unwrap();
+                assert_eq!(world.status().state, "unavailable");
+            }
+            fs::write(&manifest, &old).unwrap();
+            assert_eq!(world.status().state, "unavailable");
+            fs::write(&manifest, &new).unwrap();
+            assert_eq!(world.status().entries.len(), 2);
+        }
     }
 
     #[test]

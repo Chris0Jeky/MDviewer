@@ -70,7 +70,10 @@ temporary payloads, flush, then atomically publish its manifest last. An entry w
 change keeps its payload file, and undecided entries are carried on without being read, so an untouched 20 MB copy
 is not written again. Files that no manifest names
 (a crashed or failed write) are removed before the disk cap is checked, never while the manifest is damaged or missing
-or its flush failed. Retain the
+or its flush failed. While it runs, the app remembers the number of the manifest it last read or wrote: one that is
+gone or older was moved by another program, so recovery pauses and nothing is written or removed until the newest is back
+or recovery is turned off. Beyond that, a program that moves this folder's files about while MDviewer runs is outside the
+contract. Retain the
 previous complete generation until the new one is verified. An incomplete or
 invalid generation must never supersede a valid one after restart.
 

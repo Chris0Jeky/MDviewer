@@ -150,12 +150,13 @@ const freePort = () => new Promise((done, fail) => {
  * Sandbox), so the machine policy for this one executable name carries the port there.
  */
 const POLICY = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
-/** Marks the value as this script's; the browser ignores a switch it does not know. */
+/** The value of this script starts with it; the browser ignores a switch it does not know. */
 const MARK = "--mdviewer-crash-recovery-test";
 /** A value an administrator set, before the script or while it runs, is never replaced or removed. */
 function policyIsTheirs() {
   const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
-  return policy.status === 0 && !policy.stdout.includes(MARK);
+  // A value that cannot be read (access denied) may be theirs too; only "not found" says there is none.
+  return policy.status === 0 ? !new RegExp(`^\\s*mdviewer\\.exe\\s+REG_SZ\\s+${MARK}(\\s|$)`, "m").test(policy.stdout) : !/unable to find/i.test(policy.stderr);
 }
 function setPolicy(args) {
   if (policyIsTheirs()) return;
@@ -174,7 +175,7 @@ async function launch(...documents) {
   const port = await freePort();
   const debugging = `--remote-debugging-port=${port}`;
   policySet = true;
-  setPolicy(`${debugging} ${MARK}`);
+  setPolicy(`${MARK} ${debugging}`);
   const child = spawn(exe, documents, { stdio: "ignore",
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging } });
   const exited = new Promise(done => child.once("exit", done));

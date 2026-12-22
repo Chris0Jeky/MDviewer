@@ -15,6 +15,7 @@
 //! entries carry their snapshot time and are deleted only on request.
 #![allow(dead_code)] // Entry names, sources and damage details are read by R4's restore UI.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -159,6 +160,10 @@ pub struct Enumeration {
 /// so they cannot run without it; dropping it releases the lock.
 pub struct RecoveryLock {
     dir: PathBuf,
+    /// The generation last read or published under this lock. Nobody else publishes meanwhile, so an
+    /// older manifest was put back (by a backup, say): it is not written over, and nothing is
+    /// collected by it.
+    generation: Cell<u64>,
     _file: File,
 }
 
@@ -186,6 +191,7 @@ impl RecoveryLock {
         match file.try_lock() {
             Ok(()) => Ok(RecoveryLock {
                 dir: dir.to_path_buf(),
+                generation: Cell::new(0),
                 _file: file,
             }),
             Err(fs::TryLockError::WouldBlock) => Err(RecoveryError::LockHeld),
@@ -195,6 +201,31 @@ impl RecoveryLock {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The generation this lock knows; [`RecoveryLock::remember`] hands it to the next lock.
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    pub fn remember(&self, generation: u64) {
+        self.generation.set(generation);
+    }
+
+    /// The published manifest; an error when the one this lock knows is gone or an older one is there.
+    /// It may come back, so nothing is written meanwhile.
+    fn manifest(&self) -> io::Result<(ManifestState, Option<Manifest>)> {
+        let read = read_manifest(&self.dir)?;
+        if read.0 == ManifestState::Empty && self.generation.get() > 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        if let ManifestState::Valid { generation } = read.0 {
+            if generation < self.generation.get() {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            self.generation.set(generation);
+        }
+        Ok(read)
     }
 }
 
@@ -245,6 +276,11 @@ pub fn stage(
 
 /// Publish a staged generation atomically and durably (see [`write_generation`]).
 pub fn publish(lock: &RecoveryLock, staged: StagedGeneration) -> Result<Written, RecoveryError> {
+    // Gone or replaced since the stage: it may come back, so it is not written over.
+    if let Err(error) = lock.manifest() {
+        abandon(lock, staged);
+        return Err(error.into());
+    }
     let generation = publish_manifest(lock, staged.staged)?;
     let leftovers = match staged.previous {
         ManifestState::Valid { .. } | ManifestState::Empty => collect_garbage(lock),
@@ -281,16 +317,20 @@ fn stage_payloads(
     let dir = lock.dir();
     refuse_linked_dir(dir)?;
     // A newer build's manifest (a rollback) is left alone with all of its payloads.
-    let (mut previous, published) = read_manifest(dir)?;
+    let (mut previous, published) = lock.manifest()?;
     if let ManifestState::UnknownVersion(version) = previous {
         return Err(RecoveryError::UnknownVersion(version));
     }
-    // The manifest that named the undecided copies is gone. It may come back, so nothing is
-    // written over it: that would drop them.
-    if previous == ManifestState::Empty && !carried.is_empty() {
+    let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
+    // The manifest that named an undecided copy is gone. It may come back, so nothing is collected
+    // or written over it: that would drop the copy.
+    if carried
+        .iter()
+        .any(|id| !published.iter().any(|entry| entry.id == *id))
+    {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
-    let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
+    // A payload that is missing now stays listed too: it may come back as well.
     let kept: Vec<ManifestEntry> = published
         .iter()
         .filter(|entry| {
@@ -298,9 +338,6 @@ fn stage_payloads(
                 && valid_id(&entry.id)
                 && valid_payload_name(&entry.file)
                 && entry.name.len() <= MAX_NAME_BYTES
-                // Gone from the disk: nothing is left to keep.
-                && !fs::symlink_metadata(dir.join(&entry.file))
-                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
         })
         .cloned()
         .collect();
@@ -362,10 +399,8 @@ fn stage_payloads(
         let generation = publish_manifest(lock, empty)?;
         previous = ManifestState::Valid { generation };
     }
-    let generation = match previous {
-        ManifestState::Valid { generation } => generation.saturating_add(1),
-        _ => 1,
-    };
+    // Also over a damaged manifest the number only grows, so an earlier one put back is always older.
+    let generation = lock.generation().saturating_add(1);
     let mut written = Vec::new();
     match write_payloads(dir, entries, &published, &mut written) {
         Ok(mut entries) => {
@@ -472,6 +507,7 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
         let _ = fs::remove_file(&temporary);
         return Err(error.into());
     }
+    lock.generation.set(manifest.generation);
     sync_dir(dir, SyncPoint::AfterPublish).map_err(|_| RecoveryError::NotDurable {
         generation: manifest.generation,
     })?;
@@ -484,7 +520,7 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
 /// be flushed: until then a power cut could bring back the previous one and its payloads.
 pub fn collect_unpublished(lock: &RecoveryLock) {
     let dir = lock.dir();
-    let published = matches!(read_manifest(dir), Ok((ManifestState::Valid { .. }, _)));
+    let published = matches!(lock.manifest(), Ok((ManifestState::Valid { .. }, _)));
     if published && sync_dir(dir, SyncPoint::BeforeCollect).is_ok() {
         collect_garbage(lock);
     }
@@ -495,7 +531,7 @@ pub fn collect_unpublished(lock: &RecoveryLock) {
 /// be listed). Only this store's own file names are touched; a link is never followed.
 fn collect_garbage(lock: &RecoveryLock) -> Vec<String> {
     let dir = lock.dir();
-    let keep: HashSet<String> = match read_manifest(dir) {
+    let keep: HashSet<String> = match lock.manifest() {
         Ok((ManifestState::Valid { .. }, Some(manifest))) => manifest
             .entries
             .into_iter()
@@ -550,9 +586,22 @@ fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {
 /// listed as [`Damage::Unreadable`]: its text may be intact, so the caller carries it on. A manifest
 /// in that state is an error, because nothing is known without it; so is one that is gone while
 /// payloads are there (every payload is written after a manifest), because it may come back.
-pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
+pub fn enumerate(lock: &RecoveryLock) -> Result<Enumeration, RecoveryError> {
+    refuse_linked_dir(lock.dir())?;
+    enumerate_from(lock.dir(), lock.manifest()?)
+}
+
+/// [`enumerate`] without the lock: what a test finds on disk.
+#[cfg(test)]
+pub fn on_disk(dir: &Path) -> Result<Enumeration, RecoveryError> {
     refuse_linked_dir(dir)?;
-    let (state, manifest) = read_manifest(dir)?;
+    enumerate_from(dir, read_manifest(dir)?)
+}
+
+fn enumerate_from(
+    dir: &Path,
+    (state, manifest): (ManifestState, Option<Manifest>),
+) -> Result<Enumeration, RecoveryError> {
     if state == ManifestState::Empty && holds_payloads(dir)? {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
@@ -670,6 +719,7 @@ pub fn delete_all(lock: &RecoveryLock) -> Result<(), RecoveryError> {
         names.dedup();
         return Err(RecoveryError::NotDeleted(names));
     }
+    lock.remember(0);
     Ok(())
 }
 

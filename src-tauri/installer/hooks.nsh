@@ -44,15 +44,17 @@
     IntOp $0 $0 | $1
     IntOp $0 $0 & 0x400
     ${If} $0 = 0
+      ; The manifest goes first: without it no copy is offered again, even if this stops half-way.
+      Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       !insertmacro RECOVERY_DELETE "p-" ".bin"
       !insertmacro RECOVERY_DELETE "manifest.tmp-" ""
       ${If} $4 = 1
-        ; Another program holds a copy: a manifest that names none lets a new installation delete it.
+      ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
+        ; Another program holds a copy: a new manifest that names none lets a new installation delete it. The old
+        ; one is gone, so nothing is written through a link.
         FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json" w
         FileWrite $0 '{"version":1,"generation":1,"entries":[]}'
         FileClose $0
-      ${Else}
-        Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       ${EndIf}
       Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\recovery.lock"
       RMDir "$LOCALAPPDATA\${BUNDLEID}\recovery"
@@ -66,5 +68,12 @@
       MessageBox MB_OK|MB_ICONEXCLAMATION "Some files were not deleted. They are still in:$\n$\n$LOCALAPPDATA\${BUNDLEID}\recovery" /SD IDOK
     ${EndIf}
     recovery_kept:
+  ${EndIf}
+  ; A folder that may not be listed: whether it holds copies is not known, so say where it is.
+  ${If} $UpdateMode <> 1
+  ${AndIf} $PassiveMode <> 1
+  ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\*.*"
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "This folder may hold copies of unsaved documents, but it could not be opened. Nothing in it was deleted:$\n$\n$LOCALAPPDATA\${BUNDLEID}\recovery" /SD IDOK
   ${EndIf}
 !macroend
