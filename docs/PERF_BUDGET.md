@@ -93,6 +93,26 @@ What remains is Paged.js layout itself (`getBoundingClientRect` in page creation
 and overflow checks, about 38% of a 501 kB re-render) and the whole-document
 repagination after every pause in typing.
 
+## Typing beside the live reader (2026-12-22)
+
+The Edit surface redraws the reader when typing pauses, and every redraw goes through the whole document. At a fixed
+120 ms pause a large document was redrawn after almost every key of steady typing. Now the pause grows to what the
+last redraw took, at most 2 s (`liveDelay`, #202). Main is `58d1fde`, "after" is `0d661e8`: GitHub-hosted Linux
+runner, headless Chromium, production bundle without minification, a `generateLargeDoc` fixture, two alternating runs
+per side.
+
+60 keys, 200 ms apart (12 s if nothing blocks):
+
+| Input | Time to type them, main → after | Key to next frame p95 | Long tasks | Redraws | Last key to redrawn reader |
+| --- | --- | --- | --- | --- | --- |
+| 300 kB | 41.8, 42.7 → 12.8, 13.0 s | 112, 110 → 41, 39 ms | 34.5, 35.5 → 0.6, 0.7 s | 61, 61 → 1, 1 | 0.7, 0.6 → 1.1, 1.3 s |
+| 1.0 MB | 155.1, 153.3 → 14.8, 14.5 s | 475, 391 → 136, 131 ms | 150.8, 149.2 → 8.0, 7.6 s | 59, 60 → 1, 1 | 2.4, 2.6 → 4.5, 4.6 s |
+
+The price is in the last two columns: the reader beside a large document follows later, and not at all while typing
+goes on without a pause. In bursts of 20 keys 80 ms apart with 1.5 s between them, 300 kB behaves as before (7
+redraws) and 1 MB is redrawn 2 times instead of 7. A redraw itself costs the same: about 0.4 s at 300 kB and 1.6 s at
+1 MB, mostly `insertBefore`, Markdown rendering and DOMPurify.
+
 ## The budget
 
 - **Up to 250 kB (~170 pages):** seconds-scale on the reference machine
