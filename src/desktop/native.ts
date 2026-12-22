@@ -132,6 +132,8 @@ export interface RecoveryHost {
   commit(stage: number, publish: boolean): Promise<RecoveryCommitResult>;
   /** One undecided entry's name and text, for Restore; `null` if it is gone, damaged or unreadable. */
   read(id: string): Promise<{ name: string; text: string } | null>;
+  /** Another tab of this browser changed the setting or decided on a copy: ask for the status again. */
+  onChange?(callback: () => void): () => void;
 }
 
 export interface Host {
