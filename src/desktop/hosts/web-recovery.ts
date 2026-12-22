@@ -394,23 +394,23 @@ export function createWebRecovery(): RecoveryHost {
       return { outcome: "published", leftovers: 0 };
     },
 
-    /** Only a copy that still has the owner it was offered with, or that a Restore of this tab was just reading: one that
-     * another tab restored since is that tab's. */
+    /** This tab's own copy, or one that still has the owner it was offered with: one that another tab restored since is
+     * that tab's. */
     async discard(ids, broken) {
       if (broken) damaged = 0;
-      const wanted = ids.flatMap(id => { const from = offered.get(id); return from === undefined ? [] : [{ id, from }]; });
+      const told = offered;
       try {
         await inOne("readwrite", async ({ copies, texts }) => {
-          for (const { id, from } of wanted) {
+          for (const id of ids) {
             const now = (await done(copies.get(id)) as Partial<Copy> | undefined)?.owner;
-            if (now === from || now === owner) { copies.delete(id); texts.delete(id); }
+            if (now !== undefined && (now === told.get(id) || now === owner)) { copies.delete(id); texts.delete(id); }
           }
         });
       } catch {
         return false;
       }
-      for (const { id } of wanted) offer(id, null);
-      tell();
+      for (const id of ids) { offer(id, null); written.delete(id); }
+      if (ids.some(id => told.has(id))) tell();
       return true;
     },
 

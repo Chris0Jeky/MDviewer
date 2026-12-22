@@ -189,6 +189,16 @@ test("Discard during a Restore that is still reading deletes the copy", async ({
   expect(await raw(page)).toMatchObject({ copies: [], texts: [] });
 });
 
+test("a tab can delete one of its own copies at once, and not one of another open tab", async ({ context }) => {
+  const one = await tab(context);
+  const two = await tab(context);
+  expect(await write(one.page, [["saved", "saved"], ["open", "open"]])).toBe("published");
+  await discard(two.page, "saved", "open");
+  expect((await raw(two.page)).texts.sort()).toEqual(["open", "saved"]);
+  expect(await discard(one.page, "saved")).toBe(true);
+  expect((await raw(one.page)).texts).toEqual(["open"]);
+});
+
 test("a tab that opens while another turns recovery off sees it off", async ({ context }) => {
   const one = await tab(context);
   expect(await write(one.page, [["one", "text"]])).toBe("published");

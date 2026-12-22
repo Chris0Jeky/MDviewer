@@ -308,9 +308,10 @@ export class RecoveryWriter {
 
   /** The one-time notice was answered: OK keeps recovery on, Turn off turns it off. */
   async answerNotice(turnOff: boolean): Promise<void> {
+    // Off first: closed in between, the notice comes again rather than an answer that was lost.
+    if (turnOff) await this.setEnabled(false);
     if (this.status) this.status = { ...this.status, noticeSeen: true };
     await this.host.noticeSeen().catch(() => false);
-    if (turnOff) await this.setEnabled(false);
   }
 
   /** Something may have changed (typing, a save, a close, a mode transition ending). */
@@ -445,16 +446,27 @@ export class RecoveryWriter {
       if (before && before.dirty === doc.dirty && (before.text === doc.text)) continue;
       this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
       if (!before && !doc.dirty) continue;
+      if (!doc.dirty) this.ended(doc.key);
       this.policy.changed(doc.key, { dirty: doc.dirty, bytes: doc.dirty ? utf8Length(doc.text) : 0 });
     }
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
       this.seen.delete(key);
       this.savedTexts.delete(key);
+      this.ended(key);
       this.policy.closed(key);
     }
     this.maybeNotice(open);
     this.decide();
+  }
+
+  /**
+   * Saved or closed: the browser deletes its copy at once, so neither a reload nor text over the limit brings it
+   * back. The next generation leaves it out as well, here and on Windows.
+   */
+  private ended(key: string): void {
+    const id = this.policy.recoveryIdOf(key);
+    if (id) void this.host.discard?.([id], false).catch(() => false);
   }
 
   private maybeNotice(open: readonly RecoveryDocument[]): void {

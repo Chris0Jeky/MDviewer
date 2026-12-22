@@ -677,6 +677,16 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old"]]);
     });
 
+    it("saving or closing a document deletes its copy at once, also while the rest is over the limit", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.open.docs = [{ ...mine, dirty: false }, { ...mine, key: "k2", text: "x".repeat(25_000_001) }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(t.store.discards).toEqual([["mine"]]);
+    });
+
     it("one Retry is enough after a failed write and an unavailable status", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();
