@@ -60,7 +60,7 @@ export class DocStore {
     if (added.length === 0) return added;
     this.emit("beforechange");
     this.openDocs.push(...added);
-    for (const doc of added) if (file !== null || !doc.text) this.opened.set(doc.id, file === undefined ? doc.text : file);
+    for (const doc of added) if (file !== null || !doc.text.trim()) this.opened.set(doc.id, file === undefined ? doc.text : file);
     if (position) this.positions.set(added[0]!.id, position);
     if (activate) this.activeId = added[0]!.id;
     this.emit("change");

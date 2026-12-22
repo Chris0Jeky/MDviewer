@@ -6,7 +6,7 @@
  * is driven by `App` via the store's "change" event; we never paginate here.
  *
  * Everything is local-first: files are read with `FileReader`/`File.text()` in the
- * browser. Nothing is uploaded and no document bytes are persisted.
+ * browser. Nothing is uploaded or stored here; copies of unsaved text are `recovery.ts`.
  */
 
 import type { Doc, DocStore } from "./state";
