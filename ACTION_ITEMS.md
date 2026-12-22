@@ -50,18 +50,6 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
   - Why: The release prep is merged and CI-proven on Windows; only the owner-only steps remain.
   - Why an agent may not decide: A public release and tag are irreversible public effects; the owner publishes.
   - Source: `decisions/mdviewer-release-v1-20261220.json`
-- [ ] **mdviewer-web-recovery-20261222: Should the MDviewer website keep a copy of unsaved text so a page reload does not lose it?**
-  - (a) Keep a copy in the tab until it closes (recommended): An agent adds a copy that belongs to that tab. Other tabs do not see it, but duplicating the tab copies it. It survives a reload. The browser removes it when the tab closes, though reopening a closed tab can bring it back. A notice explains it once, with a Turn off button. The privacy text changes in the same step.
-    + Fixes the loss on reload; + Smallest change to the privacy promise; + Small job that reuses the Windows recovery panel; - Closing the tab still loses the text; - Room for about 5 million characters per tab; above that the copy pauses and says so; - The browser may write the copy to its own profile on disk
-  - (b) Keep copies in the browser until restored or deleted: An agent builds the same kind of recovery as on Windows, inside the browser. It also survives closing the tab and restarting the browser.
-    + Covers the most ways to lose work; - Text stays on a shared computer after the tab is closed; - The browser can delete the copies without asking; - A large job, several steps
-  - (c) Let people pick a file to keep saving to: An agent adds saving to a file the person chooses. The website itself still stores no text.
-    + The privacy promise stays as it is; - Does not work in Firefox or Safari; - People who paste text and reload without picking a file still lose it
-  - (d) Leave it as it is: The website keeps storing no text, and a reload or crash still loses unsaved text.
-    + Simplest promise; + No work; - People keep losing text
-  - Why: It fixes the loss on reload with the smallest change to what the site promises, and the larger option can still follow.
-  - Why an agent may not decide: It changes the privacy promise of a public website, which is your choice.
-  - Source: `decisions/mdviewer-web-recovery-20261222.json`
 <!-- owner-inbox:end -->
 
 ## Current State (snapshot)

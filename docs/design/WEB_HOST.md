@@ -95,6 +95,12 @@ PDF via Open is available on the browser host since `readPdf` landed (P1b, on ma
 branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
 cases open through the picker on both hosts rather than by drop.
 
+## Unsaved text
+
+The shell keeps copies of unsaved text in the browser and offers them back after a reload or a crash, with or without
+the File System Access API: [WEB_RECOVERY.md](WEB_RECOVERY.md). The store is separate from the library's, and
+**Clear library** does not touch it.
+
 ## Library and session (W5)
 
 - **Store.** One IndexedDB database, `mdviewer.library.v1` (object store `state`, key `library`),

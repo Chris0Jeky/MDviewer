@@ -162,8 +162,9 @@ test("a killed browser offers the text at the next start", async ({ baseURL }, i
   const session = await context.browser()?.newBrowserCDPSession().catch(() => null)
     ?? await context.newCDPSession(page);
   // The whole browser ends at once: no unload, no flush.
-  await session.send("Browser.crash" as never).catch(() => undefined);
-  await context.close().catch(() => undefined);
+  const ended = context.waitForEvent("close");
+  void session.send("Browser.crash" as never).catch(() => undefined);
+  await ended;
   context = await launch();
   page = context.pages()[0]!;
   await visit(page);
