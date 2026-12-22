@@ -37,8 +37,8 @@ export class DocStore {
   openDocs: Doc[] = [];
   activeId: string | null = null;
   readonly positions = new SessionPositions();
-  /** The text each document was opened with; none for typed, pasted and recovered text. */
-  private readonly opened = new Map<string, string>();
+  /** The text each document was opened with; none for typed, pasted and recovered text, `null` when that is a file emptied. */
+  private readonly opened = new Map<string, string | null>();
   private listeners: Record<DocEvent, Set<() => void>> = {
     beforechange: new Set(),
     change: new Set(),
@@ -60,7 +60,7 @@ export class DocStore {
     if (added.length === 0) return added;
     this.emit("beforechange");
     this.openDocs.push(...added);
-    if (!unsaved) for (const doc of added) this.opened.set(doc.id, doc.text);
+    for (const doc of added) if (!unsaved || !doc.text) this.opened.set(doc.id, unsaved ? null : doc.text);
     if (position) this.positions.set(added[0]!.id, position);
     if (activate) this.activeId = added[0]!.id;
     this.emit("change");

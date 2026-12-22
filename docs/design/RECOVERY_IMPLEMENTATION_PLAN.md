@@ -140,7 +140,7 @@ deletes, and shows "Recovery paused: another MDviewer window holds it".
 
 - Markdown, plain text and the readable data kinds the editor can change are included.
 - PDFs are excluded: they have no source text and no Save.
-- The web/PWA is unchanged: no IndexedDB or OPFS content storage.
+- The web/PWA was unchanged by this plan; since 2026-12-22 it has its own copies ([WEB_RECOVERY.md](WEB_RECOVERY.md)).
 
 ## Restore UX
 

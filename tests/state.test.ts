@@ -17,6 +17,14 @@ describe("DocStore: open, switch, close", () => {
     expect(store.active).toBe(current);
   });
 
+  it("knows an emptied file that comes back as unsaved, and a new empty document as not", () => {
+    const store = new DocStore();
+    const emptied = store.add("notes.md", "", undefined, true);
+    const blank = store.add("Untitled.md", "");
+    expect(store.isUnsaved(emptied)).toBe(true);
+    expect(store.isUnsaved(blank)).toBe(false);
+  });
+
   it("keeps an empty selection for a passive batch", () => {
     const store = new DocStore();
     store.addBatch([{ name: "a.md", text: "A" }], false);

@@ -44,6 +44,21 @@ describe("update reload consent (#58)", () => {
     } finally { guard.destroy(); }
   });
 
+  it("asks once more when the text could not be stored, and a refusal protects the page again", () => {
+    const confirm = vi.fn(() => true);
+    const guard = installReloadGuard(() => true, { confirm, copies: () => true, reload: vi.fn() });
+    try {
+      guard.tryReload();
+      confirm.mockReturnValueOnce(false);
+      expect(guard.confirmAgain("could not be kept")).toBe(false);
+      expect(confirm).toHaveBeenLastCalledWith("could not be kept");
+      expect(beforeUnload().defaultPrevented).toBe(true);
+      guard.tryReload();
+      expect(guard.confirmAgain("could not be kept")).toBe(true);
+      expect(beforeUnload().defaultPrevented).toBe(false);
+    } finally { guard.destroy(); }
+  });
+
   it("rechecks current work at reload time and does not nag for the pristine sample", () => {
     let hasWork = false;
     const confirm = vi.fn(() => false);

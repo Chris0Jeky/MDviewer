@@ -571,6 +571,47 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed on"]);
     });
 
+    it("a downloaded document closed and brought back before the writer looked is not copied again", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.writer.savedCopy("typed");
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("an edit that is undone ends the copy, and so does closing and bringing back an untouched file", async () => {
+      const file = { ...mine, text: "as opened", dirty: false };
+      const t = setupTabs({}, [file]);
+      await t.writer.start();
+      t.open.docs = [mine];
+      await t.writer.flush();
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.open.docs = [{ ...file, dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+      t.open.docs = [];
+      await t.writer.flush();
+      t.open.docs = [{ ...file, key: "k9", dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+      t.open.docs = [{ ...file, key: "k9", text: "edited", dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["edited"]);
+    });
+
+    it("the notice counts as answered here once another tab answered it", async () => {
+      const t = setupTabs({ noticeSeen: false }, [mine]);
+      await t.writer.start();
+      expect(t.writer.noticeAnswered).toBe(false);
+      t.host.status.noticeSeen = true;
+      await t.changed();
+      expect(t.writer.noticeAnswered).toBe(true);
+    });
+
     it("flush writes what is waiting at once, and nothing when nothing waits", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();

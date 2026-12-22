@@ -6,6 +6,7 @@ import "./shell/shell.css";
 import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
+import { COPIES_FAILED } from "../app/reloadGuard";
 import type { App } from "../app/App";
 import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
@@ -1888,8 +1889,12 @@ function reloadForUpdate(): boolean {
   if (hasUnsavedWork() && !window.confirm(copies
     ? "Reload MDviewer? Unsaved text is kept in this browser and offered again after the reload."
     : "Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
-  const flushed = recoveryWriter?.flush().catch(() => undefined) ?? Promise.resolve();
-  void Promise.race([flushed, new Promise(resolve => { setTimeout(resolve, 1000); })]).then(() => window.location.reload());
+  const stored = recoveryWriter?.flush().then(() => recoveryWriter.current.kind === "on", () => false) ?? Promise.resolve(false);
+  void Promise.race([stored, new Promise<false>(resolve => { setTimeout(resolve, 1000, false); })]).then(kept => {
+    // The answer above was given on the promise that the text is kept.
+    if (copies && !kept && !window.confirm(COPIES_FAILED)) return;
+    window.location.reload();
+  });
   return true;
 }
 if (import.meta.env.VITE_MDV_BROWSER_HOST === "1") {
@@ -1905,6 +1910,8 @@ window.addEventListener("beforeunload", event => {
 if (recovery && (native.available || webRecovery)) {
   const { writer } = recovery;
   registerCommand({ id: "recovery.toggle", title: webRecovery ? "Keep copies of unsaved text in this browser" : "Keep recovery copies of unsaved edits",
+    // In the browser this only turns them on: deleting has its own command, which says so.
+    enabled: () => !webRecovery || writer.current.kind === "off",
     // Off deletes every copy; a failed deletion keeps it off and running this again retries.
     run: async () => { await recovery.turn(writer.current.kind === "deletion-failed" ? false : !writer.enabled); } });
   if (webRecovery) registerCommand({ id: "recovery.turnOff", title: "Turn off and delete copies of unsaved text",

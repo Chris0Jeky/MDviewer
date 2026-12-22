@@ -173,6 +173,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   const putAway = new Set<string>();
   /** Another tab decided on something: what was put away with Later stays away, only something new shows the panel. */
   function offersChanged(): void {
+    if (!notice.hidden && writer.noticeAnswered) hideNotice(); // in another tab
     if (later && writer.offers.length && writer.offers.every(offer => putAway.has(offer.id))) return;
     renderPanel();
   }

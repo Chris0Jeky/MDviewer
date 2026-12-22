@@ -62,7 +62,7 @@ import { syncThemeColor } from "./themeColor";
 import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
 import { dataDocumentKind, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
 import { installInputHandlers, SIZE_HARD_BYTES, SIZE_SOFT_BYTES } from "./input";
-import { installReloadGuard, type ReloadGuard } from "./reloadGuard";
+import { COPIES_FAILED, installReloadGuard, type ReloadGuard } from "./reloadGuard";
 import type { PageRecovery } from "./recovery";
 import { SAMPLE_MARKDOWN } from "./sampleDoc";
 import {
@@ -222,7 +222,7 @@ export class App {
     app.reloadGuard = installReloadGuard(() => hasProtectableWork(app.store.openDocs, SAMPLE_MARKDOWN), {
       confirm: message => window.confirm(message),
       copies: () => app.unsavedCopies?.protects,
-      reload: () => { void app.flushCopies().then(() => window.location.reload()); },
+      reload: () => { void app.reloadWithCopies(); },
     });
 
     return app;
@@ -473,10 +473,18 @@ export class App {
     this.fileInput?.click();
   }
 
-  /** Store what is waiting before an accepted reload, for at most a second. */
-  private async flushCopies(): Promise<void> {
-    if (!this.unsavedCopies) return;
-    await Promise.race([this.unsavedCopies.flush().catch(() => undefined), new Promise(resolve => { setTimeout(resolve, 1000); })]);
+  /** After an accepted reload: store what is waiting, for at most a second, and ask again if that was promised and failed. */
+  private async reloadWithCopies(): Promise<void> {
+    const copies = this.unsavedCopies;
+    if (copies) {
+      const promised = copies.protects && hasProtectableWork(this.store.openDocs, SAMPLE_MARKDOWN);
+      const kept = await Promise.race([
+        copies.flush().then(() => copies.protects, () => false),
+        new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
+      ]);
+      if (promised && !kept && !this.reloadGuard?.confirmAgain(COPIES_FAILED)) return;
+    }
+    window.location.reload();
   }
 
   /** Explicit update acceptance; never abandon an in-flight export. */

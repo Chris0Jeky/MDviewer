@@ -83,6 +83,31 @@ test("More holds the off switch, which deletes the copies and stays off", async 
   await expect(page.locator("#reader-notice")).toContainText("Copies of unsaved text are on.");
 });
 
+test("an edit that is undone ends its copy, and the keep command does not turn copies off", async ({ page }) => {
+  await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
+  await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.insertText("Keep copies of unsaved text");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  expect(await texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await page.keyboard.press("Escape");
+  await input(page).fill("# Notes\n\nText.\n");
+  await eventually(() => texts(page)).toEqual([]);
+});
+
+test("an update reload asks again when the text it promised to keep could not be stored", async ({ page }) => {
+  await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
+  await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  const asked: string[] = [];
+  page.on("dialog", dialog => { asked.push(dialog.message()); void (asked.length === 1 ? dialog.accept() : dialog.dismiss()); });
+  await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException("full", "QuotaExceededError"); }; });
+  await page.keyboard.insertText(" More.");
+  await page.evaluate(() => { window.__mdviewerReloadForUpdate?.(); });
+  await expect.poll(() => asked).toEqual([expect.stringContaining("offered again after the reload"), expect.stringContaining("could not be kept")]);
+  await expect(input(page)).toHaveValue("# Notes\n\nText.\nTyped. More.");
+});
+
 test("a second window is offered only what a closed one left behind", async ({ page }) => {
   const other = await page.context().newPage();
   await other.goto("/desktop.html");

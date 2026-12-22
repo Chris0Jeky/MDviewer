@@ -55,8 +55,10 @@ the README section "Privacy and usage data".
 - **The Windows installer is unsigned.** Windows SmartScreen may warn about an unknown publisher.
   The signing decision is open
   ([#169](https://github.com/Chris0Jeky/MDviewer/issues/169)). There is no automatic updater.
-- **No crash recovery.** Unsaved edits live in memory only, so save before closing. Recovery is
-  design-only ([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)).
+- **Recovery copies are a safety net, not a save.** Unsaved Markdown is copied on this device and
+  offered again after a crash or a reload, on Windows and on the website
+  ([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)). The website deletes a copy 7 days after
+  MDviewer was last open; unsaved changes to a PDF are not copied. Save before closing.
 - **Documents panel speed.** Start-up, memory and search speed have not yet been measured on large
   real folders ([#414](https://github.com/Chris0Jeky/MDviewer/issues/414)).
 - **Hands-on Windows acceptance is still open.** Install and uninstall, Explorer default-app

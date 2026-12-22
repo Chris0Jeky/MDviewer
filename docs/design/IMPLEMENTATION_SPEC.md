@@ -581,7 +581,7 @@ against an in-page fake host. On the browser host `src/desktop/hosts/library.ts`
 rules over the IndexedDB handle store (`handle-store.ts`: handles and display metadata only; caps
 500 recent, 64 pins, 64 projects, 5,000 seen, 32 session; CAS revision and clear epoch; lazy open).
 `session.restore` there queries permission only (never prompts), and browsers without File System
-Access register no Library tab or library command and open no database (`docs/design/WEB_HOST.md`,
+Access register no Library tab or library command and open no Library database (`docs/design/WEB_HOST.md`,
 W5).
 
 Documents (Windows only): `native.search?` (`status(wake)`, `turn(on)`, `documents(text, filter,

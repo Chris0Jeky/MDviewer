@@ -107,9 +107,14 @@ test("Later puts the panel away until it is asked for, and a file that was empti
   await panel(page).getByRole("button", { name: "Decide later" }).click();
   await expect(panel(page)).toBeHidden();
   await show.click();
-  await expect(panel(page)).toContainText("notes.md");
-  await panel(page).getByRole("button", { name: /^Discard/ }).click();
+  // Restored, the empty text is still unsaved: its copy stays.
+  await panel(page).getByRole("button", { name: /^Restore/ }).click();
   await expect(show).toBeHidden();
+  await page.waitForTimeout(1500);
+  expect(await texts(page)).toEqual([""]);
+  await page.reload();
+  await panel(page).getByRole("button", { name: /^Discard/ }).click();
+  await eventually(() => texts(page)).toEqual([]);
 });
 
 test("Discard and closing a document delete its copy", async ({ page }) => {
@@ -162,6 +167,10 @@ test("two tabs edit the same file: each keeps its own copy, and only the closed 
   await openFile(second, "same.md", "# Same\n");
   await second.locator("#editor-input").fill("# Same\n\nsecond tab");
   await eventually(() => texts(page)).toEqual(["# Same\n\nfirst tab", "# Same\n\nsecond tab"]);
+  // Both tabs show the notice; one answer is enough.
+  await expect(notice(second)).toBeVisible();
+  await notice(page).getByRole("button", { name: "OK" }).click();
+  await expect(notice(second)).toBeHidden();
   await second.close({ runBeforeUnload: false });
   const third = await secondTab(context);
   await expect(panel(third).locator("li")).toHaveCount(1);

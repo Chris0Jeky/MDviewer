@@ -111,7 +111,7 @@ export class RecoveryWriter {
   private status: RecoveryStatus | null = null;
   private condition: RecoveryCondition = { kind: "off" };
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
-  /** Text a document was last saved as a file with, where that ends its copy (see {@link savedCopy}). */
+  /** In the browser: the text a document has in its file, as opened or as last saved or downloaded (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
   /** The saved text of the last closed document. */
   private savedClosed: string | null = null;
@@ -130,11 +130,10 @@ export class RecoveryWriter {
 
   constructor(options: RecoveryWriterOptions) {
     this.host = options.host;
-    this.list = () => options.list()?.map(doc => {
-      // Undo close brings a saved text back under a new key: still in its file.
-      if (this.savedClosed === doc.text && !this.seen.has(doc.key)) this.savedTexts.set(doc.key, doc.text);
-      return doc.dirty && this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
-    }) ?? null;
+    this.list = () => {
+      const docs = options.list();
+      return docs && this.host.discard ? this.withoutSaved(docs) : docs;
+    };
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -143,6 +142,11 @@ export class RecoveryWriter {
     this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
     this.host.onChange?.(() => { void this.refresh(); });
+  }
+
+  /** Whether the one-time notice was answered, here or in another tab. */
+  get noticeAnswered(): boolean {
+    return this.status?.noticeSeen === true;
   }
 
   /** Whether the setting is on (the folder may still be paused). */
@@ -234,6 +238,18 @@ export class RecoveryWriter {
     const ids = this.offerList.map(offer => offer.id);
     this.drop(ids);
     this.dropOffers(new Set(ids));
+  }
+
+  /** The documents, with one whose text is what its file holds (an edit undone, a download) as not unsaved. */
+  private withoutSaved(docs: RecoveryDocument[]): RecoveryDocument[] {
+    const keys = new Set(docs.map(doc => doc.key));
+    // Undo close brings a saved text back under a new key: still in its file.
+    const closed = (text: string): boolean => text === this.savedClosed || [...this.savedTexts].some(([key, saved]) => !keys.has(key) && saved === text);
+    return docs.map(doc => {
+      if (!doc.dirty) { this.savedTexts.set(doc.key, doc.text); return doc; }
+      if (!this.seen.has(doc.key) && !this.savedTexts.has(doc.key) && closed(doc.text)) this.savedTexts.set(doc.key, doc.text);
+      return this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
+    });
   }
 
   /**
