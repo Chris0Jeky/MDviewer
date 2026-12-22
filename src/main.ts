@@ -1,6 +1,6 @@
 /**
  * Vite entry point. The stylesheet order is pinned: app, editor, preview,
- * document, workspace, print, shiki, pwa. Workspace chrome must never change
+ * document, workspace, print, shiki, pwa, recovery. Workspace chrome must never change
  * document typography or the generated Paged.js stylesheet.
  *
  * Service-worker activation and the explicitly accepted document reload are
@@ -14,6 +14,7 @@ import "./styles/workspace.css";
 import "./styles/print.css";
 import "./styles/shiki.css";
 import "./styles/pwa.css";
+import "./styles/recovery.css";
 
 import { registerSW } from "virtual:pwa-register";
 import { App } from "./app/App";
@@ -21,6 +22,7 @@ import { mountUpdatePrompt, type UpdatePromptController } from "./ui/UpdatePromp
 import { mountDocumentShortcuts } from "./ui/DocumentShortcuts";
 import { IDS } from "./app/dom";
 import { installErrorShield } from "./app/pulse";
+import { mountPageRecovery } from "./app/recovery";
 
 // Before anything else: error messages can quote document text, so they never reach the
 // optional Pulseboard SDK (public/pulseboard.js), which loads after this module.
@@ -32,7 +34,10 @@ const app = App.init(root);
 const detachDocumentShortcuts = mountDocumentShortcuts(root);
 import.meta.hot?.dispose(detachDocumentShortcuts);
 
-// Forward only existing public methods; no document content is persisted here.
+// Copies of unsaved text in this browser (docs/design/WEB_RECOVERY.md); the embed has none.
+app.unsavedCopies = mountPageRecovery(app);
+
+// Forward only existing public methods.
 window.__mdviewer = {
   updateSettings: (patch) => app.updateSettings(patch),
   exportPrint: () => app.exportPrint(),

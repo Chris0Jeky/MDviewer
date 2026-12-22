@@ -522,9 +522,11 @@ describe("recovery writer (R3)", () => {
           return true;
         },
       };
+      const look = { status: t.host.api.status };
       const writer = new RecoveryWriter({
         host: {
           ...t.host.api,
+          status: () => look.status(),
           onChange: callback => { changed = callback; return () => {}; },
           commit: async (stage, publish) => { await store.beforeCommit(); return t.host.api.commit(stage, publish); },
           discard: ids => { store.discards.push(ids); return store.discard(ids); },
@@ -533,7 +535,7 @@ describe("recovery writer (R3)", () => {
         newId: () => "mine",
         onCondition: condition => t.conditions.push(condition),
       });
-      return { ...t, store, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+      return { ...t, store, look, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
     }
     const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
     const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
@@ -550,6 +552,238 @@ describe("recovery writer (R3)", () => {
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+    });
+
+    it("a downloaded document that is closed and brought back is not copied again until it is edited", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.writer.savedCopy("typed");
+      await vi.advanceTimersByTimeAsync(400);
+      t.open.docs = [];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(400);
+      t.open.docs = [{ ...mine, key: "k9", from: "k1" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents).toEqual([]);
+      t.open.docs = [{ ...mine, key: "k9", text: "typed on", from: "k1" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed on"]);
+    });
+
+    it("a downloaded document closed and brought back before the writer looked is not copied again", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.writer.savedCopy("typed");
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9", from: "k1" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("an edit that is undone ends the copy, and so does closing and bringing back an untouched file", async () => {
+      const file = { ...mine, text: "as opened", dirty: false };
+      const t = setupTabs({}, [file]);
+      await t.writer.start();
+      t.open.docs = [mine];
+      await t.writer.flush();
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.open.docs = [{ ...file, dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+      t.open.docs = [];
+      await t.writer.flush();
+      t.open.docs = [{ ...file, key: "k9", dirty: true, from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+      t.open.docs = [{ ...file, key: "k9", text: "edited", dirty: true, from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["edited"]);
+    });
+
+    it("a file edited right after it opened, before recovery had started, still ends its copy when undone", async () => {
+      const file = { ...mine, text: "as opened", dirty: false };
+      const t = setupTabs({}, [file]);
+      t.writer.touch();
+      t.open.docs = [mine];
+      await t.writer.start();
+      await t.writer.flush();
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.open.docs = [{ ...file, dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("text undone to what the file held before Save is copied again once Save wrote another", async () => {
+      const file = { ...mine, text: "A", dirty: false };
+      const t = setupTabs({}, [file]);
+      await t.writer.start();
+      t.open.docs = [{ ...file, text: "B", dirty: true }];
+      await t.writer.flush();
+      t.open.docs = [{ ...file, text: "A", dirty: true }];
+      t.writer.savedText("k1", "B");
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["A"]);
+    });
+
+    it("edited, downloaded and closed at once: Undo close does not copy it, also later", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, text: "typed more" }];
+      t.writer.savedCopy("typed more");
+      t.open.docs = [];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(1_000);
+      t.open.docs = [{ ...mine, key: "k9", text: "typed more", from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("closing another file does not touch a document that Undo close brought back", async () => {
+      const empty = { key: "e", name: "empty.md", text: "", dirty: false };
+      const t = setupTabs({}, [empty, { ...mine, text: "# Notes", dirty: false }]);
+      await t.writer.start();
+      t.open.docs = [empty, { ...mine, text: "" }];
+      await t.writer.flush();
+      t.open.docs = [empty];
+      await t.writer.flush();
+      t.open.docs = [empty, { ...mine, key: "k9", text: "", from: "k1" }];
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9", text: "", from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual([""]);
+      // Back to what its own file holds: nothing to keep.
+      t.open.docs = [{ ...mine, key: "k9", text: "# Notes", from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it.each(["before", "while"])("a text downloaded %s recovery was off is not copied when it is on again", async when => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      if (when === "before") t.writer.savedCopy("typed");
+      await t.writer.setEnabled(false);
+      if (when === "while") t.writer.savedCopy("typed");
+      t.open.docs.push({ key: "k2", name: "b.md", text: "opened", dirty: false });
+      t.writer.touch();
+      await t.writer.setEnabled(true);
+      await t.writer.flush();
+      expect(latest(t.host)?.documents ?? []).toEqual([]);
+    });
+
+    it("a file that changed while recovery was off is not taken for what it held before", async () => {
+      const file = { ...mine, text: "A", dirty: false };
+      const t = setupTabs({}, [file]);
+      await t.writer.start();
+      await t.writer.flush();
+      await t.writer.setEnabled(false);
+      t.open.docs = [{ ...file, text: "B" }]; // reloaded from disk
+      t.writer.touch();
+      t.open.docs = [{ ...file, text: "A", dirty: true }];
+      t.writer.touch();
+      await t.writer.setEnabled(true);
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["A"]);
+    });
+
+    it("says text is not kept from the moment Turn off is chosen, and flush says whether all is stored", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      expect(t.writer.keeping).toBe(true);
+      expect(await t.writer.flush()).toBe(true);
+      const off = t.writer.setEnabled(false);
+      expect(t.writer.keeping).toBe(false);
+      expect(await t.writer.flush()).toBe(false);
+      await off;
+      await t.writer.setEnabled(true);
+      expect(await t.writer.flush()).toBe(true);
+      t.host.commitResult = { outcome: "failed" };
+      t.open.docs = [{ ...mine, text: "typed more" }];
+      expect(await t.writer.flush()).toBe(false);
+      expect(t.writer.keeping).toBe(false);
+    });
+
+    it("before a reload it notices that another tab turned recovery off, or off and on", async () => {
+      for (const on of [false, true]) {
+        const t = setupTabs({}, [mine]);
+        await t.writer.start();
+        expect(await t.writer.secure()).toBe(true);
+        t.host.status.epoch += on ? 2 : 1;
+        t.host.status.enabled = on;
+        t.host.status.state = on ? "ready" : "off";
+        expect(await t.writer.flush(), "nothing waits here").toBe(true);
+        const writes = t.host.published.length;
+        // On again: what the other tab deleted is written once more.
+        expect(await t.writer.secure()).toBe(on);
+        expect(t.host.published.length - writes).toBe(on ? 1 : 0);
+      }
+    });
+
+    it("before a reload it waits for what was typed while the store was asked", async () => {
+      for (const fails of [false, true]) {
+        const t = setupTabs({}, [mine]);
+        await t.writer.start();
+        await t.writer.flush();
+        // Typed during the look: its write begins and its commit takes a while.
+        const status = t.host.api.status;
+        t.look.status = async () => {
+          t.look.status = status;
+          t.open.docs = [{ ...mine, text: "typed meanwhile" }];
+          if (fails) t.host.commitResult = { outcome: "failed" };
+          await new Promise<void>(begun => {
+            t.store.beforeCommit = () => { begun(); return new Promise(resolve => { setTimeout(resolve, 500); }); };
+            void t.writer.flush();
+          });
+          return status();
+        };
+        const secured = t.writer.secure();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await secured).toBe(!fails);
+        if (!fails) expect(latest(t.host)?.documents[0]?.text).toBe("typed meanwhile");
+      }
+    });
+
+    it("a new document with the text of a file closed before has its own copy", async () => {
+      const t = setupTabs({}, [{ ...mine, text: "# Notes", dirty: false }]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.open.docs = [];
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9", text: "# Notes" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["# Notes"]);
+    });
+
+    // The web app looks at a document as it opens, the shell only after it is adopted.
+    it.each([true, false])("a restored copy with the text of a file closed before is kept until it is saved (looked at first: %s)", async lookedAt => {
+      const t = setupTabs({ entries: [{ ...left }] }, [{ ...mine, text: "same", dirty: false }]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.open.docs = [];
+      await t.writer.flush();
+      t.open.docs = [{ key: "r", name: "old (recovered).md", text: "same", dirty: true }];
+      if (lookedAt) t.writer.touch();
+      t.writer.adoptRestored("old", { key: "r", text: "same" });
+      await t.writer.flush();
+      expect(t.store.discards.flat()).not.toContain("old");
+      t.open.docs = [{ key: "r", name: "old (recovered).md", text: "same, edited", dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.id)).toEqual(["old"]);
+    });
+
+    it("the notice counts as answered here once another tab answered it", async () => {
+      const t = setupTabs({ noticeSeen: false }, [mine]);
+      await t.writer.start();
+      expect(t.writer.noticeAnswered).toBe(false);
+      t.host.status.noticeSeen = true;
+      await t.changed();
+      expect(t.writer.noticeAnswered).toBe(true);
     });
 
     it("flush writes what is waiting at once, and nothing when nothing waits", async () => {

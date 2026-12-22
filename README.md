@@ -43,7 +43,7 @@ tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [S
 
 MDviewer is a **local-first Markdown editor and paginated PDF preview**. Write in the source pane, drop a `.md` / `.markdown` file, paste Markdown, or use the file picker. JSON, JSON Lines, YAML, TOML, CSV/TSV and plain text files (`.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.txt`, `.log`) open as a **readable view**: tables, sections and an overview derived on the device, while Edit and Save keep the raw text. HTML files (`.html`, `.htm`) show their body sanitized: no scripts, styles or remote resources ever run or load. Common source-code files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.php`, `.rb`, `.kt`, `.kts`, `.swift`, `.scala`, `.sh`, `.bash`, `.zsh`, `.ps1`, `.sql`, `.css`, `.vue`, `.svelte`, `.graphql`, `.gql`, `.r`, `.tex`, `.latex`, `.mk`, `.tf`, `.hcl`, `.nginx`, `.dockerfile`) open as one highlighted code block in their bundled language, `.diff`/`.patch` files open as per-file diff sections with added and removed line counts, `.xml` files open as a readable element tree with attributes and namespaces, `.srt`/`.vtt` subtitles open as a cue timeline with a Problems list for malformed cues, `.ipynb` Jupyter notebooks open with Markdown cells as Markdown, code cells in fenced blocks with execution counts, and text or image outputs, and `.env`/`.ini`/`.properties`/`.conf` config files open as key/value tables where secret-like values stay masked until clicked ([Readable data](docs/design/READABLE_DATA.md)). The preview is the real page geometry — A4 or US Letter, with the breaks you will get in the PDF.
 
-The web app runs entirely in the browser; the experimental Windows distribution uses a local WebView2 window. Document text, file names, headings, URLs and exports never leave the device. PDFs you open are read and drawn on the device by a bundled PDF engine (PDFium, loaded from the app itself only when you open a PDF); scripts and launch actions inside a PDF never run. Apart from explicit user-requested Markdown/PDF saves, app-managed user state consists of a small settings object in `localStorage` (`mdviewer.settings.v1`), the public-site SDK keys described below, and on the desktop web shell in Chromium one IndexedDB handle store (`mdviewer.library.v1`: file and folder handles, display names, relative paths and timestamps only - never document content - emptied by Clear library while keeping the reopen preference). The PWA separately caches application assets for offline use. There is no conversion API, no automatic document storage, and no account.
+The web app runs entirely in the browser; the experimental Windows distribution uses a local WebView2 window. Document text, file names, headings, URLs and exports never leave the device. PDFs you open are read and drawn on the device by a bundled PDF engine (PDFium, loaded from the app itself only when you open a PDF); scripts and launch actions inside a PDF never run. Apart from explicit user-requested Markdown/PDF saves, app-managed user state consists of a small settings object in `localStorage` (`mdviewer.settings.v1`), the public-site SDK keys described below, and on the desktop web shell in Chromium one IndexedDB handle store (`mdviewer.library.v1`: file and folder handles, display names, relative paths and timestamps only - never document content - emptied by Clear library while keeping the reopen preference). The PWA separately caches application assets for offline use. The only document text stored automatically is a copy of unsaved text, on this device, until you save it or turn that off: see [Unsaved text in your browser](#unsaved-text-in-your-browser). There is no conversion API and no account.
 
 The public site also sends pseudonymous, content-free usage data to the owner's first-party Pulseboard collector — never document text, file names or exports. See [Privacy and usage data](#privacy-and-usage-data) for exactly what, and how to turn it off.
 
@@ -70,7 +70,8 @@ last-opened and last-session file and folder paths with timestamps, never conten
 settings, and **Clear library** empties it. Unless you turn off **Keep recovery copies of unsaved edits**
 (on by default, under **More**), it also keeps copies of your unsaved text and the document's display name
 (never its path) in a `recovery` folder beside `library.json`, so you can get your edits back after a crash;
-turning it off deletes them, and the uninstaller asks whether to delete any that are left. Anyone or anything that can read this Windows account's files could read them. If you turn on the **Documents** list, it also keeps `index.db` there:
+turning it off deletes them, and the uninstaller asks whether to delete any that are left. Anyone or anything that can read this Windows account's files could read them. The web app keeps such copies too, in this
+browser's own storage: see [Unsaved text in your browser](#unsaved-text-in-your-browser). If you turn on the **Documents** list, the Windows app also keeps `index.db` there:
 the paths, sizes and times of the Markdown files in your pinned folders, their titles, a hash of each
 file's content, and a word index: each word of their names, titles, headings, folders and text with its
 position, from which much of the text could be pieced back together. It keeps no copy of the text. It is
@@ -81,6 +82,26 @@ reopen-on-launch preference. This is enforced in code: every usage call goes thr
 ([`src/app/pulse.ts`](src/app/pulse.ts)) whose functions accept only fixed choices, and
 [`tests/pulse.test.ts`](tests/pulse.test.ts) opens documents full of marker text and fails if any of
 it reaches a usage call.
+
+### Unsaved text in your browser
+
+The web app keeps a copy of your **unsaved** text in this browser, so that a reload, a crash or a closed browser does not
+lose it. The next time you open MDviewer it lists the copies under **Recovered work**, and you choose **Restore** or
+**Discard**. A restored copy opens as a new document; it never replaces one that is open.
+
+- **What is kept:** the text and the name of each document with unsaved changes, in the IndexedDB database
+  `mdviewer.recovery.v1` of this browser. Not the location of a file, and not a file you only opened. At most 32 documents
+  and 25 MB in one tab, 80 MB in all.
+- **For how long:** until you save or download the text, close the document or discard the copy. A copy left behind
+  expires 7 days after its tab was last open: it is not offered any more, and is erased the next time MDviewer opens in this
+  browser. The browser can delete its storage earlier.
+- **Who can read it:** anyone who uses this browser profile. It is not encrypted. It is never sent anywhere.
+- **How to turn it off:** **Turn off and delete** in the notice you see the first time, beside "Local session" in the
+  toolbar, or under **More** in the desktop web shell. It deletes every copy at once, in all tabs, and stays off.
+  Clearing this site's data in the browser does the same, but MDviewer then starts with copies on again.
+- **Private windows** share their copies with each other and forget them when you close the last
+  one. Where the browser blocks storage, or it is full, MDviewer says that unsaved text is not being kept, and
+  everything else works.
 
 **What is sent.** The live site (https://mdviewer-c9r.pages.dev only; local runs, previews and
 self-hosted copies send nothing) loads the Pulseboard SDK 3.3.1 from its own origin
@@ -111,7 +132,7 @@ days (planned to move to 400 days).
 - Block `/pulseboard.js` or the collector with a content blocker, or run MDviewer locally
   (`npm start`) — MDviewer works exactly the same without it.
 
-**On your device** the SDK stores your choice (`pulseboard:consent:v3:mdviewer`), a visit marker
+**On your device**, besides the copies of unsaved text described above, the SDK stores your choice (`pulseboard:consent:v3:mdviewer`), a visit marker
 (`pulseboard:visit:mdviewer`: in `localStorage` only the month of your last visit, and in
 `sessionStorage` a copy of this tab's answer, `new` or `returning`, gone when the tab closes; neither
 is written in the EEA until you click OK), a region hint (`pulseboard:region:mdviewer` in `sessionStorage`, just `eea` or `other`, gone when
@@ -126,7 +147,7 @@ Only what the code actually does:
 - **Templates on Windows.** **New from template…** (More menu and command palette) lists the Markdown files in the `templates/` folder of your pinned projects, asks once for each `{{name}}` placeholder (`{{date}}`, `{{time}}` and `{{title}}` fill themselves), and opens the result as an untitled note in **Edit**; **Save As** chooses where it goes. A typed value is inserted as written, and a placeholder you leave empty stays as written. The template file is only read.
 - **Library on Windows.** Recent files, pinned files and pinned project folders, with the Markdown files of a project listed newest first. Readable files (data such as JSON, YAML, TOML and CSV, HTML, source code, diffs, XML, subtitles, notebooks and config) inside a `.claude`, `.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files; credential files such as `auth.json` are never listed, and checkouts under `.claude/worktrees` are not scanned.
 - **All your documents in one list on Windows.** The **Documents** panel (`Ctrl+Shift+F`) lists the Markdown of every pinned project folder newest first, marks what is new or changed since you last read it, and searches all of it from one box. You turn it on; the index is built on your PC in the background and nothing is sent anywhere. See [`docs/design/DOCUMENT_INDEX.md`](docs/design/DOCUMENT_INDEX.md).
-- **Library and session on the web shell (Chromium).** The companion shell at `desktop.html` keeps Recent, Pinned, Projects and seen marks in an IndexedDB handle store across reloads and reopens bound files after a reload when the browser still grants read permission; startup restore only checks permission and never prompts. Browsers without the File System Access API (Firefox, Safari) do not offer the Library tab and open no database.
+- **Library and session on the web shell (Chromium).** The companion shell at `desktop.html` keeps Recent, Pinned, Projects and seen marks in an IndexedDB handle store across reloads and reopens bound files after a reload when the browser still grants read permission; startup restore only checks permission and never prompts. Browsers without the File System Access API (Firefox, Safari) do not offer the Library tab and keep no Library database.
 - **No-slice pagination.** Code blocks, figures, tables and callouts stay on one page when they fit. Oversize blocks shrink slightly (≤ 1.15×) or split cleanly; tables repeat their header. List items fragment like paragraphs so a long checklist does not leave half-blank sheets.
 - **Read PDFs (Windows app; the web gets it with the companion shell).** Open a PDF (Open…, the Library, Open with, or drop it on the window) to read it in its own tab: pages drawn on demand, selectable and copyable text, Find (`Ctrl+F`), bookmarks in the outline panel, page thumbnails, zoom, page jumps, and a password prompt for protected files (the password stays in memory). Links to web pages open through the same confirm path as Markdown links; other PDF actions are never run. **Pages:** drag thumbnails to reorder, rotate, delete, duplicate, insert blank pages, images (PNG,
 JPEG) or pages from other PDFs, extract pages to a new PDF, undo and redo, and **Save a copy**. Pages
@@ -150,8 +171,9 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Screen chrome only:** light / dark / sepia. Does not recolour the page sheets or the PDF.
 - **Preview zoom** — Fit / 100% / 50%. Paint-only (`transform: scale`); it never changes page breaks. A pinned page chip tracks which sheet you are on.
 - **Ingestion.** Drag-and-drop, paste, file picker, or **Open Markdown** (`Ctrl/Cmd+O`). Non-Markdown files are skipped with a banner; reads that fail are reported as unreadable, not as the wrong type. Soft confirm at 250 kB; hard refuse at 25 MB.
-- **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact in-memory text to a file. It does not persist the document in the app. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
+- **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact text to a file, and ends the browser's copy of it. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
 - **Close recovery.** Undo the latest close in this tab. Reload or closing the tab clears it. No history store.
+- **Unsaved text survives a reload or a crash.** Kept in this browser and offered back for 7 days after you close MDviewer; one click turns it off and deletes it ([details](#unsaved-text-in-your-browser)).
 - **Installable PWA** with a prompt-based update (never an unattended swap under a live document) and a Workbox precache of the lazy feature chunks and KaTeX fonts, so Print and math still work offline.
 - **Sanitized HTML.** `markdown-it` runs with `html: true` for KaTeX/Mermaid output; every fragment is run through DOMPurify and a second pass that strips automatic remote-resource loads. Embedded raster data URLs are the only images allowed in the browser; the Windows app also shows local images a document references by a relative path (PNG, JPEG, GIF, WebP, SVG as an image; `../` may reach elsewhere on the same drive), read from disk, never fetched, and shown only in its own window: in the reader and in the Export PDF workspace, so the PDF holds them too.
 
@@ -295,7 +317,7 @@ The first automated promotion (AI-9) is done and merges to `main` now deploy aut
 
 ## Security
 
-- **Documents do not leave the device.** No document `fetch` / XHR / WebSocket. No automatic or app-managed document/session storage; explicit user-requested local saves are supported. The one runtime network exception is the Pulseboard SDK on the production origin, reached only through [`src/app/pulse.ts`](src/app/pulse.ts) with closed enums, size buckets and counts. [`tests/pulse.test.ts`](tests/pulse.test.ts) and [`tests/pulse-egress.test.ts`](tests/pulse-egress.test.ts) guard that seam.
+- **Documents do not leave the device.** No document `fetch` / XHR / WebSocket. The only automatic document storage is a copy of unsaved text on this device ([in your browser](#unsaved-text-in-your-browser), or in a folder of your Windows account), which you can turn off; explicit user-requested local saves are supported. The one runtime network exception is the Pulseboard SDK on the production origin, reached only through [`src/app/pulse.ts`](src/app/pulse.ts) with closed enums, size buckets and counts. [`tests/pulse.test.ts`](tests/pulse.test.ts) and [`tests/pulse-egress.test.ts`](tests/pulse-egress.test.ts) guard that seam.
 - **Untrusted Markdown is sanitized** before it hits the DOM (`src/render/sanitize.ts`). Executable tags, event handlers and automatic remote resource URLs are stripped; Mermaid SVG is sanitized again. User-initiated `https:` links remain clickable.
 - **Error messages are kept off telemetry.** `installErrorShield` stops `error` / `unhandledrejection` reaching the SDK so a KaTeX or Mermaid parse error cannot leak document text.
 - **Production `dist/` carries the GPL text**, the exact corresponding-source link, the project notice, and installed dependency licence texts (`THIRD_PARTY_NOTICES.md`; written by `npm run build`). Preserve those files when you redistribute a build.
@@ -312,7 +334,7 @@ Start with [`ACTION_ITEMS.md`](ACTION_ITEMS.md) (human-only gates + current-stat
 - [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md) — prioritized issues, dependencies, acceptance and deferred choices.
 - [`autodoc/AGENT_INDEX.md`](autodoc/AGENT_INDEX.md) — code-seam map.
 
-Do not reorder the render pipeline or add a document network call. Current document writes are explicit user-requested saves, plus the Windows crash-recovery copies of unsaved edits (on by default, bounded, deleted when turned off; docs/design/RECOVERY.md). Any further automatic storage must update that contract and privacy documentation through review before implementation. PRs merge with a merge commit (no squash). `main` is protected: no rebase, force-push, or history rewrite.
+Do not reorder the render pipeline or add a document network call. Current document writes are explicit user-requested saves, plus the recovery copies of unsaved text on Windows and in the browser (on by default, bounded, deleted when turned off; docs/design/RECOVERY.md and docs/design/WEB_RECOVERY.md). Any further automatic storage must update that contract and privacy documentation through review before implementation. PRs merge with a merge commit (no squash). `main` is protected: no rebase, force-push, or history rewrite.
 
 ## License
 

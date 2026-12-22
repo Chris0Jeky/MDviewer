@@ -2,7 +2,7 @@
 
 Welcome to **MDviewer**, a local-first Markdown-to-PDF tool built for research
 papers and code-heavy technical docs. Everything below renders entirely in your
-browser — nothing is uploaded, and no document is ever stored.
+browser — nothing is uploaded, and your text stays on this device.
 
 This sample shows what MDviewer does well: rich typography, syntax-highlighted
 code, real math, diagrams, and callouts — all paginated so that **no code block,

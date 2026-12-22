@@ -3,6 +3,7 @@ import { applyPatches, type LinePatch } from "../../render/actionable";
 import { createFolders, type DirHandle } from "./folders";
 import { createBrowserLibrary } from "./library";
 import { indexedDbStore } from "./handle-store";
+import { createWebRecovery } from "./web-recovery";
 import { hasPdfSignature } from "../pdfs";
 import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, encodeRaw, encodeText, type Encoding, type Eol } from "./codec";
 
@@ -13,7 +14,8 @@ import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, enc
  * last read or wrote before writing: it checks for outside changes before writing,
  * but a write by another program between that check and the commit is not excluded (the
  * native host holds the file open across that window; a browser cannot). Document tokens live
- * in page memory; only handles and display metadata are persisted (W5 `handle-store.ts`).
+ * in page memory; this host persists only handles and display metadata (W5 `handle-store.ts`). Copies of
+ * unsaved text are the business of `web-recovery.ts`.
  */
 
 // The parts of the File System Access API this host uses (Chromium; not in lib.dom yet).
@@ -596,6 +598,7 @@ export const browserHost: Host = {
     pendingListeners.add(callback);
     return () => { pendingListeners.delete(callback); };
   },
+  recovery: createWebRecovery(),
   async onClose(_canClose, beforeClose = async () => {}) {
     // The browser owns closing; the page's beforeunload guard asks about unsaved text.
     const hide = (): void => { void beforeClose().catch(() => undefined); };

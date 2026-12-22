@@ -205,6 +205,23 @@ Rows 1 to 5 and 7 also run on every PR against the real app on a hosted Windows 
 Pass: every row as described, and nothing of the invented text appears outside `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\recovery`
 in the QA account. A failure becomes a `qa` issue for the recovery lane.
 
+## #197 — Unsaved text in the browser
+
+Charter (25 min) on the live site after the deploy, in a browser profile made for the test, with invented text only.
+Contract: [WEB_RECOVERY.md](../design/WEB_RECOVERY.md).
+
+| # | Step | Strongest check | Coverage | Latest result |
+| --- | --- | --- | --- | --- |
+| 1 | Type in `/`: the notice appears once, never takes focus; the line beside "Local session" says text is kept, with **Turn off and delete** | `tests/e2e/recovery.spec.ts` | covered (Chromium) | not run |
+| 2 | Reload, close the tab, and end the browser in Task Manager: each time **Recovered work** offers the text; Restore opens it as a new document | `tests/e2e/recovery.spec.ts`, `tests/webhost-e2e/recovery.spec.ts` | covered (Chromium; reload in Firefox) | not run |
+| 3 | The same file open in two tabs, edited in both: each keeps its own copy | `tests/e2e/recovery.spec.ts` | covered (Chromium) | not run |
+| 4 | Save Markdown, then reload: nothing is offered. Turn off and delete, then reload: nothing is offered in either page | both specs | covered | not run |
+| 5 | Private window: editing works; after closing every private window nothing is offered | none | not covered | not run |
+| 6 | Safari, and a phone (Safari or Chrome): notice and panel fit, a reload offers the text | none | not covered | not run |
+| 7 | Keyboard and a screen reader: the notice is read once; Restore, Discard and Later are reachable and announced | `recovered-work.spec.ts` (the shared panel) | partial (no screen reader) | not run |
+
+Pass: every row as described. A failure becomes a `qa` issue for the recovery lane.
+
 ## Planned charters (features not shipped yet)
 
 Each runs on the first green build after its lane reports the merge and names the PR.

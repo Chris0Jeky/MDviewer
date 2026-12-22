@@ -23,7 +23,7 @@ and its admission limits. An untouched blank source closes without a discard pro
 Returning to reading flushes pending edits, clears the pagination host and destroys
 the workspace. Edited work requires an explicit discard confirmation when closing.
 Save Markdown writes a copy and does not reset the original-source dirty baseline.
-Documents never persist automatically.
+Documents never persist automatically, except recovery copies of unsaved text (RECOVERY.md, WEB_RECOVERY.md).
 The old reader source list is released once the workspace safely owns its documents
 and dirty baselines. Closed-document baselines are pruned; successful return clears
 them. Failed return validation keeps the workspace intact, and a failed teardown
@@ -49,8 +49,8 @@ snapshot remains memory-only and is cleared by Discard or workspace teardown.
 Import failures are reported immediately and remain alongside warnings or a render
 failure for the accepted document in the same batch. A coalesced empty native drain
 does not erase them. Each render captures its notice revision, so a late warning or
-failure cannot overwrite a newer action or errors-only batch. No notice history or
-document text is persisted. Regression coverage includes picker/forwarded batches,
+failure cannot overwrite a newer action or errors-only batch. No notice history is persisted, and no
+document text by this path. Regression coverage includes picker/forwarded batches,
 obsolete renders and the production browser's empty-plus-invalid-file case.
 An empty native drain also leaves pending picker selection intact. A real forwarded
 batch claims selection only if no newer user action occurred during its read;
@@ -85,8 +85,6 @@ tracks the installation, accessibility, printing, performance and distribution e
 Existing AI-6/7/8/9 remain open and separate.
 
 [Future work](../FUTURE_WORK.md) and [#195](https://github.com/Chris0Jeky/MDviewer/issues/195)
-track further improvements. Native file saving in #196 and optional recovery in #197
-have concrete [file lifecycle](FILE_LIFECYCLE.md) and [recovery](RECOVERY.md) proposals.
-They do not change the current copy-saving or memory-only document contracts. Owned
-writes remain gated on a tested Windows conflict-safe commit primitive; recovery
-remains default-off design work with explicit storage/deletion bounds.
+track further improvements. Native file saving (#196, [file lifecycle](FILE_LIFECYCLE.md)) and
+recovery copies of unsaved text (#197, [recovery](RECOVERY.md), on by default) have shipped since
+this contract was written; those documents say what is written and when it is deleted.

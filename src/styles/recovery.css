@@ -1,0 +1,45 @@
+/* What a person sees of recovery (src/desktop/recovery/ui.ts), shared by the Windows shell, the web
+   shell and the web app. The shells define the --reader-* colours; the web app falls back to its own. */
+/* Crash recovery's one-time notice (#197): the Undo notice's look, above it, wide enough for its sentence. */
+.recovery-notice { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  width: min(640px, calc(100vw - 32px)); box-sizing: border-box; padding: 10px 8px 6px 16px; border-radius: 8px; background: var(--reader-fg, var(--fg-strong)); color: var(--reader-paper, var(--bg-surface));
+  font: 13px/1.4 system-ui, "Segoe UI", sans-serif; box-shadow: var(--reader-shadow, 0 8px 24px rgb(0 0 0 / .2)); }
+.recovery-notice[hidden] { display: none; }
+/* In a short window 84px up would be on top of the find bar's buttons. */
+@media (max-height: 520px) { .recovery-notice { bottom: 8px; } }
+.recovery-notice .recovery-notice-text { flex: 1 1 100%; }
+.recovery-notice button { height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: inherit; font-weight: 600; }
+.recovery-notice .recovery-notice-off { margin-left: auto; }
+.recovery-notice .recovery-notice-ok { color: #a7c3ff; }
+:root[data-app-theme="dark"] .recovery-notice .recovery-notice-ok { color: #3156a6; }
+:root[data-app-theme="sepia"] .recovery-notice .recovery-notice-ok { color: #f0c98a; }
+@media (forced-colors: active) { .recovery-notice { border: 1px solid CanvasText; } }
+/* Recovered work (#197 R4): non-modal, beside the document, above the notices. */
+/* Below the shell's menus (40), above its side panel (30): non-modal, never in a menu's way. */
+.recovered-work { position: fixed; top: 64px; right: 16px; z-index: 35; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 180px); overflow: auto;
+  box-sizing: border-box; padding: 12px 16px; border: 1px solid var(--reader-line, var(--border)); border-radius: 8px; background: var(--reader-paper, var(--bg-surface)); color: var(--reader-fg, var(--fg-strong));
+  font: 13px/1.45 system-ui, "Segoe UI", sans-serif; box-shadow: var(--reader-shadow, 0 8px 24px rgb(0 0 0 / .2)); }
+.recovered-work[hidden] { display: none; }
+.recovered-work h2 { margin: 0 0 4px; font-size: 15px; }
+.recovered-work p { margin: 0 0 8px; color: var(--reader-muted, var(--fg-muted)); }
+.recovered-work-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.recovered-work-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 6px; align-items: center; padding: 8px 0; border-top: 1px solid var(--reader-line, var(--border)); }
+.recovered-work-name { grid-column: 1; font-weight: 600; overflow-wrap: anywhere; }
+.recovered-work-detail { grid-column: 1; grid-row: 2; color: var(--reader-muted, var(--fg-muted)); }
+.recovered-work-old .recovered-work-detail { color: var(--reader-fg, var(--fg-strong)); font-weight: 600; }
+.recovered-work-list button { grid-row: 1 / span 2; }
+.recovered-work-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.recovered-work-announce { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (forced-colors: active) { .recovered-work { border-color: CanvasText; } }
+@media print { .recovery-notice, .recovered-work { display: none !important; } }
+/* The web app: its toolbar is tall, so both sit at the bottom: the panel over the source side, above an unanswered notice. */
+body:not(.desktop-reader) > .recovery-notice { bottom: 16px; }
+body:not(.desktop-reader) > .recovered-work { top: auto; bottom: 16px; right: auto; left: 16px; max-height: calc(100dvh - 32px); }
+body:not(.desktop-reader) > .recovery-notice:not([hidden]) + .recovered-work { bottom: 150px; max-height: calc(100dvh - 166px); }
+body:not(.desktop-reader) > .recovered-work button { min-height: 32px; padding: 0 12px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg-surface); color: var(--fg-strong);
+  font: inherit; font-weight: 600; cursor: pointer; }
+body:not(.desktop-reader) > .recovered-work .recovered-work-restore { border-color: var(--accent); color: var(--accent); }
+body:not(.desktop-reader) > :is(.recovered-work, .recovery-notice) button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { body:not(.desktop-reader) > :is(.recovered-work, .recovery-notice) button { min-height: 40px; } }
+.workspace-recovery-control { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.workspace-recovery-control[hidden] { display: none; }

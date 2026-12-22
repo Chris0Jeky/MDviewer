@@ -37,6 +37,10 @@ export class DocStore {
   openDocs: Doc[] = [];
   activeId: string | null = null;
   readonly positions = new SessionPositions();
+  /** The text each document was opened with; none for typed, pasted and recovered text, `null` when that is a file emptied. */
+  private readonly opened = new Map<string, string | null>();
+  /** Documents that Undo close brought back, with the id each had before. */
+  readonly reopened = new Map<string, string>();
   private listeners: Record<DocEvent, Set<() => void>> = {
     beforechange: new Set(),
     change: new Set(),
@@ -47,20 +51,39 @@ export class DocStore {
     return this.openDocs.find((d) => d.id === this.activeId) ?? null;
   }
 
-  add(name: string, text: string, position?: DocumentPosition): Doc {
-    return this.addBatch([{ name, text }], true, position)[0]!;
+  /**
+   * `file`: the text of the file it comes from, by default this one; `null` when it is in no file (typed, pasted, recovered).
+   * `reopened`: the id it had before it was closed, when Undo close brings it back.
+   */
+  add(name: string, text: string, position?: DocumentPosition, file?: string | null, reopened?: string): Doc {
+    return this.addBatch([{ name, text }], true, position, file, reopened)[0]!;
   }
 
   /** Append once, selecting only the first document when this import still owns focus. */
-  addBatch(docs: readonly Pick<Doc, "name" | "text">[], activate = true, position?: DocumentPosition): Doc[] {
+  addBatch(docs: readonly Pick<Doc, "name" | "text">[], activate = true, position?: DocumentPosition, file?: string | null, reopened?: string): Doc[] {
     const added = docs.map(({ name, text }) => ({ id: nextId(), name, text }));
     if (added.length === 0) return added;
     this.emit("beforechange");
     this.openDocs.push(...added);
+    if (reopened) this.reopened.set(added[0]!.id, reopened);
+    for (const doc of added) if (file !== null || !doc.text.trim()) this.opened.set(doc.id, file === undefined ? doc.text : file);
     if (position) this.positions.set(added[0]!.id, position);
     if (activate) this.activeId = added[0]!.id;
     this.emit("change");
     return added;
+  }
+
+  /** Whether the document holds text that differs from the file it was opened from. */
+  isUnsaved(doc: Readonly<Doc>): boolean {
+    const from = this.opened.get(doc.id);
+    // Emptying a file is an edit like any other; a new document that is still empty is not.
+    return from === undefined ? doc.text.trim().length > 0 : from !== doc.text;
+  }
+
+  /** The text of the file the document comes from, to add it again after a close; `null` when it is in no file. */
+  fileText(doc: Readonly<Doc>): string | null {
+    const from = this.opened.get(doc.id);
+    return from === undefined ? (this.isUnsaved(doc) ? null : doc.text) : from;
   }
 
   setActive(id: string): void {
@@ -113,6 +136,7 @@ export class DocStore {
     this.emit("beforechange");
     const position = this.positions.take(id);
     this.openDocs.splice(idx, 1);
+    this.opened.delete(id);
     if (this.activeId === id) {
       this.activeId = this.openDocs[Math.max(0, idx - 1)]?.id ?? null;
     }
@@ -134,8 +158,9 @@ export class DocStore {
 /**
  * Is there work in the store a reload would actually destroy?
  *
- * MDviewer never persists document text (local-first, by design), so a reload loses
- * everything open. Prompting unconditionally would nag on the one case where the
+ * A reload closes everything open. The web app keeps copies of unsaved text in this browser
+ * (`recovery.ts`), but they are a few seconds behind at worst and can be off or refused, so the
+ * warning stays. Prompting unconditionally would nag on the one case where the
  * prompt is pure noise: the bundled sample, opened and never touched. So a document
  * counts as protectable only when it has content AND is not byte-identical to the
  * pristine sample — which also means editing the sample re-arms the guard.

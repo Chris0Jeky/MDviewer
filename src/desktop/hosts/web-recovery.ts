@@ -343,10 +343,11 @@ export function createWebRecovery(): RecoveryHost {
     },
 
     async noticeSeen() {
-      return inOne("readwrite", async ({ settings }) => {
+      await inOne("readwrite", async ({ settings }) => {
         settings.put({ ...readSettings(await done(settings.get(SETTINGS_KEY))), noticeSeen: true }, SETTINGS_KEY);
-        return true;
       });
+      tell(); // Once for the person, not once for each tab.
+      return true;
     },
 
     async stage(forEpoch, documents, carried) {

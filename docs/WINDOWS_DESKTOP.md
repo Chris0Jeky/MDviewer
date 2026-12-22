@@ -205,7 +205,7 @@ coverage and the remaining human Windows checks.
 
 ## Local files and limits
 
-Documents stay in memory until you save or export them. Save (Ctrl+S) writes a bound document
+Open documents stay in memory until you save or export them; unsaved edits are also copied to the recovery folder described above. Save (Ctrl+S) writes a bound document
 back to its own file; Save As writes it to a file you choose. The app has no account, document
 uploads, autosave or document telemetry. It saves display settings and, on Windows, a Library
 file (`library.json`: recent and pinned paths, pinned projects, seen times and the last session's

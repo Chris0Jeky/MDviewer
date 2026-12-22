@@ -289,12 +289,13 @@ test.describe("Chromium: persisted library and session (W5)", () => {
 test.describe("Firefox: no File System Access API", () => {
   test.skip(({ browserName }) => browserName !== "firefox", "fallback path");
 
-  test("the Library tab is not offered and no storage is opened", async ({ page }) => {
+  test("the Library tab is not offered and its storage is not opened", async ({ page }) => {
     await page.addInitScript(() => {
       const original = indexedDB.open.bind(indexedDB);
       (window as unknown as { __idbOpens: number }).__idbOpens = 0;
       indexedDB.open = ((...args: Parameters<IDBFactory["open"]>) => {
-        (window as unknown as { __idbOpens: number }).__idbOpens += 1;
+        // Copies of unsaved text have their own store, in every browser (recovery.spec.ts).
+        if (args[0] !== "mdviewer.recovery.v1") (window as unknown as { __idbOpens: number }).__idbOpens += 1;
         return original(...args);
       }) as IDBFactory["open"];
     });
@@ -310,7 +311,7 @@ test.describe("Firefox: no File System Access API", () => {
     await expect(page.getByText("No matching command or file")).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // Opening through the fallback file input and refreshing still touches no storage.
+    // Opening through the fallback file input and refreshing still touches no library storage.
     const chooser = page.waitForEvent("filechooser");
     await page.keyboard.press("Control+O");
     await (await chooser).setFiles([{ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes\n") }]);

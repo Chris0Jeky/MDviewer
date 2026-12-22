@@ -140,7 +140,7 @@ deletes, and shows "Recovery paused: another MDviewer window holds it".
 
 - Markdown, plain text and the readable data kinds the editor can change are included.
 - PDFs are excluded: they have no source text and no Save.
-- The web/PWA is unchanged: no IndexedDB or OPFS content storage.
+- The web/PWA was unchanged by this plan; since 2026-12-22 it has its own copies ([WEB_RECOVERY.md](WEB_RECOVERY.md)).
 
 ## Restore UX
 
@@ -251,7 +251,8 @@ decision differs from RECOVERY.md, the decision wins and R3 updates RECOVERY.md 
    recovery from an old settings file: recovery is on after any install unless the user
    turned it off. The rest of the contract is unchanged. While the setting is off, no
    recovery code runs and nothing is written. Turning it off deletes the directory and
-   verifies the deletion. The web/PWA stores no content.
+   verifies the deletion. The web/PWA stores no content (changed by the owner on
+   2026-12-22: [WEB_RECOVERY.md](WEB_RECOVERY.md)).
 2. **Setting, wording and notice.** The switch lives in Settings and in the command
    palette. Because the setting starts on, nobody is asked first. Instead, a one-time,
    non-modal notice appears the first time a document has unsaved edits after the

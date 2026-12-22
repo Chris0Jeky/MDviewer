@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test, expect, newInWorkspace, openFiles, readyWorkspace, saveCopy } from "./helpers";
+import { test, expect, newInWorkspace, onBrowserHost, openFiles, readyWorkspace, saveCopy } from "./helpers";
 
 test("keyboard New, layout, Find and Save expose usable names, states and focus", async ({ page, browser, browserName }, info) => {
   await info.attach("browser-runtime", { body: JSON.stringify({ engine: browserName, version: browser.version() }), contentType: "application/json" });
@@ -69,6 +69,8 @@ test("desktop Find and Format retain usable source space together at 560×420", 
   // Capture the actual typed document before checking that panel controls keep it.
   await expect(output.locator("h1")).toHaveText("Both panels");
   await readyWorkspace(page, text);
+  // The one-time recovery notice covers part of a window this short until it is answered.
+  if (onBrowserHost()) await page.locator(".recovery-notice").getByRole("button", { name: "OK" }).click();
   const rendered = await output.innerHTML();
   const originalInput = await input.elementHandle();
   await page.getByRole("button", { name: "Format Markdown", exact: true }).click();
@@ -77,7 +79,7 @@ test("desktop Find and Format retain usable source space together at 560×420", 
   await expect(page.getByRole("searchbox", { name: "Find in Markdown" })).toBeFocused();
   await expect(page.locator(".workspace-shortcuts")).toBeHidden();
   await expect(page.locator(".workspace-privacy")).toBeVisible();
-  await expect(page.locator(".workspace-privacy")).toContainText("Documents stay in memory");
+  await expect(page.locator(".workspace-privacy")).toContainText("Nothing is uploaded");
   // The role=status line carries Save Markdown failures, so it must stay visible here too.
   await expect(page.locator(".workspace-session-status")).toBeVisible();
   await expect(page.locator(".workspace-session-status")).toHaveAttribute("role", "status");

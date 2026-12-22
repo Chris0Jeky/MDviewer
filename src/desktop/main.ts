@@ -1,10 +1,12 @@
 import "../styles/document.css";
 import "../styles/shiki.css";
 import "./reader.css";
+import "../styles/recovery.css";
 import "./shell/shell.css";
 import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
+import { COPIES_FAILED } from "../app/reloadGuard";
 import type { App } from "../app/App";
 import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
@@ -29,9 +31,9 @@ import { mountSelectionCopy } from "./reader/copy";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
 import { setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
-import { RecoveryWriter, recoveredName, type RecoveryCondition } from "./recovery/writer";
+import { WEB_WORDS, WINDOWS_WORDS, mountRecoveryUi, type RecoveryUi } from "./recovery/ui";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
-import { downloadMarkdown } from "../export/markdown";
+import { downloadMarkdown, onMarkdownSaved, saveMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -76,17 +78,55 @@ let detachWorkspace: (() => void) | null = null;
 let workspaceImages: LocalImages | null = null;
 let changingMode = false;
 /**
- * Crash recovery (#197): copies of unsaved edits in a native-owned folder, on by default on
- * Windows. The browser host has no `recovery`, so the web/PWA stores no content.
+ * Crash recovery (#197): copies of unsaved edits, on by default, in a native-owned folder on Windows
+ * and in this browser on the web (RECOVERY.md, WEB_RECOVERY.md).
  */
-const recoveryWriter: RecoveryWriter | null = native.recovery ? new RecoveryWriter({
+/** The key each document id had, so a document that Undo close brings back is known by the one it had before. */
+const recoveryKeys = new Map<string, string>();
+const recovery: RecoveryUi | null = native.recovery ? mountRecoveryUi({
   host: native.recovery,
+  words: native.recovery.browser ? WEB_WORDS : WINDOWS_WORDS,
   // A mode transition owns the documents: report none rather than an empty set.
-  list: () => (changingMode ? null : docs.list().docs.flatMap(doc => doc.key ? [{ key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty }] : [])),
-  onCondition: condition => reportRecovery(condition),
-  onNotice: () => showRecoveryNotice(),
-  onOffers: () => renderRecoveredWork(),
+  list: () => (changingMode ? null : docs.list().docs.flatMap(({ id, key, name, text, dirty }) => {
+    if (!key) return [];
+    recoveryKeys.set(id, key);
+    const before = app?.store.reopened.get(id);
+    return [{ key, name, text, dirty, from: before && recoveryKeys.get(before) }];
+  })),
+  report: message => report(message),
+  busy: () => changingMode || nativeSaveBusy || !!app?.exportState.busy,
+  open: doc => {
+    if (app) {
+      if (!canRestoreDocument(doc)) return null;
+      ++generation;
+      // No baseline: the copy is unsaved work, so closing asks and Save goes through Save As.
+      const added = app.store.add(doc.name, doc.text);
+      return docs.list().docs.find(open => open.id === added.id)?.key ?? null;
+    }
+    const errors = docs.reader.append([{ ...doc, dirty: true }]);
+    if (errors.length) { report(errors.join(" ")); return null; }
+    ++generation;
+    return docs.reader.active?.key ?? null;
+  },
+  opened: async () => {
+    syncDocuments();
+    if (!app) await render();
+  },
+  // The document, or the empty start's first action, or the workspace's Return.
+  focus: () => {
+    const target = !workspace.hidden ? returnButton : !content.hidden ? content : empty.querySelector<HTMLButtonElement>("button");
+    target?.focus({ preventScroll: true });
+  },
 }) : null;
+const recoveryWriter = recovery?.writer ?? null;
+/** Recovery in this browser rather than in the Windows folder. */
+const webRecovery = !!native.recovery?.browser;
+if (webRecovery) {
+  // A saved or downloaded copy of the text ends its recovery copy (WEB_RECOVERY.md).
+  onMarkdownSaved(text => recoveryWriter?.savedCopy(text));
+  // A phone or a crash may end the page without another event.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") void recoveryWriter?.flush(); });
+}
 let generation = 0;
 let renderGeneration = 0;
 let noticeGeneration = 0;
@@ -165,203 +205,6 @@ function showActionNotice(notice: Notice | null): void {
   const hide = (): void => { if (actionNotice.matches(":hover, :focus-within")) { actionNoticeTimer = setTimeout(hide, 2000); return; }
     showActionNotice(null); writeback.forget(); };
   actionNoticeTimer = setTimeout(hide, 10_000);
-}
-/** The owner-approved wording (RECOVERY_IMPLEMENTATION_PLAN.md, owner decision 2). */
-const RECOVERY_SENTENCE = "MDviewer will save copies of your unsaved edits to this Windows account so you can get them back after a crash. "
-  + "Anyone or anything that can read this account's files, including administrators and backup tools, could read them. Nothing is sent anywhere.";
-// The one-time recovery notice: non-modal, never takes focus, stays until answered.
-const recoveryNotice = document.createElement("div");
-recoveryNotice.className = "recovery-notice";
-recoveryNotice.setAttribute("role", "status");
-recoveryNotice.hidden = true;
-document.body.append(recoveryNotice);
-function showRecoveryNotice(): void {
-  const text = document.createElement("span");
-  text.className = "recovery-notice-text";
-  text.textContent = RECOVERY_SENTENCE;
-  const choice = (label: string, turnOff: boolean): HTMLButtonElement => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = turnOff ? "recovery-notice-off" : "recovery-notice-ok";
-    button.textContent = label;
-    button.addEventListener("click", () => { void answerRecoveryNotice(turnOff); });
-    return button;
-  };
-  recoveryNotice.replaceChildren(text, choice("Turn off", true), choice("OK", false));
-  recoveryNotice.hidden = false;
-}
-async function answerRecoveryNotice(turnOff: boolean): Promise<void> {
-  const hadFocus = recoveryNotice.contains(document.activeElement);
-  recoveryNotice.hidden = true;
-  recoveryNotice.replaceChildren();
-  // Removing a focused button drops focus to <body>; give it back to the document.
-  if (hadFocus) (workspace.hidden ? content : returnButton)?.focus({ preventScroll: true });
-  if (!recoveryWriter) return;
-  await recoveryWriter.answerNotice(turnOff);
-  if (turnOff) report(recoveryWriter.current.kind === "deletion-failed" ? RECOVERY_DELETION_FAILED : "Recovery copies are off. None are kept.");
-}
-/*
- * Recovered work (#197 R4, RECOVERY_IMPLEMENTATION_PLAN.md "Restore UX"): a non-modal panel that offers the undecided
- * entries from an earlier crash. Restore opens a copy as a new unsaved, unbound document; Discard and Discard all drop
- * entries. The announcement is always mounted beside the panel, never inside a hidden row
- * (DOCUMENT_RECOVERY_ACCESSIBILITY.md). Nothing expires: entries over seven days old are only flagged.
- */
-const RECOVERY_LIMIT = "Recovery keeps your edits up to the last copy, usually a few seconds before a crash. It is not a backup of the file.";
-const recoveredWork = document.createElement("section");
-recoveredWork.className = "recovered-work";
-recoveredWork.setAttribute("aria-labelledby", "recovered-work-title");
-recoveredWork.hidden = true;
-const recoveredAnnounce = document.createElement("span");
-recoveredAnnounce.className = "recovered-work-announce";
-recoveredAnnounce.setAttribute("role", "status");
-recoveredAnnounce.setAttribute("aria-atomic", "true");
-document.body.append(recoveredWork, recoveredAnnounce);
-function recoveredWhen(ms: number): string {
-  const when = new Date(ms);
-  const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
-}
-function recoveredSize(bytes: number): string {
-  return bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-/** After the panel's last decision: the document (or the empty start's first action, or the workspace's Return). */
-function focusAfterRecoveredWork(): void {
-  const target = !workspace.hidden ? returnButton : !content.hidden ? content : empty.querySelector<HTMLButtonElement>("button");
-  target?.focus({ preventScroll: true });
-}
-function renderRecoveredWork(): void {
-  const writer = recoveryWriter;
-  const offers = writer?.offers ?? [];
-  const damaged = writer?.damaged ?? 0;
-  const hadFocus = recoveredWork.contains(document.activeElement);
-  if (!offers.length && !damaged) {
-    recoveredWork.hidden = true;
-    recoveredWork.replaceChildren();
-    if (hadFocus) focusAfterRecoveredWork();
-    return;
-  }
-  const button = (label: string, className: string, name: string, run: () => void): HTMLButtonElement => {
-    const control = document.createElement("button");
-    control.type = "button";
-    control.className = className;
-    control.textContent = label;
-    control.setAttribute("aria-label", name);
-    control.addEventListener("click", run);
-    return control;
-  };
-  const title = document.createElement("h2");
-  title.id = "recovered-work-title";
-  title.textContent = "Recovered work";
-  const intro = document.createElement("p");
-  intro.className = "recovered-work-intro";
-  intro.textContent = offers.length
-    ? `MDviewer closed without saving ${offers.length === 1 ? "this document" : `these ${offers.length} documents`}. ${RECOVERY_LIMIT}`
-    : RECOVERY_LIMIT;
-  const list = document.createElement("ul");
-  list.className = "recovered-work-list";
-  for (const offer of offers) {
-    const row = document.createElement("li");
-    row.dataset.recoveryId = offer.id;
-    const name = document.createElement("span");
-    name.className = "recovered-work-name";
-    name.textContent = offer.name;
-    const detail = document.createElement("span");
-    detail.className = "recovered-work-detail";
-    detail.textContent = `Unsaved edits from ${recoveredWhen(offer.snapshotMs)}, ${recoveredSize(offer.bytes)}${offer.old ? ". Over a week old" : ""}`;
-    if (offer.old) row.classList.add("recovered-work-old");
-    row.append(name, detail,
-      button("Restore", "recovered-work-restore", `Restore ${offer.name}`, () => { void restoreRecovered(offer.id); }),
-      button("Discard", "recovered-work-discard", `Discard ${offer.name}`, () => { decideRecovered(offer.id, offer.name); }));
-    list.append(row);
-  }
-  const parts: Node[] = [title, intro, list];
-  if (damaged) {
-    const note = document.createElement("p");
-    note.className = "recovered-work-damaged";
-    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `
-      + (writer?.held ? "Another program may be using a copy: what you do not discard is tried again at the next start. " : "");
-    note.append(button("Discard", "recovered-work-discard-damaged", `Discard ${damaged === 1 ? "the copy" : "the copies"} that could not be read`, () => {
-      recoveryWriter?.discardDamaged();
-      // Removed by the next generation written (a refused write is reported as a pause).
-      recoveredAnnounce.textContent = "Unreadable copies will be removed the next time recovery saves.";
-    }));
-    parts.push(note);
-  }
-  const actions = document.createElement("div");
-  actions.className = "recovered-work-actions";
-  if (offers.length > 1) actions.append(button("Discard all", "recovered-work-discard-all", "Discard all recovered documents", () => { decideRecovered(null, ""); }));
-  actions.append(button(offers.length ? "Later" : "Close", "recovered-work-later", offers.length ? "Decide later; the copies are kept" : "Close", () => { hideRecoveredWork(); }));
-  parts.push(actions);
-  recoveredWork.replaceChildren(...parts);
-  recoveredWork.hidden = false;
-  // Keep keyboard users in the panel after a decision: the next row's Restore, else the panel's last action.
-  if (hadFocus) (recoveredWork.querySelector<HTMLButtonElement>(".recovered-work-restore") ?? actions.querySelector<HTMLButtonElement>("button"))?.focus();
-}
-/** Later: hide the panel for this run; the entries stay undecided and are offered again at the next launch. */
-function hideRecoveredWork(): void {
-  const hadFocus = recoveredWork.contains(document.activeElement);
-  recoveredWork.hidden = true;
-  recoveredWork.replaceChildren();
-  recoveredAnnounce.textContent = "Recovered work kept for later.";
-  if (hadFocus) focusAfterRecoveredWork();
-}
-function decideRecovered(id: string | null, name: string): void {
-  if (!recoveryWriter) return;
-  if (id === null) recoveryWriter.discardAll(); else recoveryWriter.discard(id);
-  recoveredAnnounce.textContent = id === null ? "All recovered documents discarded." : `${name} discarded.`;
-}
-async function restoreRecovered(id: string): Promise<void> {
-  const writer = recoveryWriter;
-  if (!writer) return;
-  if (changingMode || nativeSaveBusy || app?.exportState.busy) { report("Wait for the current action to finish, then choose Restore again."); return; }
-  if (restoring.has(id)) return; // a second click while the first Restore reads
-  restoring.add(id);
-  let read: { name: string; text: string } | null;
-  try { read = await writer.readOffer(id); } finally { restoring.delete(id); }
-  if (!read) {
-    // Discarded, restored or turned off meanwhile: nothing to say. Otherwise it could not be read.
-    if (writer.isOffered(id)) report("This recovered copy could not be read, so it was not opened. You can discard it.");
-    return;
-  }
-  if (changingMode || nativeSaveBusy || app?.exportState.busy) { report("Wait for the current action to finish, then choose Restore again."); return; }
-  const doc = { name: recoveredName(read.name), text: read.text };
-  let key: string | undefined;
-  if (app) {
-    if (!canRestoreDocument(doc)) return;
-    ++generation;
-    // No baseline: the copy is unsaved work, so closing asks and Save goes through Save As.
-    const added = app.store.add(doc.name, doc.text);
-    key = docs.list().docs.find(open => open.id === added.id)?.key;
-  } else {
-    const errors = docs.reader.append([{ ...doc, dirty: true }]);
-    if (errors.length) { report(errors.join(" ")); return; }
-    ++generation;
-    key = docs.reader.active?.key;
-  }
-  if (key) writer.adoptRestored(id, { key, text: doc.text });
-  recoveredAnnounce.textContent = `${doc.name} restored as a new unsaved document.`;
-  syncDocuments();
-  if (!app) await render();
-  // The last decision hid the panel before the render showed the document: focus it now.
-  if (recoveredWork.hidden && (!document.activeElement || document.activeElement === document.body)) focusAfterRecoveredWork();
-}
-const restoring = new Set<string>();
-const RECOVERY_DELETION_FAILED = "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.";
-/** Recovery states are never silent: a pause or a failed deletion is reported. */
-function reportRecovery(condition: RecoveryCondition): void {
-  switch (condition.kind) {
-    case "deletion-failed": report(RECOVERY_DELETION_FAILED); return;
-    case "paused":
-      report({
-        locked: "Recovery paused: another MDviewer window holds it.",
-        capacity: "Recovery paused: over the recovery limit (32 documents, 25 MB, 80 MB on disk). Your edits are still open; save them to keep them, then run \u201cRetry recovery copies\u201d.",
-        "write-failed": "Recovery paused: copies could not be written. Your edits are still open. Run \u201cRetry recovery copies\u201d to try again.",
-        unavailable: "Recovery paused: the recovery folder cannot be read now. Your edits are still open; save them to keep them, or run \u201cRetry recovery copies\u201d.",
-        "unknown-version": "Recovery paused: the copies were made by a newer MDviewer and are kept as they are.",
-      }[condition.reason]);
-      return;
-    default:
-  }
 }
 const writeback = createWriteback({
   active: () => (app || changingMode ? undefined : docs.reader.active),
@@ -545,6 +388,8 @@ async function flushSession(): Promise<void> {
 /** Clean exit: keep only undecided recovery entries from an earlier crash, bounded like the session flush. */
 async function finalizeRecovery(): Promise<void> {
   if (!recoveryWriter) return;
+  // A browser page closes, reloads or crashes alike: its unsaved text is kept and offered again.
+  if (webRecovery) { await recoveryWriter.flush(); return; }
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([recoveryWriter.finalize().catch(() => undefined), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
   clearTimeout(timer);
@@ -1430,6 +1275,7 @@ async function saveDocument(as: boolean): Promise<void> {
       // The view depends on the extension, not only the kind (a CSV and a TSV split differently).
       const viewBefore = dataDocumentKind(target.name) && target.name.split(".").pop()!.toLowerCase();
       const applied = docs.completeSave(target, captured, result);
+      if (target.key && applied !== "stale") recoveryWriter?.savedText(target.key, captured);
       syncDocuments();
       // Its local images now resolve in the new folder: the workspace pages (and any export
       // of them) must not keep the old folder's images.
@@ -1456,7 +1302,7 @@ function saveCopy(): void {
   const target = docs.saveTarget();
   // A copy shares the one native save dialog with a running PDF export: wait for it.
   if (!target || changingMode || nativeSaveBusy || app?.exportState.busy) return;
-  void Promise.resolve(downloadMarkdown(target.name, target.text)).then(
+  void saveMarkdown(target.name, target.text).then(
     () => report(`Saved a copy of ${target.name}. The open document is unchanged.`),
     error => { if (!(error instanceof SaveCanceled)) report(`Could not save a copy: ${errorText(error)}`); },
   );
@@ -1850,7 +1696,8 @@ const moreMenu: MenuEntry[] = [
   { command: "view.textSmaller" },
   { command: "view.textLarger" },
   { command: "view.pinOnTop", role: "menuitemcheckbox", checked: () => pinnedOnTop },
-  { command: "recovery.toggle", id: "reader-recovery", role: "menuitemcheckbox", checked: () => !!recoveryWriter?.enabled, hidden: () => !recoveryWriter },
+  { command: "recovery.toggle", id: "reader-recovery", role: "menuitemcheckbox", checked: () => !!recoveryWriter?.enabled, hidden: () => !recoveryWriter || (webRecovery && recoveryWriter.current.kind !== "off") },
+  { command: "recovery.turnOff", id: "reader-recovery-off", hidden: () => !webRecovery || recoveryWriter?.current.kind === "off" },
   "separator",
   { command: "palette.open" },
   { command: "document.close", id: "reader-close" },
@@ -2045,17 +1892,43 @@ function hasUnsavedWork(): boolean {
  */
 function reloadForUpdate(): boolean {
   if (changingMode || nativeSaveBusy || app?.exportState.busy) return false;
-  if (hasUnsavedWork() && !window.confirm("Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
-  window.location.reload();
+  // Copies hold Markdown only: unsaved changes to a PDF are lost.
+  const copies = recoveryWriter?.keeping && !pdfs.tabs.some(tab => tab.dirty);
+  if (hasUnsavedWork() && !window.confirm(copies
+    ? "Reload MDviewer? Unsaved text is kept in this browser and offered again after the reload."
+    : "Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
+  const stored = recoveryWriter?.secure().catch(() => false) ?? Promise.resolve(false);
+  void Promise.race([stored, new Promise<false>(resolve => { setTimeout(resolve, 3000, false); })]).then(kept => {
+    // The answer above was given on the promise that the text is kept.
+    if (copies && !kept && !window.confirm(COPIES_FAILED)) return;
+    window.location.reload();
+  });
   return true;
 }
 if (import.meta.env.VITE_MDV_BROWSER_HOST === "1") {
   window.__mdviewerReloadForUpdate = reloadForUpdate;
 }
 window.addEventListener("beforeunload", event => {
+  // While the browser asks, what was typed last can still be stored.
+  if (webRecovery) void recoveryWriter?.flush();
   if (!changingMode && !nativeSaveBusy && !app?.exportState.busy && !hasUnsavedWork()) return;
   event.preventDefault(); event.returnValue = "";
 });
+// Firefox and Safari have no file access (`available` is false) and still keep copies in the browser.
+if (recovery && (native.available || webRecovery)) {
+  const { writer } = recovery;
+  registerCommand({ id: "recovery.toggle", title: webRecovery ? "Keep copies of unsaved text in this browser" : "Keep recovery copies of unsaved edits",
+    // In the browser this only turns them on: deleting has its own command, which says so.
+    enabled: () => !webRecovery || writer.current.kind === "off",
+    // Off deletes every copy; a failed deletion keeps it off and running this again retries.
+    run: async () => { await recovery.turn(writer.current.kind === "deletion-failed" ? false : !writer.enabled); } });
+  if (webRecovery) registerCommand({ id: "recovery.turnOff", title: "Turn off and delete copies of unsaved text",
+    enabled: () => writer.current.kind !== "off", run: async () => { await recovery.turn(false); } });
+  registerCommand({ id: "recovery.retry", title: webRecovery ? "Try again to keep copies of unsaved text" : "Retry recovery copies", enabled: () => writer.current.kind === "paused",
+    run: () => writer.retry() });
+  registerCommand({ id: "recovery.review", title: "Show recovered work", enabled: () => writer.offers.length > 0 || writer.damaged > 0,
+    run: () => recovery.review() });
+}
 if (native.available) {
   setLibraryOpener(openFromLibrary);
   registerCommand({ id: "library.pinDocument", title: "Pin this document to the library",
@@ -2086,21 +1959,6 @@ if (native.available) {
       if (!next.persisted) { report("The preference could not be saved; it applies until MDviewer closes."); return; }
       report(next.restore ? "MDviewer will reopen your open files next time." : "MDviewer will start empty next time.");
     } });
-  if (recoveryWriter) {
-    const writer = recoveryWriter;
-    registerCommand({ id: "recovery.toggle", title: "Keep recovery copies of unsaved edits",
-      run: async () => {
-        // Off deletes every copy; a failed deletion keeps it off and running this again retries.
-        const status = await writer.setEnabled(writer.current.kind === "deletion-failed" ? false : !writer.enabled);
-        if (status.state === "deletion-failed") { report(RECOVERY_DELETION_FAILED); return; }
-        const kept = status.persisted ? "" : " The preference could not be saved; it applies until MDviewer closes.";
-        report(status.enabled ? `Recovery copies are on. ${RECOVERY_SENTENCE}${kept}` : `Recovery copies are off. None are kept.${kept}`);
-      } });
-    registerCommand({ id: "recovery.retry", title: "Retry recovery copies", enabled: () => writer.current.kind === "paused",
-      run: () => writer.retry() });
-    registerCommand({ id: "recovery.review", title: "Show recovered work", enabled: () => writer.offers.length > 0 || writer.damaged > 0,
-      run: () => { renderRecoveredWork(); recoveredWork.querySelector<HTMLButtonElement>("button")?.focus(); } });
-  }
   registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {
       if (!window.confirm(documentSearch
@@ -2172,6 +2030,8 @@ if (native.available) {
     // Crash recovery reads its setting and folder off the first paint, after the session.
     await recoveryWriter?.start().catch(() => undefined);
   })().catch(error => report(`Desktop integration failed: ${errorText(error)}`));
+} else if (webRecovery) {
+  void recoveryWriter?.start().catch(() => undefined);
 }
 syncDocuments();
 // Every command and shortcut is installed: keys pressed from here on reach the shell.

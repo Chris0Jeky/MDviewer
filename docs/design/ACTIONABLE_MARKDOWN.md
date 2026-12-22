@@ -114,7 +114,8 @@ A `templates/` folder inside a pinned folder offers "New from template". `{{name
 - **Atomic.** MDviewer writes through its conflict-safe replace and never truncates in place.
 - **When it saves.** If the document is bound to a file and has no unsaved edits, the change is
   saved at once and a short notice offers Undo. Otherwise it is applied in memory and saved with
-  the document. In the web build it is always in memory.
+  the document. On the web only the shell in a browser with file access writes to the file; elsewhere the
+  change is unsaved text, copied for recovery like any other ([WEB_RECOVERY.md](WEB_RECOVERY.md)).
 - **Overwritten after saving.** If the file changes outside while the Undo notice is showing and
   the span is back at its old value, the notice says another program overwrote the change and
   offers to apply it again.

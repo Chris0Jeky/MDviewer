@@ -1,6 +1,6 @@
 /**
  * Persisted user settings. Only this small object is stored (localStorage key
- * `mdviewer.settings.v1`) — document bytes are never persisted, for privacy and size.
+ * `mdviewer.settings.v1`) — never document bytes. Copies of unsaved text have their own store (`recovery.ts`).
  */
 
 export type ScreenTheme = "light" | "dark" | "sepia";

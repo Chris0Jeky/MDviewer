@@ -170,7 +170,7 @@ be an explicit, visible setting, off by default.
 - **Edit journal.** Every change is a journal entry `{op, page, target, before, after}` applied to the
   live PDFium document. Undo reopens the original bytes and replays entries 1 to *n − 1* in order (E6:
   opening is milliseconds). No partial replay: page moves and deletes change indices, so every undo
-  replays the whole journal. Redo re-applies. The journal is in memory only, like Markdown sessions.
+  replays the whole journal. Redo re-applies. The journal is in memory only; recovery copies do not cover it.
 - **Incremental by default, for additions only.** A save whose journal only *adds or changes without
   removing* (new annotations, form values, rotations, page moves, new attachments, new metadata values)
   uses `FPDF_INCREMENTAL` (E11): the original stays a byte prefix and earlier signatures stay

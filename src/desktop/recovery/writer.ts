@@ -21,6 +21,8 @@ export interface RecoveryDocument {
   name: string;
   text: string;
   dirty: boolean;
+  /** The key it had before it was closed, when Undo close brought it back. */
+  from?: string;
 }
 
 /** An undecided entry from an earlier crash, offered by the Recovered work panel (R4). */
@@ -111,8 +113,10 @@ export class RecoveryWriter {
   private status: RecoveryStatus | null = null;
   private condition: RecoveryCondition = { kind: "off" };
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
-  /** Text a document was last saved as a file with, where that ends its copy (see {@link savedCopy}). */
+  /** In the browser: the text a document has in its file, as opened or as last saved or downloaded (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
+  /** The same for the documents closed last, by the key they had: Undo close can bring one back. */
+  private closedTexts = new Map<string, string>();
   /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
    * By the time of their text: with a newer one, another tab restored the copy and went on writing. */
   private readonly decided = new Map<string, number | null>();
@@ -128,7 +132,10 @@ export class RecoveryWriter {
 
   constructor(options: RecoveryWriterOptions) {
     this.host = options.host;
-    this.list = () => options.list()?.map(doc => doc.dirty && this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc) ?? null;
+    this.list = () => {
+      const docs = options.list();
+      return docs && this.host.discard ? this.withoutSaved(docs) : docs;
+    };
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -137,6 +144,11 @@ export class RecoveryWriter {
     this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
     this.host.onChange?.(() => { void this.refresh(); });
+  }
+
+  /** Whether the one-time notice was answered, here or in another tab. */
+  get noticeAnswered(): boolean {
+    return this.status?.noticeSeen === true;
   }
 
   /** Whether the setting is on (the folder may still be paused). */
@@ -230,6 +242,24 @@ export class RecoveryWriter {
     this.dropOffers(new Set(ids));
   }
 
+  private forgetClosed(docs: readonly RecoveryDocument[] | null): void {
+    if (!docs) return;
+    const keys = new Set(docs.map(doc => doc.key));
+    const closed = [...this.savedTexts].filter(([key]) => !keys.has(key));
+    if (closed.length) this.closedTexts = new Map(closed);
+    for (const [key] of closed) this.savedTexts.delete(key);
+  }
+
+  /** The documents, with one whose text is what its file holds (an edit undone, a download) as not unsaved. */
+  private withoutSaved(docs: RecoveryDocument[]): RecoveryDocument[] {
+    return docs.map(doc => {
+      if (!doc.dirty) { this.savedTexts.set(doc.key, doc.text); return doc; }
+      const file = doc.from && !this.savedTexts.has(doc.key) ? this.savedTexts.get(doc.from) ?? this.closedTexts.get(doc.from) : undefined;
+      if (file !== undefined) this.savedTexts.set(doc.key, file);
+      return this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
+    });
+  }
+
   /**
    * Nothing of these is kept. The next generation leaves them out; the browser deletes them at once, because
    * another tab could still offer them, and no generation touches what a closed tab left.
@@ -320,6 +350,9 @@ export class RecoveryWriter {
 
   /** Something may have changed (typing, a save, a close, a mode transition ending). */
   touch(): void {
+    // Looked at now, not when it settles: a file edited right after it opened still has its own text known. Also
+    // while recovery is off, so that turning it on again copies nothing that is in a file.
+    if (this.host.discard) this.forgetClosed(this.list());
     if (!this.policyOn()) return;
     const now = this.now();
     if (this.settleTimer === null) this.settleSince = now;
@@ -337,8 +370,38 @@ export class RecoveryWriter {
     this.touch();
   }
 
-  /** The page may be going away: write what is waiting now. Resolves when it is stored, or could not be. */
-  async flush(): Promise<void> {
+  /** Save wrote `text` to the file of the document `key`, which may have been edited meanwhile. */
+  savedText(key: string, text: string): void {
+    if (this.host.discard) this.savedTexts.set(key, text);
+    this.touch();
+  }
+
+  /** Whether unsaved text is being copied now: also false while a Turn off is still under way. */
+  get keeping(): boolean {
+    return this.condition.kind === "on" && this.policyOn() && this.policy.active;
+  }
+
+  /** The page may be going away: write what is waiting now. Resolves to whether all unsaved text is stored. */
+  async flush(): Promise<boolean> {
+    await this.writeWaiting();
+    return this.allStored;
+  }
+  /** Nothing typed, written or deleted is on its way to the store. */
+  private get allStored(): boolean {
+    return this.keeping && this.settleTimer === null && this.writing === null && this.policy.next().kind === "idle";
+  }
+  /** Before an accepted reload: like {@link flush}, and asks the host whether another tab changed anything meanwhile. */
+  async secure(): Promise<boolean> {
+    // Again when something was typed while the host was asked.
+    for (let round = 0; round < 3; round += 1) {
+      if (!(await this.flush())) return false;
+      await this.refresh();
+      if (this.allStored) return true;
+      if (!this.keeping) return false;
+    }
+    return false;
+  }
+  private async writeWaiting(): Promise<void> {
     // A write under way may hold an older text, and the one that follows it too: until nothing waits.
     for (let round = 0; round < 5; round += 1) {
       if (!this.policyOn()) return;
@@ -459,10 +522,10 @@ export class RecoveryWriter {
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
       this.seen.delete(key);
-      this.savedTexts.delete(key);
       this.ended(key);
       this.policy.closed(key);
     }
+    this.forgetClosed(open);
     this.maybeNotice(open);
     this.decide();
   }

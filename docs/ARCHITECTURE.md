@@ -21,9 +21,10 @@ export bytes plus a safe basename; it cannot supply an arbitrary write path. Exp
 native saves use a dialog and atomic replacement. The ordinary web build uses browser
 downloads. Save Markdown writes a copy and does not adopt an original-file binding or
 clear the dirty baseline. Open document contents and latest-close recovery stay in
-memory. The one automatic document-content storage is the Windows crash-recovery folder
-(#197, [RECOVERY.md](design/RECOVERY.md)): on by default, copies of unsaved text and
-display names only, bounded, written by Rust, deleted and verified when turned off.
+memory. Automatic document-content storage is limited to recovery copies (#197) of unsaved
+text and display names, on by default, bounded, deleted and verified when turned off: the
+Windows folder written by Rust ([RECOVERY.md](design/RECOVERY.md)), and on the web the
+browser's IndexedDB `mdviewer.recovery.v1` expiring 7 days after its tab closes ([WEB_RECOVERY.md](design/WEB_RECOVERY.md)).
 Settings, the approved Pulseboard keys, the Windows `library.json` (paths/timestamps,
 plus the recovery preferences) and the
 browser host's IndexedDB handle store `mdviewer.library.v1` (handles, display metadata

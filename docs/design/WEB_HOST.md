@@ -95,6 +95,12 @@ PDF via Open is available on the browser host since `readPdf` landed (P1b, on ma
 branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
 cases open through the picker on both hosts rather than by drop.
 
+## Unsaved text
+
+The shell keeps copies of unsaved text in the browser and offers them back after a reload or a crash, with or without
+the File System Access API: [WEB_RECOVERY.md](WEB_RECOVERY.md). The store is separate from the library's, and
+**Clear library** does not touch it.
+
 ## Library and session (W5)
 
 - **Store.** One IndexedDB database, `mdviewer.library.v1` (object store `state`, key `library`),
@@ -185,7 +191,7 @@ cases open through the picker on both hosts rather than by drop.
   false; the shell registers no Library tab and no library command, and `takePending`, `session`
   and `library` methods return empty results without touching IndexedDB. The file input and Save
   Copy fallbacks stay in use. `tests/webhost-e2e/library.spec.ts` asserts in Firefox that no
-  Library tab is offered and `indexedDB.open` is never called.
+  Library tab is offered and the Library database is never opened.
 
 ## Granted folders, links, images and templates (W4)
 
@@ -278,7 +284,7 @@ templates read-only, and no stored content. `tests/webhost-e2e/library.spec.ts` 
 Recent, Pinned, Projects and seen marks across reloads; session restore reopening a bound file;
 restore off and Clear keeping the preference; the stored record shape without content; and (with
 a prototype permission override) that startup restore queries only while a Library click requests
-and opens. In Firefox it proves no Library tab is offered and IndexedDB is never opened. W4's proof lives in
+and opens. In Firefox it proves no Library tab is offered and the Library database is never opened. W4's proof lives in
 `src/desktop/hosts/folders.ts` (handle grants, permissions, scan, stable ids, relative opens,
 templates and images) and `src/desktop/hosts/paths.ts` (pure path/scan rules), covered by
 `tests/browser-paths.test.ts` (Rust mirror cases including literal `%`,

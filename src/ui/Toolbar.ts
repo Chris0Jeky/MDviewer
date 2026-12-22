@@ -16,7 +16,7 @@ import type {
   ViewMode,
 } from "../app/settings";
 import type { App } from "../app/App";
-import { downloadMarkdown } from "../export/markdown";
+import { saveMarkdown } from "../export/markdown";
 import { SaveCanceled, getDownloadDestination } from "../export/destination";
 import { mountDocumentRecovery, type RestoreAdmission } from "./DocumentRecovery";
 import { documentLabels, mountDocumentNavigation } from "./DocumentNavigation";
@@ -273,7 +273,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
   openBtn.addEventListener("click", () => app.openFilePicker());
   const saveBtn = el("button", { type: "button", class: CLASSES.workspaceAction,
     attrs: { "data-document-command": "save" },
-    title: "Download the current source. Documents are not saved by this app." }, "Save Markdown");
+    title: "Download the current source." }, "Save Markdown");
   // On Windows, saving the Markdown shares the one native save dialog with a running PDF
   // export, which would fail at its end; a browser download has no such dialog.
   const saveWaitsForExport = (busy: boolean): boolean => busy && getDownloadDestination() !== null;
@@ -283,7 +283,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     if (!doc) return;
     const nativeSave = getDownloadDestination() !== null;
     saveBtn.disabled = true;
-    try { await downloadMarkdown(doc.name, doc.text); sessionStatus.textContent = nativeSave ? "Markdown saved." : "Markdown download requested."; }
+    try { await saveMarkdown(doc.name, doc.text); sessionStatus.textContent = nativeSave ? "Markdown saved." : "Markdown download requested."; }
     catch (error) { sessionStatus.textContent = error instanceof SaveCanceled
       ? "Save canceled. Your document is still open." : "Download failed. Copy your Markdown before closing."; }
     finally { saveBtn.disabled = !app.store.active || saveWaitsForExport(app.exportState.busy); }
@@ -488,7 +488,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
   const sessionRow = el("div", { class: "workspace-session" },
     el("span", { class: "workspace-local" }, "Local session"),
     pulseSlot,
-    el("span", { class: "workspace-privacy" }, "Documents stay in memory. Save a copy before closing."),
+    el("span", { class: "workspace-privacy" }, "Nothing is uploaded. Save a copy before closing."),
     sessionStatus, saveBtn);
   bar.append(primaryRow, layoutDetails, sessionRow);
   root.append(bar);

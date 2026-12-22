@@ -16,7 +16,7 @@ export function mountDocumentRecovery(
   returnFocus: () => void,
   canRestore?: RestoreAdmission,
 ): DocumentRecoveryController {
-  let closed: (Pick<Doc, "name" | "text"> & { position?: DocumentPosition }) | null = null;
+  let closed: (Doc & { file: string | null; position?: DocumentPosition }) | null = null;
   let destroyed = false;
   const filename = el("strong", { class: "document-recovery-name" });
   const status = el("span", { class: "document-recovery-status" });
@@ -28,7 +28,7 @@ export function mountDocumentRecovery(
   const discard = el("button", { type: "button", class: "document-recovery-action",
     attrs: { "aria-label": "Discard closed document" } }, "Discard");
   const row = el("div", { class: "document-recovery" }, status, undo, discard,
-    el("span", { class: "document-recovery-hint" }, "Only the latest close can be undone. Reloading or closing this tab clears recovery."));
+    el("span", { class: "document-recovery-hint" }, "Only the latest close can be undone. Reloading or closing this tab ends that."));
   row.hidden = true;
   // Above the ordinary toolbar rows, the complete offer stays reachable in the
   // toolbar's bounded phone viewport, including Discard and its lifetime hint.
@@ -51,7 +51,7 @@ export function mountDocumentRecovery(
     // Consume once before store events can re-enter. A new identity cannot
     // overwrite another document that was opened or edited after this close.
     clear();
-    store.add(snapshot.name, snapshot.text, snapshot.position);
+    store.add(snapshot.name, snapshot.text, snapshot.position, snapshot.file, snapshot.id);
     returnFocus();
   }
 
@@ -69,13 +69,13 @@ export function mountDocumentRecovery(
       if (destroyed || !root.isConnected) return;
       const doc = store.active;
       if (!doc) return;
-      closed = { name: doc.name, text: doc.text };
+      closed = { id: doc.id, name: doc.name, text: doc.text, file: store.fileText(doc) };
       closed.position = store.remove(doc.id);
       row.hidden = false;
       filename.textContent = doc.name;
       filename.title = doc.name;
       status.replaceChildren("Closed ", filename, ".");
-      announcement.textContent = `Closed ${doc.name}. Undo close is available. Reloading or closing this tab clears recovery.`;
+      announcement.textContent = `Closed ${doc.name}. Undo close is available. Reloading or closing this tab ends that.`;
       undo.focus();
     },
     destroy(): void {
