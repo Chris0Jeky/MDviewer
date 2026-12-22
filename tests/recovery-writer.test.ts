@@ -454,6 +454,21 @@ describe("recovery writer (R3)", () => {
       expect(written.documents[0]!.id).not.toBe("new1");
     });
 
+    it("carries a copy that only could not be read now, also at a clean exit, until it is discarded", async () => {
+      const start = async () => {
+        const t = setup({ damaged: 1, unreadable: ["held"] });
+        await t.writer.start();
+        return t;
+      };
+      const kept = await start();
+      await kept.writer.finalize();
+      expect(kept.host.published.at(-1)?.carried).toEqual(["held"]);
+      const discarded = await start();
+      discarded.writer.discardDamaged();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(discarded.host.published.at(-1)?.carried).toEqual([]);
+    });
+
     it("discards the damaged entries by writing a generation without them", async () => {
       const t = setup(crashed(Date.now()));
       await t.writer.start();

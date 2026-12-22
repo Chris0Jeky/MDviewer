@@ -154,7 +154,7 @@ fn an_unchanged_entry_keeps_its_payload_file() {
         entry("a", "a.md", b"two"),
     ];
     // An abandoned stage removes only what it wrote.
-    let staged = stage(&lock, &next).unwrap();
+    let staged = stage(&lock, &next, &[]).unwrap();
     assert_eq!(abandon(&lock, staged), Vec::<String>::new());
     assert_eq!(ids(&enumerate(&dir).unwrap()), ["big", "a"]);
     write_generation(&lock, &next).unwrap();
@@ -217,14 +217,14 @@ fn unpublished_payloads_are_kept_while_the_manifest_is_damaged_or_not_durable() 
     let written = write_generation(&lock, &[entry("a", "a.md", b"second")]);
     assert!(matches!(written, Err(RecoveryError::NotDurable { .. })));
     FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::BeforeCollect)));
-    let staged = stage(&lock, &[entry("a", "a.md", b"third")]).unwrap();
+    let staged = stage(&lock, &[entry("a", "a.md", b"third")], &[]).unwrap();
     FAIL_SYNC.with(|fail| fail.set(None));
     assert!(old.iter().all(|name| dir.join(name).exists()));
     abandon(&lock, staged);
     // A damaged manifest: its payloads are not known to be unreferenced.
     fs::write(dir.join(MANIFEST), b"{ damaged").unwrap();
     let before = listing(&dir);
-    let staged = stage(&lock, &[entry("a", "a.md", b"fourth")]).unwrap();
+    let staged = stage(&lock, &[entry("a", "a.md", b"fourth")], &[]).unwrap();
     assert!(before.iter().all(|name| dir.join(name).exists()));
     abandon(&lock, staged);
 }

@@ -103,6 +103,8 @@ export class RecoveryWriter {
   private readonly policy: RecoveryPolicy;
   private offerList: RecoveryOffer[] = [];
   private damagedCount = 0;
+  /** Copies on disk that could not be read at launch (held by another program): never dropped unasked. */
+  private unreadable: string[] = [];
   /** Offers whose text is being read for Restore: a second Restore of one is refused. */
   private readonly reading = new Set<string>();
 
@@ -189,6 +191,7 @@ export class RecoveryWriter {
   discardDamaged(): void {
     if (!this.policyOn() || this.damagedCount === 0) return;
     this.damagedCount = 0;
+    this.unreadable = [];
     this.policy.rewrite();
     this.onOffers();
     this.decide();
@@ -284,6 +287,7 @@ export class RecoveryWriter {
 
   private apply(status: RecoveryStatus): void {
     this.status = status;
+    this.unreadable = status.unreadable ?? [];
     if (!status.enabled) {
       this.policy.disable();
       this.seen.clear();
@@ -385,7 +389,7 @@ export class RecoveryWriter {
     }
     let staged;
     try {
-      staged = await this.host.stage(status.epoch, documents, ticket.carried, ticket.final);
+      staged = await this.host.stage(status.epoch, documents, [...ticket.carried, ...this.unreadable], ticket.final);
     } catch {
       staged = { outcome: "failed" as const };
     }

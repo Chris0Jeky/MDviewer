@@ -81,6 +81,9 @@ pub(crate) struct RecoveryStatus {
     /// Undecided entries already on disk (from an earlier run): ids, sizes and times only.
     entries: Vec<EntryMeta>,
     damaged: usize,
+    /// Ids counted in `damaged` that are on disk but could not be read now: carried on, never dropped,
+    /// until the user discards them.
+    unreadable: Vec<String>,
 }
 
 /// One undecided entry's text, for Restore (R4).
@@ -173,45 +176,43 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
 }
 
 /// Settle the folder with the flags: resume an interrupted deletion, release it when off,
-/// lock and enumerate it when on. Returns the state and the entries on disk.
+/// lock and enumerate it when on. Returns the state, the entries on
+/// disk, how many are damaged, and the ids of those that only could not be read now.
 fn settle(
     dir: Option<&Path>,
     inner: &mut Inner,
     flags: &mut Flags,
     persist: &mut dyn FnMut(Flags) -> bool,
-) -> (&'static str, Vec<EntryMeta>, usize) {
+) -> (&'static str, Vec<EntryMeta>, usize, Vec<String>) {
     let Some(dir) = dir else {
-        return ("unavailable", Vec::new(), 0);
+        return ("unavailable", Vec::new(), 0, Vec::new());
     };
     if flags.deleting {
         if delete_folder(dir, inner).is_err() {
-            return ("deletion-failed", Vec::new(), 0);
+            return ("deletion-failed", Vec::new(), 0, Vec::new());
         }
         flags.deleting = false;
         persist(*flags);
     }
     if flags.off {
         inner.lock = None;
-        return ("off", Vec::new(), 0);
+        return ("off", Vec::new(), 0, Vec::new());
     }
     if inner.lock.is_none() {
         match RecoveryLock::acquire(dir) {
             Ok(lock) => inner.lock = Some(lock),
-            Err(RecoveryError::LockHeld) => return ("locked", Vec::new(), 0),
-            Err(_) => return ("unavailable", Vec::new(), 0),
+            Err(RecoveryError::LockHeld) => return ("locked", Vec::new(), 0, Vec::new()),
+            Err(_) => return ("unavailable", Vec::new(), 0, Vec::new()),
         }
     }
-    let mut listed = recovery::enumerate(dir);
-    // Another program (a virus scanner, say) can hold a file for a moment.
-    for _ in 0..5 {
-        if !matches!(listed, Err(RecoveryError::Io(_))) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        listed = recovery::enumerate(dir);
-    }
-    match listed {
+    match recovery::enumerate(dir) {
         Ok(found) => {
+            let unreadable = found
+                .damaged
+                .iter()
+                .filter(|entry| entry.damage == recovery::Damage::Unreadable)
+                .map(|entry| entry.id.clone())
+                .collect();
             let entries = found
                 .entries
                 .iter()
@@ -227,9 +228,9 @@ fn settle(
                     found.manifest,
                     recovery::ManifestState::Valid { .. } | recovery::ManifestState::Empty
                 ));
-            ("ready", entries, damaged)
+            ("ready", entries, damaged, unreadable)
         }
-        Err(_) => ("unavailable", Vec::new(), 0),
+        Err(_) => ("unavailable", Vec::new(), 0, Vec::new()),
     }
 }
 
@@ -240,7 +241,7 @@ fn status_of(
     persisted: bool,
     persist: &mut dyn FnMut(Flags) -> bool,
 ) -> RecoveryStatus {
-    let (state, entries, damaged) = settle(dir, inner, flags, persist);
+    let (state, entries, damaged, unreadable) = settle(dir, inner, flags, persist);
     RecoveryStatus {
         enabled: !flags.off,
         state,
@@ -249,6 +250,7 @@ fn status_of(
         persisted,
         entries,
         damaged,
+        unreadable,
     }
 }
 
@@ -296,16 +298,7 @@ fn stage_documents(
     if last {
         inner.closed = true;
     }
-    // Carried entries are kept exactly as they are on disk.
-    let on_disk = if carried.is_empty() {
-        Vec::new()
-    } else {
-        match recovery::enumerate(lock.dir()) {
-            Ok(found) => found.entries,
-            Err(_) => return StageResult::Failed,
-        }
-    };
-    let mut entries: Vec<EntryInput<'_>> = documents
+    let entries: Vec<EntryInput<'_>> = documents
         .iter()
         .map(|doc| EntryInput {
             id: &doc.id,
@@ -314,17 +307,7 @@ fn stage_documents(
             source: doc.text.as_bytes(),
         })
         .collect();
-    for id in carried {
-        if let Some(entry) = on_disk.iter().find(|entry| &entry.id == id) {
-            entries.push(EntryInput {
-                id: &entry.id,
-                name: &entry.name,
-                snapshot_ms: entry.snapshot_ms,
-                source: &entry.source,
-            });
-        }
-    }
-    match recovery::stage(lock, &entries) {
+    match recovery::stage(lock, &entries, carried) {
         Ok(generation) => {
             inner.next_stage += 1;
             let id = inner.next_stage;
@@ -710,32 +693,28 @@ mod tests {
                 let mut options = fs::OpenOptions::new();
                 options.read(true).share_mode(0).open(&path).unwrap()
             };
-            // At the next launch: paused, with nothing offered as damaged and nothing written.
             world.inner = Inner::default();
             let held = hold();
             let status = world.status();
-            assert_eq!(
-                (status.state, status.damaged),
-                ("unavailable", 0),
-                "{prefix}"
-            );
-            drop(held);
-            let status = world.status();
-            assert_eq!(
-                (status.state, status.entries.len()),
-                ("ready", 1),
-                "{prefix}"
-            );
-            // While the app runs: the write fails and the published copy stands.
-            let held = hold();
             let staged = world.stage(&[doc("new", "typed now")], &["old"]);
-            assert!(
-                matches!(staged, StageResult::Failed),
-                "{prefix}: {staged:?}"
-            );
+            if prefix == "p-" {
+                // Counted, not offered, and carried into the next generation without being read.
+                assert_eq!((status.state, status.damaged), ("ready", 1));
+                assert_eq!(status.unreadable, ["old"]);
+                let StageResult::Staged { stage } = staged else {
+                    panic!("not staged: {staged:?}")
+                };
+                let committed = commit_stage(&mut world.inner, stage, true);
+                assert_eq!(committed, CommitResult::Published { leftovers: 0 });
+            } else {
+                // Without the manifest nothing is known, so nothing is written or removed.
+                assert_eq!((status.state, status.damaged), ("unavailable", 0));
+                assert_eq!(staged, StageResult::Failed);
+            }
             drop(held);
-            let kept = [("old".to_owned(), b"the only copy".to_vec())];
-            assert_eq!(world.on_disk(), kept, "{prefix}");
+            let old = ("old".to_owned(), b"the only copy".to_vec());
+            assert!(world.on_disk().contains(&old), "{prefix}");
+            assert_eq!(world.status().unreadable, [""; 0], "{prefix}");
         }
     }
 

@@ -67,7 +67,8 @@ Those are proposed initial intervals to qualify in #202, not a durability promis
 Allow one native writer and one pending latest-state marker; never queue unbounded
 source snapshots. Copy a coherent session generation when work is admitted, write
 temporary payloads, flush, then atomically publish its manifest last. An entry whose id and bytes did not
-change keeps its payload file, so an untouched 20 MB copy is not written again. Files that no manifest names
+change keeps its payload file, and undecided entries are carried on without being read, so an untouched 20 MB copy
+is not written again. Files that no manifest names
 (a crashed or failed write) are removed before the disk cap is checked, never while the manifest is damaged
 or its flush failed. Retain the
 previous complete generation until the new one is verified. An incomplete or
@@ -117,7 +118,7 @@ keeps it on unless the user turned it off (owner decision 1).
 
 Validate schema version, names, entry count, lengths, checksums and aggregate sizes
 before allocating or importing content. Read with fixed bounds even when a manifest
-lies. A file the system will not open now is not corruption: recovery pauses and nothing is removed. Unknown versions or corruption produce a recoverable notice; do not execute
+lies. A file the system will not open now is not corruption: a copy in that state is kept until the user discards it, and without a readable manifest recovery pauses. Unknown versions or corruption produce a recoverable notice; do not execute
 HTML, open remote resources or follow embedded paths during discovery. Render only
 after explicit Restore through the existing sanitization pipeline. Reject tokens
 from another process, revoked epoch or arbitrary renderer-supplied filename.
@@ -178,7 +179,7 @@ code and failed there; the second was measured before and after.
 3. **The wrong reason was shown.** A refused copy said "could not be written" in place of the host's reason.
 
 The review found a fourth: **a copy another program was holding counted as damaged**, so the next write left it
-out and deleted it. The app now tries for half a second, then pauses and keeps every file until Retry.
+out and deleted it. It is now kept until the user discards it, and offered at the next launch that can read it.
 
 ### Cost while editing
 

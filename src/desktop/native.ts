@@ -111,6 +111,8 @@ export interface RecoveryStatus {
   /** Undecided entries from an earlier run: ids, sizes and times only. */
   entries: RecoveryEntryMeta[];
   damaged: number;
+  /** Ids counted in `damaged` that only could not be read now: carried on until the user discards them. */
+  unreadable?: string[];
 }
 export interface RecoveryStageDocument { id: string; name: string; snapshotMs: number; text: string }
 export type RecoveryStageResult =

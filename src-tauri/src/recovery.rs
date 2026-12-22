@@ -125,6 +125,8 @@ pub enum Damage {
     OverBound,
     Link,
     Missing,
+    /// There, but the system would not open or read it now (held by another program, access denied).
+    Unreadable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,7 +219,7 @@ pub fn write_generation(
     lock: &RecoveryLock,
     entries: &[EntryInput<'_>],
 ) -> Result<Written, RecoveryError> {
-    let staged = stage(lock, entries)?;
+    let staged = stage(lock, entries, &[])?;
     publish(lock, staged)
 }
 
@@ -229,12 +231,15 @@ pub struct StagedGeneration {
     previous: ManifestState,
 }
 
-/// Check every bound and write the payloads of a generation; nothing is published yet.
+/// Check every bound and write the payloads of a generation; nothing is published yet. The published
+/// entries named in `carried` stay exactly as they are, files included, without being read: another
+/// program holding one can neither stop the write nor cost the text.
 pub fn stage(
     lock: &RecoveryLock,
     entries: &[EntryInput<'_>],
+    carried: &[String],
 ) -> Result<StagedGeneration, RecoveryError> {
-    let (staged, previous) = stage_payloads(lock, entries)?;
+    let (staged, previous) = stage_payloads(lock, entries, carried)?;
     Ok(StagedGeneration { staged, previous })
 }
 
@@ -271,6 +276,7 @@ struct Staged {
 fn stage_payloads(
     lock: &RecoveryLock,
     entries: &[EntryInput<'_>],
+    carried: &[String],
 ) -> Result<(Staged, ManifestState), RecoveryError> {
     let dir = lock.dir();
     refuse_linked_dir(dir)?;
@@ -279,14 +285,40 @@ fn stage_payloads(
     if let ManifestState::UnknownVersion(version) = previous {
         return Err(RecoveryError::UnknownVersion(version));
     }
-    if entries.len() > MAX_ENTRIES {
-        return Err(RecoveryError::TooManyEntries(entries.len()));
+    let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
+    let kept: Vec<ManifestEntry> = published
+        .iter()
+        .filter(|entry| {
+            carried.contains(&entry.id)
+                && valid_id(&entry.id)
+                && valid_payload_name(&entry.file)
+                && entry.name.len() <= MAX_NAME_BYTES
+                // Gone from the disk: nothing is left to keep.
+                && !fs::symlink_metadata(dir.join(&entry.file))
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        })
+        .cloned()
+        .collect();
+    let count = entries.len() + kept.len();
+    if count > MAX_ENTRIES {
+        return Err(RecoveryError::TooManyEntries(count));
     }
-    let total: u64 = entries.iter().map(|entry| entry.source.len() as u64).sum();
+    let new: u64 = entries.iter().map(|entry| entry.source.len() as u64).sum();
+    let total = kept
+        .iter()
+        .fold(new, |sum, entry| sum.saturating_add(entry.length));
     if total > MAX_GENERATION_BYTES {
         return Err(RecoveryError::TooManyBytes(total));
     }
     let mut ids = HashSet::new();
+    for entry in &kept {
+        if !ids.insert(entry.id.as_str()) {
+            return Err(RecoveryError::InvalidEntry(format!(
+                "duplicate id {:?}",
+                entry.id
+            )));
+        }
+    }
     for entry in entries {
         if !valid_id(entry.id) || !ids.insert(entry.id) {
             return Err(RecoveryError::InvalidEntry(format!(
@@ -305,9 +337,9 @@ fn stage_payloads(
     // is checked: otherwise a few crashes during large writes fill it and recovery stays paused.
     collect_unpublished(lock);
     // The cap counts everything already on disk (the published generation, files that could not be
-    // collected) plus this generation and the manifest temporary it will publish.
+    // collected) plus the new payloads and the manifest temporary it will publish.
     let needed = disk_usage(dir)?
-        .saturating_add(total)
+        .saturating_add(new)
         .saturating_add(MAX_MANIFEST_BYTES);
     if needed > MAX_DISK_BYTES {
         return Err(RecoveryError::DiskCapExceeded {
@@ -319,16 +351,18 @@ fn stage_payloads(
         ManifestState::Valid { generation } => generation.saturating_add(1),
         _ => 1,
     };
-    let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
     match write_payloads(dir, entries, &published) {
-        Ok((entries, written)) => Ok((
-            Staged {
-                generation,
-                entries,
-                written,
-            },
-            previous,
-        )),
+        Ok((mut entries, written)) => {
+            entries.extend(kept);
+            Ok((
+                Staged {
+                    generation,
+                    entries,
+                    written,
+                },
+                previous,
+            ))
+        }
         Err(error) => {
             // A full disk is the likely cause: do not keep the half-written payloads on it.
             collect_unpublished(lock);
@@ -488,9 +522,9 @@ fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {
 /// Read the published generation. Nothing in the directory is trusted: the manifest is read
 /// up to [`MAX_MANIFEST_BYTES`], each payload up to its declared length (itself bounded by
 /// [`MAX_GENERATION_BYTES`] across the generation, damaged ones included), and links are refused. A damaged entry is
-/// listed in `damaged`; the others still enumerate. A file that is there but cannot be opened or read now
-/// (held by another program, access denied) is an error, not damage: its text may be intact, and
-/// the next generation leaves damaged entries out and removes their files.
+/// listed in `damaged`; the others still enumerate. One that is there but cannot be opened or read now is
+/// listed as [`Damage::Unreadable`]: its text may be intact, so the caller carries it on. A manifest
+/// in that state is an error, because nothing is known without it.
 pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
     refuse_linked_dir(dir)?;
     let (state, manifest) = read_manifest(dir)?;
@@ -538,7 +572,8 @@ pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
         // Reserved before reading: a payload that turns out damaged still counts, so a
         // manifest can never make one enumeration read past the generation bound in total.
         budget -= entry.length;
-        match read_payload(&dir.join(&entry.file), entry.length)? {
+        match read_payload(&dir.join(&entry.file), entry.length).unwrap_or(Err(Damage::Unreadable))
+        {
             Ok(source) => {
                 if hex(&Sha256::digest(&source)) != entry.sha256 {
                     result.damaged.push(damaged(Damage::DigestMismatch));
@@ -694,7 +729,16 @@ fn open_regular(path: &Path) -> Result<File, Opened> {
     let mut options = OpenOptions::new();
     options.read(true);
     no_follow(&mut options);
-    let file = match options.open(path) {
+    let mut opened = options.open(path);
+    // Another program (a virus scanner, say) can hold a file for a moment.
+    for _ in 0..5 {
+        if !opened.as_ref().is_err_and(held_elsewhere) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        opened = options.open(path);
+    }
+    let file = match opened {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Opened::Missing),
         Err(error) => return Err(Opened::Unreadable(error)),
@@ -703,6 +747,11 @@ fn open_regular(path: &Path) -> Result<File, Opened> {
         return Err(Opened::Refused);
     }
     Ok(file)
+}
+
+/// `ERROR_SHARING_VIOLATION`: another program has the file open without sharing it.
+fn held_elsewhere(error: &io::Error) -> bool {
+    cfg!(windows) && error.raw_os_error() == Some(32)
 }
 
 /// On Windows, open a reparse point itself rather than its target.
