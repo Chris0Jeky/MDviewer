@@ -118,6 +118,8 @@ export class RecoveryWriter {
   private readonly decided = new Map<string, number | null>();
   /** The write under way, for {@link flush}. */
   private writing: Promise<void> | null = null;
+  /** Copies of saved and closed documents being deleted, also for {@link flush}. */
+  private ending: Promise<unknown> = Promise.resolve();
   private settleTimer: unknown = null;
   private settleSince = 0;
   private decideTimer: unknown = null;
@@ -308,8 +310,8 @@ export class RecoveryWriter {
 
   /** The one-time notice was answered: OK keeps recovery on, Turn off turns it off. */
   async answerNotice(turnOff: boolean): Promise<void> {
-    // Off first: closed in between, the notice comes again rather than an answer that was lost.
-    if (turnOff) await this.setEnabled(false);
+    // Off first: when that is not stored, the notice comes again next time rather than an answer that was lost.
+    if (turnOff && !(await this.setEnabled(false)).persisted) return;
     if (this.status) this.status = { ...this.status, noticeSeen: true };
     await this.host.noticeSeen().catch(() => false);
   }
@@ -340,6 +342,7 @@ export class RecoveryWriter {
       if (!this.policyOn()) return;
       if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
       this.reconcile();
+      await this.ending;
       if (this.list() === null) return;
       const ticket = this.policy.begin(true);
       if (ticket) this.run(ticket);
@@ -466,7 +469,7 @@ export class RecoveryWriter {
    */
   private ended(key: string): void {
     const id = this.policy.recoveryIdOf(key);
-    if (id) void this.host.discard?.([id], false).catch(() => false);
+    if (id && this.host.discard) this.ending = Promise.all([this.ending, this.host.discard([id], false).catch(() => false)]);
   }
 
   private maybeNotice(open: readonly RecoveryDocument[]): void {

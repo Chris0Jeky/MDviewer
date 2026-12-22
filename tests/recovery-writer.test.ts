@@ -687,6 +687,28 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["mine"]]);
     });
 
+    it("a Turn off from the notice that could not be stored leaves the notice for the next visit", async () => {
+      const t = setupTabs({ noticeSeen: false }, [mine]);
+      await t.writer.start();
+      t.host.status.persisted = false;
+      await t.writer.answerNotice(true);
+      expect(t.host.sets).toEqual([false]);
+      expect(t.host.noticeAnswers).toBe(0);
+    });
+
+    it("flush waits until a closed document's copy is deleted", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      let deleted = false;
+      t.store.discard = () => new Promise(resolve => { setTimeout(() => { deleted = true; resolve(true); }, 50); });
+      t.open.docs = [];
+      const flushed = t.writer.flush();
+      await vi.advanceTimersByTimeAsync(60);
+      await flushed;
+      expect(deleted).toBe(true);
+    });
+
     it("one Retry is enough after a failed write and an unavailable status", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();

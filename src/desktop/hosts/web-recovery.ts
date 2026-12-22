@@ -287,19 +287,23 @@ export function createWebRecovery(): RecoveryHost {
     try {
       const live = await liveOwners();
       const at = Date.now();
-      await inOne("readwrite", async ({ copies, texts }) => {
+      const expired = await inOne("readwrite", async ({ copies, texts }) => {
+        let any = false;
         for (const raw of await done(copies.getAll()) as unknown[]) {
           if (!validCopy(raw)) continue;
           if (raw.owner === owner) copies.put({ ...raw, keptMs: at });
-          else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); }
+          else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); any = true; }
         }
+        return any;
       });
+      if (expired) { tell(); heard(); } // This tab may be offering it too.
     } catch { /* The next time, or the next start, tries again. */ }
   }
 
   // Other tabs hear that the setting changed or a copy was decided on; no text or name is sent.
   const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(RECOVERY_DB);
-  if (channel) channel.onmessage = () => { for (const listener of listeners) listener(); };
+  const heard = (): void => { for (const listener of listeners) listener(); };
+  if (channel) channel.onmessage = heard;
   const tell = (): void => { channel?.postMessage("changed"); };
 
   return {

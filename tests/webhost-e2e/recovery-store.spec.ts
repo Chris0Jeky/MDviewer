@@ -250,6 +250,21 @@ test("a tab that slept renews its copies within a minute", async ({ context }) =
   await expect.poll(kept).toBeGreaterThan(before + 5 * DAY);
 });
 
+test("a copy that expires while it is offered is erased, and the tab that offers it hears of it", async ({ context }) => {
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "text"]])).toBe("published");
+  await gone.page.close();
+  const page = await emptyPage(context);
+  await page.clock.install();
+  expect(ids(await start(page))).toEqual(["left"]);
+  const changes = await page.evaluate(() => window.changes);
+  await page.clock.setSystemTime(Date.now() + 8 * DAY);
+  await page.clock.runFor(61_000);
+  await expect.poll(async () => (await raw(page)).texts).toEqual([]);
+  await expect.poll(() => page.evaluate(() => window.changes)).toBeGreaterThan(changes);
+  expect(ids(await page.evaluate(() => window.host.status()))).toEqual([]);
+});
+
 for (const what of ["the database", "the locks", "a transaction"] as const) {
   test(`${what} never answering pauses recovery instead of waiting for ever`, async ({ context }) => {
     test.slow();
