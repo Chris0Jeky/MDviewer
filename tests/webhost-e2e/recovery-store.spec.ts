@@ -194,7 +194,7 @@ test("all tabs together stay under the limit, and a copy that is replaced does n
   expect((await raw(tabs[2]!)).copies.map(copy => copy.id).sort()).toEqual(["2", "a", "c", "e"]);
 });
 
-test("a tab that slept past the hour renews its copies within a minute", async ({ context }) => {
+test("a tab that slept renews its copies within a minute", async ({ context }) => {
   const page = await emptyPage(context);
   await page.clock.install();
   await start(page);

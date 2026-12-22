@@ -137,6 +137,11 @@ export class RecoveryPolicy {
     return [...this.carried.keys()];
   }
 
+  /** Opted in and not closing: documents and carried entries are tracked. */
+  get active(): boolean {
+    return this.enabled && !this.exiting;
+  }
+
   /**
    * Opt in. A new epoch rejects any completion from before; the documents that are
    * already dirty are admitted at once, under the normal coalescing bounds.

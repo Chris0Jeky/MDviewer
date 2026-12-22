@@ -113,8 +113,9 @@ export class RecoveryWriter {
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
   /** Text a document was last saved as a file with, where that ends its copy (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
-  /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again. */
-  private readonly decided = new Set<string>();
+  /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
+   * By the time of their text: with a newer one, another tab restored the copy and went on writing. */
+  private readonly decided = new Map<string, number | null>();
   private settleTimer: unknown = null;
   private settleSince = 0;
   private decideTimer: unknown = null;
@@ -194,7 +195,7 @@ export class RecoveryWriter {
       this.policy.restored(id, doc.key);
       this.seen.set(doc.key, { text: doc.text, dirty: true });
     }
-    this.decided.add(id);
+    this.markDecided(id);
     this.dropOffers(new Set([id]));
   }
 
@@ -207,7 +208,7 @@ export class RecoveryWriter {
     this.unreadable = [];
     this.policy.rewrite();
     this.onOffers();
-    this.decide();
+    this.decideNow();
   }
 
   /** Discard one offered entry: the next generation leaves it out. */
@@ -215,7 +216,7 @@ export class RecoveryWriter {
     if (!this.policyOn()) return;
     this.drop(id);
     this.dropOffers(new Set([id]));
-    this.decide();
+    this.decideNow();
   }
 
   /** Discard every offered entry. */
@@ -224,21 +225,37 @@ export class RecoveryWriter {
     // Offers only: a copy that could not be read was not among what the user saw.
     for (const offer of this.offerList) this.drop(offer.id);
     this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
+    this.decideNow();
+  }
+
+  /** In the browser another tab could still offer what was discarded here, so that is written at once. */
+  private decideNow(): void {
     this.decide();
+    if (this.host.onChange) void this.flush();
   }
 
   private drop(id: string): void {
-    this.decided.add(id);
+    this.markDecided(id);
     this.policy.discardCarried(id);
+  }
+
+  private markDecided(id: string): void {
+    this.decided.set(id, this.offerList.find(offer => offer.id === id)?.snapshotMs ?? null);
   }
 
   /** What the host lists, without what was decided here since; that is written again, so it goes from the disk too. */
   private undecided(status: RecoveryStatus): RecoveryStatus {
-    const open = (id: string) => !this.decided.has(id);
-    return { ...status, entries: status.entries.filter(entry => open(entry.id)), unreadable: (status.unreadable ?? []).filter(open) };
+    return {
+      ...status,
+      entries: status.entries.filter(entry => !this.isDecided(entry)),
+      unreadable: (status.unreadable ?? []).filter(id => !this.decided.has(id)),
+    };
+  }
+  private isDecided({ id, snapshotMs }: RecoveryEntryMeta): boolean {
+    return this.decided.has(id) && (this.decided.get(id) ?? snapshotMs) === snapshotMs;
   }
   private rewriteIfDecided(found: RecoveryStatus): void {
-    if ([...found.entries.map(entry => entry.id), ...(found.unreadable ?? [])].some(id => this.decided.has(id))) this.policy.rewrite();
+    if (found.entries.some(entry => this.isDecided(entry)) || found.unreadable?.some(id => this.decided.has(id))) this.policy.rewrite();
   }
 
   private dropOffers(ids: ReadonlySet<string>): void {
@@ -372,9 +389,13 @@ export class RecoveryWriter {
       this.setCondition({ kind: "paused", reason: status.state === "locked" ? "locked" : "unavailable" });
       return;
     }
-    this.seen.clear();
     const open = this.list() ?? [];
-    for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
+    // Back after a pause: what is tracked stays, and reconcile below admits what was opened or typed meanwhile.
+    const resumed = this.policy.active;
+    if (!resumed) {
+      this.seen.clear();
+      for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
+    }
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
     // The size of an unreadable copy is unknown here; the host counts it against the limits.
     this.policy.discovered([...status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })),
@@ -383,7 +404,7 @@ export class RecoveryWriter {
     this.setCondition({ kind: "on" });
     this.maybeNotice(open);
     this.rewriteIfDecided(found);
-    this.decide();
+    if (resumed) this.reconcile(); else this.decide();
   }
 
   private reconcile(): void {

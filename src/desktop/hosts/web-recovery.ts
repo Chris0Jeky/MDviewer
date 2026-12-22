@@ -26,7 +26,7 @@ const LOCK_PREFIX = "mdviewer.recovery.tab.";
 /** A copy left behind is deleted this long after its tab was last open. */
 export const RECOVERY_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 /** An open tab says this often that it is still there, so its copies do not age while it is open. */
-const KEEP_ALIVE_MS = 60 * 60 * 1000;
+const KEEP_ALIVE_MS = 5 * 60 * 1000;
 /** How often it looks whether that is due: timers stand still while the PC sleeps, the clock does not. */
 const KEEP_ALIVE_LOOK_MS = 60 * 1000;
 /** A reloaded page can start before the browser has released the lock of the page it replaces. */
@@ -290,7 +290,7 @@ export function createWebRecovery(): RecoveryHost {
           else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); }
         }
       });
-    } catch { /* The next hour, or the next start, tries again. */ }
+    } catch { /* The next time, or the next start, tries again. */ }
   }
 
   // Other tabs hear that the setting changed or a copy was decided on; no text or name is sent.

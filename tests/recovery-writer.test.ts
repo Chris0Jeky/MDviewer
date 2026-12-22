@@ -590,6 +590,45 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.carried).toEqual(["other"]);
     });
 
+    it("a discarded copy that another tab restored and went on writing is offered again when that tab closes", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.writer.discard("old");
+      t.host.status.entries = [{ ...left, snapshotMs: left.snapshotMs + 5_000 }];
+      await t.changed();
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+      t.open.docs = [mine];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.carried).toEqual(["old"]);
+    });
+
+    it("a discard is written at once, also right after another write", async () => {
+      const t = setupTabs({ entries: [left] }, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(latest(t.host)?.carried).toEqual(["old"]);
+      t.writer.discard("old");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(latest(t.host)?.carried).toEqual([]);
+    });
+
+    it("text typed while the storage did not answer is written after Retry", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.status.state = "unavailable";
+      await t.changed();
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.open.docs = [mine, { ...mine, key: "k2", name: "b.md", text: "typed in the pause" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+    });
+
     it("a restored copy the host still lists is not offered a second time", async () => {
       const t = setupTabs({ entries: [left] }, []);
       await t.writer.start();
