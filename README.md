@@ -99,8 +99,9 @@ lose it. The next time you open MDviewer it lists the copies under **Recovered w
 - **How to turn it off:** **Turn off and delete** in the notice you see the first time, beside "Local session" in the
   toolbar, or under **More** in the desktop web shell. It deletes every copy at once, in all tabs, and stays off.
   Clearing this site's data in the browser does the same, but MDviewer then starts with copies on again.
-- **Private windows** forget the copies when you close them. Where the browser blocks storage, or it is full, MDviewer
-  says that unsaved text is not being kept, and everything else works.
+- **Private windows** share their copies with each other and forget them when you close the last
+  one. Where the browser blocks storage, or it is full, MDviewer says that unsaved text is not being kept, and
+  everything else works.
 
 **What is sent.** The live site (https://mdviewer-c9r.pages.dev only; local runs, previews and
 self-hosted copies send nothing) loads the Pulseboard SDK 3.3.1 from its own origin

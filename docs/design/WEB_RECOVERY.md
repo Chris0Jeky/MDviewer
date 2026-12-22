@@ -27,7 +27,8 @@ own download dialog, the page cannot know; the text is still open, and the next 
 The browser's "leave this page?" question stays. A copy can be a few seconds old, off, or refused.
 
 **Not covered.** Changes to a PDF. Text typed in the last seconds before a crash: a copy is made one second after typing stops, and at most
-every five seconds. Browsers may delete a site's storage by themselves; a private window does it when it closes.
+every five seconds. Browsers may delete a site's storage by themselves; private windows share theirs
+and lose it when the last one closes.
 
 ## How it works
 
