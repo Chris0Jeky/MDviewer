@@ -212,9 +212,13 @@ impl RecoveryLock {
         self.generation.set(generation);
     }
 
-    /// The published manifest; an error when it is older than the one this lock knows.
+    /// The published manifest; an error when the one this lock knows is gone or an older one is there.
+    /// It may come back, so nothing is written meanwhile.
     fn manifest(&self) -> io::Result<(ManifestState, Option<Manifest>)> {
         let read = read_manifest(&self.dir)?;
+        if read.0 == ManifestState::Empty && self.generation.get() > 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         if let ManifestState::Valid { generation } = read.0 {
             if generation < self.generation.get() {
                 return Err(io::ErrorKind::NotFound.into());
@@ -390,10 +394,8 @@ fn stage_payloads(
         let generation = publish_manifest(lock, empty)?;
         previous = ManifestState::Valid { generation };
     }
-    let generation = match previous {
-        ManifestState::Valid { generation } => generation.saturating_add(1),
-        _ => 1,
-    };
+    // Also over a damaged manifest the number only grows, so an earlier one put back is always older.
+    let generation = lock.generation().saturating_add(1);
     let mut written = Vec::new();
     match write_payloads(dir, entries, &published, &mut written) {
         Ok(mut entries) => {
@@ -712,6 +714,7 @@ pub fn delete_all(lock: &RecoveryLock) -> Result<(), RecoveryError> {
         names.dedup();
         return Err(RecoveryError::NotDeleted(names));
     }
+    lock.remember(0);
     Ok(())
 }
 

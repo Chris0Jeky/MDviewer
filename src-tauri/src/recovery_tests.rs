@@ -279,13 +279,12 @@ fn a_manifest_that_was_moved_away_costs_no_payload() {
     let away = dir.join("away");
     fs::rename(dir.join(MANIFEST), &away).unwrap();
     collect_unpublished(&lock);
-    // Carrying a copy nothing names any more is refused, so no write can drop it.
-    let refused = stage(&lock, &[entry("b", "b.md", b"new")], &["a".to_owned()]);
-    assert!(matches!(refused, Err(RecoveryError::Io(_))));
-    // Without one to carry, the text is staged beside the unknown payload.
-    let staged = stage(&lock, &[entry("b", "b.md", b"new")], &[]).unwrap();
+    // No write replaces it: this lock knows that there was one.
+    for carried in [&["a".to_owned()][..], &[]] {
+        let refused = stage(&lock, &[entry("b", "b.md", b"new")], carried);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    }
     assert!(!dir.join(MANIFEST).exists());
-    abandon(&lock, staged);
     // Reading the folder says so, instead of reporting that nothing was kept.
     assert!(matches!(on_disk(&dir), Err(RecoveryError::Io(_))));
     fs::rename(&away, dir.join(MANIFEST)).unwrap();
@@ -536,7 +535,7 @@ fn a_write_over_a_damaged_manifest_collects_nothing() {
         .to_owned();
     fs::write(dir.join(MANIFEST), b"{ not json").unwrap();
     let written = write_generation(&lock, &[entry("b", "b.md", b"new")]).unwrap();
-    assert_eq!(written.generation, 1);
+    assert_eq!(written.generation, 2);
     // Nothing was known to be unreferenced, so the old payload is still there.
     assert!(dir.join(&old).exists());
     assert_eq!(ids(&on_disk(&dir).unwrap()), ["b"]);

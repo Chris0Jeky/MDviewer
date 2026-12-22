@@ -155,7 +155,8 @@ const MARK = "--mdviewer-crash-recovery-test";
 /** A value an administrator set, before the script or while it runs, is never replaced or removed. */
 function policyIsTheirs() {
   const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
-  return policy.status === 0 && !new RegExp(`REG_SZ\\s+${MARK}(\\s|$)`).test(policy.stdout);
+  // A value that cannot be read (access denied) may be theirs too; only "not found" says there is none.
+  return policy.status === 0 ? !new RegExp(`REG_SZ\\s+${MARK}(\\s|$)`).test(policy.stdout) : !/unable to find/i.test(policy.stderr);
 }
 function setPolicy(args) {
   if (policyIsTheirs()) return;
