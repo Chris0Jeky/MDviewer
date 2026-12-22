@@ -139,7 +139,11 @@ export function createWebRecovery(): RecoveryHost {
       navigator.locks.request(LOCK_PREFIX + owner, () => {
         resolve();
         setInterval(() => { void keepAlive(); }, KEEP_ALIVE_MS);
-        return new Promise<void>(() => undefined);
+        return new Promise<void>(release => {
+          // Chromium can hold a closed tab's lock for seconds, and its copies would not be offered meanwhile.
+          // A page the browser may still bring back (`persisted`) keeps its lock.
+          addEventListener("pagehide", event => { if (!event.persisted) release(); });
+        });
       }).catch(reject);
     });
     present = attempt;

@@ -34,9 +34,10 @@ every five seconds. Browsers may delete a site's storage by themselves; a privat
 - **Store** (`src/desktop/hosts/web-recovery.ts`): IndexedDB `mdviewer.recovery.v1`, stores `copies` (id, owner, name, size,
   times), `texts` and `settings`. It implements the Windows `RecoveryHost` interface, so the admission policy and the writer
   (`src/desktop/recovery/`) are the same code on both.
-- **Two tabs.** Each tab has a random id and holds a Web Lock of that name while it lives. The browser releases it when the
-  tab closes, reloads or crashes. Only copies whose tab is gone are offered, so two tabs with the same file keep one copy
-  each and never touch the other's. Restore takes a copy over in one transaction, so two tabs cannot both restore it.
+- **Two tabs.** Each tab has a random id and holds a Web Lock of that name while it lives. The page gives it back when it is
+  closed or left, and the browser does after a crash. Only copies whose tab is gone are offered, so two tabs with the same
+  file keep one copy each and never touch the other's. Restore takes a copy over in one transaction, so two tabs cannot both
+  restore it.
 - **All or nothing.** Every change is one transaction that reads the setting first. A full disk leaves the previous copies,
   and nothing is written after any tab turned recovery off.
 - **Versions.** Anything that changes the stored format raises the database version. An older MDviewer that is still open then

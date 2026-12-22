@@ -100,6 +100,18 @@ test("a reload offers the page's own text, every time", async ({ context }) => {
   }
 });
 
+test("a tab that was just closed is gone at once: its copies are offered to the next one", async ({ context }) => {
+  const other = await tab(context);
+  for (let round = 0; round < 8; round += 1) {
+    const { page } = await tab(context);
+    expect(await write(page, [[`r${round}`, "text"]], [])).toBe("published");
+    await page.close();
+    // Not after a while: Chromium can take seconds to release it by itself.
+    expect(await other.page.evaluate(async () => (await navigator.locks.query()).held!.length), `round ${round}`).toBe(1);
+    expect(ids(await other.page.evaluate(() => window.host.status())), `round ${round}`).toContain(`r${round}`);
+  }
+});
+
 test("two tabs with the same file keep their own copies, and only one can restore each", async ({ context }) => {
   const one = await tab(context);
   const two = await tab(context);
