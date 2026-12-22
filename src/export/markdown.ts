@@ -8,6 +8,18 @@ export function markdownFilename(name: string): string {
   return /\.(md|markdown)$/i.test(base) || dataDocumentKind(base) ? base : `${base || "Untitled"}.md`;
 }
 
+/** Told the exact text of every Markdown file saved or downloaded here (WEB_RECOVERY.md: saving a file ends its copy). */
+const savedListeners = new Set<(text: string) => void>();
+export function onMarkdownSaved(listener: (text: string) => void): () => void {
+  savedListeners.add(listener);
+  return () => { savedListeners.delete(listener); };
+}
+
+export async function saveMarkdown(name: string, text: string): Promise<void> {
+  await downloadMarkdown(name, text);
+  for (const listener of savedListeners) listener(text);
+}
+
 export function downloadMarkdown(name: string, text: string): void | Promise<void> {
   const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
   const destination = getDownloadDestination();

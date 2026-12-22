@@ -3,6 +3,7 @@ import { applyPatches, type LinePatch } from "../../render/actionable";
 import { createFolders, type DirHandle } from "./folders";
 import { createBrowserLibrary } from "./library";
 import { indexedDbStore } from "./handle-store";
+import { createWebRecovery } from "./web-recovery";
 import { hasPdfSignature } from "../pdfs";
 import { MAX_FILE_BYTES, decodeText, detectEol, digestOf, documentExtension, encodeRaw, encodeText, type Encoding, type Eol } from "./codec";
 
@@ -596,6 +597,7 @@ export const browserHost: Host = {
     pendingListeners.add(callback);
     return () => { pendingListeners.delete(callback); };
   },
+  recovery: createWebRecovery(),
   async onClose(_canClose, beforeClose = async () => {}) {
     // The browser owns closing; the page's beforeunload guard asks about unsaved text.
     const hide = (): void => { void beforeClose().catch(() => undefined); };

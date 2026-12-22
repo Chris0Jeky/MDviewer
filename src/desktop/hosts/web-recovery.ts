@@ -236,6 +236,7 @@ export function createWebRecovery(): RecoveryHost {
   const tell = (): void => { channel?.postMessage("changed"); };
 
   return {
+    browser: true,
     status,
 
     async set(enabled) {
