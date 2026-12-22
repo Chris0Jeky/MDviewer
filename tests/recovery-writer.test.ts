@@ -603,6 +603,19 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["edited"]);
     });
 
+    it("a file edited right after it opened, before recovery had started, still ends its copy when undone", async () => {
+      const file = { ...mine, text: "as opened", dirty: false };
+      const t = setupTabs({}, [file]);
+      t.writer.touch();
+      t.open.docs = [mine];
+      await t.writer.start();
+      await t.writer.flush();
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.open.docs = [{ ...file, dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
     it("the notice counts as answered here once another tab answered it", async () => {
       const t = setupTabs({ noticeSeen: false }, [mine]);
       await t.writer.start();

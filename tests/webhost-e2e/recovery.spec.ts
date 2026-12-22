@@ -83,16 +83,18 @@ test("More holds the off switch, which deletes the copies and stays off", async 
   await expect(page.locator("#reader-notice")).toContainText("Copies of unsaved text are on.");
 });
 
-test("an edit that is undone ends its copy, and the keep command does not turn copies off", async ({ page }) => {
+test("an edit that is undone ends its copy, and the keep command is not offered while copies are on", async ({ page }) => {
   await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
   await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  // The palette belongs to reading.
+  await page.keyboard.press("Control+e");
+  await readyReader(page, "Notes");
   await page.keyboard.press("Control+k");
-  await page.getByRole("combobox", { name: "Search commands and files" }).fill("Keep copies of unsaved text");
-  await expect(page.getByRole("option", { name: "Keep copies of unsaved text" }).first()).toBeVisible();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(500);
-  expect(await texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await page.getByRole("combobox", { name: "Search commands and files" }).fill("copies of unsaved text");
+  await expect(page.getByRole("option", { name: "Turn off and delete copies of unsaved text" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Keep copies of unsaved text" })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+e");
   await input(page).fill("# Notes\n\nText.\n");
   await eventually(() => texts(page)).toEqual([]);
 });

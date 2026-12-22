@@ -342,6 +342,8 @@ export class RecoveryWriter {
 
   /** Something may have changed (typing, a save, a close, a mode transition ending). */
   touch(): void {
+    // Looked at now, not when it settles: a file edited right after it opened still has its own text known.
+    if (this.host.discard) this.list();
     if (!this.policyOn()) return;
     const now = this.now();
     if (this.settleTimer === null) this.settleSince = now;
