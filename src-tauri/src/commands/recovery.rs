@@ -201,7 +201,7 @@ fn settle(
     if inner.lock.is_none() {
         match RecoveryLock::acquire(dir) {
             Ok(lock) => {
-                recovery::collect_unpublished(&lock);
+                recovery::collect_at_launch(&lock);
                 inner.lock = Some(lock);
             }
             Err(RecoveryError::LockHeld) => return ("locked", Vec::new(), 0, Vec::new()),
@@ -751,6 +751,19 @@ mod tests {
         world.inner = Inner::default();
         assert!(world.status().entries.is_empty());
         assert!(payloads(&world).is_empty());
+
+        // Without a manifest a launch deletes nothing: a backup may still be putting it back.
+        world.write(&[doc("kept", "restored text")], &[]);
+        let manifest = world.dir.join("manifest.json");
+        let bytes = fs::read(&manifest).unwrap();
+        fs::remove_file(&manifest).unwrap();
+        world.inner = Inner::default();
+        assert!(world.status().entries.is_empty());
+        fs::write(&manifest, bytes).unwrap();
+        assert_eq!(
+            world.on_disk(),
+            [("kept".to_owned(), b"restored text".to_vec())]
+        );
     }
 
     #[test]

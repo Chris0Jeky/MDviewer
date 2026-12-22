@@ -378,6 +378,8 @@ const scenarios = {
     const rounds = [];
     for (let round = 0; round < 7; round += 1) {
       const app = await launch();
+      await until(`the launch of round ${round} to remove the last crash's leftovers`,
+        () => payloads().length === onDisk().entries.length, 10_000);
       const before = onDisk();
       const names = new Set(payloads());
       const text = `round ${round}\n${body}`;
@@ -396,7 +398,7 @@ const scenarios = {
       check(after.entries.some(entry => entry.name === "earlier.md" && entry.text === earlier), "the earlier entry was lost");
       if (committed) check(after.entries.some(entry => entry.text === text), "a published generation lacks the new text");
       else same(after, before, "the previous generation after an interrupted write");
-      // The earlier copy and this round's: a crash's leftovers are gone before the next write.
+      // The earlier copy and this round's.
       check(payloads().length <= 2, `${payloads().length} payload files after the crash in round ${round}`);
       check(diskBytes() <= MAX_DISK_BYTES, `the folder holds ${diskBytes()} bytes, over the cap`);
       rounds.push({ round, committed, files: payloads().length, bytes: diskBytes() });

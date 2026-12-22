@@ -459,21 +459,31 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
     Ok(manifest.generation)
 }
 
-/// At launch, before a stage, and after one that failed: remove payloads the published manifest does
-/// not name (a crashed write, or a discarded copy another program was holding). Files a
+/// Before a stage, and after one that failed: remove payloads that were never published. Files a
 /// damaged manifest may have named are kept, and so is everything while the published manifest
 /// cannot be flushed: until then a power cut could bring back the previous one and its payloads.
-pub fn collect_unpublished(lock: &RecoveryLock) {
+fn collect_unpublished(lock: &RecoveryLock) {
     let dir = lock.dir();
     match read_manifest(dir).map(|(state, _)| state) {
         Ok(ManifestState::Valid { .. }) if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() => {
             collect_garbage(lock);
         }
-        // Nothing was ever published, so no payload is named anywhere.
+        // Nothing is published, so no payload is named anywhere.
         Ok(ManifestState::Empty) => {
             remove_unreferenced(dir, &HashSet::new());
         }
         _ => {}
+    }
+}
+
+/// At launch: remove what a published manifest does not name (a crashed write, or a discarded copy
+/// another program was holding). Without a manifest everything stays until the next write, in case
+/// a backup or sync tool has yet to put it back.
+pub fn collect_at_launch(lock: &RecoveryLock) {
+    let dir = lock.dir();
+    let published = matches!(read_manifest(dir), Ok((ManifestState::Valid { .. }, _)));
+    if published && sync_dir(dir, SyncPoint::BeforeCollect).is_ok() {
+        collect_garbage(lock);
     }
 }
 

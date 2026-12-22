@@ -52,8 +52,8 @@ $installed = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'M
 $copy = Join-Path $recovery ('p-' + ('a' * 32) + '.bin')
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 
-# Nothing that is already there is written over or deleted.
-if ((Test-Path -LiteralPath $recovery) -or (Test-Path -LiteralPath (Join-Path $data 'library.json'))) { "ALREADY_USED: clear $data first."; exit 5 }
+# Nothing that is already there is written over, uninstalled or deleted.
+if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $recovery) -or (Test-Path -LiteralPath (Join-Path $data 'library.json'))) { "ALREADY_USED: remove $installed and clear $data first."; exit 5 }
 
 function Assert-That([bool]$Condition, [string]$What) { if (-not $Condition) { [Console]::Out.WriteLine("CHECK_FAILED: $What"); exit 1 } }
 function Get-Copies { return @(Get-ChildItem -LiteralPath $recovery -Force -ErrorAction SilentlyContinue | ForEach-Object Name) }
