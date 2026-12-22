@@ -210,8 +210,9 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
         + (writer.held ? "Another program may be using a copy: what you do not discard is tried again at the next start. " : "");
       note.append(button("Discard", "recovered-work-discard-damaged", `Discard ${damaged === 1 ? "the copy" : "the copies"} that could not be read`, () => {
         writer.discardDamaged();
-        // Removed by the next generation written (a refused write is reported as a pause).
-        announce.textContent = "Unreadable copies will be removed the next time recovery saves.";
+        // On Windows by the next generation written (a refused write is reported as a pause).
+        announce.textContent = options.host.browser ? "Unreadable copies were removed."
+          : "Unreadable copies will be removed the next time recovery saves.";
       }));
       parts.push(note);
     }
