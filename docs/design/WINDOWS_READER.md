@@ -23,7 +23,7 @@ and its admission limits. An untouched blank source closes without a discard pro
 Returning to reading flushes pending edits, clears the pagination host and destroys
 the workspace. Edited work requires an explicit discard confirmation when closing.
 Save Markdown writes a copy and does not reset the original-source dirty baseline.
-Documents never persist automatically.
+Documents never persist automatically, except recovery copies of unsaved text (RECOVERY.md, WEB_RECOVERY.md).
 The old reader source list is released once the workspace safely owns its documents
 and dirty baselines. Closed-document baselines are pruned; successful return clears
 them. Failed return validation keeps the workspace intact, and a failed teardown

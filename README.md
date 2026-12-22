@@ -333,7 +333,7 @@ Start with [`ACTION_ITEMS.md`](ACTION_ITEMS.md) (human-only gates + current-stat
 - [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md) — prioritized issues, dependencies, acceptance and deferred choices.
 - [`autodoc/AGENT_INDEX.md`](autodoc/AGENT_INDEX.md) — code-seam map.
 
-Do not reorder the render pipeline or add a document network call. Current document writes are explicit user-requested saves, plus the Windows crash-recovery copies of unsaved edits (on by default, bounded, deleted when turned off; docs/design/RECOVERY.md). Any further automatic storage must update that contract and privacy documentation through review before implementation. PRs merge with a merge commit (no squash). `main` is protected: no rebase, force-push, or history rewrite.
+Do not reorder the render pipeline or add a document network call. Current document writes are explicit user-requested saves, plus the recovery copies of unsaved text on Windows and in the browser (on by default, bounded, deleted when turned off; docs/design/RECOVERY.md and docs/design/WEB_RECOVERY.md). Any further automatic storage must update that contract and privacy documentation through review before implementation. PRs merge with a merge commit (no squash). `main` is protected: no rebase, force-push, or history rewrite.
 
 ## License
 

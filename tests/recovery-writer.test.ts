@@ -642,6 +642,19 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents).toEqual([]);
     });
 
+    it("a new document shortened to the text of a file closed before keeps its copy", async () => {
+      const t = setupTabs({}, [{ ...mine, text: "# Notes", dirty: false }]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.open.docs = [];
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9", text: "# Notes from clipboard" }];
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9", text: "# Notes" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["# Notes"]);
+    });
+
     it("a restored copy with the text of a file closed before is kept until it is saved", async () => {
       const t = setupTabs({ entries: [{ ...left }] }, [{ ...mine, text: "same", dirty: false }]);
       await t.writer.start();

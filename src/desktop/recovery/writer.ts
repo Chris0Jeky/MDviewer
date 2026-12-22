@@ -245,14 +245,12 @@ export class RecoveryWriter {
   /** The documents, with one whose text is what its file holds (an edit undone, a download) as not unsaved. */
   private withoutSaved(docs: RecoveryDocument[]): RecoveryDocument[] {
     const keys = new Set(docs.map(doc => doc.key));
-    // Undo close brings a document back under a new key: what its file holds is still known.
+    // Undo close brings a saved text back under a new key: still in its file.
     const closed = [...this.savedTexts].filter(([key]) => !keys.has(key)).map(([, text]) => text);
     if (!closed.length && this.savedClosed !== null) closed.push(this.savedClosed);
     return docs.map(doc => {
       if (!doc.dirty) { this.savedTexts.set(doc.key, doc.text); return doc; }
-      if (closed.length && !this.seen.has(doc.key) && !this.savedTexts.has(doc.key)) {
-        this.savedTexts.set(doc.key, closed.includes(doc.text) ? doc.text : closed.at(-1)!);
-      }
+      if (!this.seen.has(doc.key) && !this.savedTexts.has(doc.key) && closed.includes(doc.text)) this.savedTexts.set(doc.key, doc.text);
       return this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
     });
   }
