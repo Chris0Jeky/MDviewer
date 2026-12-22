@@ -27,6 +27,8 @@ const LOCK_PREFIX = "mdviewer.recovery.tab.";
 export const RECOVERY_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 /** An open tab says this often that it is still there, so its copies do not age while it is open. */
 const KEEP_ALIVE_MS = 60 * 60 * 1000;
+/** How often it looks whether that is due: timers stand still while the PC sleeps, the clock does not. */
+const KEEP_ALIVE_LOOK_MS = 60 * 1000;
 /** A reloaded page can start before the browser has released the lock of the page it replaces. */
 const HANDOVER_MS = 1_500;
 /** Right after a browser crash its storage may never answer at all: then recovery pauses and says so. */
@@ -52,6 +54,9 @@ interface Staged {
   documents: RecoveryStageDocument[];
   sizes: number[];
   carried: ReadonlySet<string>;
+  /** What the caller had been told of when it staged: a copy found since is not its to delete. */
+  offered: ReadonlyMap<string, string>;
+  damaged: readonly IDBValidKey[];
 }
 interface Stores { copies: IDBObjectStore; texts: IDBObjectStore; settings: IDBObjectStore }
 
@@ -92,7 +97,12 @@ export function createWebRecovery(): RecoveryHost {
   const listeners = new Set<() => void>();
   /** The owner each offered copy had: only a copy that still has it is this tab's to decide on. This tab
    * itself once Restore read it, until the restored document is written. */
-  const offered = new Map<string, string>();
+  let offered: ReadonlyMap<string, string> = new Map();
+  const offer = (id: string, from: string | null): void => {
+    const next = new Map(offered);
+    if (from === null) next.delete(id); else next.set(id, from);
+    offered = next;
+  };
   /** Unreadable copies counted at the last look: the next write leaves them out. */
   let damaged: IDBValidKey[] = [];
   /** The text this tab last stored for each copy, so an unchanged document is not written again. */
@@ -152,17 +162,22 @@ export function createWebRecovery(): RecoveryHost {
   /** Hold this tab's lock until the page goes away. Resolves once it is held. */
   function announce(): Promise<void> {
     if (present) return present;
-    const attempt = new Promise<void>((resolve, reject) => {
+    const attempt = within(ANSWER_MS, new Promise<void>((resolve, reject) => {
       navigator.locks.request(LOCK_PREFIX + owner, { signal: AbortSignal.timeout(ANSWER_MS) }, () => {
         resolve();
-        setInterval(() => { void keepAlive(); }, KEEP_ALIVE_MS);
+        let kept = Date.now();
+        setInterval(() => {
+          if (Math.abs(Date.now() - kept) < KEEP_ALIVE_MS) return;
+          kept = Date.now();
+          void keepAlive();
+        }, KEEP_ALIVE_LOOK_MS);
         return new Promise<void>(release => {
           // Chromium can hold a closed tab's lock for seconds, and its copies would not be offered meanwhile.
           // A page the browser may still bring back (`persisted`) keeps its lock.
           addEventListener("pagehide", event => { if (!event.persisted) release(); });
         });
       }).catch(reject);
-    });
+    }));
     present = attempt;
     attempt.catch(() => { if (present === attempt) present = null; });
     return attempt;
@@ -197,17 +212,19 @@ export function createWebRecovery(): RecoveryHost {
     off = found.settings.off;
     // Read for a Restore that was then refused: still undecided, and still offered.
     const claimed = found.records.filter(raw => (raw as Copy).owner === owner && offered.get((raw as Copy).id) === owner) as Copy[];
-    offered.clear();
-    damaged = [];
-    if (off) return report("off", found.settings);
+    // The offers of the last look stand until this one ends: a Discard meanwhile must still find its copy.
+    if (off) { offered = new Map(); damaged = []; return report("off", found.settings); }
     const left = await leftBehind(found.records);
     const at = Date.now();
-    return inOne("readwrite", async ({ copies, texts }) => {
+    const now = new Map<string, string>();
+    const status = await inOne("readwrite", async ({ copies, texts }) => {
       const entries: RecoveryEntryMeta[] = [];
       const unreadable: IDBValidKey[] = [];
       for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
-        if (!raw || (raw as Copy).owner !== seen.owner) continue; // decided in another tab since
+        // Decided on in another tab since, unless this tab read it for a Restore meanwhile.
+        const restoring = (raw as Copy | undefined)?.owner === owner && offered.get(seen.id) === owner;
+        if (!raw || ((raw as Copy).owner !== seen.owner && !restoring)) continue;
         if (!validCopy(raw) || await done(texts.getKey(raw.id)) === undefined) { unreadable.push(seen.id); continue; }
         if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
           copies.delete(raw.id);
@@ -217,11 +234,14 @@ export function createWebRecovery(): RecoveryHost {
         // The clock was ahead when this was kept: count from today, or it would never expire.
         if (raw.keptMs > at) copies.put({ ...raw, keptMs: at });
         entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: Math.min(raw.snapshotMs, at) });
-        offered.set(raw.id, raw.owner);
+        now.set(raw.id, raw.owner);
       }
-      damaged = unreadable;
-      return { ...report("ready", found.settings), entries, damaged: unreadable.length };
+      return { status: { ...report("ready", found.settings), entries, damaged: unreadable.length }, unreadable };
     });
+    if (off) return report("off", { ...found.settings, off });
+    offered = now;
+    damaged = status.unreadable;
+    return status.status;
   }
 
   async function status(): Promise<RecoveryStatus> {
@@ -265,7 +285,7 @@ export function createWebRecovery(): RecoveryHost {
       staged = null;
       off = !enabled;
       offHere = false;
-      if (off) { written.clear(); offered.clear(); damaged = []; }
+      if (off) { written.clear(); offered = new Map(); damaged = []; }
       try {
         const settings = await inOne("readwrite", async stores => {
           const next = { ...readSettings(await done(stores.settings.get(SETTINGS_KEY))), off: !enabled };
@@ -294,6 +314,7 @@ export function createWebRecovery(): RecoveryHost {
     async stage(forEpoch, documents, carried) {
       if (off) return { outcome: "refused", code: "off" };
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
+      const known = { offered, damaged };
       const sizes = documents.map(doc => utf8Length(doc.text));
       const total = sizes.reduce((sum, bytes) => sum + bytes, 0);
       if (documents.length > RECOVERY_BOUNDS.maxDocuments || total > RECOVERY_BOUNDS.maxGenerationBytes) {
@@ -309,13 +330,13 @@ export function createWebRecovery(): RecoveryHost {
       }
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
       nextStage += 1;
-      staged = { id: nextStage, documents, sizes, carried: new Set(carried) };
+      staged = { id: nextStage, documents, sizes, carried: new Set(carried), ...known };
       return { outcome: "staged", stage: nextStage };
     },
 
     async commit(stage, publish) {
       if (staged?.id !== stage) return { outcome: "stale" };
-      const { documents, sizes, carried } = staged;
+      const { documents, sizes, carried, offered: told, damaged: broken } = staged;
       staged = null;
       if (!publish) return { outcome: "abandoned" };
       const forEpoch = epoch;
@@ -326,10 +347,10 @@ export function createWebRecovery(): RecoveryHost {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
           if (forEpoch !== epoch || readSettings(await done(settings.get(SETTINGS_KEY))).off) return false;
-          const gone: IDBValidKey[] = [...damaged];
+          const gone: IDBValidKey[] = [...broken];
           for (const raw of await done(copies.getAll()) as unknown[]) {
             if (!validCopy(raw) || ids.has(raw.id)) continue;
-            const mine = raw.owner === owner || offered.get(raw.id) === raw.owner;
+            const mine = raw.owner === owner || told.get(raw.id) === raw.owner;
             if (!mine || carried.has(raw.id)) continue;
             gone.push(raw.id);
             decided ||= raw.owner !== owner;
@@ -347,9 +368,9 @@ export function createWebRecovery(): RecoveryHost {
       } catch {
         return { outcome: "failed" };
       }
-      damaged = [];
+      damaged = damaged.filter(id => !broken.includes(id));
       written.clear();
-      for (const doc of documents) { written.set(doc.id, doc.text); offered.delete(doc.id); }
+      for (const doc of documents) { written.set(doc.id, doc.text); offer(doc.id, null); }
       if (decided) tell();
       return { outcome: "published", leftovers: 0 };
     },
@@ -365,7 +386,7 @@ export function createWebRecovery(): RecoveryHost {
         copies.put({ ...raw, owner, keptMs: Date.now() });
         return { name: raw.name, text };
       });
-      if (read) { offered.set(id, owner); written.set(id, read.text); tell(); }
+      if (read) { offer(id, owner); written.set(id, read.text); tell(); }
       return read;
     },
 

@@ -112,6 +112,58 @@ test("a tab that was just closed is gone at once: its copies are offered to the 
   }
 });
 
+test("a write that was staged before a copy was found does not delete it", async ({ context }) => {
+  const page = await emptyPage(context);
+  const { epoch } = await start(page);
+  const other = await tab(context);
+  expect(await write(other.page, [["left", "found later"]])).toBe("published");
+  await other.page.close();
+  // The look and the write overlap: the write starts when the look has begun and ends after it.
+  const outcome = await page.evaluate(async epoch => {
+    const looking = window.host.status();
+    const staging = window.host.stage(epoch, [{ id: "mine", name: "mine.md", snapshotMs: Date.now(), text: "mine" }], []);
+    const found = await looking;
+    const staged = await staging;
+    if (staged.outcome !== "staged") return staged.outcome;
+    return `${found.entries.map(entry => entry.id).join()} ${(await window.host.commit(staged.stage, true)).outcome}`;
+  }, epoch);
+  expect(outcome).toBe("left published");
+  expect((await raw(page)).texts.sort()).toEqual(["found later", "mine"]);
+});
+
+test("a copy discarded while the store looks again is deleted and not offered again", async ({ context }) => {
+  const open = await tab(context);
+  expect(await write(open.page, [["live", "still open"]])).toBe("published");
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "to discard"]])).toBe("published");
+  await gone.page.close();
+  const { page, status } = await tab(context);
+  expect(ids(status)).toEqual(["left"]);
+  const after = await page.evaluate(async epoch => {
+    // The open tab's copy makes this look wait for a moment.
+    const looking = window.host.status();
+    const staged = await window.host.stage(epoch, [], []);
+    if (staged.outcome !== "staged") throw new Error(staged.outcome);
+    const committed = await window.host.commit(staged.stage, true);
+    return { committed: committed.outcome, offered: (await looking).entries.length };
+  }, status.epoch);
+  expect(after).toEqual({ committed: "published", offered: 0 });
+  expect((await raw(page)).texts).toEqual(["still open"]);
+});
+
+test("a tab that slept past the hour renews its copies within a minute", async ({ context }) => {
+  const page = await emptyPage(context);
+  await page.clock.install();
+  await start(page);
+  expect(await write(page, [["a", "text"]])).toBe("published");
+  const kept = async () => (await raw(page)).copies[0]!.keptMs as number;
+  const before = await kept();
+  // Six days pass on the clock and none on the timers.
+  await page.clock.setSystemTime(before + 6 * DAY);
+  await page.clock.runFor(61_000);
+  await expect.poll(kept).toBeGreaterThan(before + 5 * DAY);
+});
+
 for (const what of ["the database", "the locks", "a transaction"] as const) {
   test(`${what} never answering pauses recovery instead of waiting for ever`, async ({ context }) => {
     test.slow();
