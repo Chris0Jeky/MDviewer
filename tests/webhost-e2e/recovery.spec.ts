@@ -87,7 +87,8 @@ test("an edit that is undone ends its copy, and the keep command does not turn c
   await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
   await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
   await page.keyboard.press("Control+k");
-  await page.keyboard.insertText("Keep copies of unsaved text");
+  await page.getByRole("combobox", { name: "Search commands and files" }).fill("Keep copies of unsaved text");
+  await expect(page.getByRole("option", { name: "Keep copies of unsaved text" }).first()).toBeVisible();
   await page.keyboard.press("Enter");
   await page.waitForTimeout(500);
   expect(await texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
