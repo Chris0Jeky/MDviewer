@@ -70,7 +70,7 @@ last-opened and last-session file and folder paths with timestamps, never conten
 settings, and **Clear library** empties it. Unless you turn off **Keep recovery copies of unsaved edits**
 (on by default, under **More**), it also keeps copies of your unsaved text and the document's display name
 (never its path) in a `recovery` folder beside `library.json`, so you can get your edits back after a crash;
-turning it off deletes them. Anyone or anything that can read this Windows account's files could read them. If you turn on the **Documents** list, it also keeps `index.db` there:
+turning it off deletes them, and the uninstaller asks whether to delete any that are left. Anyone or anything that can read this Windows account's files could read them. If you turn on the **Documents** list, it also keeps `index.db` there:
 the paths, sizes and times of the Markdown files in your pinned folders, their titles, a hash of each
 file's content, and a word index: each word of their names, titles, headings, folders and text with its
 position, from which much of the text could be pieced back together. It keeps no copy of the text. It is
@@ -285,7 +285,7 @@ From [`docs/Project_Roadmap.md`](docs/Project_Roadmap.md) and the open GitHub is
 | --- | --- | --- |
 | P0 Scaffolding | Done | Repo, Vite/Vitest/Playwright, pinned design specs |
 | P1 Core pipeline | Done | Render → paginate → both export paths; no-slice e2e; Gate 3 (manual Chrome PDF inspection) accepted |
-| P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress, second-engine/accessibility regression coverage and Windows Save/Save As are shipped. Crash recovery copies of unsaved edits are written on Windows (restore comes next); see [Future work](docs/FUTURE_WORK.md) and the [QA charters](docs/qa/ACCEPTANCE.md) for remaining work. |
+| P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress, second-engine/accessibility regression coverage and Windows Save/Save As are shipped. Crash recovery on Windows keeps copies of unsaved edits and offers them back after a crash; see [Future work](docs/FUTURE_WORK.md) and the [QA charters](docs/qa/ACCEPTANCE.md) for remaining work. |
 | P3 Hardening and distribution | In progress | Windows reader/installer preview, sanitization, offline PDF qualification and performance tooling are shipped. [#169](https://github.com/Chris0Jeky/MDviewer/issues/169) retains native acceptance; [#201](https://github.com/Chris0Jeky/MDviewer/issues/201)/[#202](https://github.com/Chris0Jeky/MDviewer/issues/202) track cancellation and measured responsiveness. Live/PWA acceptance is agent QA work ([acceptance](docs/qa/ACCEPTANCE.md)); merges to `main` deploy the web app automatically ([deployment](docs/DEPLOYMENT.md)). |
 | P4 Stretch | Deferred | Extra paper sizes/orientations; custom user themes |
 

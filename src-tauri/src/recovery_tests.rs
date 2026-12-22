@@ -113,6 +113,7 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     let (staged, _) = stage_payloads(
         &lock,
         &[entry("a", "a.md", b"lost"), entry("b", "b.md", b"lost too")],
+        &[],
     )
     .unwrap();
     let found = enumerate(&dir).unwrap();
@@ -131,13 +132,189 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     assert_eq!(listing(&dir).len(), 2);
 }
 
+/// #197 R5: typing in a small note beside a 20 MB undecided copy wrote 180 MB in 41 s, because
+/// every generation wrote every payload again.
+#[test]
+fn an_unchanged_entry_keeps_its_payload_file() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let file_of = |id: &str| {
+        let manifest = manifest_json(&dir);
+        let entries = manifest["entries"].as_array().unwrap();
+        let entry = entries.iter().find(|entry| entry["id"] == id).unwrap();
+        entry["file"].as_str().unwrap().to_owned()
+    };
+    write_generation(
+        &lock,
+        &[entry("big", "big.md", b"same"), entry("a", "a.md", b"one")],
+    )
+    .unwrap();
+    let (big, a) = (file_of("big"), file_of("a"));
+    let next = [
+        entry("big", "renamed.md", b"same"),
+        entry("a", "a.md", b"two"),
+    ];
+    // An abandoned stage removes only what it wrote.
+    let staged = stage(&lock, &next, &[]).unwrap();
+    assert_eq!(abandon(&lock, staged), Vec::<String>::new());
+    assert_eq!(ids(&enumerate(&dir).unwrap()), ["big", "a"]);
+    write_generation(&lock, &next).unwrap();
+    assert_eq!(file_of("big"), big);
+    assert_ne!(file_of("a"), a);
+    let found = enumerate(&dir).unwrap();
+    assert_eq!(found.entries[0].name, "renamed.md");
+    assert_eq!(found.entries[1].source, b"two");
+    assert_eq!(listing(&dir).len(), 3);
+    // Damaged on disk meanwhile (same length): written again, not carried on.
+    fs::write(dir.join(&big), b"SAME").unwrap();
+    write_generation(&lock, &next).unwrap();
+    assert_ne!(file_of("big"), big);
+    assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"same");
+    // The same bytes under another id get their own file.
+    write_generation(
+        &lock,
+        &[entry("big", "b.md", b"same"), entry("c", "c.md", b"same")],
+    )
+    .unwrap();
+    assert_ne!(file_of("big"), file_of("c"));
+}
+
+/// #197 R5: a process that dies while writing leaves its payloads. Before the fix they counted
+/// against the cap until a write was published, so a few crashes left recovery refusing every one.
+#[test]
+fn payloads_of_crashed_writes_never_fill_the_cap() {
+    for published_before in [true, false] {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        if published_before {
+            write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+        }
+        let big = vec![b'x'; MAX_GENERATION_BYTES as usize];
+        for crash in 0..6 {
+            // Written and flushed, then the process ends before it can publish or abandon.
+            let staged = stage_payloads(&lock, &[entry("big", "big.md", &big)], &[]);
+            assert!(
+                staged.is_ok(),
+                "write {crash} was refused: {:?}",
+                staged.err()
+            );
+            assert!(disk_usage(&dir).unwrap() <= MAX_DISK_BYTES);
+        }
+        let found = enumerate(&dir).unwrap();
+        assert_eq!(ids(&found).len(), usize::from(published_before));
+        write_generation(&lock, &[entry("big", "big.md", &big)]).unwrap();
+        assert_eq!(listing(&dir).len(), 2, "{:?}", listing(&dir));
+    }
+}
+
+#[test]
+fn unpublished_payloads_are_kept_while_the_manifest_is_damaged_or_not_durable() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"first")]).unwrap();
+    let old = listing(&dir);
+    // Published but not flushed: a power cut could still bring back the manifest naming `old`.
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::AfterPublish)));
+    let written = write_generation(&lock, &[entry("a", "a.md", b"second")]);
+    assert!(matches!(written, Err(RecoveryError::NotDurable { .. })));
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::BeforeCollect)));
+    let staged = stage(&lock, &[entry("a", "a.md", b"third")], &[]).unwrap();
+    FAIL_SYNC.with(|fail| fail.set(None));
+    assert!(old.iter().all(|name| dir.join(name).exists()));
+    abandon(&lock, staged);
+    // A damaged manifest: its payloads are not known to be unreferenced.
+    fs::write(dir.join(MANIFEST), b"{ damaged").unwrap();
+    let before = listing(&dir);
+    let staged = stage(&lock, &[entry("a", "a.md", b"fourth")], &[]).unwrap();
+    assert!(before.iter().all(|name| dir.join(name).exists()));
+    abandon(&lock, staged);
+}
+
+/// A really full volume (#197 R5). `MDVIEWER_FULL_DISK_DIR` names a folder on a small volume made
+/// for this test (the Windows Desktop workflow mounts one); it is filled and emptied again.
+#[test]
+#[ignore = "needs a small volume in MDVIEWER_FULL_DISK_DIR"]
+fn a_full_volume_keeps_the_previous_generation_and_recovers() {
+    let root =
+        PathBuf::from(std::env::var_os("MDVIEWER_FULL_DISK_DIR").expect("the folder is set"));
+    let dir = root.join("recovery");
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    let before = listing(&dir);
+    let filler = root.join("filler.bin");
+    let mut out = File::create(&filler).unwrap();
+    let block = vec![b'f'; 64 * 1024];
+    let mut filled = 0u64;
+    while out.write_all(&block).is_ok() {
+        filled += block.len() as u64;
+        assert!(filled < 1024 * 1024 * 1024, "this volume is not small");
+    }
+    // Leave room for part of a payload, so the write fails in the middle of one.
+    out.set_len(filled - 2 * 1024 * 1024).unwrap();
+    out.sync_all().unwrap();
+    let big = vec![b'b'; 8 * 1024 * 1024];
+    for _ in 0..3 {
+        let result = write_generation(
+            &lock,
+            &[entry("a", "a.md", b"newer"), entry("big", "big.md", &big)],
+        );
+        assert!(matches!(result, Err(RecoveryError::Io(_))), "{result:?}");
+        // The half-written payloads do not stay on the full volume.
+        assert_eq!(listing(&dir), before);
+        assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"kept");
+    }
+    drop(out);
+    fs::remove_file(&filler).unwrap();
+    write_generation(&lock, &[entry("big", "big.md", &big)]).unwrap();
+    assert!(enumerate(&dir).unwrap().entries[0].source == big);
+    delete_all(&lock).unwrap();
+}
+
+/// A backup or sync tool can move the manifest away for a moment.
+#[test]
+fn a_manifest_that_was_moved_away_costs_no_payload() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    let away = dir.join("away");
+    fs::rename(dir.join(MANIFEST), &away).unwrap();
+    collect_unpublished(&lock);
+    // Carrying a copy nothing names any more is refused, so no write can drop it.
+    let refused = stage(&lock, &[entry("b", "b.md", b"new")], &["a".to_owned()]);
+    assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    // Without one to carry, the text is staged beside the unknown payload.
+    let staged = stage(&lock, &[entry("b", "b.md", b"new")], &[]).unwrap();
+    assert!(!dir.join(MANIFEST).exists());
+    abandon(&lock, staged);
+    // Reading the folder says so, instead of reporting that nothing was kept.
+    assert!(matches!(enumerate(&dir), Err(RecoveryError::Io(_))));
+    fs::rename(&away, dir.join(MANIFEST)).unwrap();
+    let found = enumerate(&dir).unwrap();
+    assert_eq!(found.entries[0].source, b"kept");
+}
+
+/// A full folder is refused before anything is written, the first manifest included.
+#[test]
+fn a_new_folder_over_the_cap_gets_no_manifest() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let filler = File::create(dir.join("not-ours")).unwrap();
+    filler.set_len(MAX_DISK_BYTES).unwrap();
+    let refused = write_generation(&lock, &[entry("a", "a.md", b"text")]);
+    assert!(matches!(
+        refused,
+        Err(RecoveryError::DiskCapExceeded { .. })
+    ));
+    assert!(!dir.join(MANIFEST).exists());
+}
+
 #[test]
 fn a_leftover_manifest_temporary_is_ignored_and_collected() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     fs::write(
-        dir.join(format!("{TEMP_PREFIX}0123")),
+        dir.join(format!("{TEMP_PREFIX}{}", "0123".repeat(8))),
         b"{\"version\":1,\"generation\":9,\"entries\":[]}",
     )
     .unwrap();
@@ -174,8 +351,10 @@ fn a_damaged_manifest_is_reported_and_nothing_is_read() {
     )
     .unwrap();
     assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Damaged);
-    // No manifest at all.
+    // Gone, with a payload still there: not the same as nothing kept.
     fs::remove_file(dir.join(MANIFEST)).unwrap();
+    assert!(matches!(enumerate(&dir), Err(RecoveryError::Io(_))));
+    delete_all(&lock).unwrap();
     assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Empty);
 }
 
@@ -389,12 +568,8 @@ fn a_generation_over_a_bound_is_refused_and_the_previous_one_kept() {
         write_generation(&lock, &[entry("big", "big.md", &big)]),
         Err(RecoveryError::TooManyBytes(25_000_001))
     ));
-    // The on-disk cap counts files already there, a leftover from an interrupted write included.
-    let leftover = File::create(dir.join(format!(
-        "{PAYLOAD_PREFIX}{}{PAYLOAD_SUFFIX}",
-        "0".repeat(32)
-    )))
-    .unwrap();
+    // The on-disk cap counts files already there, also one this store never collects.
+    let leftover = File::create(dir.join("not-ours.bin")).unwrap();
     leftover.set_len(MAX_DISK_BYTES - 10 * 1024 * 1024).unwrap();
     drop(leftover);
     let ten_mb = vec![b'y'; 10 * 1024 * 1024];
@@ -476,7 +651,7 @@ fn delete_all_removes_committed_and_temporary_files_and_verifies() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"a"), entry("b", "b.md", b"b")]).unwrap();
-    stage_payloads(&lock, &[entry("c", "c.md", b"c")]).unwrap();
+    stage_payloads(&lock, &[entry("c", "c.md", b"c")], &[]).unwrap();
     fs::write(dir.join(format!("{TEMP_PREFIX}9")), b"partial").unwrap();
     delete_all(&lock).unwrap();
     assert!(listing(&dir).is_empty());

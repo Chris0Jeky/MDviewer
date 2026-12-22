@@ -339,7 +339,7 @@ const TRANSITIONS: Row[] = [
     },
   },
   {
-    transition: "Discard and Discard all remove carried entries",
+    transition: "Discard removes the carried entries it names",
     plan: "Plan, Restore UX: Discard, Discard all",
     run(h) {
       h.policy.enable();
@@ -350,7 +350,8 @@ const TRANSITIONS: Row[] = [
       ]);
       h.policy.discardCarried("old2");
       expect(h.write().carried).toEqual(["old1", "old3"]);
-      h.policy.discardAllCarried();
+      h.policy.discardCarried("old1");
+      h.policy.discardCarried("old3");
       expect(h.write().carried).toEqual([]);
     },
   },

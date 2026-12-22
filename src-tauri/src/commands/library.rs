@@ -19,6 +19,8 @@ pub(crate) struct Library {
     file: Option<PathBuf>,
     /// False when the store could not be read safely this session.
     writable: bool,
+    /// Whether the recovery flags are the user's own, not defaults for an unreadable store.
+    flags_known: bool,
     store: Store,
     ids: Ids,
 }
@@ -30,6 +32,7 @@ impl Library {
         Self {
             file,
             writable,
+            flags_known: writable,
             store,
             ids: Ids::default(),
         }
@@ -104,11 +107,22 @@ impl Library {
         true
     }
 
-    /// Forget everything. Clearing is an explicit request: it writes even after an unreadable load.
+    /// Forget everything. Clearing is an explicit request: it writes even after an unreadable load,
+    /// once the recovery flags in the file could be read. A made-up "on" would forget a Turn off
+    /// whose deletion was cut short.
     fn clear(&mut self) -> Result<(), String> {
         CLEARS.fetch_add(1, Ordering::AcqRel);
         self.store.clear();
         self.ids.clear();
+        if !self.flags_known {
+            let (found, readable) = self.file.as_deref().map(library::load).unwrap_or_default();
+            if !readable {
+                return Err(NOT_CLEARED.into());
+            }
+            self.store.recovery_off = found.recovery_off;
+            self.store.recovery_notice_seen = found.recovery_notice_seen;
+            self.store.recovery_deleting = found.recovery_deleting;
+        }
         self.writable = true;
         if let Some(file) = &self.file {
             library::remove_leftovers(file);
@@ -116,14 +130,13 @@ impl Library {
         if self.persist() {
             Ok(())
         } else {
-            Err(
-                "The library file could not be cleared. Check access to the app's data folder."
-                    .into(),
-            )
+            Err(NOT_CLEARED.into())
         }
     }
 }
 
+const NOT_CLEARED: &str =
+    "The library file could not be cleared. Check access to the app's data folder.";
 const NOT_SAVED: &str =
     "The library file could not be saved, so this change lasts only until MDviewer closes.";
 
@@ -638,6 +651,11 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
     })
 }
 
+/// Whether `library.json` could be read, so the crash-recovery flags are the user's and not defaults.
+pub(crate) fn recovery_flags_known(app: &AppHandle) -> bool {
+    with_library(app, |library| library.flags_known)
+}
+
 /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
 pub(crate) fn recovery_flags(app: &AppHandle) -> (bool, bool, bool) {
     with_library(app, |library| {
@@ -715,6 +733,30 @@ mod tests {
         );
         assert!(library.store.recent.is_empty() && library.store.seen.is_empty());
         assert_eq!(template_target(&library, "l999"), None);
+    }
+
+    #[test]
+    fn clearing_an_unreadable_library_does_not_make_up_the_recovery_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in its place cannot be read, nor replaced by the cleared library.
+        let file = dir.path().join("library.json");
+        std::fs::create_dir(&file).unwrap();
+        let mut library = Library::load(Some(file.clone()));
+        assert!(!library.flags_known);
+        assert!(library.clear().is_err());
+        assert!(!library.flags_known);
+        // Readable again, it says that a Turn off was cut short: Clear keeps that.
+        std::fs::remove_dir(&file).unwrap();
+        let left = Store {
+            recovery_off: true,
+            recovery_deleting: true,
+            ..Store::default()
+        };
+        library::save(&file, &left).unwrap();
+        library.clear().unwrap();
+        let (kept, _) = library::load(&file);
+        assert!(kept.recovery_off && kept.recovery_deleting);
+        assert!(Library::load(Some(dir.path().join("none.json"))).flags_known);
     }
 
     #[test]
