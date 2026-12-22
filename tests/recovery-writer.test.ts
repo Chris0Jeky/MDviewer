@@ -663,6 +663,20 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents).toEqual([]);
     });
 
+    it.each(["before", "while"])("a text downloaded %s recovery was off is not copied when it is on again", async when => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      if (when === "before") t.writer.savedCopy("typed");
+      await t.writer.setEnabled(false);
+      if (when === "while") t.writer.savedCopy("typed");
+      t.open.docs.push({ key: "k2", name: "b.md", text: "opened", dirty: false });
+      t.writer.touch();
+      await t.writer.setEnabled(true);
+      await t.writer.flush();
+      expect(latest(t.host)?.documents ?? []).toEqual([]);
+    });
+
     it("a file that changed while recovery was off is not taken for what it held before", async () => {
       const file = { ...mine, text: "A", dirty: false };
       const t = setupTabs({}, [file]);

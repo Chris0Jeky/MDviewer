@@ -242,6 +242,14 @@ export class RecoveryWriter {
     this.dropOffers(new Set(ids));
   }
 
+  private forgetClosed(docs: readonly RecoveryDocument[] | null): void {
+    if (!docs) return;
+    const keys = new Set(docs.map(doc => doc.key));
+    const closed = [...this.savedTexts].filter(([key]) => !keys.has(key));
+    if (closed.length) this.closedTexts = new Map(closed);
+    for (const [key] of closed) this.savedTexts.delete(key);
+  }
+
   /** The documents, with one whose text is what its file holds (an edit undone, a download) as not unsaved. */
   private withoutSaved(docs: RecoveryDocument[]): RecoveryDocument[] {
     return docs.map(doc => {
@@ -342,10 +350,9 @@ export class RecoveryWriter {
 
   /** Something may have changed (typing, a save, a close, a mode transition ending). */
   touch(): void {
-    // While nothing is copied, files change unseen: forget what they held rather than hold on to it.
-    if (this.status && !this.policyOn()) { this.savedTexts.clear(); this.closedTexts.clear(); return; }
-    // Looked at now, not when it settles: a file edited right after it opened still has its own text known.
-    if (this.host.discard) this.list();
+    // Looked at now, not when it settles: a file edited right after it opened still has its own text known. Also
+    // while recovery is off, so that turning it on again copies nothing that is in a file.
+    if (this.host.discard) this.forgetClosed(this.list());
     if (!this.policyOn()) return;
     const now = this.now();
     if (this.settleTimer === null) this.settleSince = now;
@@ -512,15 +519,13 @@ export class RecoveryWriter {
       if (!doc.dirty) this.ended(doc.key);
       this.policy.changed(doc.key, { dirty: doc.dirty, bytes: doc.dirty ? utf8Length(doc.text) : 0 });
     }
-    const closed = [...this.savedTexts].filter(([key]) => !keys.has(key));
-    if (closed.length) this.closedTexts = new Map(closed);
-    for (const [key] of closed) this.savedTexts.delete(key);
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
       this.seen.delete(key);
       this.ended(key);
       this.policy.closed(key);
     }
+    this.forgetClosed(open);
     this.maybeNotice(open);
     this.decide();
   }
