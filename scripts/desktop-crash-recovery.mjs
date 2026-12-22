@@ -205,7 +205,7 @@ const tabs = async app => (await app.page.locator('#shell-tabs [role="tab"]').al
 async function write(app, text) {
   if (!await editor(app).isVisible()) await app.page.keyboard.press("Control+e");
   await editor(app).waitFor();
-  await editor(app).fill(text);
+  await editor(app).fill(text, { timeout: 60_000 }); // megabytes, perhaps on a busy machine
 }
 async function newDocument(app, text) {
   await app.page.keyboard.press("Control+n");
@@ -572,7 +572,7 @@ for (const name of chosen) {
     await scenarios[name]();
   } catch (error) {
     failed += 1;
-    Object.assign(result, { status: "failed", error: error.message });
+    Object.assign(result, { status: "failed", error: error.message.slice(0, 2_000) });
     // Invented text only: a picture of the window, and the folder's names and sizes.
     await current?.page?.screenshot({ path: join(out, `${name}.png`), timeout: 5_000 }).catch(() => undefined);
     result.files = files().map(file => `${file} ${lstatSync(join(folder, file)).size}`);
