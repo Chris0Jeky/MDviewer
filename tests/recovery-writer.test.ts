@@ -461,6 +461,7 @@ describe("recovery writer (R3)", () => {
         return t;
       };
       const kept = await start();
+      expect(kept.writer.held).toBe(1);
       await kept.writer.finalize();
       expect(kept.host.published.at(-1)?.carried).toEqual(["held"]);
       const discarded = await start();

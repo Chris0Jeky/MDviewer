@@ -275,7 +275,8 @@ function renderRecoveredWork(): void {
   if (damaged) {
     const note = document.createElement("p");
     note.className = "recovered-work-damaged";
-    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `;
+    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `
+      + (writer?.held ? "Another program may be using a copy: what you do not discard is tried again at the next start. " : "");
     note.append(button("Discard", "recovered-work-discard-damaged", `Discard ${damaged === 1 ? "the copy" : "the copies"} that could not be read`, () => {
       recoveryWriter?.discardDamaged();
       // Removed by the next generation written (a refused write is reported as a pause).

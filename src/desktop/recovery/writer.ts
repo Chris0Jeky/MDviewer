@@ -143,9 +143,14 @@ export class RecoveryWriter {
     return this.offerList;
   }
 
-  /** Entries found damaged at launch: never opened, and dropped by the next generation. */
+  /** Entries that could not be read at launch: never opened. All but {@link held} are dropped by the next generation. */
   get damaged(): number {
     return this.damagedCount;
+  }
+
+  /** How many of the damaged entries only could not be read now: kept on disk until discarded. */
+  get held(): number {
+    return this.unreadable.length;
   }
 
   /**

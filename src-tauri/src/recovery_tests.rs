@@ -113,6 +113,7 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     let (staged, _) = stage_payloads(
         &lock,
         &[entry("a", "a.md", b"lost"), entry("b", "b.md", b"lost too")],
+        &[],
     )
     .unwrap();
     let found = enumerate(&dir).unwrap();
@@ -191,7 +192,7 @@ fn payloads_of_crashed_writes_never_fill_the_cap() {
         let big = vec![b'x'; MAX_GENERATION_BYTES as usize];
         for crash in 0..6 {
             // Written and flushed, then the process ends before it can publish or abandon.
-            let staged = stage_payloads(&lock, &[entry("big", "big.md", &big)]);
+            let staged = stage_payloads(&lock, &[entry("big", "big.md", &big)], &[]);
             assert!(
                 staged.is_ok(),
                 "write {crash} was refused: {:?}",
@@ -610,7 +611,7 @@ fn delete_all_removes_committed_and_temporary_files_and_verifies() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"a"), entry("b", "b.md", b"b")]).unwrap();
-    stage_payloads(&lock, &[entry("c", "c.md", b"c")]).unwrap();
+    stage_payloads(&lock, &[entry("c", "c.md", b"c")], &[]).unwrap();
     fs::write(dir.join(format!("{TEMP_PREFIX}9")), b"partial").unwrap();
     delete_all(&lock).unwrap();
     assert!(listing(&dir).is_empty());

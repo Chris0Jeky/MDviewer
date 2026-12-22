@@ -865,9 +865,23 @@ mod tests {
         let mut world = World::new();
         world.status();
         let docs: Vec<StageDocument> = (0..33).map(|n| doc(&format!("d{n}"), "x")).collect();
-        assert_eq!(
-            world.stage(&docs, &[]),
-            StageResult::Refused { code: "capacity" }
-        );
+        let refused = StageResult::Refused { code: "capacity" };
+        assert_eq!(world.stage(&docs, &[]), refused);
+        // Entries carried on count too: 32 documents and 25,000,000 bytes in all.
+        world.write(&docs[..32], &[]);
+        let carried: Vec<String> = (0..32).map(|n| format!("d{n}")).collect();
+        let carried: Vec<&str> = carried.iter().map(String::as_str).collect();
+        assert_eq!(world.stage(&docs[32..], &carried), refused);
+        assert!(matches!(
+            world.stage(&docs[32..], &carried[1..]),
+            StageResult::Staged { .. }
+        ));
+        let half = "x".repeat(12_500_001);
+        world.write(&[doc("large", &half)], &[]);
+        assert_eq!(world.stage(&[doc("other", &half)], &["large"]), refused);
+        assert!(matches!(
+            world.stage(&[doc("other", &half[2..])], &["large"]),
+            StageResult::Staged { .. }
+        ));
     }
 }
