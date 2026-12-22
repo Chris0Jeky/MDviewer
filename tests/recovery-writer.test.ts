@@ -508,6 +508,340 @@ describe("recovery writer (R3)", () => {
     });
   });
 
+  describe("in the browser: other tabs, downloads and a page that goes away", () => {
+    /** A host that reports changes made by other tabs. */
+    function setupTabs(initial: Partial<RecoveryStatus> = {}, docs: RecoveryDocument[] = []) {
+      const t = setup(initial, docs);
+      let changed = (): void => {};
+      const store = {
+        discards: [] as string[][],
+        beforeCommit: async (): Promise<void> => undefined,
+        /** What the browser answers to a discard. */
+        discard: async (ids: string[]): Promise<boolean> => {
+          t.host.status.entries = t.host.status.entries.filter(entry => !ids.includes(entry.id));
+          return true;
+        },
+      };
+      const writer = new RecoveryWriter({
+        host: {
+          ...t.host.api,
+          onChange: callback => { changed = callback; return () => {}; },
+          commit: async (stage, publish) => { await store.beforeCommit(); return t.host.api.commit(stage, publish); },
+          discard: ids => { store.discards.push(ids); return store.discard(ids); },
+        },
+        list: () => t.open.docs.map(doc => ({ ...doc })),
+        newId: () => "mine",
+        onCondition: condition => t.conditions.push(condition),
+      });
+      return { ...t, store, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+    }
+    const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
+    const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
+
+    it("a downloaded text ends its copy until the next edit", async () => {
+      const t = setupTabs({}, [mine, { ...mine, key: "k2", name: "b.md", text: "other" }]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+      t.writer.savedCopy("typed");
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["b.md"]);
+      t.open.docs[0] = { ...mine, text: "typed more" };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+    });
+
+    it("flush writes what is waiting at once, and nothing when nothing waits", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      expect(latest(t.host)?.documents[0]?.text).toBe("typed");
+      t.open.docs[0] = { ...mine, text: "typed, then left" };
+      t.writer.touch();
+      await t.writer.flush();
+      expect(latest(t.host)?.documents[0]?.text).toBe("typed, then left");
+      const written = t.host.published.length;
+      await t.writer.flush();
+      expect(t.host.published).toHaveLength(written);
+    });
+
+    it("flush during a write also writes what was typed since", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      const first = t.writer.flush();
+      t.open.docs[0] = { ...mine, text: "newest" };
+      t.writer.touch();
+      await Promise.all([first, t.writer.flush()]);
+      expect(latest(t.host)?.documents[0]?.text).toBe("newest");
+    });
+
+    it("flush also writes a document opened during a slow write after which another was due", async () => {
+      const t = setupTabs({}, [mine]);
+      let release = (): void => {};
+      await t.writer.start();
+      const slow = new Promise<void>(resolve => { release = resolve; });
+      t.store.beforeCommit = () => slow;
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.open.docs[0] = { ...mine, text: "typed more" };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(10_000);
+      t.open.docs = [...t.open.docs, { ...mine, key: "k2", name: "b.md", text: "opened last" }];
+      const flushed = t.writer.flush();
+      t.store.beforeCommit = async () => undefined;
+      release();
+      await flushed;
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed more", "opened last"]);
+    });
+
+    it("another tab turning recovery off or on is followed", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      Object.assign(t.host.status, { enabled: false, state: "off" });
+      await t.changed();
+      expect(t.writer.current).toEqual({ kind: "off" });
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.host.stages).toEqual([]);
+      Object.assign(t.host.status, { enabled: true, state: "ready" });
+      await t.changed();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+    });
+
+    it("a copy decided on in another tab is no longer offered or carried", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      expect(t.writer.offers).toHaveLength(1);
+      t.host.status.entries = [];
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
+      t.open.docs = [mine];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.carried).toEqual([]);
+    });
+
+    it("a discarded copy the host still lists is not offered again", async () => {
+      const t = setupTabs({ entries: [left, { ...left, id: "other" }] }, []);
+      t.store.discard = () => new Promise(() => undefined);
+      await t.writer.start();
+      t.writer.discard("old");
+      await t.changed(); // Another tab decided on something else before that was on disk.
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["other"]);
+    });
+
+    it("a discard the browser could not store is said, and the copy is offered again", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      t.store.discard = async () => false;
+      await t.writer.start();
+      t.writer.discardAll();
+      expect(t.writer.offers).toEqual([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.conditions.at(-1)).toEqual({ kind: "paused", reason: "write-failed" });
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+    });
+
+    it("copies of closed tabs do not count against this tab's limit, and can be discarded when it is reached", async () => {
+      const large = Array.from({ length: 40 }, (_, at) => ({ ...left, id: `old${at}`, bytes: 1_000_000 }));
+      const t = setupTabs({ entries: large }, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.open.docs = [{ ...mine, text: "x".repeat(25_000_001) }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "capacity" });
+      t.writer.discard("old3");
+      expect(t.store.discards).toEqual([["old3"]]);
+    });
+
+    it("a discarded copy that another tab restored and went on writing is offered again when that tab closes", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.writer.discard("old");
+      t.host.status.entries = [{ ...left, snapshotMs: left.snapshotMs + 5_000 }];
+      await t.changed();
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+      t.open.docs = [mine];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.carried).toEqual(["old"]);
+    });
+
+    it("a discard goes to the browser at once, also right after a write", async () => {
+      const t = setupTabs({ entries: [left] }, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.writer.discard("old");
+      expect(t.store.discards).toEqual([["old"]]);
+    });
+
+    it("saving or closing a document deletes its copy at once, also while the rest is over the limit", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.open.docs = [{ ...mine, dirty: false }, { ...mine, key: "k2", text: "x".repeat(25_000_001) }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(t.store.discards).toEqual([["mine"]]);
+    });
+
+    it("a Turn off from the notice that could not be stored leaves the notice for the next visit", async () => {
+      const t = setupTabs({ noticeSeen: false }, [mine]);
+      await t.writer.start();
+      t.host.status.persisted = false;
+      await t.writer.answerNotice(true);
+      expect(t.host.sets).toEqual([false]);
+      expect(t.host.noticeAnswers).toBe(0);
+    });
+
+    it("flush waits until a closed document's copy is deleted", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      let deleted = false;
+      t.store.discard = () => new Promise(resolve => { setTimeout(() => { deleted = true; resolve(true); }, 50); });
+      t.open.docs = [];
+      const flushed = t.writer.flush();
+      await vi.advanceTimersByTimeAsync(60);
+      await flushed;
+      expect(deleted).toBe(true);
+    });
+
+    it("an unavailable status while a write is waiting or under way stays a pause, and Retry writes the rest", async () => {
+      const t = setupTabs({}, [mine]);
+      let release = (): void => {};
+      t.store.beforeCommit = () => new Promise(resolve => { release = resolve; });
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.status.state = "unavailable";
+      await t.changed();
+      release();
+      t.store.beforeCommit = async () => undefined;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.open.docs = [{ ...mine, text: "newest" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents[0]?.text).toBe("newest");
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("offers are not shown while the storage does not answer, and come back with Retry", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.host.status.state = "unavailable";
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+    });
+
+    it("flush writes nothing once the storage is unavailable", async () => {
+      const t = setupTabs({}, [mine, { ...mine, key: "k2", text: "to close" }]);
+      await t.writer.start();
+      await t.writer.flush();
+      const written = t.host.published.length;
+      let release = (): void => {};
+      t.store.discard = () => new Promise(resolve => { release = () => { resolve(true); }; });
+      t.open.docs = [{ ...mine, text: "edited" }];
+      const flushed = t.writer.flush();
+      t.host.status.state = "unavailable";
+      await t.changed();
+      release();
+      await flushed;
+      expect(t.host.published).toHaveLength(written);
+    });
+
+    it("one Retry is enough after a failed write and an unavailable status", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      t.store.beforeCommit = async () => { throw new Error("full"); };
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+      t.host.status.state = "unavailable";
+      await t.changed();
+      t.store.beforeCommit = async () => undefined;
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("turned off and on again elsewhere during a pause: Retry writes what is unsaved again", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const written = t.host.published.length;
+      t.host.status.state = "unavailable";
+      await t.changed();
+      Object.assign(t.host.status, { state: "ready", epoch: t.host.status.epoch + 1 });
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.host.published).toHaveLength(written + 1);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+    });
+
+    it("text typed while the storage did not answer is written after Retry", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.status.state = "unavailable";
+      await t.changed();
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.open.docs = [mine, { ...mine, key: "k2", name: "b.md", text: "typed in the pause" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+    });
+
+    it("a restored copy the host still lists is not offered a second time", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.open.docs = [{ ...mine, text: "old" }];
+      t.writer.adoptRestored("old", { key: "k1", text: "old" });
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
+      t.open.docs = [{ ...mine, text: "old, edited" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents.map(doc => doc.id)).toEqual(["old"]);
+      expect(latest(t.host)?.carried).toEqual([]);
+      expect(t.store.discards).toEqual([]);
+    });
+
+    it("turned off and on again elsewhere, unseen: what is unsaved is written again", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const written = t.host.published.length;
+      t.host.status.epoch += 1;
+      await t.changed();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.host.published).toHaveLength(written + 1);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+    });
+
+    it("a write overtaken by another tab's Turn off is not shown as a failure", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      Object.assign(t.host.status, { enabled: false, state: "off" });
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.host.published).toEqual([]);
+      expect(t.conditions.map(condition => condition.kind)).not.toContain("paused");
+      expect(t.writer.current).toEqual({ kind: "off" });
+    });
+  });
+
   it("names a restored copy beside its original, keeping the extension", () => {
     expect(recoveredName("notes.md")).toBe("notes (recovered).md");
     expect(recoveredName("data.v2.json")).toBe("data.v2 (recovered).json");

@@ -134,6 +134,13 @@ export interface RecoveryHost {
   commit(stage: number, publish: boolean): Promise<RecoveryCommitResult>;
   /** One undecided entry's name and text, for Restore; `null` if it is gone, damaged or unreadable. */
   read(id: string): Promise<{ name: string; text: string } | null>;
+  /** The copies are in this browser (WEB_RECOVERY.md): closing the page keeps them, and saving a file ends one. */
+  readonly browser?: true;
+  /** Delete these entries now, and with `damaged` stop counting the unreadable ones: a generation of the
+   * browser leaves other tabs' copies alone. False when the storage did not do it. */
+  discard?(ids: string[], damaged: boolean): Promise<boolean>;
+  /** Another tab of this browser changed the setting or decided on a copy: ask for the status again. */
+  onChange?(callback: () => void): () => void;
 }
 
 export interface Host {
@@ -206,9 +213,10 @@ export interface Host {
     setting(restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }>;
   };
   /**
-   * Crash recovery (#197, Windows only): copies of unsaved edits in a native-owned folder.
-   * The webview sends opaque recovery ids, display names, times and text; it gets back
-   * metadata only. Absent on the browser host, which stores no content.
+   * Crash recovery (#197): copies of unsaved edits, in a native-owned folder on Windows
+   * (`commands/recovery.rs`) and in IndexedDB on the browser host (`hosts/web-recovery.ts`).
+   * It takes opaque recovery ids, display names, times and text, and gives back metadata only,
+   * except for the one text a Restore reads.
    */
   recovery?: RecoveryHost;
   /** Changed files arrive as capability tokens only, never paths or contents. */
