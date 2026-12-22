@@ -508,6 +508,89 @@ describe("recovery writer (R3)", () => {
     });
   });
 
+  describe("in the browser: other tabs, downloads and a page that goes away", () => {
+    /** A host that reports changes made by other tabs. */
+    function setupTabs(initial: Partial<RecoveryStatus> = {}, docs: RecoveryDocument[] = []) {
+      const t = setup(initial, docs);
+      let changed = (): void => {};
+      const writer = new RecoveryWriter({
+        host: { ...t.host.api, onChange: callback => { changed = callback; return () => {}; } },
+        list: () => t.open.docs.map(doc => ({ ...doc })),
+        newId: () => "mine",
+        onCondition: condition => t.conditions.push(condition),
+      });
+      return { ...t, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+    }
+    const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
+    const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
+
+    it("a downloaded text ends its copy until the next edit", async () => {
+      const t = setupTabs({}, [mine, { ...mine, key: "k2", name: "b.md", text: "other" }]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+      t.writer.savedCopy("typed");
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["b.md"]);
+      t.open.docs[0] = { ...mine, text: "typed more" };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md", "b.md"]);
+    });
+
+    it("flush writes what is waiting at once, and nothing when nothing waits", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      expect(latest(t.host)?.documents[0]?.text).toBe("typed");
+      t.open.docs[0] = { ...mine, text: "typed, then left" };
+      t.writer.touch();
+      await t.writer.flush();
+      expect(latest(t.host)?.documents[0]?.text).toBe("typed, then left");
+      const written = t.host.published.length;
+      await t.writer.flush();
+      expect(t.host.published).toHaveLength(written);
+    });
+
+    it("another tab turning recovery off or on is followed", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      Object.assign(t.host.status, { enabled: false, state: "off" });
+      await t.changed();
+      expect(t.writer.current).toEqual({ kind: "off" });
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.host.stages).toEqual([]);
+      Object.assign(t.host.status, { enabled: true, state: "ready" });
+      await t.changed();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+    });
+
+    it("a copy decided on in another tab is no longer offered or carried", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      expect(t.writer.offers).toHaveLength(1);
+      t.host.status.entries = [];
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
+      t.open.docs = [mine];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.carried).toEqual([]);
+    });
+
+    it("a write overtaken by another tab's Turn off is not shown as a failure", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      Object.assign(t.host.status, { enabled: false, state: "off" });
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.host.published).toEqual([]);
+      expect(t.conditions.map(condition => condition.kind)).not.toContain("paused");
+      expect(t.writer.current).toEqual({ kind: "off" });
+    });
+  });
+
   it("names a restored copy beside its original, keeping the extension", () => {
     expect(recoveredName("notes.md")).toBe("notes (recovered).md");
     expect(recoveredName("data.v2.json")).toBe("data.v2 (recovered).json");
