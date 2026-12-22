@@ -1,6 +1,10 @@
 import { installFakeHost, fakeCalls } from "./fakeHost";
 import { test, expect, documentTabs, openFiles, readyReader, selectDocument } from "./helpers";
 
+declare global {
+  interface Window { __redraw: Promise<number> }
+}
+
 /** Edit (S5): the source editor beside the live reader, patched block by block as you type. */
 const NOTES = ["# Notes", "", "First paragraph.", "", "```ts", "const kept = 1;", "```", "", "Last paragraph.", ""].join("\n");
 const edit = (page: import("@playwright/test").Page) => page.locator("#reader-edit #editor-input");
@@ -197,4 +201,51 @@ test("Ctrl+S on an untitled note in the Windows app opens Save As and binds the 
   await expect.poll(async () => (await fakeCalls(page)).filter(cmd => cmd.startsWith("save_document"))).toEqual(["save_document_as"]);
   await expect(documentTabs(page)).toHaveText(["plan.md"]);
   await expect(page.locator("#reader-status")).toContainText("C:/notes/plan.md");
+});
+
+test("after a slow redraw the reader waits longer before the next one, per document", async ({ page }) => {
+  await openFiles(page, [{ name: "slow.md", text: NOTES }, { name: "other.md", text: "# Other\n\nSecond file.\n" }]);
+  await readyReader(page, "Notes");
+  await page.keyboard.press("Control+e");
+  await expect(edit(page)).toBeFocused();
+  await page.keyboard.press("Control+End");
+  // Every redraw marks this point: make it as slow as a very large document's.
+  await page.evaluate(() => {
+    const mark = performance.mark.bind(performance);
+    performance.mark = (name, options) => {
+      if (name === "mdv:reader-text" && document.title.startsWith("slow.md")) {
+        for (const end = performance.now() + 700; performance.now() < end;) { /* busy */ }
+      }
+      return mark(name, options);
+    };
+  });
+  /** Type one letter at the end and measure from the edit to the redraw that shows it. */
+  const redrawAfter = async (key: string): Promise<number> => {
+    await page.evaluate(letter => {
+      const reader = document.querySelector("#reader-document")!;
+      const input = document.querySelector("#reader-edit #editor-input")!;
+      window.__redraw = new Promise<number>(done => {
+        let typedAt = 0;
+        input.addEventListener("input", () => { typedAt = performance.now(); }, { once: true });
+        const seen = new MutationObserver(() => {
+          if (!typedAt || !reader.textContent!.includes(letter)) return;
+          seen.disconnect();
+          done(performance.now() - typedAt);
+        });
+        seen.observe(reader, { childList: true, subtree: true, characterData: true });
+      });
+    }, key);
+    await page.keyboard.type(key);
+    return page.evaluate(() => window.__redraw);
+  };
+  await redrawAfter("Q");
+  await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+  await page.waitForTimeout(1_000); // the slow redraw ends
+  expect(await redrawAfter("Z")).toBeGreaterThan(650);
+  // Another document has not been slow.
+  await selectDocument(page, "other.md");
+  await readyReader(page, "Other");
+  await edit(page).focus();
+  await page.keyboard.press("Control+End");
+  expect(await redrawAfter("X")).toBeLessThan(650);
 });
