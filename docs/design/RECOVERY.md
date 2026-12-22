@@ -69,7 +69,7 @@ source snapshots. Copy a coherent session generation when work is admitted, writ
 temporary payloads, flush, then atomically publish its manifest last. An entry whose id and bytes did not
 change keeps its payload file, and undecided entries are carried on without being read, so an untouched 20 MB copy
 is not written again. Files that no manifest names
-(a crashed or failed write) are removed before the disk cap is checked, never while the manifest is damaged
+(a crashed or failed write) are removed before the disk cap is checked, never while the manifest is damaged or missing
 or its flush failed. Retain the
 previous complete generation until the new one is verified. An incomplete or
 invalid generation must never supersede a valid one after restart.
