@@ -20,7 +20,7 @@ a public site, so it is the owner's choice.
 | | Survives | Text is kept | Effort |
 | --- | --- | --- | --- |
 | **A. Nothing** (today) | Nothing | Nowhere | None |
-| **B. A copy in the tab** (`sessionStorage`) | Reload, and a tab the browser itself restores | Until the tab closes; other tabs cannot read it | Small: one slice |
+| **B. A copy in the tab** (`sessionStorage`) | Reload, and a tab the browser itself restores | Until the tab closes; other tabs do not see it, but duplicating the tab copies it | Small: one slice |
 | **C. Copies in the browser** (IndexedDB) | Also closing the tab and restarting the browser | Until restored, discarded or turned off | Large: about the size of Windows R2 to R5 |
 | **D. A file the user picks** (File System Access) | Everything the file survives | In the user's own file | Medium; Chromium only |
 
@@ -33,8 +33,10 @@ The promise stays as simple as it can be: no document text is stored. People kee
 - **Fits the problem.** The loss reported is on reload, and this is the storage made for one tab across reloads.
 - **Size.** Both browsers took 5,242,308 characters, all documents and settings of the tab together. Above that the
   copy pauses with a visible message, as on Windows. One million characters took 9.7 ms to write in Chromium.
-- **Reach.** A second tab of the same site read nothing. The browser deletes the copy when the tab closes, except that
-  "Reopen closed tab" and session restore can bring it back. The browser may write it to its profile on disk.
+- **Reach.** A second tab opened on its own read nothing. A duplicated tab, or one the page itself opens,
+  starts with its own copy (browser rule, not measured here). The browser deletes the copy when the tab closes,
+  except that "Reopen closed tab" and session restore can bring it back. The browser may write it to its profile on
+  disk.
 - **Reuses** the admission policy (`src/desktop/recovery/policy.ts`), the notice and the **Recovered work** panel.
 - **Does not** cover closing the tab, or a browser crash without session restore.
 

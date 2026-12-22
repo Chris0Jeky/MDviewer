@@ -164,7 +164,7 @@ Sandbox, and refuses any account that is not throw-away. Nothing was run on the 
 | Clean exit | This run's copies are gone; an undecided one from an earlier crash is unchanged |
 | Turn off, and a turn-off that was cut short | The folder is gone and stays gone, also after a restart. The interruption is set up on disk between two runs, not by a kill |
 | Page reload | The text is offered back |
-| Seven crashes while 16 MB is being written | The earlier copy stands, no partial generation is offered, copies keep working afterwards |
+| Seven crashes while 16 MB is being written | The earlier copy stands, no partial generation is offered, no leftovers pile up, copies keep working afterwards |
 | Folder held by another process; damaged and missing copies | A visible pause and a working Retry; good copies are offered, damaged ones counted |
 | Full disk | The earlier generation stands, the editor keeps its text, Retry works once there is room (full `C:` in Sandbox, full 64 MB volume in the workflow) |
 | Uninstall with the real installer | Silent keeps, No keeps, Yes deletes only the app's own files and nothing through a linked folder, no question without copies |
@@ -207,4 +207,8 @@ copies on and then off.
   original file keeps its own bytes unless you choose it in Save As.
 - Text typed since the last copy is lost. A copy is taken after one second without typing, at least five
   seconds after the one before, and every 30 seconds while typing goes on.
+- A program that blocks the deletion of a discarded copy delays it until the next copy, exit or start.
+- Two Windows sessions of the same account share the folder. Turning recovery off in one while the other holds the
+  folder can be undone by the other's next library write (it saves its own older flags). Found by the review, not
+  fixed: listed in [Future work](../FUTURE_WORK.md).
 - Power loss was not tested: ending a process does not lose data Windows has already accepted.
