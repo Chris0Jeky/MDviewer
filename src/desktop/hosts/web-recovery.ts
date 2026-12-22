@@ -272,9 +272,12 @@ export function createWebRecovery(): RecoveryHost {
 
   async function status(): Promise<RecoveryStatus> {
     staged = null;
-    if (offHere) return report("off", { off, noticeSeen: true, turns: 0 }, false);
     try {
-      return await look();
+      if (!offHere) {
+        const found = await look();
+        if (!offHere) return found;
+      }
+      return report("deletion-failed", { off: true, noticeSeen: true, turns: 0 }, false);
     } catch {
       // No storage, no locks, or a newer MDviewer's format: nothing is written, and editing goes on.
       return report("unavailable", { off, noticeSeen: true, turns: 0 }, false);
@@ -344,7 +347,7 @@ export function createWebRecovery(): RecoveryHost {
     },
 
     async stage(forEpoch, documents, carried) {
-      if (off) return { outcome: "refused", code: "off" };
+      if (off || offHere) return { outcome: "refused", code: "off" };
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
       nextStage += 1;
       const next: Staged = { id: nextStage, documents, sizes: documents.map(doc => utf8Length(doc.text)), carried: new Set(carried) };
@@ -376,7 +379,7 @@ export function createWebRecovery(): RecoveryHost {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
           const now = readSettings(await done(settings.get(SETTINGS_KEY)));
-          if (forEpoch !== epoch || now.off || now.turns !== turns) return false;
+          if (forEpoch !== epoch || offHere || now.off || now.turns !== turns) return false;
           const records = await done(copies.getAll()) as unknown[];
           if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
           const at = Date.now();

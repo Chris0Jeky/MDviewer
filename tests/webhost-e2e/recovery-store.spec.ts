@@ -211,6 +211,24 @@ test("a tab that opens while another turns recovery off sees it off", async ({ c
   expect(status).toMatchObject({ enabled: false, state: "off" });
 });
 
+test("a Turn off that could not be stored holds in its tab, also when a look was under way", async ({ context }) => {
+  const other = await tab(context);
+  expect(await write(other.page, [["other", "text"]])).toBe("published");
+  const { page } = await tab(context);
+  const result = await page.evaluate(async () => {
+    const looking = window.host.status(); // Waits a moment for the other tab's lock.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const clear = IDBObjectStore.prototype.clear;
+    IDBObjectStore.prototype.clear = () => { throw new Error("no"); };
+    const set = await window.host.set(false);
+    IDBObjectStore.prototype.clear = clear;
+    const looked = await looking;
+    const staged = await window.host.stage(looked.epoch, [{ id: "new", name: "new.md", snapshotMs: Date.now(), text: "new" }], []);
+    return { set: set.state, looked: looked.enabled, staged: staged.outcome };
+  });
+  expect(result).toEqual({ set: "deletion-failed", looked: false, staged: "refused" });
+});
+
 test("all tabs together stay under the limit, and a copy that is replaced does not count twice", async ({ context }) => {
   test.slow();
   const big = (page: Page, id: string, megabytes: number) => page.evaluate(async ({ id, megabytes }) => {

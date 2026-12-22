@@ -243,7 +243,9 @@ export class RecoveryWriter {
     if (damaged && !this.host.discard) this.policy.rewrite();
     this.decide();
     if (!this.host.discard) return;
-    void this.host.discard([...ids], damaged).catch(() => false).then(deleted => {
+    const deleting = this.host.discard([...ids], damaged).catch(() => false);
+    this.ending = Promise.all([this.ending, deleting]);
+    void deleting.then(deleted => {
       if (deleted) return;
       // Still there: say so, and offer them again.
       for (const id of ids) this.decided.delete(id);
@@ -415,6 +417,7 @@ export class RecoveryWriter {
       return;
     }
     if (status.state !== "ready") {
+      this.cancelTimers();
       this.setCondition({ kind: "paused", reason: status.state === "locked" ? "locked" : "unavailable" });
       return;
     }
@@ -479,8 +482,9 @@ export class RecoveryWriter {
   }
 
   private decide(): void {
-    if (this.exiting) return; // only the final generation is written from now on
     if (this.decideTimer !== null) { this.clearTimer(this.decideTimer); this.decideTimer = null; }
+    // Off or not available: nothing is written until that changes. Closing: only the final generation is.
+    if (!this.policyOn()) return;
     const decision = this.policy.next();
     switch (decision.kind) {
       case "due": {
@@ -545,7 +549,8 @@ export class RecoveryWriter {
     }
     if (verdict !== "committed") return;
     if (committed.outcome === "published") {
-      if (this.condition.kind === "paused") this.setCondition({ kind: "on" });
+      // Not when a status asked meanwhile says it is unavailable: that pause ends with Retry.
+      if (this.condition.kind === "paused" && this.policyOn()) this.setCondition({ kind: "on" });
       return;
     }
     if (committed.outcome === "stale" && this.host.onChange) return this.overtaken(ticket, false);

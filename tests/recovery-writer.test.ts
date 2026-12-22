@@ -709,6 +709,28 @@ describe("recovery writer (R3)", () => {
       expect(deleted).toBe(true);
     });
 
+    it("an unavailable status while a write is waiting or under way stays a pause, and Retry writes the rest", async () => {
+      const t = setupTabs({}, [mine]);
+      let release = (): void => {};
+      t.store.beforeCommit = () => new Promise(resolve => { release = resolve; });
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.status.state = "unavailable";
+      await t.changed();
+      release();
+      t.store.beforeCommit = async () => undefined;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.open.docs = [{ ...mine, text: "newest" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents[0]?.text).toBe("newest");
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
     it("one Retry is enough after a failed write and an unavailable status", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();
