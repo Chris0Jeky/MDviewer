@@ -54,11 +54,17 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## Current State (snapshot)
 
+- **2026-12-22 (the website keeps unsaved text)** — Live since
+  [#467](https://github.com/Chris0Jeky/MDviewer/pull/467) (`e2bba7e`), as the owner chose ("In the browser"): copies in
+  the browser, on by default, offered again for 7 days, one control to turn them off and delete them
+  ([contract](docs/design/WEB_RECOVERY.md)). **OPEN owner items: AI-14** and the two inbox questions above.
+  Delegated, not accepted: the charter "#197 — Unsaved text in the browser" passed in part on the live site; real Safari,
+  a real phone and a screen reader are left.
 - **2026-12-22 (crash recovery finished on Windows)** — R5
   ([#462](https://github.com/Chris0Jeky/MDviewer/pull/462)): CI now kills and restarts the real app on every PR. Three
   defects it found are fixed, and the uninstaller asks about leftover copies. Results and limits:
   [RECOVERY.md](docs/design/RECOVERY.md#what-r5-proved). **OPEN owner items: AI-14** and the inbox questions
-  above; new is whether the website may keep unsaved text across a reload. Delegated, not accepted: as below, with the
+  above. Delegated, not accepted: as below, with the
   "#197 — Crash recovery (Windows)" charter still waiting on AI-14.
 - **2026-12-20 (owner Q&A)** — The owner confirmed **AI-9 is done** (`production` set up; merges go live with no approval step, as intended) and
   decided **1.0 ships unsigned** (#169 signing). Crash recovery R3
