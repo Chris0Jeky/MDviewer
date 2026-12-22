@@ -561,11 +561,11 @@ describe("recovery writer (R3)", () => {
       t.open.docs = [];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(400);
-      t.open.docs = [{ ...mine, key: "k9", reopened: true }];
+      t.open.docs = [{ ...mine, key: "k9", from: "k1" }];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents).toEqual([]);
-      t.open.docs = [{ ...mine, key: "k9", text: "typed on", reopened: true }];
+      t.open.docs = [{ ...mine, key: "k9", text: "typed on", from: "k1" }];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed on"]);
@@ -577,7 +577,7 @@ describe("recovery writer (R3)", () => {
       await t.writer.flush();
       t.writer.savedCopy("typed");
       await t.writer.flush();
-      t.open.docs = [{ ...mine, key: "k9", reopened: true }];
+      t.open.docs = [{ ...mine, key: "k9", from: "k1" }];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(latest(t.host)?.documents).toEqual([]);
@@ -595,10 +595,10 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents).toEqual([]);
       t.open.docs = [];
       await t.writer.flush();
-      t.open.docs = [{ ...file, key: "k9", dirty: true, reopened: true }];
+      t.open.docs = [{ ...file, key: "k9", dirty: true, from: "k1" }];
       await t.writer.flush();
       expect(latest(t.host)?.documents).toEqual([]);
-      t.open.docs = [{ ...file, key: "k9", text: "edited", dirty: true, reopened: true }];
+      t.open.docs = [{ ...file, key: "k9", text: "edited", dirty: true, from: "k1" }];
       await t.writer.flush();
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["edited"]);
     });
@@ -637,9 +637,43 @@ describe("recovery writer (R3)", () => {
       t.open.docs = [];
       t.writer.touch();
       await vi.advanceTimersByTimeAsync(1_000);
-      t.open.docs = [{ ...mine, key: "k9", text: "typed more", reopened: true }];
+      t.open.docs = [{ ...mine, key: "k9", text: "typed more", from: "k1" }];
       await t.writer.flush();
       expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("closing another file does not touch a document that Undo close brought back", async () => {
+      const empty = { key: "e", name: "empty.md", text: "", dirty: false };
+      const t = setupTabs({}, [empty, { ...mine, text: "# Notes", dirty: false }]);
+      await t.writer.start();
+      t.open.docs = [empty, { ...mine, text: "" }];
+      await t.writer.flush();
+      t.open.docs = [empty];
+      await t.writer.flush();
+      t.open.docs = [empty, { ...mine, key: "k9", text: "", from: "k1" }];
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, key: "k9", text: "", from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual([""]);
+      // Back to what its own file holds: nothing to keep.
+      t.open.docs = [{ ...mine, key: "k9", text: "# Notes", from: "k1" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("a file that changed while recovery was off is not taken for what it held before", async () => {
+      const file = { ...mine, text: "A", dirty: false };
+      const t = setupTabs({}, [file]);
+      await t.writer.start();
+      await t.writer.flush();
+      await t.writer.setEnabled(false);
+      t.open.docs = [{ ...file, text: "B" }]; // reloaded from disk
+      t.writer.touch();
+      t.open.docs = [{ ...file, text: "A", dirty: true }];
+      t.writer.touch();
+      await t.writer.setEnabled(true);
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["A"]);
     });
 
     it("a new document with the text of a file closed before has its own copy", async () => {

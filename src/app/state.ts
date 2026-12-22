@@ -39,8 +39,8 @@ export class DocStore {
   readonly positions = new SessionPositions();
   /** The text each document was opened with; none for typed, pasted and recovered text, `null` when that is a file emptied. */
   private readonly opened = new Map<string, string | null>();
-  /** Documents that Undo close brought back. */
-  readonly reopened = new Set<string>();
+  /** Documents that Undo close brought back, with the id each had before. */
+  readonly reopened = new Map<string, string>();
   private listeners: Record<DocEvent, Set<() => void>> = {
     beforechange: new Set(),
     change: new Set(),
@@ -53,19 +53,19 @@ export class DocStore {
 
   /**
    * `file`: the text of the file it comes from, by default this one; `null` when it is in no file (typed, pasted, recovered).
-   * `reopened`: it was closed here and Undo close brings it back.
+   * `reopened`: the id it had before it was closed, when Undo close brings it back.
    */
-  add(name: string, text: string, position?: DocumentPosition, file?: string | null, reopened = false): Doc {
+  add(name: string, text: string, position?: DocumentPosition, file?: string | null, reopened?: string): Doc {
     return this.addBatch([{ name, text }], true, position, file, reopened)[0]!;
   }
 
   /** Append once, selecting only the first document when this import still owns focus. */
-  addBatch(docs: readonly Pick<Doc, "name" | "text">[], activate = true, position?: DocumentPosition, file?: string | null, reopened = false): Doc[] {
+  addBatch(docs: readonly Pick<Doc, "name" | "text">[], activate = true, position?: DocumentPosition, file?: string | null, reopened?: string): Doc[] {
     const added = docs.map(({ name, text }) => ({ id: nextId(), name, text }));
     if (added.length === 0) return added;
     this.emit("beforechange");
     this.openDocs.push(...added);
-    if (reopened) for (const doc of added) this.reopened.add(doc.id);
+    if (reopened) this.reopened.set(added[0]!.id, reopened);
     for (const doc of added) if (file !== null || !doc.text.trim()) this.opened.set(doc.id, file === undefined ? doc.text : file);
     if (position) this.positions.set(added[0]!.id, position);
     if (activate) this.activeId = added[0]!.id;

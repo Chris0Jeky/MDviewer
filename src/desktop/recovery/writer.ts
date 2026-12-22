@@ -21,8 +21,8 @@ export interface RecoveryDocument {
   name: string;
   text: string;
   dirty: boolean;
-  /** Undo close brought it back, under a new key: its text may be what the closed document's file holds. */
-  reopened?: boolean;
+  /** The key it had before it was closed, when Undo close brought it back. */
+  from?: string;
 }
 
 /** An undecided entry from an earlier crash, offered by the Recovered work panel (R4). */
@@ -115,8 +115,8 @@ export class RecoveryWriter {
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
   /** In the browser: the text a document has in its file, as opened or as last saved or downloaded (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
-  /** What the file of the last closed document holds. */
-  private savedClosed: string | null = null;
+  /** The same for the documents closed last, by the key they had: Undo close can bring one back. */
+  private closedTexts = new Map<string, string>();
   /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
    * By the time of their text: with a newer one, another tab restored the copy and went on writing. */
   private readonly decided = new Map<string, number | null>();
@@ -244,12 +244,10 @@ export class RecoveryWriter {
 
   /** The documents, with one whose text is what its file holds (an edit undone, a download) as not unsaved. */
   private withoutSaved(docs: RecoveryDocument[]): RecoveryDocument[] {
-    const keys = new Set(docs.map(doc => doc.key));
-    const closed = [...this.savedTexts].filter(([key]) => !keys.has(key)).map(([, text]) => text);
-    if (!closed.length && this.savedClosed !== null) closed.push(this.savedClosed);
     return docs.map(doc => {
       if (!doc.dirty) { this.savedTexts.set(doc.key, doc.text); return doc; }
-      if (doc.reopened && !this.savedTexts.has(doc.key) && closed.includes(doc.text)) this.savedTexts.set(doc.key, doc.text);
+      const file = doc.from && !this.savedTexts.has(doc.key) ? this.savedTexts.get(doc.from) ?? this.closedTexts.get(doc.from) : undefined;
+      if (file !== undefined) this.savedTexts.set(doc.key, file);
       return this.savedTexts.get(doc.key) === doc.text ? { ...doc, dirty: false } : doc;
     });
   }
@@ -344,6 +342,8 @@ export class RecoveryWriter {
 
   /** Something may have changed (typing, a save, a close, a mode transition ending). */
   touch(): void {
+    // While nothing is copied, files change unseen: forget what they held rather than hold on to it.
+    if (this.status && !this.policyOn()) { this.savedTexts.clear(); this.closedTexts.clear(); return; }
     // Looked at now, not when it settles: a file edited right after it opened still has its own text known.
     if (this.host.discard) this.list();
     if (!this.policyOn()) return;
@@ -488,11 +488,12 @@ export class RecoveryWriter {
       if (!doc.dirty) this.ended(doc.key);
       this.policy.changed(doc.key, { dirty: doc.dirty, bytes: doc.dirty ? utf8Length(doc.text) : 0 });
     }
+    const closed = [...this.savedTexts].filter(([key]) => !keys.has(key));
+    if (closed.length) this.closedTexts = new Map(closed);
+    for (const [key] of closed) this.savedTexts.delete(key);
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
-      this.savedClosed = this.savedTexts.get(key) ?? null;
       this.seen.delete(key);
-      this.savedTexts.delete(key);
       this.ended(key);
       this.policy.closed(key);
     }

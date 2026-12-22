@@ -81,12 +81,18 @@ let changingMode = false;
  * Crash recovery (#197): copies of unsaved edits, on by default, in a native-owned folder on Windows
  * and in this browser on the web (RECOVERY.md, WEB_RECOVERY.md).
  */
+/** The key each document id had, so a document that Undo close brings back is known by the one it had before. */
+const recoveryKeys = new Map<string, string>();
 const recovery: RecoveryUi | null = native.recovery ? mountRecoveryUi({
   host: native.recovery,
   words: native.recovery.browser ? WEB_WORDS : WINDOWS_WORDS,
   // A mode transition owns the documents: report none rather than an empty set.
-  list: () => (changingMode ? null : docs.list().docs.flatMap(doc => doc.key
-    ? [{ key: doc.key, name: doc.name, text: doc.text, dirty: doc.dirty, reopened: app?.store.reopened.has(doc.id) }] : [])),
+  list: () => (changingMode ? null : docs.list().docs.flatMap(({ id, key, name, text, dirty }) => {
+    if (!key) return [];
+    recoveryKeys.set(id, key);
+    const before = app?.store.reopened.get(id);
+    return [{ key, name, text, dirty, from: before && recoveryKeys.get(before) }];
+  })),
   report: message => report(message),
   busy: () => changingMode || nativeSaveBusy || !!app?.exportState.busy,
   open: doc => {
