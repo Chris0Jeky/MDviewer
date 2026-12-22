@@ -30,9 +30,14 @@
 .recovered-work-announce { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 @media (forced-colors: active) { .recovered-work { border-color: CanvasText; } }
 @media print { .recovery-notice, .recovered-work { display: none !important; } }
-/* The web app: its toolbar is tall, so both sit at the bottom, the panel above an unanswered notice. */
+/* The web app: its toolbar is tall, so both sit at the bottom: the panel over the source side, above an unanswered notice. */
 body:not(.desktop-reader) > .recovery-notice { bottom: 16px; }
-body:not(.desktop-reader) > .recovered-work { top: auto; bottom: 16px; max-height: calc(100dvh - 32px); }
+body:not(.desktop-reader) > .recovered-work { top: auto; bottom: 16px; right: auto; left: 16px; max-height: calc(100dvh - 32px); }
 body:not(.desktop-reader) > .recovery-notice:not([hidden]) + .recovered-work { bottom: 150px; max-height: calc(100dvh - 166px); }
+body:not(.desktop-reader) > .recovered-work button { min-height: 32px; padding: 0 12px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg-surface); color: var(--fg-strong);
+  font: inherit; font-weight: 600; cursor: pointer; }
+body:not(.desktop-reader) > .recovered-work .recovered-work-restore { border-color: var(--accent); color: var(--accent); }
+body:not(.desktop-reader) > :is(.recovered-work, .recovery-notice) button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { body:not(.desktop-reader) > :is(.recovered-work, .recovery-notice) button { min-height: 40px; } }
 .workspace-recovery-control { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .workspace-recovery-control[hidden] { display: none; }
