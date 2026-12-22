@@ -522,9 +522,11 @@ describe("recovery writer (R3)", () => {
           return true;
         },
       };
+      const look = { status: t.host.api.status };
       const writer = new RecoveryWriter({
         host: {
           ...t.host.api,
+          status: () => look.status(),
           onChange: callback => { changed = callback; return () => {}; },
           commit: async (stage, publish) => { await store.beforeCommit(); return t.host.api.commit(stage, publish); },
           discard: ids => { store.discards.push(ids); return store.discard(ids); },
@@ -533,7 +535,7 @@ describe("recovery writer (R3)", () => {
         newId: () => "mine",
         onCondition: condition => t.conditions.push(condition),
       });
-      return { ...t, store, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+      return { ...t, store, look, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
     }
     const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
     const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
@@ -702,7 +704,34 @@ describe("recovery writer (R3)", () => {
         t.host.status.enabled = on;
         t.host.status.state = on ? "ready" : "off";
         expect(await t.writer.flush(), "nothing waits here").toBe(true);
-        expect(await t.writer.secure()).toBe(false);
+        const writes = t.host.published.length;
+        // On again: what the other tab deleted is written once more.
+        expect(await t.writer.secure()).toBe(on);
+        expect(t.host.published.length - writes).toBe(on ? 1 : 0);
+      }
+    });
+
+    it("before a reload it waits for what was typed while the store was asked", async () => {
+      for (const fails of [false, true]) {
+        const t = setupTabs({}, [mine]);
+        await t.writer.start();
+        await t.writer.flush();
+        // Typed during the look: its write begins and its commit takes a while.
+        const status = t.host.api.status;
+        t.look.status = async () => {
+          t.look.status = status;
+          t.open.docs = [{ ...mine, text: "typed meanwhile" }];
+          if (fails) t.host.commitResult = { outcome: "failed" };
+          await new Promise<void>(begun => {
+            t.store.beforeCommit = () => { begun(); return new Promise(resolve => { setTimeout(resolve, 500); }); };
+            void t.writer.flush();
+          });
+          return status();
+        };
+        const secured = t.writer.secure();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await secured).toBe(!fails);
+        if (!fails) expect(latest(t.host)?.documents[0]?.text).toBe("typed meanwhile");
       }
     });
 

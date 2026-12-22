@@ -377,13 +377,22 @@ export class RecoveryWriter {
   /** The page may be going away: write what is waiting now. Resolves to whether all unsaved text is stored. */
   async flush(): Promise<boolean> {
     await this.writeWaiting();
-    return this.keeping && this.settleTimer === null && this.policy.next().kind === "idle";
+    return this.allStored;
+  }
+  /** Nothing typed, written or deleted is on its way to the store. */
+  private get allStored(): boolean {
+    return this.keeping && this.settleTimer === null && this.writing === null && this.policy.next().kind === "idle";
   }
   /** Before an accepted reload: like {@link flush}, and asks the host whether another tab changed anything meanwhile. */
   async secure(): Promise<boolean> {
-    if (!(await this.flush())) return false;
-    await this.refresh();
-    return this.keeping && this.settleTimer === null && this.policy.next().kind === "idle";
+    // Again when something was typed while the host was asked.
+    for (let round = 0; round < 3; round += 1) {
+      if (!(await this.flush())) return false;
+      await this.refresh();
+      if (this.allStored) return true;
+      if (!this.keeping) return false;
+    }
+    return false;
   }
   private async writeWaiting(): Promise<void> {
     // A write under way may hold an older text, and the one that follows it too: until nothing waits.
