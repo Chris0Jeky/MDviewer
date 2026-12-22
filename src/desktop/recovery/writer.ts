@@ -118,6 +118,8 @@ export class RecoveryWriter {
   private readonly decided = new Map<string, number | null>();
   /** The write under way, for {@link flush}. */
   private writing: Promise<void> | null = null;
+  /** Copies of saved and closed documents being deleted, also for {@link flush}. */
+  private ending: Promise<unknown> = Promise.resolve();
   private settleTimer: unknown = null;
   private settleSince = 0;
   private decideTimer: unknown = null;
@@ -241,7 +243,9 @@ export class RecoveryWriter {
     if (damaged && !this.host.discard) this.policy.rewrite();
     this.decide();
     if (!this.host.discard) return;
-    void this.host.discard([...ids], damaged).catch(() => false).then(deleted => {
+    const deleting = this.host.discard([...ids], damaged).catch(() => false);
+    this.ending = Promise.all([this.ending, deleting]);
+    void deleting.then(deleted => {
       if (deleted) return;
       // Still there: say so, and offer them again.
       for (const id of ids) this.decided.delete(id);
@@ -308,9 +312,10 @@ export class RecoveryWriter {
 
   /** The one-time notice was answered: OK keeps recovery on, Turn off turns it off. */
   async answerNotice(turnOff: boolean): Promise<void> {
+    // Off first: when that is not stored, the notice comes again next time rather than an answer that was lost.
+    if (turnOff && !(await this.setEnabled(false)).persisted) return;
     if (this.status) this.status = { ...this.status, noticeSeen: true };
     await this.host.noticeSeen().catch(() => false);
-    if (turnOff) await this.setEnabled(false);
   }
 
   /** Something may have changed (typing, a save, a close, a mode transition ending). */
@@ -334,15 +339,18 @@ export class RecoveryWriter {
 
   /** The page may be going away: write what is waiting now. Resolves when it is stored, or could not be. */
   async flush(): Promise<void> {
-    if (!this.policyOn()) return;
-    if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
-    this.reconcile();
-    // The write under way may hold an older text; what waits is written after it.
-    await this.writing;
-    if (this.list() === null) return;
-    const ticket = this.policy.begin(true);
-    if (ticket) this.run(ticket);
-    await this.writing;
+    // A write under way may hold an older text, and the one that follows it too: until nothing waits.
+    for (let round = 0; round < 5; round += 1) {
+      if (!this.policyOn()) return;
+      if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
+      this.reconcile();
+      await this.ending;
+      if (!this.policyOn() || this.list() === null) return;
+      const ticket = this.policy.begin(true);
+      if (ticket) this.run(ticket);
+      if (!this.writing) return;
+      await this.writing;
+    }
   }
   private run(ticket: RecoveryTicket): void {
     const writing: Promise<void> = this.write(ticket).finally(() => {
@@ -357,8 +365,6 @@ export class RecoveryWriter {
     if (this.exiting || !this.status) return;
     const found = await this.host.status().catch(() => null);
     if (!found || this.exiting) return;
-    // A new epoch: turned off and on again meanwhile, so what this tab had stored is gone.
-    if (found.epoch !== this.status.epoch) this.policy.disable();
     if (!this.policyOn() || !found.enabled || found.state !== "ready" || found.epoch !== this.status.epoch) { this.apply(found); return; }
     const status = this.undecided(found);
     this.status = status;
@@ -392,6 +398,8 @@ export class RecoveryWriter {
   }
 
   private apply(found: RecoveryStatus): void {
+    // Turned off and on again in another tab, perhaps unseen: what this tab had stored is gone, so it starts over.
+    if (this.host.discard && this.status && found.epoch !== this.status.epoch) this.policy.disable();
     const status = this.undecided(found);
     this.status = status;
     this.unreadable = status.unreadable ?? [];
@@ -409,6 +417,8 @@ export class RecoveryWriter {
       return;
     }
     if (status.state !== "ready") {
+      this.cancelTimers();
+      this.setOffers([], 0); // Neither Restore nor Discard could be carried out: Retry shows them again.
       this.setCondition({ kind: "paused", reason: status.state === "locked" ? "locked" : "unavailable" });
       return;
     }
@@ -419,6 +429,7 @@ export class RecoveryWriter {
       this.seen.clear();
       for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
     }
+    this.policy.resume();
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
     // The size of an unreadable copy is unknown here; the host counts it against the limits.
     this.policy.discovered([...status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })),
@@ -442,16 +453,27 @@ export class RecoveryWriter {
       if (before && before.dirty === doc.dirty && (before.text === doc.text)) continue;
       this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
       if (!before && !doc.dirty) continue;
+      if (!doc.dirty) this.ended(doc.key);
       this.policy.changed(doc.key, { dirty: doc.dirty, bytes: doc.dirty ? utf8Length(doc.text) : 0 });
     }
     for (const key of [...this.seen.keys()]) {
       if (keys.has(key)) continue;
       this.seen.delete(key);
       this.savedTexts.delete(key);
+      this.ended(key);
       this.policy.closed(key);
     }
     this.maybeNotice(open);
     this.decide();
+  }
+
+  /**
+   * Saved or closed: the browser deletes its copy at once, so neither a reload nor text over the limit brings it
+   * back. The next generation leaves it out as well, here and on Windows.
+   */
+  private ended(key: string): void {
+    const id = this.policy.recoveryIdOf(key);
+    if (id && this.host.discard) this.ending = Promise.all([this.ending, this.host.discard([id], false).catch(() => false)]);
   }
 
   private maybeNotice(open: readonly RecoveryDocument[]): void {
@@ -461,8 +483,9 @@ export class RecoveryWriter {
   }
 
   private decide(): void {
-    if (this.exiting) return; // only the final generation is written from now on
     if (this.decideTimer !== null) { this.clearTimer(this.decideTimer); this.decideTimer = null; }
+    // Off or not available: nothing is written until that changes. Closing: only the final generation is.
+    if (!this.policyOn()) return;
     const decision = this.policy.next();
     switch (decision.kind) {
       case "due": {
@@ -527,7 +550,8 @@ export class RecoveryWriter {
     }
     if (verdict !== "committed") return;
     if (committed.outcome === "published") {
-      if (this.condition.kind === "paused") this.setCondition({ kind: "on" });
+      // Not when a status asked meanwhile says it is unavailable: that pause ends with Retry.
+      if (this.condition.kind === "paused" && this.policyOn()) this.setCondition({ kind: "on" });
       return;
     }
     if (committed.outcome === "stale" && this.host.onChange) return this.overtaken(ticket, false);

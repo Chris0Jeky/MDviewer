@@ -189,6 +189,16 @@ test("Discard during a Restore that is still reading deletes the copy", async ({
   expect(await raw(page)).toMatchObject({ copies: [], texts: [] });
 });
 
+test("a tab can delete one of its own copies at once, and not one of another open tab", async ({ context }) => {
+  const one = await tab(context);
+  const two = await tab(context);
+  expect(await write(one.page, [["saved", "saved"], ["open", "open"]])).toBe("published");
+  await discard(two.page, "saved", "open");
+  expect((await raw(two.page)).texts.sort()).toEqual(["open", "saved"]);
+  expect(await discard(one.page, "saved")).toBe(true);
+  expect((await raw(one.page)).texts).toEqual(["open"]);
+});
+
 test("a tab that opens while another turns recovery off sees it off", async ({ context }) => {
   const one = await tab(context);
   expect(await write(one.page, [["one", "text"]])).toBe("published");
@@ -199,6 +209,24 @@ test("a tab that opens while another turns recovery off sees it off", async ({ c
     new Promise(resolve => setTimeout(resolve, 600)).then(() => one.page.evaluate(() => window.host.set(false))),
   ]);
   expect(status).toMatchObject({ enabled: false, state: "off" });
+});
+
+test("a Turn off that could not be stored holds in its tab, also when a look was under way", async ({ context }) => {
+  const other = await tab(context);
+  expect(await write(other.page, [["other", "text"]])).toBe("published");
+  const { page } = await tab(context);
+  const result = await page.evaluate(async () => {
+    const looking = window.host.status(); // Waits a moment for the other tab's lock.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const clear = IDBObjectStore.prototype.clear;
+    IDBObjectStore.prototype.clear = () => { throw new Error("no"); };
+    const set = await window.host.set(false);
+    IDBObjectStore.prototype.clear = clear;
+    const looked = await looking;
+    const staged = await window.host.stage(looked.epoch, [{ id: "new", name: "new.md", snapshotMs: Date.now(), text: "new" }], []);
+    return { set: set.state, looked: looked.enabled, staged: staged.outcome };
+  });
+  expect(result).toEqual({ set: "deletion-failed", looked: false, staged: "refused" });
 });
 
 test("all tabs together stay under the limit, and a copy that is replaced does not count twice", async ({ context }) => {
@@ -238,6 +266,21 @@ test("a tab that slept renews its copies within a minute", async ({ context }) =
   await page.clock.setSystemTime(before + 6 * DAY);
   await page.clock.runFor(61_000);
   await expect.poll(kept).toBeGreaterThan(before + 5 * DAY);
+});
+
+test("a copy that expires while it is offered is erased, and the tab that offers it hears of it", async ({ context }) => {
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "text"]])).toBe("published");
+  await gone.page.close();
+  const page = await emptyPage(context);
+  await page.clock.install();
+  expect(ids(await start(page))).toEqual(["left"]);
+  const changes = await page.evaluate(() => window.changes);
+  await page.clock.setSystemTime(Date.now() + 8 * DAY);
+  await page.clock.runFor(61_000);
+  await expect.poll(async () => (await raw(page)).texts).toEqual([]);
+  await expect.poll(() => page.evaluate(() => window.changes)).toBeGreaterThan(changes);
+  expect(ids(await page.evaluate(() => window.host.status()))).toEqual([]);
 });
 
 for (const what of ["the database", "the locks", "a transaction"] as const) {

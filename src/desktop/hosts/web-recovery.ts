@@ -240,6 +240,7 @@ export function createWebRecovery(): RecoveryHost {
       if (readSettings(await done(settings.get(SETTINGS_KEY))).turns !== found.settings.turns) return null;
       const entries: RecoveryEntryMeta[] = [];
       let unreadable = 0;
+      let expired = false;
       for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
         // Decided on in another tab since, unless this tab read it for a Restore meanwhile.
@@ -255,26 +256,31 @@ export function createWebRecovery(): RecoveryHost {
         if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
           copies.delete(raw.id);
           texts.delete(raw.id);
+          expired = true;
           continue;
         }
         // The clock was ahead when this was kept: count from today, or it would never expire.
         if (raw.keptMs > at) copies.put({ ...raw, keptMs: at });
-        entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: Math.min(raw.snapshotMs, at) });
+        entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: raw.snapshotMs });
         now.set(raw.id, raw.owner);
       }
-      return { entries, unreadable };
+      return { entries, unreadable, expired };
     });
     if (!looked) return look(); // Turned off or on meanwhile.
     offered = now;
     damaged += looked.unreadable;
+    if (looked.expired) tell(); // Another tab may be offering it.
     return { ...report("ready", found.settings), entries: looked.entries, damaged };
   }
 
   async function status(): Promise<RecoveryStatus> {
     staged = null;
-    if (offHere) return report("off", { off, noticeSeen: true, turns: 0 }, false);
     try {
-      return await look();
+      if (!offHere) {
+        const found = await look();
+        if (!offHere) return found;
+      }
+      return report("deletion-failed", { off: true, noticeSeen: true, turns: 0 }, false);
     } catch {
       // No storage, no locks, or a newer MDviewer's format: nothing is written, and editing goes on.
       return report("unavailable", { off, noticeSeen: true, turns: 0 }, false);
@@ -283,23 +289,27 @@ export function createWebRecovery(): RecoveryHost {
 
   /** Keep this tab's copies from ageing, and delete the ones that expired while it was open. */
   async function keepAlive(): Promise<void> {
-    if (off) return;
+    if (off || offHere) return;
     try {
       const live = await liveOwners();
       const at = Date.now();
-      await inOne("readwrite", async ({ copies, texts }) => {
+      const expired = await inOne("readwrite", async ({ copies, texts }) => {
+        let any = false;
         for (const raw of await done(copies.getAll()) as unknown[]) {
           if (!validCopy(raw)) continue;
           if (raw.owner === owner) copies.put({ ...raw, keptMs: at });
-          else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); }
+          else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); any = true; }
         }
+        return any;
       });
+      if (expired) { tell(); heard(); } // This tab may be offering it too.
     } catch { /* The next time, or the next start, tries again. */ }
   }
 
   // Other tabs hear that the setting changed or a copy was decided on; no text or name is sent.
   const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(RECOVERY_DB);
-  if (channel) channel.onmessage = () => { for (const listener of listeners) listener(); };
+  const heard = (): void => { for (const listener of listeners) listener(); };
+  if (channel) channel.onmessage = heard;
   const tell = (): void => { channel?.postMessage("changed"); };
 
   return {
@@ -340,7 +350,7 @@ export function createWebRecovery(): RecoveryHost {
     },
 
     async stage(forEpoch, documents, carried) {
-      if (off) return { outcome: "refused", code: "off" };
+      if (off || offHere) return { outcome: "refused", code: "off" };
       if (forEpoch !== epoch) return { outcome: "refused", code: "stale" };
       nextStage += 1;
       const next: Staged = { id: nextStage, documents, sizes: documents.map(doc => utf8Length(doc.text)), carried: new Set(carried) };
@@ -372,7 +382,7 @@ export function createWebRecovery(): RecoveryHost {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
           const now = readSettings(await done(settings.get(SETTINGS_KEY)));
-          if (forEpoch !== epoch || now.off || now.turns !== turns) return false;
+          if (forEpoch !== epoch || offHere || now.off || now.turns !== turns) return false;
           const records = await done(copies.getAll()) as unknown[];
           if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
           const at = Date.now();
@@ -394,23 +404,23 @@ export function createWebRecovery(): RecoveryHost {
       return { outcome: "published", leftovers: 0 };
     },
 
-    /** Only a copy that still has the owner it was offered with, or that a Restore of this tab was just reading: one that
-     * another tab restored since is that tab's. */
+    /** This tab's own copy, or one that still has the owner it was offered with: one that another tab restored since is
+     * that tab's. */
     async discard(ids, broken) {
       if (broken) damaged = 0;
-      const wanted = ids.flatMap(id => { const from = offered.get(id); return from === undefined ? [] : [{ id, from }]; });
+      const told = offered;
       try {
         await inOne("readwrite", async ({ copies, texts }) => {
-          for (const { id, from } of wanted) {
+          for (const id of ids) {
             const now = (await done(copies.get(id)) as Partial<Copy> | undefined)?.owner;
-            if (now === from || now === owner) { copies.delete(id); texts.delete(id); }
+            if (now !== undefined && (now === told.get(id) || now === owner)) { copies.delete(id); texts.delete(id); }
           }
         });
       } catch {
         return false;
       }
-      for (const { id } of wanted) offer(id, null);
-      tell();
+      for (const id of ids) { offer(id, null); written.delete(id); }
+      if (ids.some(id => told.has(id))) tell();
       return true;
     },
 

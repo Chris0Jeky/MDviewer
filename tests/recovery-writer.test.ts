@@ -677,6 +677,117 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old"]]);
     });
 
+    it("saving or closing a document deletes its copy at once, also while the rest is over the limit", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.open.docs = [{ ...mine, dirty: false }, { ...mine, key: "k2", text: "x".repeat(25_000_001) }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(t.store.discards).toEqual([["mine"]]);
+    });
+
+    it("a Turn off from the notice that could not be stored leaves the notice for the next visit", async () => {
+      const t = setupTabs({ noticeSeen: false }, [mine]);
+      await t.writer.start();
+      t.host.status.persisted = false;
+      await t.writer.answerNotice(true);
+      expect(t.host.sets).toEqual([false]);
+      expect(t.host.noticeAnswers).toBe(0);
+    });
+
+    it("flush waits until a closed document's copy is deleted", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      let deleted = false;
+      t.store.discard = () => new Promise(resolve => { setTimeout(() => { deleted = true; resolve(true); }, 50); });
+      t.open.docs = [];
+      const flushed = t.writer.flush();
+      await vi.advanceTimersByTimeAsync(60);
+      await flushed;
+      expect(deleted).toBe(true);
+    });
+
+    it("an unavailable status while a write is waiting or under way stays a pause, and Retry writes the rest", async () => {
+      const t = setupTabs({}, [mine]);
+      let release = (): void => {};
+      t.store.beforeCommit = () => new Promise(resolve => { release = resolve; });
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.status.state = "unavailable";
+      await t.changed();
+      release();
+      t.store.beforeCommit = async () => undefined;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.open.docs = [{ ...mine, text: "newest" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents[0]?.text).toBe("newest");
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("offers are not shown while the storage does not answer, and come back with Retry", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.host.status.state = "unavailable";
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+    });
+
+    it("flush writes nothing once the storage is unavailable", async () => {
+      const t = setupTabs({}, [mine, { ...mine, key: "k2", text: "to close" }]);
+      await t.writer.start();
+      await t.writer.flush();
+      const written = t.host.published.length;
+      let release = (): void => {};
+      t.store.discard = () => new Promise(resolve => { release = () => { resolve(true); }; });
+      t.open.docs = [{ ...mine, text: "edited" }];
+      const flushed = t.writer.flush();
+      t.host.status.state = "unavailable";
+      await t.changed();
+      release();
+      await flushed;
+      expect(t.host.published).toHaveLength(written);
+    });
+
+    it("one Retry is enough after a failed write and an unavailable status", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      t.store.beforeCommit = async () => { throw new Error("full"); };
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+      t.host.status.state = "unavailable";
+      await t.changed();
+      t.store.beforeCommit = async () => undefined;
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("turned off and on again elsewhere during a pause: Retry writes what is unsaved again", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const written = t.host.published.length;
+      t.host.status.state = "unavailable";
+      await t.changed();
+      Object.assign(t.host.status, { state: "ready", epoch: t.host.status.epoch + 1 });
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.host.published).toHaveLength(written + 1);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+    });
+
     it("text typed while the storage did not answer is written after Retry", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();
