@@ -195,7 +195,7 @@ Rows 1 to 5 and 7 also run on every PR against the real app on a hosted Windows 
 | # | Step | Strongest check | Coverage | Latest result |
 | --- | --- | --- | --- | --- |
 | 1 | First unsaved edit after install: the one-time notice shows the owner's sentence, never takes focus; OK keeps recovery on | `desktop-crash-recovery.mjs` (`crash-restore-discard`) | covered | not run |
-| 2 | Type in a new note and an invented `.md`, wait 2 s, end the process in Task Manager, relaunch: **Recovered work** lists both with name, time and size | `desktop-crash-recovery.mjs` (`crash-restore-discard`) | covered | not run |
+| 2 | Type in a new note and an invented `.md`, wait 2 s, end the process in Task Manager, relaunch: **Recovered work** lists both with name, time and size | `desktop-crash-recovery.mjs` (`crash-restore-discard`); time and size in `recovered-work.spec.ts` | covered | not run |
 | 3 | Restore one: it opens as `name (recovered).md`, unsaved and unbound, with the exact text (include `café`; a CRLF file comes back with LF lines); Save As writes it | `desktop-crash-recovery.mjs`, `recovered-work.spec.ts` | partial (no real Save As dialog) | not run |
 | 4 | Discard the other, crash again, relaunch: only the restored one's latest text is offered; Discard all clears it | `desktop-crash-recovery.mjs` (Discard), writer unit tests (Discard all) | covered | not run |
 | 5 | Turn recovery off in More: the `recovery` folder beside `library.json` is gone; relaunch: no panel | `desktop-crash-recovery.mjs` (`turn-off`) | covered | not run |

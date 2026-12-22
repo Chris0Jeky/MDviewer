@@ -43,13 +43,18 @@ function throwAwayAppData() {
   if (process.platform !== "win32") { console.error("Windows only."); process.exit(5); }
   const guard = join(import.meta.dirname, "qa", "qa-account.ps1").replaceAll("'", "''");
   const account = JSON.parse(powershell(`$ErrorActionPreference = 'Stop'; . '${guard}'; `
-    + "@{ qa = (Test-QaAccount); data = (Get-QaAppDataPath) } | ConvertTo-Json -Compress"));
+    + "@{ qa = (Test-QaAccount); data = (Get-QaAppDataPath); link = (Get-QaReparsePoint (Join-Path (Get-QaAppDataPath) 'recovery')) } | ConvertTo-Json -Compress"));
   // The token's user name (GetUserNameW), not %USERNAME%. WDAGUtilityAccount is disabled outside Windows Sandbox.
   const user = userInfo().username;
   const allowed = account.qa === true || user === "WDAGUtilityAccount"
     || (user === "runneradmin" && process.env.GITHUB_ACTIONS === "true");
   if (!allowed || !account.data) {
     console.error(`NOT_A_THROW_AWAY_ACCOUNT: ${user}. Nothing was launched or deleted.`);
+    process.exit(5);
+  }
+  // A junction on the way to the folder would lead the deletions into another account's data.
+  if (account.link) {
+    console.error(`LINKED_APP_DATA: ${account.link}. Nothing was launched or deleted.`);
     process.exit(5);
   }
   return account.data;
@@ -151,6 +156,9 @@ function setPolicy(args) {
       : ["add", POLICY, "/v", "mdviewer.exe", "/d", args, "/f"], { stdio: "ignore" });
   } catch { /* Not elevated: the environment variable is honoured instead. */ }
 }
+// However this script ends (a kill apart), no later start of the app gets a debugging port.
+process.on("exit", () => setPolicy(null));
+for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
 let current = null;
 async function launch(...documents) {
@@ -582,7 +590,6 @@ for (const name of chosen) {
   metrics.scenarios.push(result);
   console.log(`${result.status === "passed" ? "PASS" : "FAIL"} ${name} (${result.ms} ms)${result.error ? `: ${result.error}` : ""}`);
 }
-setPolicy(null);
 try { clearState(); } catch (error) { failed += 1; console.error(`Cleanup: ${error.message}`); }
 rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 writeFileSync(join(out, "results.json"), `${JSON.stringify(metrics, null, 2)}\n`);

@@ -18,6 +18,8 @@ try {
     $throwAway = (Test-QaAccount) -or $user -eq 'WDAGUtilityAccount' -or ($user -eq 'runneradmin' -and $env:GITHUB_ACTIONS -eq 'true')
 } catch { $throwAway = $false }
 if (-not $throwAway) { "NOT_A_THROW_AWAY_ACCOUNT: nothing was installed or deleted."; exit 5 }
+# A junction on the way to the folder would lead the deletions into another account's data.
+if (Get-QaReparsePoint (Join-Path (Get-QaAppDataPath) 'recovery')) { 'LINKED_APP_DATA: nothing was installed or deleted.'; exit 5 }
 
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -50,7 +52,7 @@ $installed = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'M
 $copy = Join-Path $recovery ('p-' + ('a' * 32) + '.bin')
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
 
-function Assert-That([bool]$Condition, [string]$What) { if (-not $Condition) { "CHECK_FAILED: $What"; exit 1 } }
+function Assert-That([bool]$Condition, [string]$What) { if (-not $Condition) { [Console]::Out.WriteLine("CHECK_FAILED: $What"); exit 1 } }
 function Get-Copies { return @(Get-ChildItem -LiteralPath $recovery -Force -ErrorAction SilentlyContinue | ForEach-Object Name) }
 function Reset-Copies {
     [void][IO.Directory]::CreateDirectory($recovery)
@@ -108,8 +110,24 @@ Assert-That ($shown.Count -eq 1 -and -not (Test-Path -LiteralPath $recovery)) "Y
 Assert-That (Test-Path -LiteralPath $library) 'Yes deletes only the recovery folder'
 Remove-Item -LiteralPath $library -Force
 
+Install-App; Reset-Copies
+$other = Join-Path $recovery 'p-notes.bin'
+[IO.File]::WriteAllText($other, 'not one of our names')
+$shown = Uninstall-App @() $ButtonYes
+Assert-That ((Get-Copies) -join ',' -eq 'p-notes.bin' -and $shown.Count -eq 2) "Yes deletes only the app's own names and says what is left ($($shown -join ' | '); $(Get-Copies))"
+Remove-Item -LiteralPath $other -Force; Remove-Item -LiteralPath $recovery -Force
+
+# A folder that leads elsewhere: nothing behind the link is deleted.
+Install-App; Reset-Copies
+$real = Join-Path $data 'elsewhere'
+Move-Item -LiteralPath $recovery -Destination $real
+[void](New-Item -ItemType Junction -Path $recovery -Target $real)
+$shown = Uninstall-App @() $ButtonYes
+Assert-That ((Get-ChildItem -LiteralPath $real -Force).Count -eq 3 -and $shown.Count -eq 2) "Yes deletes nothing through a link ($($shown -join ' | '))"
+[IO.Directory]::Delete($recovery); Remove-Item -LiteralPath $real -Recurse -Force
+
 Install-App
 $shown = Uninstall-App @() $ButtonYes
 Assert-That ($shown.Count -eq 0) "nothing is asked without copies ($($shown -join ' | '))"
-'PASSED: silent keeps, No keeps, Yes deletes only the recovery copies, nothing asked without copies'
+'PASSED: silent keeps, No keeps, Yes deletes only our copies and nothing through a link, nothing asked without copies'
 exit 0

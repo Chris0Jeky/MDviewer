@@ -57,6 +57,10 @@ describe("Windows QA scripts", () => {
     // The token's user name and the known folder, never variables a process on the owner's account could set.
     expect(script).toContain("userInfo().username");
     expect(script).not.toMatch(/env\.(USERPROFILE|USERNAME|LOCALAPPDATA)\b/);
+    // The refusal really ends the script, and so does a link on the way to the folder.
+    expect(script).toMatch(/if \(!allowed \|\| !account\.data\) \{\s+console\.error\([^\n]+\);\s+process\.exit\(5\);\s+\}/);
+    expect(script).toContain("Get-QaReparsePoint (Join-Path (Get-QaAppDataPath) 'recovery')");
+    expect(script).toMatch(/if \(account\.link\) \{\s+console\.error\([^\n]+\);\s+process\.exit\(5\);\s+\}/);
     const guard = script.indexOf("const appData = throwAwayAppData();");
     expect(guard).toBeGreaterThan(0);
     for (const use of ["rmSync(", "writeFileSync(", "spawn(exe"]) expect(script.indexOf(use), use).toBeGreaterThan(guard);
@@ -66,7 +70,9 @@ describe("Windows QA scripts", () => {
     const script = code(readFileSync(join(__dirname, "..", "scripts", "test-desktop-uninstall.ps1"), "utf8"));
     expect(script).toContain("[Environment]::UserName");
     expect(script).not.toMatch(/\$env:(USERPROFILE|USERNAME|LOCALAPPDATA)\b/i);
-    const guard = script.indexOf("if (-not $throwAway)");
+    expect(script).toMatch(/^if \(-not \$throwAway\) \{ [^\n]*; exit 5 \}$/m);
+    expect(script).toMatch(/^if \(Get-QaReparsePoint \(Join-Path \(Get-QaAppDataPath\) 'recovery'\)\) \{ [^\n]*; exit 5 \}$/m);
+    const guard = script.indexOf("if (Get-QaReparsePoint");
     expect(guard).toBeGreaterThan(script.indexOf("catch { $throwAway = $false }"));
     for (const use of ["Start-Process", "WriteAllText", "Remove-Item"]) expect(script.indexOf(use), use).toBeGreaterThan(guard);
   });

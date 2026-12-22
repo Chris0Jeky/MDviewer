@@ -117,7 +117,7 @@ keeps it on unless the user turned it off (owner decision 1).
 
 Validate schema version, names, entry count, lengths, checksums and aggregate sizes
 before allocating or importing content. Read with fixed bounds even when a manifest
-lies. Unknown versions or corruption produce a recoverable notice; do not execute
+lies. A file the system will not open now is not corruption: recovery pauses and nothing is removed. Unknown versions or corruption produce a recoverable notice; do not execute
 HTML, open remote resources or follow embedded paths during discovery. Render only
 after explicit Restore through the existing sanitization pipeline. Reject tokens
 from another process, revoked epoch or arbitrary renderer-supplied filename.
@@ -161,12 +161,12 @@ Sandbox, and refuses any account that is not throw-away. Nothing was run on the 
 | --- | --- |
 | Crash, restore, discard | Exact Unicode bytes, the original file untouched, a second crash while the restored copy is open, discarded text never offered again, the one-time notice |
 | Clean exit | This run's copies are gone; an undecided one from an earlier crash is unchanged |
-| Turn off, and a crash in the middle of turning off | The folder is gone and stays gone, also after a restart |
+| Turn off, and a turn-off that was cut short | The folder is gone and stays gone, also after a restart. The interruption is set up on disk between two runs, not by a kill |
 | Page reload | The text is offered back |
 | Seven crashes while 16 MB is being written | The earlier copy stands, no partial generation is offered, copies keep working afterwards |
 | Folder held by another process; damaged and missing copies | A visible pause and a working Retry; good copies are offered, damaged ones counted |
 | Full disk | The earlier generation stands, the editor keeps its text, Retry works once there is room (full `C:` in Sandbox, full 64 MB volume in the workflow) |
-| Uninstall with the real installer | Silent keeps, No keeps, Yes deletes only the copies, no question without copies |
+| Uninstall with the real installer | Silent keeps, No keeps, Yes deletes only the app's own files and nothing through a linked folder, no question without copies |
 
 R5 found and fixed three defects, each with a test. The tests for the first and third were also run against the old
 code and failed there; the second was measured before and after.
@@ -176,6 +176,9 @@ code and failed there; the second was measured before and after.
 2. **Unchanged copies were written again each time.** Editing 10 kB beside an undecided 20 MB copy wrote 180 MB
    in 9 snapshots. It now writes 0.1 MB.
 3. **The wrong reason was shown.** A refused copy said "could not be written" in place of the host's reason.
+
+The review found a fourth: **a copy another program was holding counted as damaged**, so the next write left it
+out and deleted it. The app now tries for half a second, then pauses and keeps every file until Retry.
 
 ### Cost while editing
 
