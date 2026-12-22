@@ -198,7 +198,12 @@ fn settle(
             return ("deletion-failed", Vec::new(), 0, Vec::new());
         }
         flags.deleting = false;
-        persist(*flags);
+        if !persist(*flags) && !flags.off {
+            // Still marked as unfinished on disk: the next start would delete the copies made now.
+            flags.deleting = true;
+            persist(*flags);
+            return ("deletion-failed", Vec::new(), 0, Vec::new());
+        }
     }
     if flags.off {
         inner.lock = None;
@@ -430,9 +435,13 @@ pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, St
 pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<RecoveryStatus, String> {
     blocking(app, move |app| {
         let dir = recovery_dir(app);
-        recovery_flags_known(app); // so a Turn off that was cut short is not forgotten by turning on
+        let known = recovery_flags_known(app);
         with_slot(app, |inner| {
             let mut flags = read_flags(app);
+            if enabled && !known {
+                // A Turn off that was cut short must not be forgotten: pause until the file says.
+                return status_of(None, inner, &mut flags, false, &mut |_| false);
+            }
             set_enabled(dir.as_deref(), inner, &mut flags, enabled, &mut |flags| {
                 write_flags(app, flags)
             })
@@ -859,6 +868,24 @@ mod tests {
         let status = world.set(true);
         assert_eq!(status.state, "ready");
         assert!(status.entries.is_empty());
+    }
+
+    /// Otherwise the next start would delete the copies made after turning it on again.
+    #[test]
+    fn a_finished_deletion_that_cannot_be_stored_admits_nothing() {
+        let mut world = World::new();
+        world.flags.deleting = true;
+        let status = status_of(
+            Some(&world.dir),
+            &mut world.inner,
+            &mut world.flags,
+            true,
+            &mut |_| false,
+        );
+        assert_eq!(status.state, "deletion-failed");
+        let refused = StageResult::Refused { code: "off" };
+        assert_eq!(world.stage(&[doc("a", "x")], &[]), refused);
+        assert_eq!(world.status().state, "ready");
     }
 
     #[test]

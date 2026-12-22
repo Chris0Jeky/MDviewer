@@ -295,18 +295,22 @@ fn a_manifest_that_was_moved_away_costs_no_payload() {
 
 /// A backup can also put an older manifest back, or move a payload away for a moment.
 #[test]
-fn a_carried_copy_an_older_manifest_does_not_name_is_not_collected() {
+fn an_older_manifest_put_back_costs_no_payload() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     let (old, away) = (dir.join("old"), dir.join("away"));
-    write_generation(&lock, &[entry("b", "b.md", b"first")]).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"first")]).unwrap();
     fs::copy(dir.join(MANIFEST), &old).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     fs::rename(dir.join(MANIFEST), &away).unwrap();
     fs::rename(&old, dir.join(MANIFEST)).unwrap();
     let carried = ["a".to_owned()];
-    let refused = stage(&lock, &[entry("c", "c.md", b"new")], &carried);
-    assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    for carried in [&carried[..], &[]] {
+        let refused = stage(&lock, &[entry("c", "c.md", b"new")], carried);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    }
+    collect_unpublished(&lock);
+    assert!(collect_garbage(&lock).is_empty());
     fs::rename(&away, dir.join(MANIFEST)).unwrap();
     assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"kept");
 
