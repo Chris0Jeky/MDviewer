@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { test, expect, documentTabs, moreMenu, readFile, readyReader, writeFile } from "../desktop-e2e/helpers";
 
+/** A copy waits five seconds after the one before it, which is as long as `expect.poll` waits by default. */
+const eventually = expect.configure({ timeout: 15_000 }).poll;
+
 /** Copies of unsaved text in the web shell (#197, docs/design/WEB_RECOVERY.md), in Chromium and Firefox. */
 const panel = (page: Page) => page.locator(".recovered-work");
 const notice = (page: Page) => page.locator(".recovery-notice");
@@ -41,7 +44,7 @@ test("an edit survives a reload, opens beside the file, and Save ends its copy",
   await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
   await expect(notice(page)).toContainText("in this browser");
   await notice(page).getByRole("button", { name: "OK" }).click();
-  await expect.poll(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
   await reload(page);
   await expect(panel(page)).toContainText("notes.md");
   await panel(page).getByRole("button", { name: "Restore notes.md" }).click();
@@ -59,14 +62,14 @@ test("an edit survives a reload, opens beside the file, and Save ends its copy",
     await page.keyboard.press("Control+s");
     await download;
   }
-  await expect.poll(() => texts(page), { timeout: 15_000 }).toEqual([]);
+  await eventually(() => texts(page), { timeout: 15_000 }).toEqual([]);
 });
 
 test("More holds the off switch, which deletes the copies and stays off", async ({ page }) => {
   await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
-  await expect.poll(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
   await moreMenu(page, "Turn off and delete copies of unsaved text");
-  await expect.poll(() => texts(page)).toEqual([]);
+  await eventually(() => texts(page)).toEqual([]);
   await expect(notice(page)).toBeHidden();
   await input(page).focus();
   await page.keyboard.insertText(" More.");
@@ -86,13 +89,13 @@ test("a second window is offered only what a closed one left behind", async ({ p
   await other.locator("html[data-shell='ready']").waitFor();
   await other.keyboard.press("Control+n");
   await other.locator("#reader-edit #editor-input").fill("# Other window");
-  await expect.poll(() => texts(page)).toEqual(["# Other window"]);
+  await eventually(() => texts(page)).toEqual(["# Other window"]);
   // Its tab is still open: nothing to offer.
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
   await page.bringToFront();
   await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
-  await expect.poll(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped.", "# Other window"]);
+  await eventually(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped.", "# Other window"]);
   await expect(panel(page)).toBeHidden();
   await other.close({ runBeforeUnload: false });
   await reload(page);

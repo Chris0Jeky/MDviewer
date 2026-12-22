@@ -112,6 +112,20 @@ test("a tab that was just closed is gone at once: its copies are offered to the 
   }
 });
 
+for (const what of ["the database", "the locks", "a transaction"] as const) {
+  test(`${what} never answering pauses recovery instead of waiting for ever`, async ({ context }) => {
+    test.slow();
+    const page = await emptyPage(context);
+    await page.evaluate(what => {
+      const never = () => new Promise<never>(() => undefined);
+      if (what === "the database") indexedDB.open = () => ({}) as IDBOpenDBRequest;
+      else if (what === "the locks") navigator.locks.query = never;
+      else IDBObjectStore.prototype.getAll = () => ({}) as IDBRequest<unknown[]>;
+    }, what);
+    expect(await start(page)).toMatchObject({ state: "unavailable", entries: [] });
+  });
+}
+
 test("two tabs with the same file keep their own copies, and only one can restore each", async ({ context }) => {
   const one = await tab(context);
   const two = await tab(context);

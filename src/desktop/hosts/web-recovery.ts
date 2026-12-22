@@ -29,6 +29,10 @@ export const RECOVERY_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 const KEEP_ALIVE_MS = 60 * 60 * 1000;
 /** A reloaded page can start before the browser has released the lock of the page it replaces. */
 const HANDOVER_MS = 1_500;
+/** Right after a browser crash its storage may never answer at all: then recovery pauses and says so. */
+const ANSWER_MS = 10_000;
+/** The same for a whole change, which can hold 25 MB. */
+const CHANGE_MS = 30_000;
 /** All tabs together, as the Windows folder. */
 const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 
@@ -67,6 +71,14 @@ const done = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, re
   request.onerror = () => reject(request.error ?? new Error("The recovery copies could not be read."));
 });
 
+/** `work`, or an error when it takes longer than `ms`; `late` then ends it. */
+function within<T>(ms: number, work: Promise<T>, late: () => void = () => undefined): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { late(); reject(new Error("The browser's storage does not answer.")); }, ms);
+    work.then(resolve, reject).finally(() => { clearTimeout(timer); });
+  });
+}
+
 export function createWebRecovery(): RecoveryHost {
   const owner = randomId();
   let opening: Promise<IDBDatabase> | null = null;
@@ -88,7 +100,8 @@ export function createWebRecovery(): RecoveryHost {
 
   function open(): Promise<IDBDatabase> {
     if (opening) return opening;
-    const attempt = new Promise<IDBDatabase>((resolve, reject) => {
+    let tooLate = false;
+    const attempt = within(ANSWER_MS, new Promise<IDBDatabase>((resolve, reject) => {
       // Reading the property throws where the browser blocks storage.
       const request = indexedDB.open(RECOVERY_DB, DB_VERSION);
       request.onupgradeneeded = () => {
@@ -98,6 +111,7 @@ export function createWebRecovery(): RecoveryHost {
       };
       request.onsuccess = () => {
         const db = request.result;
+        if (tooLate) { db.close(); return; }
         const forget = (): void => { if (opening === attempt) opening = null; };
         // A newer MDviewer in another tab changes the format: let it, and pause here.
         db.onversionchange = () => { db.close(); forget(); };
@@ -106,7 +120,7 @@ export function createWebRecovery(): RecoveryHost {
       };
       request.onerror = () => reject(request.error ?? new Error("The recovery copies could not be opened."));
       request.onblocked = () => reject(new Error("The recovery copies are held by another tab."));
-    });
+    }), () => { tooLate = true; });
     opening = attempt;
     attempt.catch(() => { if (opening === attempt) opening = null; });
     return attempt;
@@ -121,22 +135,25 @@ export function createWebRecovery(): RecoveryHost {
       tx.onabort = () => reject(tx.error ?? new Error("The recovery copies could not be changed."));
     });
     finished.catch(() => undefined); // Reported below, after `act`.
-    let result: T;
-    try {
-      result = await act({ copies: tx.objectStore(COPIES), texts: tx.objectStore(TEXTS), settings: tx.objectStore(SETTINGS) });
-    } catch (error) {
-      try { tx.abort(); } catch { /* It ended by itself. */ }
-      throw error;
-    }
-    await finished;
-    return result;
+    const stop = (): void => { try { tx.abort(); } catch { /* It ended by itself. */ } };
+    return within(CHANGE_MS, (async () => {
+      let result: T;
+      try {
+        result = await act({ copies: tx.objectStore(COPIES), texts: tx.objectStore(TEXTS), settings: tx.objectStore(SETTINGS) });
+      } catch (error) {
+        stop();
+        throw error;
+      }
+      await finished;
+      return result;
+    })(), stop);
   }
 
   /** Hold this tab's lock until the page goes away. Resolves once it is held. */
   function announce(): Promise<void> {
     if (present) return present;
     const attempt = new Promise<void>((resolve, reject) => {
-      navigator.locks.request(LOCK_PREFIX + owner, () => {
+      navigator.locks.request(LOCK_PREFIX + owner, { signal: AbortSignal.timeout(ANSWER_MS) }, () => {
         resolve();
         setInterval(() => { void keepAlive(); }, KEEP_ALIVE_MS);
         return new Promise<void>(release => {
@@ -152,7 +169,7 @@ export function createWebRecovery(): RecoveryHost {
   }
 
   async function liveOwners(): Promise<Set<string>> {
-    const held = (await navigator.locks.query()).held ?? [];
+    const held = (await within(ANSWER_MS, navigator.locks.query())).held ?? [];
     return new Set(held.flatMap(lock => lock.name?.startsWith(LOCK_PREFIX) ? [lock.name.slice(LOCK_PREFIX.length)] : []));
   }
 

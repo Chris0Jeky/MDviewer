@@ -43,7 +43,8 @@ every five seconds. Browsers may delete a site's storage by themselves; a privat
 - **Versions.** Anything that changes the stored format raises the database version. An older MDviewer that is still open then
   cannot open the database: it pauses, says so, and never misreads or deletes what the newer one wrote. A damaged record is
   counted, never opened.
-- **Storage that is blocked, full or missing** pauses recovery with a message in the toolbar. Editing does not depend on it.
+- **Storage that is blocked, full, missing or does not answer** (10 seconds, 30 for a change) pauses recovery with a message
+  in the toolbar. Editing does not depend on it.
 - **Screens** (`src/desktop/recovery/ui.ts`): the notice and the **Recovered work** panel, shared with Windows, with the
   web's own words (`WEB_WORDS`).
 
