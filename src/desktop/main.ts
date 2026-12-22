@@ -23,7 +23,6 @@ import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
 import { patchDocument } from "./reader/patch";
-import { liveDelay } from "./reader/pace";
 import type { EditorController, SplitterController } from "./edit";
 import { mountSelectionCopy } from "./reader/copy";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
@@ -95,8 +94,6 @@ let renderChain: Promise<void> = Promise.resolve();
 let editor: EditorController | null = null;
 let editing = false;
 let editTimer: ReturnType<typeof setTimeout> | undefined;
-/** What the last live redraw of a document cost; the next one waits as long (`liveDelay`). */
-let liveCost: { id: string; ms: number } | null = null;
 let editSplitter: SplitterController | null = null;
 let textSize = 17;
 let nativeSaveBusy = false;
@@ -656,7 +653,6 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   // Mermaid's singleton is not re-entrant; serialize and skip obsolete renders.
   renderChain = renderChain.catch(() => undefined).then(async () => {
     if (current !== renderGeneration) return;
-    const startedAt = performance.now();
     const position = patching ? undefined : docs.reader.positions.get(doc.id)?.reader;
     const restore = (): void => {
       const previousBehavior = scroll.style.scrollBehavior;
@@ -703,7 +699,6 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // Diagrams change heights: re-clamp a saved offset unless the reader has scrolled since.
       else if (position && scroll.scrollTop === restoredTop) restore();
       content.setAttribute("aria-busy", "false");
-      if (patching) liveCost = { id: doc.id, ms: performance.now() - startedAt };
       renderedState = { id: doc.id, name: doc.name, text: renderedText, settings: renderedSettings, warnings: result.warnings };
       const parts = statusParts({ name: doc.name, path: doc.binding?.path, text: doc.text, dirty: doc.dirty, disk: doc.binding?.disk, format: view.data?.label });
       status.textContent = `${parts.where} · ${parts.size}`;
@@ -1085,8 +1080,7 @@ function editInput(text: string): void {
   syncDocuments();
   clearTimeout(editTimer);
   // The reader then follows the caret, now that the edited block exists.
-  editTimer = setTimeout(() => { editTimer = undefined; void render([], true).then(followCaret); },
-    liveDelay(liveCost?.id === doc.id ? liveCost.ms : 0));
+  editTimer = setTimeout(() => { editTimer = undefined; void render([], true).then(followCaret); }, 120);
 }
 
 /** Paint a pending edit now (before hiding Edit, saving or leaving for the workspace). */
