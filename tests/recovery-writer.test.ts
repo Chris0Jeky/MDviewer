@@ -237,6 +237,15 @@ describe("recovery writer (R3)", () => {
     expect(t.writer.current).toEqual({ kind: "on" });
   });
 
+  it.each(["capacity", "unknown-version"] as const)("keeps showing why the host refused (%s)", async code => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    t.host.stageResult = { outcome: "refused", code };
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.conditions.at(-1)).toEqual({ kind: "paused", reason: code });
+    expect(t.writer.current).toEqual({ kind: "paused", reason: code });
+  });
+
   it("is paused when another window holds the folder, and reports a failed deletion", async () => {
     const locked = setup({ state: "locked" }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
     await locked.writer.start();

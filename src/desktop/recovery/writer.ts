@@ -361,6 +361,9 @@ export class RecoveryWriter {
         this.decideTimer = this.setTimer(() => { this.decideTimer = null; this.decide(); }, Math.max(0, decision.at - this.now()));
         return;
       case "paused":
+        // The write that failed already said why (over a limit, a newer build's folder): the policy
+        // only knows that it failed, and must not replace that reason with a vaguer one.
+        if (decision.reason === "write-failed" && this.condition.kind === "paused") return;
         this.setCondition({ kind: "paused", reason: decision.reason });
         return;
       default:
