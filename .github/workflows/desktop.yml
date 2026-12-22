@@ -105,6 +105,19 @@ jobs:
       - name: Test native file, URL and export policies
         working-directory: src-tauri
         run: cargo test --release --locked
+      - name: Test crash recovery on a really full volume
+        shell: pwsh
+        run: |
+          $disk = Join-Path $env:RUNNER_TEMP 'small.vhd'
+          $mount = Join-Path $env:RUNNER_TEMP 'small-volume'
+          New-Item -ItemType Directory -Force $mount | Out-Null
+          @("create vdisk file=`"$disk`" maximum=64 type=fixed", "select vdisk file=`"$disk`"", 'attach vdisk',
+            'create partition primary', 'format fs=ntfs quick', "assign mount=`"$mount`"") | diskpart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:MDVIEWER_FULL_DISK_DIR = $mount
+          Set-Location src-tauri
+          cargo test --release --locked a_full_volume_keeps_the_previous_generation_and_recovers -- --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows executable and per-user installer
         run: npm run desktop:build
       - name: Save the verified native build cache
@@ -119,6 +132,9 @@ jobs:
       - name: Launch the real Windows app and measure its process tree
         timeout-minutes: 5
         run: pwsh -File scripts/desktop-smoke.ps1 -Executable src-tauri/target/release/mdviewer.exe -OutputDirectory desktop-artifacts/smoke
+      - name: Crash and restart the real Windows app, and check what recovery gives back
+        timeout-minutes: 12
+        run: node scripts/desktop-crash-recovery.mjs --exe src-tauri/target/release/mdviewer.exe --out desktop-artifacts/smoke/crash-recovery
       - name: Prepare the portable app with notices
         run: |
           $portable = 'desktop-artifacts/portable'

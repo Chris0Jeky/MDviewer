@@ -52,6 +52,16 @@ describe("Windows QA scripts", () => {
     }
   });
 
+  it("crash tests refuse any account that is not thrown away, before they touch the app's data", () => {
+    const script = readFileSync(join(__dirname, "..", "scripts", "desktop-crash-recovery.mjs"), "utf8");
+    // The token's user name and the known folder, never variables a process on the owner's account could set.
+    expect(script).toContain("userInfo().username");
+    expect(script).not.toMatch(/env\.(USERPROFILE|USERNAME|LOCALAPPDATA)\b/);
+    const guard = script.indexOf("const appData = throwAwayAppData();");
+    expect(guard).toBeGreaterThan(0);
+    for (const use of ["rmSync(", "writeFileSync(", "spawn(exe"]) expect(script.indexOf(use), use).toBeGreaterThan(guard);
+  });
+
   it("hold on a CRLF checkout", () => {
     // Git on Windows can check these files out with CRLF line endings; the order checks must still read them.
     for (const name of ["run-all.ps1", "data-check.ps1"]) {
