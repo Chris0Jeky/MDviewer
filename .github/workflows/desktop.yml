@@ -135,6 +135,11 @@ jobs:
       - name: Crash and restart the real Windows app, and check what recovery gives back
         timeout-minutes: 12
         run: node scripts/desktop-crash-recovery.mjs --exe src-tauri/target/release/mdviewer.exe --out desktop-artifacts/smoke/crash-recovery
+      - name: Install and uninstall, and check what happens to recovery copies
+        timeout-minutes: 8
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/test-desktop-uninstall.ps1 -Setup $setup.FullName
       - name: Prepare the portable app with notices
         run: |
           $portable = 'desktop-artifacts/portable'

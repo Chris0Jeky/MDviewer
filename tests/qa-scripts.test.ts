@@ -62,6 +62,15 @@ describe("Windows QA scripts", () => {
     for (const use of ["rmSync(", "writeFileSync(", "spawn(exe"]) expect(script.indexOf(use), use).toBeGreaterThan(guard);
   });
 
+  it("the uninstall test refuses any account that is not thrown away before it installs or deletes", () => {
+    const script = code(readFileSync(join(__dirname, "..", "scripts", "test-desktop-uninstall.ps1"), "utf8"));
+    expect(script).toContain("[Environment]::UserName");
+    expect(script).not.toMatch(/\$env:(USERPROFILE|USERNAME|LOCALAPPDATA)\b/i);
+    const guard = script.indexOf("if (-not $throwAway)");
+    expect(guard).toBeGreaterThan(script.indexOf("catch { $throwAway = $false }"));
+    for (const use of ["Start-Process", "WriteAllText", "Remove-Item"]) expect(script.indexOf(use), use).toBeGreaterThan(guard);
+  });
+
   it("hold on a CRLF checkout", () => {
     // Git on Windows can check these files out with CRLF line endings; the order checks must still read them.
     for (const name of ["run-all.ps1", "data-check.ps1"]) {
