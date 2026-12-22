@@ -22,7 +22,7 @@ site retains its separate deployment record.
 Use [Future work](FUTURE_WORK.md) / [#195](https://github.com/Chris0Jeky/MDviewer/issues/195)
 for the next implementation work. Windows Save/Save As (#196) shipped with the conflict-safe
 replace (S1a #226) and owned Save/Save As (S1b #231); crash recovery #197 keeps copies of unsaved edits
-(R3, on by default) with restore (R4) next; bounded raster cancellation #201 (#352) and Unicode heading identity #204 (#351)
+(on by default) and offers them back after a crash (R1 to R5); bounded raster cancellation #201 (#352) and Unicode heading identity #204 (#351)
 are done; measured authoring bottlenecks #202, upstream engagement accounting #206 and
 pagination whitespace research #205 remain separate.
 
@@ -59,7 +59,7 @@ contract, speed budget and the measured case against meaning-based search for no
 
 **#169 and AI-6/AI-7/AI-8 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; the #169 signing decision stays with the owner). AI-9 closed on 2026-12-20 with the first automatic deploy. Document contents remain in memory except explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
 primitive. [Save / Save As](design/FILE_LIFECYCLE.md) and [optional recovery](design/RECOVERY.md) designs merged
-in #209; crash recovery copies shipped in R3 (#197), restore (R4) is next.
+in #209; crash recovery (#197) shipped on Windows in R1 to R5.
 
 ## Active gate
 
@@ -232,8 +232,8 @@ export paths.
 - **File lifecycle:** Windows Save/Save As [#196](https://github.com/Chris0Jeky/MDviewer/issues/196)
   shipped through the conflict-safe replace (S1a #226) and owned Save/Save As (S1b #231); Save Copy
   stays the explicit copy. Crash recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197)
-  keeps copies of unsaved edits (R3, on by default); restore (R4) is next, and Windows
-  crash/restart and overhead evidence (R5) remain.
+  keeps copies of unsaved edits (on by default) and offers them back after a crash, with Windows
+  crash/restart and overhead evidence (R5).
 - **Human acceptance pending:** typing feel, Narrator and ordinary Windows behavior
   remain in AI-6/#169. The delivered automation supplies regression evidence only.
 
@@ -336,7 +336,7 @@ Explicitly out of scope for now; revisit only after P1–P3 land.
 
 1. Preserve the shipped no-slice, sanitization, edit-ownership and export-lifetime contracts.
 2. Keep the shipped Windows Save/Save As (#196: S1a #226, S1b #231) conflict-safe as new document kinds arrive.
-3. Finish the reviewed recovery design (#197; owner decisions 2026-12-20: approved, on by default with a one-time notice): R1–R3 landed, restore (R4) and Windows crash tests and measurement (R5) remain, coordinated with file identity, revocation and storage limits.
+3. Finish the reviewed recovery design (#197; owner decisions 2026-12-20: approved, on by default with a one-time notice): R1 to R5 landed on Windows; the QA charter (AI-14) and the owner's choice for the browser build ([options](design/WEB_RECOVERY.md)) remain.
 4. Qualify cancellation (#201, implemented; human and second-engine acceptance open) and improve measured authoring bottlenecks (#202). Keep representative native acceptance and efficiency evidence in #169.
 5. Resolve the remaining ledger-backed follow-ups in [Future work](FUTURE_WORK.md), including Unicode IDs, the upstream SDK issue and the explicitly deferred pagination trade-off.
 6. Keep P4 options, canonical-host selection and human release/deployment decisions explicit; do not infer their completion from green CI.

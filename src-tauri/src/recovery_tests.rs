@@ -66,7 +66,7 @@ fn a_generation_round_trips_exact_bytes() {
             leftovers: vec![]
         }
     );
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 1 });
     assert!(found.damaged.is_empty());
     assert_eq!(ids(&found), ["empty", "unicode", "bound"]);
@@ -97,7 +97,7 @@ fn a_new_generation_replaces_the_old_one_and_its_files() {
             .generation,
         2
     );
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(ids(&found), ["a"]);
     assert_eq!(found.entries[0].source, b"edited");
     // The previous generation's payloads were removed after the new manifest was published.
@@ -113,16 +113,17 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     let (staged, _) = stage_payloads(
         &lock,
         &[entry("a", "a.md", b"lost"), entry("b", "b.md", b"lost too")],
+        &[],
     )
     .unwrap();
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 1 });
     assert_eq!(ids(&found), ["a"]);
     assert_eq!(found.entries[0].source, b"kept");
     // Stopping after the manifest instead: the new generation is the one enumerated, even
     // before the old files are collected.
     publish_manifest(&lock, staged).unwrap();
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 2 });
     assert_eq!(ids(&found), ["a", "b"]);
     assert_eq!(found.entries[0].source, b"lost");
@@ -131,17 +132,235 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     assert_eq!(listing(&dir).len(), 2);
 }
 
+/// #197 R5: typing in a small note beside a 20 MB undecided copy wrote 180 MB in 41 s, because
+/// every generation wrote every payload again.
+#[test]
+fn an_unchanged_entry_keeps_its_payload_file() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let file_of = |id: &str| {
+        let manifest = manifest_json(&dir);
+        let entries = manifest["entries"].as_array().unwrap();
+        let entry = entries.iter().find(|entry| entry["id"] == id).unwrap();
+        entry["file"].as_str().unwrap().to_owned()
+    };
+    write_generation(
+        &lock,
+        &[entry("big", "big.md", b"same"), entry("a", "a.md", b"one")],
+    )
+    .unwrap();
+    let (big, a) = (file_of("big"), file_of("a"));
+    let next = [
+        entry("big", "renamed.md", b"same"),
+        entry("a", "a.md", b"two"),
+    ];
+    // An abandoned stage removes only what it wrote.
+    let staged = stage(&lock, &next, &[]).unwrap();
+    assert_eq!(abandon(&lock, staged), Vec::<String>::new());
+    assert_eq!(ids(&on_disk(&dir).unwrap()), ["big", "a"]);
+    write_generation(&lock, &next).unwrap();
+    assert_eq!(file_of("big"), big);
+    assert_ne!(file_of("a"), a);
+    let found = on_disk(&dir).unwrap();
+    assert_eq!(found.entries[0].name, "renamed.md");
+    assert_eq!(found.entries[1].source, b"two");
+    assert_eq!(listing(&dir).len(), 3);
+    // Damaged on disk meanwhile (same length): written again, not carried on.
+    fs::write(dir.join(&big), b"SAME").unwrap();
+    write_generation(&lock, &next).unwrap();
+    assert_ne!(file_of("big"), big);
+    assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"same");
+    // The same bytes under another id get their own file.
+    write_generation(
+        &lock,
+        &[entry("big", "b.md", b"same"), entry("c", "c.md", b"same")],
+    )
+    .unwrap();
+    assert_ne!(file_of("big"), file_of("c"));
+}
+
+/// #197 R5: a process that dies while writing leaves its payloads. Before the fix they counted
+/// against the cap until a write was published, so a few crashes left recovery refusing every one.
+#[test]
+fn payloads_of_crashed_writes_never_fill_the_cap() {
+    for published_before in [true, false] {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        if published_before {
+            write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+        }
+        let big = vec![b'x'; MAX_GENERATION_BYTES as usize];
+        for crash in 0..6 {
+            // Written and flushed, then the process ends before it can publish or abandon.
+            let staged = stage_payloads(&lock, &[entry("big", "big.md", &big)], &[]);
+            assert!(
+                staged.is_ok(),
+                "write {crash} was refused: {:?}",
+                staged.err()
+            );
+            assert!(disk_usage(&dir).unwrap() <= MAX_DISK_BYTES);
+        }
+        let found = on_disk(&dir).unwrap();
+        assert_eq!(ids(&found).len(), usize::from(published_before));
+        write_generation(&lock, &[entry("big", "big.md", &big)]).unwrap();
+        assert_eq!(listing(&dir).len(), 2, "{:?}", listing(&dir));
+    }
+}
+
+#[test]
+fn unpublished_payloads_are_kept_while_the_manifest_is_damaged_or_not_durable() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"first")]).unwrap();
+    let old = listing(&dir);
+    // Published but not flushed: a power cut could still bring back the manifest naming `old`.
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::AfterPublish)));
+    let written = write_generation(&lock, &[entry("a", "a.md", b"second")]);
+    assert!(matches!(written, Err(RecoveryError::NotDurable { .. })));
+    FAIL_SYNC.with(|fail| fail.set(Some(SyncPoint::BeforeCollect)));
+    let staged = stage(&lock, &[entry("a", "a.md", b"third")], &[]).unwrap();
+    FAIL_SYNC.with(|fail| fail.set(None));
+    assert!(old.iter().all(|name| dir.join(name).exists()));
+    abandon(&lock, staged);
+    // A damaged manifest: its payloads are not known to be unreferenced.
+    fs::write(dir.join(MANIFEST), b"{ damaged").unwrap();
+    let before = listing(&dir);
+    let staged = stage(&lock, &[entry("a", "a.md", b"fourth")], &[]).unwrap();
+    assert!(before.iter().all(|name| dir.join(name).exists()));
+    abandon(&lock, staged);
+}
+
+/// A really full volume (#197 R5). `MDVIEWER_FULL_DISK_DIR` names a folder on a small volume made
+/// for this test (the Windows Desktop workflow mounts one); it is filled and emptied again.
+#[test]
+#[ignore = "needs a small volume in MDVIEWER_FULL_DISK_DIR"]
+fn a_full_volume_keeps_the_previous_generation_and_recovers() {
+    let root =
+        PathBuf::from(std::env::var_os("MDVIEWER_FULL_DISK_DIR").expect("the folder is set"));
+    let dir = root.join("recovery");
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    let before = listing(&dir);
+    let filler = root.join("filler.bin");
+    let mut out = File::create(&filler).unwrap();
+    let block = vec![b'f'; 64 * 1024];
+    let mut filled = 0u64;
+    while out.write_all(&block).is_ok() {
+        filled += block.len() as u64;
+        assert!(filled < 1024 * 1024 * 1024, "this volume is not small");
+    }
+    // Leave room for part of a payload, so the write fails in the middle of one.
+    out.set_len(filled - 2 * 1024 * 1024).unwrap();
+    out.sync_all().unwrap();
+    let big = vec![b'b'; 8 * 1024 * 1024];
+    for _ in 0..3 {
+        let result = write_generation(
+            &lock,
+            &[entry("a", "a.md", b"newer"), entry("big", "big.md", &big)],
+        );
+        assert!(matches!(result, Err(RecoveryError::Io(_))), "{result:?}");
+        // The half-written payloads do not stay on the full volume.
+        assert_eq!(listing(&dir), before);
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"kept");
+    }
+    drop(out);
+    fs::remove_file(&filler).unwrap();
+    write_generation(&lock, &[entry("big", "big.md", &big)]).unwrap();
+    assert!(on_disk(&dir).unwrap().entries[0].source == big);
+    delete_all(&lock).unwrap();
+}
+
+/// A backup or sync tool can move the manifest away for a moment.
+#[test]
+fn a_manifest_that_was_moved_away_costs_no_payload() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    let away = dir.join("away");
+    let staged = stage(&lock, &[entry("b", "b.md", b"new")], &[]).unwrap();
+    fs::rename(dir.join(MANIFEST), &away).unwrap();
+    // Nor does a write that was already staged.
+    let refused = publish(&lock, staged);
+    assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    collect_unpublished(&lock);
+    // No write replaces it: this lock knows that there was one.
+    for carried in [&["a".to_owned()][..], &[]] {
+        let refused = stage(&lock, &[entry("b", "b.md", b"new")], carried);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    }
+    assert!(!dir.join(MANIFEST).exists());
+    // Reading the folder says so, instead of reporting that nothing was kept.
+    assert!(matches!(on_disk(&dir), Err(RecoveryError::Io(_))));
+    fs::rename(&away, dir.join(MANIFEST)).unwrap();
+    let found = on_disk(&dir).unwrap();
+    assert_eq!(found.entries[0].source, b"kept");
+}
+
+/// A backup can also put an older manifest back, or move a payload away for a moment.
+#[test]
+fn an_older_manifest_put_back_costs_no_payload() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let (old, away) = (dir.join("old"), dir.join("away"));
+    write_generation(&lock, &[entry("a", "a.md", b"first")]).unwrap();
+    fs::copy(dir.join(MANIFEST), &old).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    fs::rename(dir.join(MANIFEST), &away).unwrap();
+    fs::rename(&old, dir.join(MANIFEST)).unwrap();
+    let carried = ["a".to_owned()];
+    for carried in [&carried[..], &[]] {
+        let refused = stage(&lock, &[entry("c", "c.md", b"new")], carried);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    }
+    collect_unpublished(&lock);
+    assert!(collect_garbage(&lock).is_empty());
+    assert!(matches!(enumerate(&lock), Err(RecoveryError::Io(_))));
+    fs::rename(&away, dir.join(MANIFEST)).unwrap();
+    assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"kept");
+
+    let payload = fs::read_dir(&dir)
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(PAYLOAD_PREFIX)
+        })
+        .unwrap();
+    fs::rename(&payload, &away).unwrap();
+    let staged = stage(&lock, &[entry("c", "c.md", b"new")], &carried).unwrap();
+    publish(&lock, staged).unwrap();
+    fs::rename(&away, &payload).unwrap();
+    assert_eq!(on_disk(&dir).unwrap().entries.len(), 2);
+}
+
+/// A full folder is refused before anything is written, the first manifest included.
+#[test]
+fn a_new_folder_over_the_cap_gets_no_manifest() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    let filler = File::create(dir.join("not-ours")).unwrap();
+    filler.set_len(MAX_DISK_BYTES).unwrap();
+    let refused = write_generation(&lock, &[entry("a", "a.md", b"text")]);
+    assert!(matches!(
+        refused,
+        Err(RecoveryError::DiskCapExceeded { .. })
+    ));
+    assert!(!dir.join(MANIFEST).exists());
+}
+
 #[test]
 fn a_leftover_manifest_temporary_is_ignored_and_collected() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     fs::write(
-        dir.join(format!("{TEMP_PREFIX}0123")),
+        dir.join(format!("{TEMP_PREFIX}{}", "0123".repeat(8))),
         b"{\"version\":1,\"generation\":9,\"entries\":[]}",
     )
     .unwrap();
-    assert_eq!(ids(&enumerate(&dir).unwrap()), ["a"]);
+    assert_eq!(ids(&on_disk(&dir).unwrap()), ["a"]);
     write_generation(&lock, &[entry("a", "a.md", b"next")]).unwrap();
     assert!(!listing(&dir)
         .iter()
@@ -156,7 +375,7 @@ fn a_damaged_manifest_is_reported_and_nothing_is_read() {
     let full = fs::read(dir.join(MANIFEST)).unwrap();
     // Truncated.
     fs::write(dir.join(MANIFEST), &full[..full.len() / 2]).unwrap();
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Damaged);
     assert!(found.entries.is_empty());
     // Unknown version.
@@ -164,7 +383,7 @@ fn a_damaged_manifest_is_reported_and_nothing_is_read() {
     value["version"] = serde_json::json!(2);
     write_manifest_json(&dir, &value);
     assert_eq!(
-        enumerate(&dir).unwrap().manifest,
+        on_disk(&dir).unwrap().manifest,
         ManifestState::UnknownVersion(2)
     );
     // Over the manifest bound: refused without reading it all.
@@ -173,10 +392,12 @@ fn a_damaged_manifest_is_reported_and_nothing_is_read() {
         vec![b' '; MAX_MANIFEST_BYTES as usize + 10],
     )
     .unwrap();
-    assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Damaged);
-    // No manifest at all.
+    assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Damaged);
+    // Gone, with a payload still there: not the same as nothing kept.
     fs::remove_file(dir.join(MANIFEST)).unwrap();
-    assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Empty);
+    assert!(matches!(on_disk(&dir), Err(RecoveryError::Io(_))));
+    delete_all(&lock).unwrap();
+    assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Empty);
 }
 
 #[test]
@@ -210,7 +431,7 @@ fn a_damaged_entry_is_reported_and_the_others_still_enumerate() {
     value["entries"][6]["length"] = serde_json::json!(u64::MAX);
     write_manifest_json(&dir, &value);
 
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert!(found.entries.is_empty(), "{:?}", ids(&found));
     let damage: Vec<(&str, &Damage)> = found
         .damaged
@@ -233,7 +454,7 @@ fn a_damaged_entry_is_reported_and_the_others_still_enumerate() {
     // Without the duplicate, the good entry enumerates beside the damaged ones.
     value["entries"][4]["id"] = serde_json::json!("dupa");
     write_manifest_json(&dir, &value);
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(ids(&found), ["good", "dupa"]);
     assert_eq!(found.damaged.len(), 5);
 }
@@ -248,7 +469,7 @@ fn a_missing_payload_is_reported() {
         .unwrap()
         .to_owned();
     fs::remove_file(dir.join(file)).unwrap();
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(ids(&found), ["b"]);
     assert_eq!(found.damaged[0].damage, Damage::Missing);
 }
@@ -271,7 +492,7 @@ fn a_damaged_payload_still_counts_against_the_read_bound() {
     value["entries"][0]["sha256"] = serde_json::json!(hex(&Sha256::digest(b"wrong")));
     value["entries"].as_array_mut().unwrap().push(copy);
     write_manifest_json(&dir, &value);
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(ids(&found), ["b"]);
     let damage: Vec<(&str, &Damage)> = found
         .damaged
@@ -302,7 +523,7 @@ fn a_newer_builds_manifest_is_never_written_over_or_collected() {
     assert_eq!(listing(&dir), before, "nothing written, nothing collected");
     assert_eq!(manifest_json(&dir)["version"], 2);
     assert_eq!(
-        enumerate(&dir).unwrap().manifest,
+        on_disk(&dir).unwrap().manifest,
         ManifestState::UnknownVersion(2)
     );
 }
@@ -318,10 +539,10 @@ fn a_write_over_a_damaged_manifest_collects_nothing() {
         .to_owned();
     fs::write(dir.join(MANIFEST), b"{ not json").unwrap();
     let written = write_generation(&lock, &[entry("b", "b.md", b"new")]).unwrap();
-    assert_eq!(written.generation, 1);
+    assert_eq!(written.generation, 2);
     // Nothing was known to be unreferenced, so the old payload is still there.
     assert!(dir.join(&old).exists());
-    assert_eq!(ids(&enumerate(&dir).unwrap()), ["b"]);
+    assert_eq!(ids(&on_disk(&dir).unwrap()), ["b"]);
 }
 
 #[test]
@@ -333,7 +554,7 @@ fn a_failed_directory_sync_before_publish_keeps_the_previous_generation() {
     let result = write_generation(&lock, &[entry("a", "a.md", b"lost")]);
     FAIL_SYNC.with(|fail| fail.set(None));
     assert!(matches!(result, Err(RecoveryError::Io(_))), "{result:?}");
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 1 });
     assert_eq!(found.entries[0].source, b"kept");
     assert!(!listing(&dir)
@@ -389,12 +610,8 @@ fn a_generation_over_a_bound_is_refused_and_the_previous_one_kept() {
         write_generation(&lock, &[entry("big", "big.md", &big)]),
         Err(RecoveryError::TooManyBytes(25_000_001))
     ));
-    // The on-disk cap counts files already there, a leftover from an interrupted write included.
-    let leftover = File::create(dir.join(format!(
-        "{PAYLOAD_PREFIX}{}{PAYLOAD_SUFFIX}",
-        "0".repeat(32)
-    )))
-    .unwrap();
+    // The on-disk cap counts files already there, also one this store never collects.
+    let leftover = File::create(dir.join("not-ours.bin")).unwrap();
     leftover.set_len(MAX_DISK_BYTES - 10 * 1024 * 1024).unwrap();
     drop(leftover);
     let ten_mb = vec![b'y'; 10 * 1024 * 1024];
@@ -407,7 +624,7 @@ fn a_generation_over_a_bound_is_refused_and_the_previous_one_kept() {
         before.len() + 1,
         "only the planted leftover was added"
     );
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(ids(&found), ["a"]);
     assert_eq!(found.entries[0].source, b"kept");
 }
@@ -434,7 +651,7 @@ fn invalid_ids_and_names_are_refused() {
         write_generation(&lock, &[entry("a", &long, b"")]),
         Err(RecoveryError::InvalidEntry(_))
     ));
-    assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Empty);
+    assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Empty);
 }
 
 #[test]
@@ -463,12 +680,12 @@ fn snapshots_are_never_deleted_on_age() {
     write_generation(&lock, &[old]).unwrap();
     drop(lock);
     let lock = RecoveryLock::acquire(&dir).unwrap();
-    let found = enumerate(&dir).unwrap();
+    let found = on_disk(&dir).unwrap();
     assert_eq!(found.entries[0].snapshot_ms, 0);
     assert_eq!(found.entries[0].source, b"from 1970");
     // Collecting after a write removes only unreferenced files, never an entry by its age.
     assert!(collect_garbage(&lock).is_empty());
-    assert_eq!(ids(&enumerate(&dir).unwrap()), ["old"]);
+    assert_eq!(ids(&on_disk(&dir).unwrap()), ["old"]);
 }
 
 #[test]
@@ -476,11 +693,11 @@ fn delete_all_removes_committed_and_temporary_files_and_verifies() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"a"), entry("b", "b.md", b"b")]).unwrap();
-    stage_payloads(&lock, &[entry("c", "c.md", b"c")]).unwrap();
+    stage_payloads(&lock, &[entry("c", "c.md", b"c")], &[]).unwrap();
     fs::write(dir.join(format!("{TEMP_PREFIX}9")), b"partial").unwrap();
     delete_all(&lock).unwrap();
     assert!(listing(&dir).is_empty());
-    assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Empty);
+    assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Empty);
 }
 
 #[test]
@@ -494,7 +711,7 @@ fn delete_all_refuses_a_folder_it_did_not_write() {
         Err(RecoveryError::Unexpected(_))
     ));
     // Refused before anything was removed.
-    assert_eq!(ids(&enumerate(&dir).unwrap()), ["a"]);
+    assert_eq!(ids(&on_disk(&dir).unwrap()), ["a"]);
 }
 
 #[cfg(unix)]
@@ -514,10 +731,7 @@ mod links {
             RecoveryLock::acquire(&dir),
             Err(RecoveryError::LinkRefused(_))
         ));
-        assert!(matches!(
-            enumerate(&dir),
-            Err(RecoveryError::LinkRefused(_))
-        ));
+        assert!(matches!(on_disk(&dir), Err(RecoveryError::LinkRefused(_))));
         assert_eq!(fs::read(target.join("precious.txt")).unwrap(), b"keep me");
     }
 
@@ -539,14 +753,14 @@ mod links {
             .to_owned();
         fs::remove_file(dir.join(&file)).unwrap();
         symlink(&outside, dir.join(&file)).unwrap();
-        let found = enumerate(&dir).unwrap();
+        let found = on_disk(&dir).unwrap();
         assert_eq!(ids(&found), ["b"]);
         assert_eq!(found.damaged[0].damage, Damage::Link);
         // A linked manifest is refused too.
         let real = dir.join("real-manifest.json");
         fs::rename(dir.join(MANIFEST), &real).unwrap();
         symlink(&real, dir.join(MANIFEST)).unwrap();
-        assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Damaged);
+        assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Damaged);
         // Deletion refuses before removing anything, and never reaches the link's target.
         assert!(matches!(
             delete_all(&lock),
@@ -584,10 +798,7 @@ mod links {
             RecoveryLock::acquire(&dir),
             Err(RecoveryError::LinkRefused(_))
         ));
-        assert!(matches!(
-            enumerate(&dir),
-            Err(RecoveryError::LinkRefused(_))
-        ));
+        assert!(matches!(on_disk(&dir), Err(RecoveryError::LinkRefused(_))));
         assert_eq!(fs::read(target.join("precious.txt")).unwrap(), b"keep me");
     }
 
@@ -605,7 +816,7 @@ mod links {
             Err(RecoveryError::LinkRefused(_))
         ));
         assert_eq!(fs::read(target.join("precious.txt")).unwrap(), b"keep me");
-        assert_eq!(ids(&enumerate(&dir).unwrap()), ["a"]);
+        assert_eq!(ids(&on_disk(&dir).unwrap()), ["a"]);
     }
 
     #[test]
@@ -626,7 +837,7 @@ mod links {
         let written = write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
         assert_eq!(written.generation, 2);
         assert_eq!(written.leftovers, std::slice::from_ref(&old));
-        assert_eq!(enumerate(&dir).unwrap().entries[0].source, b"new");
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
         drop(held);
         // The next write collects it.
         assert!(write_generation(&lock, &[entry("a", "a.md", b"newer")])
@@ -657,13 +868,13 @@ mod links {
             eprintln!("skipped: cannot create a file symlink here ({error})");
             return;
         }
-        let found = enumerate(&dir).unwrap();
+        let found = on_disk(&dir).unwrap();
         assert_eq!(ids(&found), ["b"]);
         assert_eq!(found.damaged[0].damage, Damage::Link);
         let real = dir.join("real-manifest.json");
         fs::rename(dir.join(MANIFEST), &real).unwrap();
         std::os::windows::fs::symlink_file(&real, dir.join(MANIFEST)).unwrap();
-        assert_eq!(enumerate(&dir).unwrap().manifest, ManifestState::Damaged);
+        assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Damaged);
     }
 
     #[test]
@@ -703,7 +914,7 @@ fn measure_write_and_enumerate() {
         write_generation(&lock, &[entry("m", "m.md", &source)]).unwrap();
         let wrote = started.elapsed();
         let started = Instant::now();
-        let found = enumerate(&dir).unwrap();
+        let found = on_disk(&dir).unwrap();
         let read = started.elapsed();
         assert_eq!(found.entries[0].source.len(), size);
         println!("recovery {label}: write {wrote:?}, enumerate {read:?}");

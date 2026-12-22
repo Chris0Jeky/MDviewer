@@ -1,6 +1,6 @@
 # Crash recovery and session restore: implementation plan
 
-Status: **R1 (native store), R2 (admission policy) and R3 (setting, notice and writer: `src-tauri/src/commands/recovery.rs`, `src/desktop/recovery/writer.ts`) and R4 (Recovered work panel: `recovery_read`, `RecoveryWriter.offers`/`adoptRestored`/`discard`, `src/desktop/main.ts`) landed; on Windows the app keeps copies of unsaved edits, on by default, and offers them back after a crash. R5 remains.**
+Status: **R1 (native store), R2 (admission policy) and R3 (setting, notice and writer: `src-tauri/src/commands/recovery.rs`, `src/desktop/recovery/writer.ts`) and R4 (Recovered work panel: `recovery_read`, `RecoveryWriter.offers`/`adoptRestored`/`discard`, `src/desktop/main.ts`) landed, and R5 (Windows crash tests, measurements, uninstaller prompt) with them: see [What R5 proved](RECOVERY.md#what-r5-proved). Acceptance in the QA account remains.**
 Issue [#197](https://github.com/Chris0Jeky/MDviewer/issues/197). Prepared 2026-12-20
 against main `57bef69`.
 

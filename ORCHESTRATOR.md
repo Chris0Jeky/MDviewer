@@ -7,8 +7,9 @@
 > Search by meaning (`mdviewer-meaning-search-20261219`): **measure word search first; search by meaning may
 > start in parallel**, beginning with the lighter setup and Google's licence terms, as an optional extra, off by
 > default, and nothing from it ships before the word-search measurements; the agent-hq record still needs this answer.
-> Crash recovery R3 (#446, `4b02379`) and R4, the Recovered work panel (#453, `1d39435`), merged after independent reviews; R5 (Windows crash tests, measurements, uninstaller prompt) is next for #197, and the QA charter "#197 — Crash recovery (Windows)" waits on AI-14. A failed
-> recovery write stays paused until Retry. **Open owner item: AI-14** only.
+> Crash recovery R3 (#446, `4b02379`) and R4, the Recovered work panel (#453, `1d39435`), merged after independent reviews; R5 (#462, 2026-12-22: the real app is killed and restarted in CI, three defects fixed, costs measured, the uninstaller asks) completes the slices of #197. The QA charter "#197 — Crash recovery (Windows)" waits on AI-14. A failed
+> recovery write stays paused until Retry. **Open owner items: AI-14 and the inbox questions in `ACTION_ITEMS.md`**, among them whether the website may
+> keep unsaved text across a reload (`mdviewer-web-recovery-20261222`, [options](docs/design/WEB_RECOVERY.md)).
 
 > **PREVIOUS CHECKPOINT - 2026-12-19 (Documents panel merged).** Read from GitHub and git on 2026-12-19. **Main**
 > [`72868ff`](https://github.com/Chris0Jeky/MDviewer/commit/72868ff) (merge of #413).

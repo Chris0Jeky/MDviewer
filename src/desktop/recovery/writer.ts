@@ -103,6 +103,8 @@ export class RecoveryWriter {
   private readonly policy: RecoveryPolicy;
   private offerList: RecoveryOffer[] = [];
   private damagedCount = 0;
+  /** Copies on disk that could not be read at launch (held by another program): never dropped unasked. */
+  private unreadable: string[] = [];
   /** Offers whose text is being read for Restore: a second Restore of one is refused. */
   private readonly reading = new Set<string>();
 
@@ -141,9 +143,14 @@ export class RecoveryWriter {
     return this.offerList;
   }
 
-  /** Entries found damaged at launch: never opened, and dropped by the next generation. */
+  /** Entries that could not be read at launch: never opened. All but {@link held} are dropped by the next generation. */
   get damaged(): number {
     return this.damagedCount;
+  }
+
+  /** How many of the damaged entries only could not be read now: kept on disk until discarded. */
+  get held(): number {
+    return this.unreadable.length;
   }
 
   /**
@@ -189,6 +196,9 @@ export class RecoveryWriter {
   discardDamaged(): void {
     if (!this.policyOn() || this.damagedCount === 0) return;
     this.damagedCount = 0;
+    // Through the policy, which also revokes a write in flight that still carries them.
+    for (const id of this.unreadable) this.policy.discardCarried(id);
+    this.unreadable = [];
     this.policy.rewrite();
     this.onOffers();
     this.decide();
@@ -205,7 +215,8 @@ export class RecoveryWriter {
   /** Discard every offered entry. */
   discardAll(): void {
     if (!this.policyOn()) return;
-    this.policy.discardAllCarried();
+    // Offers only: a copy that could not be read was not among what the user saw.
+    for (const offer of this.offerList) this.policy.discardCarried(offer.id);
     this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
     this.decide();
   }
@@ -284,6 +295,7 @@ export class RecoveryWriter {
 
   private apply(status: RecoveryStatus): void {
     this.status = status;
+    this.unreadable = status.unreadable ?? [];
     if (!status.enabled) {
       this.policy.disable();
       this.seen.clear();
@@ -305,7 +317,9 @@ export class RecoveryWriter {
     const open = this.list() ?? [];
     for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
-    this.policy.discovered(status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })));
+    // The size of an unreadable copy is unknown here; the host counts it against the limits.
+    this.policy.discovered([...status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })),
+      ...this.unreadable.map(id => ({ recoveryId: id, bytes: 0 }))]);
     this.setOffers(status.entries, status.damaged);
     this.setCondition({ kind: "on" });
     this.maybeNotice(open);
@@ -361,6 +375,9 @@ export class RecoveryWriter {
         this.decideTimer = this.setTimer(() => { this.decideTimer = null; this.decide(); }, Math.max(0, decision.at - this.now()));
         return;
       case "paused":
+        // The write that failed already said why (over a limit, a newer build's folder): the policy
+        // only knows that it failed, and must not replace that reason with a vaguer one.
+        if (decision.reason === "write-failed" && this.condition.kind === "paused") return;
         this.setCondition({ kind: "paused", reason: decision.reason });
         return;
       default:

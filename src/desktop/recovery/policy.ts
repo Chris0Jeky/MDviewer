@@ -227,14 +227,6 @@ export class RecoveryPolicy {
     this.markChanged();
   }
 
-  /** The user chose Discard all. */
-  discardAllCarried(): void {
-    if (!this.enabled || this.exiting || this.carried.size === 0) return;
-    for (const recoveryId of this.carried.keys()) this.revoke(recoveryId);
-    this.carried.clear();
-    this.markChanged();
-  }
-
   /**
    * Write a generation although nothing open changed: the user discarded the damaged entries
    * found at launch, which the next generation leaves out (and the store then collects).

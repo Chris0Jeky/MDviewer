@@ -1,20 +1,18 @@
 # Optional desktop crash recovery design
 
-Status: **R1 (native store), R2 (admission policy), R3 (setting, notice and writer) and R4
-(Recovered work panel) landed: on Windows the app keeps copies of unsaved edits, on by default, and
-offers them back after a crash. The Windows crash/measurement gates and the uninstaller prompt (R5)
-remain**. Issue
+Status: **shipped on Windows (R1 to R5): the app keeps copies of unsaved edits, on by default, and offers
+them back after a crash. The real app is killed and restarted in the Windows Desktop workflow on every PR
+([results](#what-r5-proved)). Still open: the QA charter in [ACCEPTANCE.md](../qa/ACCEPTANCE.md), Narrator
+included, which needs the QA account (AI-14)**. The browser build is a separate question:
+[WEB_RECOVERY.md](WEB_RECOVERY.md). Issue
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197), depending on the reviewed
 [file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05. Current
 documents, latest-close recovery and session positions remain memory-only.
 
 The identity, revocation, capacity and deletion contracts were independently
 reviewed with #196 and merged in [#209](https://github.com/Chris0Jeky/MDviewer/pull/209),
-commit `2aec9104c7f35f4ac230705e4ba6775e0ee3e7ec`. No recovery storage was enabled.
-The implementation, fault-injection and measurement gates below remain open;
-see the [current checkpoint](2026-11-05-editor-followup-checkpoint.md). The proposed
-slices and their reconciliation with what has shipped since (owned Save, session
-restore) are in the [implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md), a draft.
+commit `2aec9104c7f35f4ac230705e4ba6775e0ee3e7ec`. The slices and their reconciliation with
+owned Save and session restore are in the [implementation plan](RECOVERY_IMPLEMENTATION_PLAN.md).
 
 ## User contract
 
@@ -31,9 +29,9 @@ typing, and offers **Turn off** and **OK**. The notice and the setting use this 
 > administrators and backup tools, could read them. Nothing is sent anywhere.
 
 Do not imply encryption or cloud sync. While the setting is off, no recovery code runs and no
-document bytes are written. Recovery is on after any install unless the user turned it off. The uninstaller
-asking whether to delete the recovery folder or keep it (and saying where it is if kept) is not
-built yet: it comes with R5.
+document bytes are written. Recovery is on after any install unless the user turned it off. When copies
+exist, the uninstaller names the folder and asks whether to delete them; No, and any silent, passive or
+update run, keeps them (`src-tauri/installer/hooks.nsh`).
 Web/PWA storage behavior is unchanged: it stores no document content. Markdown, plain text and
 every readable data kind the editor can change are included; PDFs are not.
 
@@ -68,7 +66,14 @@ than once per five seconds, and at most every 30 seconds during continuous edits
 Those are proposed initial intervals to qualify in #202, not a durability promise.
 Allow one native writer and one pending latest-state marker; never queue unbounded
 source snapshots. Copy a coherent session generation when work is admitted, write
-temporary payloads, flush, then atomically publish its manifest last. Retain the
+temporary payloads, flush, then atomically publish its manifest last. An entry whose id and bytes did not
+change keeps its payload file, and undecided entries are carried on without being read, so an untouched 20 MB copy
+is not written again. Files that no manifest names
+(a crashed or failed write) are removed before the disk cap is checked, never while the manifest is damaged or missing
+or its flush failed. While it runs, the app remembers the number of the manifest it last read or wrote: one that is
+gone or older was moved by another program, so recovery pauses and nothing is written or removed until the newest is back
+or recovery is turned off. Beyond that, a program that moves this folder's files about while MDviewer runs is outside the
+contract. Retain the
 previous complete generation until the new one is verified. An incomplete or
 invalid generation must never supersede a valid one after restart.
 
@@ -116,7 +121,7 @@ keeps it on unless the user turned it off (owner decision 1).
 
 Validate schema version, names, entry count, lengths, checksums and aggregate sizes
 before allocating or importing content. Read with fixed bounds even when a manifest
-lies. Unknown versions or corruption produce a recoverable notice; do not execute
+lies. A file the system will not open now is not corruption: a copy in that state is kept until the user discards it, and without a readable manifest recovery pauses. Unknown versions or corruption produce a recoverable notice; do not execute
 HTML, open remote resources or follow embedded paths during discovery. Render only
 after explicit Restore through the existing sanitization pipeline. Reject tokens
 from another process, revoked epoch or arbitrary renderer-supplied filename.
@@ -135,19 +140,80 @@ the narrowly opted-in desktop exception, while retaining the default and web rul
 - [x] Pure generation/epoch and bounded-admission tests, with an old writer completing
       after disable, discard, Save, Save Copy and reader/workspace transitions
       (`tests/recovery-policy.test.ts`, R2; `tests/recovery-writer.test.ts`, R3).
-- [ ] Real native filesystem fault injection: corrupt/truncated manifests and payloads,
+- [x] Real native filesystem fault injection: corrupt/truncated manifests and payloads,
       length/hash mismatch, unknown versions, reparse paths, disk full, denied deletion,
-      interruption before/after manifest commit, and restart during disable cleanup. Done in
-      Rust tests (`recovery_tests.rs`, R1; `commands/recovery.rs`, R3) except a real disk-full
-      run, which R5 covers on Windows.
-- [ ] Actual Windows two-process crash/restart tests with exact Unicode source bytes,
+      interruption before/after manifest commit, and restart during disable cleanup.
+      Rust tests (`recovery_tests.rs`, R1; `commands/recovery.rs`, R3), and a really full volume in
+      the Windows Desktop workflow (R5).
+- [x] Actual Windows two-process crash/restart tests with exact Unicode source bytes,
       first-run on with the notice, turning off, restore/discard, repeated restore, cleanup and
-      uninstall (R5).
-- [ ] Observe steady-state CPU, input latency, source-copy/retained memory and disk
+      uninstall (R5: `scripts/desktop-crash-recovery.mjs`, `scripts/test-desktop-uninstall.ps1`).
+- [x] Observe steady-state CPU, input latency, source-copy/retained memory and disk
       bytes on #202's workloads; preserve reader startup and use #169 for whole-process
-      representative hardware acceptance.
+      representative hardware acceptance. Measured below on a hosted runner; representative hardware
+      stays with #169.
 - [x] Coordinate `AGENTS.md`, `CLAUDE.md`, implementation/native/privacy contracts,
       agent index and Windows guide (R3). Exact-head CI and independent review per PR.
 
-R3 adds the disk persistence this contract describes and R4 the restore UX. Keep #197 open until
-the remaining checks above (R5) are complete.
+## What R5 proved
+
+`scripts/desktop-crash-recovery.mjs` ends the real app with `TerminateProcess`, checks the folder's bytes
+without the app, then starts a second process. It runs on a hosted Windows runner on every PR, and ran in Windows
+Sandbox, and refuses any account that is not throw-away. Nothing was run on the owner's account.
+
+| Scenario | Checked |
+| --- | --- |
+| Crash, restore, discard | Exact Unicode bytes, the original file untouched, a second crash while the restored copy is open, discarded text never offered again, the one-time notice |
+| Clean exit | This run's copies are gone; an undecided one from an earlier crash is unchanged |
+| Turn off, and a turn-off that was cut short | The folder is gone and stays gone, also after a restart. The interruption is set up on disk between two runs, not by a kill |
+| Page reload | The text is offered back |
+| Seven crashes while 16 MB is being written | The earlier copy stands, no partial generation is offered, no leftovers pile up, copies keep working afterwards |
+| Folder held by another process; unreadable `library.json`; damaged and missing copies | A visible pause and nothing changed, a working Retry for a held folder; good copies are offered, damaged ones counted |
+| Full disk | The earlier generation stands, the editor keeps its text, Retry works once there is room (full `C:` in Sandbox, full 64 MB volume in the workflow) |
+| Uninstall with the real installer | Silent keeps, No keeps, Yes deletes only the app's own files and nothing through a linked folder, no question without copies |
+
+R5 found and fixed three defects, each with a test. The tests for the first and third were also run against the old
+code and failed there; the second was measured before and after.
+
+1. **Crashes during large writes stopped recovery.** Each one left its files behind. After five crashes with
+   16 MB documents the folder was at its cap and every later copy was refused.
+2. **Unchanged copies were written again each time.** Editing 10 kB beside an undecided 20 MB copy wrote 180 MB
+   in 9 snapshots. It now writes 0.1 MB.
+3. **The wrong reason was shown.** A refused copy said "could not be written" in place of the host's reason.
+
+The review found a fourth: **a copy another program was holding counted as damaged**, so the next write left it
+out and deleted it. It is now kept until the user discards it, and offered at the next launch that can read it.
+
+### Cost while editing
+
+Two runs on hosted Windows runners (22 Dec 2026, `--measure`): 12 bursts of 20 letters with a pause after each,
+copies on and then off.
+
+| Document | Key to frame, 95% (on / off) | CPU time (on / off) | Copies | Written |
+| --- | --- | --- | --- | --- |
+| 10 kB prose | 11.5 / 11.3 and 9.2 / 9.1 ms | 2.2 / 2.2 and 3.6 / 2.5 s | 9 | 0.1 MB |
+| 100 kB with code, tables and diagrams | 23 / 23 and 34 / 33 ms | 15.5 / 15.5 and 32.2 / 33.2 s | 9 and 11 | 1 MB |
+| 1 MB of the same mix | 485 / 414 and 642 / 590 ms | 101 / 83 and 179 / 107 s | 14 and 22 | 14 and 22 MB |
+| 10 kB beside an undecided 20 MB copy | 11.2 and 9.3 ms | 2.1 and 2.9 s | 9 | 0.1 MB |
+
+- Up to 100 kB, copies cost nothing that shows. Nothing is written in 20 idle seconds.
+- Asking for a copy blocks typing for 11 ms at most, at 1 MB.
+- At 1 MB the reader is slow without copies (over 0.2 s a key), and copies make a session with the same typing
+  24% and 72% longer. The likely cause is extra redraws of the reader beside the editor, not the copy itself: a redraw
+  takes seconds and starts a fixed 120 ms after a key, so a short delay between two keys lets another one in (one run
+  counted 17 redraws with copies and 12 without). Tracked in
+  [#202](https://github.com/Chris0Jeky/MDviewer/issues/202). The owner's limits and intervals stay as they are.
+
+### Limits
+
+- A restored copy of a file that had CRLF line ends or UTF-16 text is saved as UTF-8 with LF line ends. The
+  original file keeps its own bytes unless you choose it in Save As.
+- Text typed since the last copy is lost. A copy is taken after one second without typing, at least five
+  seconds after the one before, and every 30 seconds while typing goes on.
+- Discard takes effect with the next copy, about a second later: a crash before that offers the text once more.
+- While `library.json` cannot be read, recovery is paused with a notice: it may have been turned off there.
+- A program that blocks the deletion of a discarded copy delays it until the next copy, exit or start.
+- Two Windows sessions of the same account share the folder. Turning recovery off in one while the other holds the
+  folder can be undone by the other's next library write (it saves its own older flags). Found by the review, not
+  fixed: listed in [Future work](../FUTURE_WORK.md).
+- Power loss was not tested: ending a process does not lose data Windows has already accepted.

@@ -237,6 +237,15 @@ describe("recovery writer (R3)", () => {
     expect(t.writer.current).toEqual({ kind: "on" });
   });
 
+  it.each(["capacity", "unknown-version"] as const)("keeps showing why the host refused (%s)", async code => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+    await t.writer.start();
+    t.host.stageResult = { outcome: "refused", code };
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.conditions.at(-1)).toEqual({ kind: "paused", reason: code });
+    expect(t.writer.current).toEqual({ kind: "paused", reason: code });
+  });
+
   it("is paused when another window holds the folder, and reports a failed deletion", async () => {
     const locked = setup({ state: "locked" }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
     await locked.writer.start();
@@ -443,6 +452,42 @@ describe("recovery writer (R3)", () => {
       const written = latest(t.host)!;
       expect(written.documents.map(doc => doc.text)).toEqual(["late"]);
       expect(written.documents[0]!.id).not.toBe("new1");
+    });
+
+    it("carries a copy that only could not be read now, also at a clean exit, until it is discarded", async () => {
+      const start = async () => {
+        const t = setup({ damaged: 1, unreadable: ["held"] });
+        await t.writer.start();
+        return t;
+      };
+      const kept = await start();
+      expect(kept.writer.held).toBe(1);
+      await kept.writer.finalize();
+      expect(kept.host.published.at(-1)?.carried).toEqual(["held"]);
+      const discarded = await start();
+      discarded.writer.discardDamaged();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(discarded.host.published.at(-1)?.carried).toEqual([]);
+      // Discard all is about the offered copies, so it leaves this one.
+      const all = setup({ ...crashed(Date.now()), unreadable: ["held"] });
+      await all.writer.start();
+      all.writer.discardAll();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(all.host)).toEqual({ documents: [], carried: ["held"] });
+    });
+
+    it("never publishes a write in flight that still carries a copy discarded meanwhile", async () => {
+      const t = setup({ damaged: 1, unreadable: ["held"] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+      await t.writer.start();
+      let release = (): void => {};
+      t.host.hold = new Promise<void>(resolve => { release = resolve; });
+      await vi.advanceTimersByTimeAsync(1_100); // the write is staged with "held", and waits
+      t.writer.discardDamaged();
+      t.host.hold = null;
+      release();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.host.stages[0]?.carried).toEqual(["held"]);
+      expect(t.host.published.map(generation => generation.carried)).toEqual([[]]);
     });
 
     it("discards the damaged entries by writing a generation without them", async () => {
