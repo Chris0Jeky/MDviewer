@@ -906,7 +906,8 @@ beside the reader, in a lazy chunk that loads `editor.css` and no App, preview o
 `editor.css` selectors read `:is(#app > #workspace, #reader-edit) > #editor-pane`, so the
 workspace's specificity is unchanged; `reader.css` maps the editor's colour tokens to the
 reader's. Typing sets the open text and marks it dirty at once, then renders in patch mode
-120 ms later: `render([], true)` keeps the shown document and paints through `patchDocument`,
+once typing has paused for 120 ms, or for as long as the document's last live redraw took if that was longer
+(at most 2 s; `liveDelay`, `src/desktop/reader/pace.ts`): `render([], true)` keeps the shown document and paints through `patchDocument`,
 which also keys every block on a full render so the first keystroke reuses unchanged code and
 diagrams; the reader then scrolls the block holding the caret into view. Another document,
 settings or a reload is a full render, and the editor follows the active document
