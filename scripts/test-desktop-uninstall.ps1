@@ -115,11 +115,11 @@ Assert-That (Test-Path -LiteralPath $library) 'Yes deletes only the recovery fol
 Remove-Item -LiteralPath $library -Force
 
 Install-App; Reset-Copies
-$others = 'manifest.tmp-notes', 'p-notes.bin', ('p-' + ('z' * 32) + '.bin')
+$others = 'manifest.tmp-notes', 'p-notes.bin', ('P-' + ('c' * 32) + '.BIN'), ('p-' + ('z' * 32) + '.bin')
 foreach ($name in $others) { [IO.File]::WriteAllText((Join-Path $recovery $name), 'not one of our names') }
 [IO.File]::WriteAllText((Join-Path $recovery ('manifest.tmp-' + ('b' * 32))), 'ours')
 $shown = Uninstall-App @() $ButtonYes
-Assert-That ((@(Get-Copies) | Sort-Object) -join ',' -eq ($others -join ',') -and $shown.Count -eq 2) "Yes deletes only the app's own names and says what is left ($($shown -join ' | '); $(Get-Copies))"
+Assert-That ((@(Get-Copies) | Sort-Object) -join ',' -eq (($others | Sort-Object) -join ',') -and $shown.Count -eq 2) "Yes deletes only the app's own names and says what is left ($($shown -join ' | '); $(Get-Copies))"
 foreach ($name in $others) { Remove-Item -LiteralPath (Join-Path $recovery $name) -Force }; Remove-Item -LiteralPath $recovery -Force
 
 # A folder that leads elsewhere: nothing behind the link is deleted.

@@ -281,9 +281,14 @@ fn stage_payloads(
     let dir = lock.dir();
     refuse_linked_dir(dir)?;
     // A newer build's manifest (a rollback) is left alone with all of its payloads.
-    let (previous, published) = read_manifest(dir)?;
+    let (mut previous, published) = read_manifest(dir)?;
     if let ManifestState::UnknownVersion(version) = previous {
         return Err(RecoveryError::UnknownVersion(version));
+    }
+    // The manifest that named the undecided copies is gone. It may come back, so nothing is
+    // written over it: that would drop them.
+    if previous == ManifestState::Empty && !carried.is_empty() {
+        return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
     let published = published.map_or_else(Vec::new, |manifest| manifest.entries);
     let kept: Vec<ManifestEntry> = published
@@ -335,7 +340,17 @@ fn stage_payloads(
     }
     // A process that died while writing leaves payloads no manifest names. They go before the cap
     // is checked: otherwise a few crashes during large writes fill it and recovery stays paused.
-    collect_unpublished(lock, &previous);
+    collect_unpublished(lock);
+    // A new folder gets an empty manifest first, so a crash in its very first write is collected too.
+    if previous == ManifestState::Empty && !holds_payloads(dir)? {
+        let empty = Staged {
+            generation: 0,
+            entries: Vec::new(),
+            written: Vec::new(),
+        };
+        let generation = publish_manifest(lock, empty)?;
+        previous = ManifestState::Valid { generation };
+    }
     // The cap counts everything already on disk (the published generation, files that could not be
     // collected) plus the new payloads and the manifest temporary it will publish.
     let needed = disk_usage(dir)?
@@ -351,8 +366,9 @@ fn stage_payloads(
         ManifestState::Valid { generation } => generation.saturating_add(1),
         _ => 1,
     };
-    match write_payloads(dir, entries, &published) {
-        Ok((mut entries, written)) => {
+    let mut written = Vec::new();
+    match write_payloads(dir, entries, &published, &mut written) {
+        Ok(mut entries) => {
             entries.extend(kept);
             Ok((
                 Staged {
@@ -365,22 +381,25 @@ fn stage_payloads(
         }
         Err(error) => {
             // A full disk is the likely cause: do not keep the half-written payloads on it.
-            collect_unpublished(lock, &previous);
+            for file in written {
+                let _ = fs::remove_file(dir.join(file));
+            }
             Err(error)
         }
     }
 }
 
-/// Write and flush the payloads, returning the manifest entries and the files created. An entry
+/// Write and flush the payloads, returning the manifest entries; `written` gets the files created,
+/// also when it fails. An entry
 /// the published generation already holds with the same bytes keeps its file: typing in a small
 /// note beside a large undecided copy must not write the large one again at every snapshot.
 fn write_payloads(
     dir: &Path,
     entries: &[EntryInput<'_>],
     published: &[ManifestEntry],
-) -> Result<(Vec<ManifestEntry>, Vec<String>), RecoveryError> {
+    written: &mut Vec<String>,
+) -> Result<Vec<ManifestEntry>, RecoveryError> {
     let mut listed = Vec::with_capacity(entries.len());
-    let mut written = Vec::new();
     for entry in entries {
         let length = entry.source.len() as u64;
         let sha256 = hex(&Sha256::digest(entry.source));
@@ -401,9 +420,9 @@ fn write_payloads(
                     .write(true)
                     .create_new(true)
                     .open(dir.join(&file))?;
+                written.push(file.clone());
                 out.write_all(entry.source)?;
                 out.sync_all()?;
-                written.push(file.clone());
                 file
             }
         };
@@ -416,7 +435,7 @@ fn write_payloads(
             sha256,
         });
     }
-    Ok((listed, written))
+    Ok(listed)
 }
 
 fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, RecoveryError> {
@@ -459,31 +478,11 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
     Ok(manifest.generation)
 }
 
-/// Before a stage, and after one that failed: remove payloads that were never published. Files a
-/// damaged manifest may have named are kept, and so is everything while the published manifest
-/// cannot be flushed: until then a power cut could bring back the previous one and its payloads.
-fn collect_unpublished(lock: &RecoveryLock, previous: &ManifestState) {
-    let dir = lock.dir();
-    // Another program may move the manifest away or back meanwhile: only what this stage started
-    // from counts, and only while it is still so.
-    match (previous, read_manifest(dir).map(|(state, _)| state)) {
-        (ManifestState::Valid { .. }, Ok(ManifestState::Valid { .. }))
-            if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() =>
-        {
-            collect_garbage(lock);
-        }
-        // Nothing is published, so no payload is named anywhere.
-        (ManifestState::Empty, Ok(ManifestState::Empty)) => {
-            remove_unreferenced(dir, &HashSet::new());
-        }
-        _ => {}
-    }
-}
-
-/// At launch: remove what a published manifest does not name (a crashed write, or a discarded copy
-/// another program was holding). Without a manifest everything stays until the next write, in case
-/// a backup or sync tool has yet to put it back.
-pub fn collect_at_launch(lock: &RecoveryLock) {
+/// At launch and before a stage: remove what the published manifest does not name (a crashed write,
+/// or a discarded copy another program was holding). Without a readable manifest everything stays,
+/// because it may only have been moved away for a moment, and so it does while the manifest cannot
+/// be flushed: until then a power cut could bring back the previous one and its payloads.
+pub fn collect_unpublished(lock: &RecoveryLock) {
     let dir = lock.dir();
     let published = matches!(read_manifest(dir), Ok((ManifestState::Valid { .. }, _)));
     if published && sync_dir(dir, SyncPoint::BeforeCollect).is_ok() {
@@ -506,6 +505,15 @@ fn collect_garbage(lock: &RecoveryLock) -> Vec<String> {
         _ => return Vec::new(),
     };
     remove_unreferenced(dir, &keep)
+}
+
+fn holds_payloads(dir: &Path) -> io::Result<bool> {
+    for item in fs::read_dir(dir)? {
+        if valid_payload_name(&item?.file_name().to_string_lossy()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {

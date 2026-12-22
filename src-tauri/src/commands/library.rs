@@ -19,6 +19,8 @@ pub(crate) struct Library {
     file: Option<PathBuf>,
     /// False when the store could not be read safely this session.
     writable: bool,
+    /// Whether the recovery flags are the user's own, not defaults for an unreadable store.
+    flags_known: bool,
     store: Store,
     ids: Ids,
 }
@@ -30,6 +32,7 @@ impl Library {
         Self {
             file,
             writable,
+            flags_known: writable,
             store,
             ids: Ids::default(),
         }
@@ -640,7 +643,7 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
 
 /// Whether `library.json` could be read, so the crash-recovery flags are the user's and not defaults.
 pub(crate) fn recovery_flags_known(app: &AppHandle) -> bool {
-    with_library(app, |library| library.writable)
+    with_library(app, |library| library.flags_known)
 }
 
 /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
@@ -720,6 +723,19 @@ mod tests {
         );
         assert!(library.store.recent.is_empty() && library.store.seen.is_empty());
         assert_eq!(template_target(&library, "l999"), None);
+    }
+
+    #[test]
+    fn clearing_an_unreadable_library_does_not_make_up_the_recovery_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in its place cannot be read, nor replaced by the cleared library.
+        let file = dir.path().join("library.json");
+        std::fs::create_dir(&file).unwrap();
+        let mut library = Library::load(Some(file));
+        assert!(!library.flags_known);
+        assert!(library.clear().is_err());
+        assert!(!library.flags_known);
+        assert!(Library::load(Some(dir.path().join("none.json"))).flags_known);
     }
 
     #[test]

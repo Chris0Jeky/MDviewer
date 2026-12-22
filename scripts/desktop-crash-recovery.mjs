@@ -19,7 +19,7 @@
  * Exit codes: 0 all passed, 1 a check failed, 3 an mdviewer is running, 5 not a throw-away account.
  */
 import { chromium } from "@playwright/test";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -150,13 +150,6 @@ const freePort = () => new Promise((done, fail) => {
  * Sandbox), so the machine policy for this one executable name carries the port there.
  */
 const POLICY = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
-let policyBefore; // what an administrator had set there, or null; undefined until the first launch
-function readPolicy() {
-  try {
-    const out = execFileSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    return /REG_SZ\s+(.*)/.exec(out)?.[1].trim() ?? null;
-  } catch { return null; }
-}
 function setPolicy(args) {
   try {
     execFileSync("reg.exe", args === null ? ["delete", POLICY, "/v", "mdviewer.exe", "/f"]
@@ -164,14 +157,15 @@ function setPolicy(args) {
   } catch { /* Not elevated: the environment variable is honoured instead. */ }
 }
 // However this script ends (a kill apart), no later start of the app gets a debugging port.
-process.on("exit", () => { if (policyBefore !== undefined) setPolicy(policyBefore); });
+let policySet = false;
+process.on("exit", () => { if (policySet) setPolicy(null); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
 let current = null;
 async function launch(...documents) {
   const port = await freePort();
   const debugging = `--remote-debugging-port=${port}`;
-  if (policyBefore === undefined) policyBefore = readPolicy();
+  policySet = true;
   setPolicy(debugging);
   const child = spawn(exe, documents, { stdio: "ignore",
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging } });
@@ -593,6 +587,9 @@ if (options.measure !== undefined) {
 }
 
 if (runningApps().length) { console.error("ALREADY_RUNNING"); process.exit(3); }
+// A policy an administrator set for this program is never replaced; one this script left when it was killed is.
+const policy = spawnSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8" });
+if (policy.status === 0 && !policy.stdout.includes("--remote-debugging-port=")) { console.error("POLICY_IN_USE"); process.exit(3); }
 const chosen = options.only ? options.only.split(",") : Object.keys(scenarios);
 let failed = 0;
 for (const name of chosen) {

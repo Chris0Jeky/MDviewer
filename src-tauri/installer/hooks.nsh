@@ -11,10 +11,10 @@
   ${DoWhile} $1 != ""
     StrLen $2 "${PREFIX}"
     StrCpy $2 $1 "" $2
-    StrCpy $3 $2 "" 32
+    StrCpy $3 $2 32
     System::Call 'shlwapi::StrSpnW(w r2, w "0123456789abcdef") i .r2'
     ${If} $2 = 32
-    ${AndIf} "$3" == "${SUFFIX}"
+    ${AndIf} "$1" S== "${PREFIX}$3${SUFFIX}" ; the whole name, case included
       Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\$1"
     ${EndIf}
     FindNext $0 $1

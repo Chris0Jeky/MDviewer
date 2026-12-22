@@ -270,19 +270,25 @@ fn a_full_volume_keeps_the_previous_generation_and_recovers() {
     delete_all(&lock).unwrap();
 }
 
-/// A backup tool can move the manifest between a stage's first look and its cleanup.
+/// A backup or sync tool can move the manifest away for a moment.
 #[test]
-fn a_manifest_moved_away_during_a_stage_costs_no_payload() {
+fn a_manifest_that_was_moved_away_costs_no_payload() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
-    let (published, _) = read_manifest(&dir).unwrap();
     let away = dir.join("away");
     fs::rename(dir.join(MANIFEST), &away).unwrap();
-    collect_unpublished(&lock, &published);
+    collect_unpublished(&lock);
+    // Carrying a copy nothing names any more is refused, so no write can drop it.
+    let refused = stage(&lock, &[entry("b", "b.md", b"new")], &["a".to_owned()]);
+    assert!(matches!(refused, Err(RecoveryError::Io(_))));
+    // Without one to carry, the text is staged beside the unknown payload.
+    let staged = stage(&lock, &[entry("b", "b.md", b"new")], &[]).unwrap();
+    assert!(!dir.join(MANIFEST).exists());
+    abandon(&lock, staged);
     fs::rename(&away, dir.join(MANIFEST)).unwrap();
-    collect_unpublished(&lock, &ManifestState::Empty);
-    assert_eq!(ids(&enumerate(&dir).unwrap()), ["a"]);
+    let found = enumerate(&dir).unwrap();
+    assert_eq!(found.entries[0].source, b"kept");
 }
 
 #[test]

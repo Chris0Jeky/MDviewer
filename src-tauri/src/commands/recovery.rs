@@ -207,7 +207,7 @@ fn settle(
     if inner.lock.is_none() {
         match RecoveryLock::acquire(dir) {
             Ok(lock) => {
-                recovery::collect_at_launch(&lock);
+                recovery::collect_unpublished(&lock);
                 inner.lock = Some(lock);
             }
             Err(RecoveryError::LockHeld) => return ("locked", Vec::new(), 0, Vec::new()),
