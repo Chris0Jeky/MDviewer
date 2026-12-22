@@ -236,7 +236,8 @@ export function createWebRecovery(): RecoveryHost {
     if (off) { offered = new Map(); damaged = 0; return report("off", found.settings); }
     const left = await leftBehind(found.records);
     const now = new Map<string, string>();
-    const looked = await inOne("readwrite", async ({ copies, texts }) => {
+    const looked = await inOne("readwrite", async ({ copies, texts, settings }) => {
+      if (readSettings(await done(settings.get(SETTINGS_KEY))).turns !== found.settings.turns) return null;
       const entries: RecoveryEntryMeta[] = [];
       let unreadable = 0;
       for (const seen of [...claimed, ...left]) {
@@ -263,7 +264,7 @@ export function createWebRecovery(): RecoveryHost {
       }
       return { entries, unreadable };
     });
-    if (off) return report("off", { ...found.settings, off });
+    if (!looked) return look(); // Turned off or on meanwhile.
     offered = now;
     damaged += looked.unreadable;
     return { ...report("ready", found.settings), entries: looked.entries, damaged };

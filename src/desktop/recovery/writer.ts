@@ -116,6 +116,8 @@ export class RecoveryWriter {
   /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
    * By the time of their text: with a newer one, another tab restored the copy and went on writing. */
   private readonly decided = new Map<string, number | null>();
+  /** The write under way, for {@link flush}. */
+  private writing: Promise<void> | null = null;
   private settleTimer: unknown = null;
   private settleSince = 0;
   private decideTimer: unknown = null;
@@ -334,10 +336,20 @@ export class RecoveryWriter {
   async flush(): Promise<void> {
     if (!this.policyOn()) return;
     if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
+    await this.writing;
     this.reconcile();
     if (this.list() === null) return;
     const ticket = this.policy.begin(true);
-    if (ticket) await this.write(ticket).finally(() => this.decide());
+    if (ticket) this.run(ticket);
+    // The write that was under way when this was asked for holds an older text.
+    await this.writing;
+  }
+  private run(ticket: RecoveryTicket): void {
+    const writing: Promise<void> = this.write(ticket).finally(() => {
+      if (this.writing === writing) this.writing = null;
+      this.decide();
+    });
+    this.writing = writing;
   }
 
   /** Another tab changed the setting or decided on a copy: ask the host again. */
@@ -461,7 +473,7 @@ export class RecoveryWriter {
           return;
         }
         const ticket = this.policy.begin();
-        if (ticket) void this.write(ticket).finally(() => this.decide());
+        if (ticket) this.run(ticket);
         return;
       }
       case "wait":

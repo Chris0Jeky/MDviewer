@@ -180,6 +180,18 @@ test("what was staged before another tab turned recovery off and on again is not
   expect(await write(one.page, [["one", "after"]])).toBe("published");
 });
 
+test("a tab that opens while another turns recovery off sees it off", async ({ context }) => {
+  const one = await tab(context);
+  expect(await write(one.page, [["one", "text"]])).toBe("published");
+  const page = await emptyPage(context);
+  // The open tab's copy makes the first look wait for a moment, and the switch turns meanwhile.
+  const [status] = await Promise.all([
+    start(page),
+    new Promise(resolve => setTimeout(resolve, 600)).then(() => one.page.evaluate(() => window.host.set(false))),
+  ]);
+  expect(status).toMatchObject({ enabled: false, state: "off" });
+});
+
 test("all tabs together stay under the limit, and a copy that is replaced does not count twice", async ({ context }) => {
   test.slow();
   const big = (page: Page, id: string, megabytes: number) => page.evaluate(async ({ id, megabytes }) => {

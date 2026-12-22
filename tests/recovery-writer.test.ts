@@ -564,6 +564,16 @@ describe("recovery writer (R3)", () => {
       expect(t.host.published).toHaveLength(written);
     });
 
+    it("flush during a write also writes what was typed since", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      const first = t.writer.flush();
+      t.open.docs[0] = { ...mine, text: "newest" };
+      t.writer.touch();
+      await Promise.all([first, t.writer.flush()]);
+      expect(latest(t.host)?.documents[0]?.text).toBe("newest");
+    });
+
     it("another tab turning recovery off or on is followed", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();
