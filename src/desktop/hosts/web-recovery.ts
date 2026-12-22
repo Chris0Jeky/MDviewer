@@ -259,7 +259,7 @@ export function createWebRecovery(): RecoveryHost {
         }
         // The clock was ahead when this was kept: count from today, or it would never expire.
         if (raw.keptMs > at) copies.put({ ...raw, keptMs: at });
-        entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: Math.min(raw.snapshotMs, at) });
+        entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: raw.snapshotMs });
         now.set(raw.id, raw.owner);
       }
       return { entries, unreadable };

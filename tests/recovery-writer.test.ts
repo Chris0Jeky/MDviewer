@@ -677,6 +677,22 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old"]]);
     });
 
+    it("one Retry is enough after a failed write and an unavailable status", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      t.store.beforeCommit = async () => { throw new Error("full"); };
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+      t.host.status.state = "unavailable";
+      await t.changed();
+      t.store.beforeCommit = async () => undefined;
+      t.host.status.state = "ready";
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
     it("turned off and on again elsewhere during a pause: Retry writes what is unsaved again", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();

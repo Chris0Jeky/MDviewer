@@ -334,16 +334,17 @@ export class RecoveryWriter {
 
   /** The page may be going away: write what is waiting now. Resolves when it is stored, or could not be. */
   async flush(): Promise<void> {
-    if (!this.policyOn()) return;
-    if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
-    this.reconcile();
-    // The write under way may hold an older text; what waits is written after it.
-    await this.writing;
-    this.reconcile();
-    if (this.list() === null) return;
-    const ticket = this.policy.begin(true);
-    if (ticket) this.run(ticket);
-    await this.writing;
+    // A write under way may hold an older text, and the one that follows it too: until nothing waits.
+    for (let round = 0; round < 5; round += 1) {
+      if (!this.policyOn()) return;
+      if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
+      this.reconcile();
+      if (this.list() === null) return;
+      const ticket = this.policy.begin(true);
+      if (ticket) this.run(ticket);
+      if (!this.writing) return;
+      await this.writing;
+    }
   }
   private run(ticket: RecoveryTicket): void {
     const writing: Promise<void> = this.write(ticket).finally(() => {
@@ -420,6 +421,7 @@ export class RecoveryWriter {
       this.seen.clear();
       for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
     }
+    this.policy.resume();
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
     // The size of an unreadable copy is unknown here; the host counts it against the limits.
     this.policy.discovered([...status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })),
