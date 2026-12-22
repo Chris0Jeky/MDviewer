@@ -63,6 +63,7 @@ import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
 import { dataDocumentKind, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
 import { installInputHandlers, SIZE_HARD_BYTES, SIZE_SOFT_BYTES } from "./input";
 import { installReloadGuard, type ReloadGuard } from "./reloadGuard";
+import type { PageRecovery } from "./recovery";
 import { SAMPLE_MARKDOWN } from "./sampleDoc";
 import {
   pulseDocOpened,
@@ -144,6 +145,8 @@ export class App {
   private settingsListeners = new Set<(settings: Readonly<Settings>) => void>();
   private exportListeners = new Set<(state: ExportState) => void>();
   private reloadGuard: ReloadGuard | null = null;
+  /** Copies of unsaved text in this browser; only the web app's entry point sets it. */
+  unsavedCopies: PageRecovery | null = null;
   /** True between the start and the end of an export (either path). */
   private exportBusy = false;
   private pdfStatus: PdfExportStatus = { phase: "idle" };
@@ -214,10 +217,13 @@ export class App {
     // host and page counter (see createRenderScheduler).
     app.scheduler = createRenderScheduler((reason, superseded) => app.runPipeline(reason, undefined, superseded));
 
-    // Nothing is persisted (local-first), so a reload silently destroys whatever is
-    // open. Warn — but only when there is real work to lose, never for the pristine
-    // bundled sample (UX-6).
-    app.reloadGuard = installReloadGuard(() => hasProtectableWork(app.store.openDocs, SAMPLE_MARKDOWN));
+    // A reload closes whatever is open. Warn, but only when there is real work to lose,
+    // never for the pristine bundled sample (UX-6).
+    app.reloadGuard = installReloadGuard(() => hasProtectableWork(app.store.openDocs, SAMPLE_MARKDOWN), {
+      confirm: message => window.confirm(message),
+      copies: () => app.unsavedCopies?.protects ?? false,
+      reload: () => { void app.flushCopies().then(() => window.location.reload()); },
+    });
 
     return app;
   }
@@ -335,7 +341,8 @@ export class App {
   /**
    * The editor's write path. Editing an open document mutates it in place; typing into
    * an empty app creates an untitled document so the first keystroke already produces a
-   * live preview. Text never leaves memory — nothing is written to storage.
+   * live preview. The text is never sent anywhere; the web app may copy it into this
+   * browser's storage (`recovery.ts`).
    */
   private onEditorInput(text: string): void {
     const active = this.store.active;
@@ -344,7 +351,7 @@ export class App {
       return;
     }
     if (!text) return;
-    this.store.add("Untitled.md", text);
+    this.store.add("Untitled.md", text, undefined, true);
     pulseDocOpened("typed", text.length);
   }
 
@@ -464,6 +471,12 @@ export class App {
   openFilePicker(): void {
     if (this.filePicker) { this.filePicker(); return; }
     this.fileInput?.click();
+  }
+
+  /** Store what is waiting before an accepted reload, for at most a second. */
+  private async flushCopies(): Promise<void> {
+    if (!this.unsavedCopies) return;
+    await Promise.race([this.unsavedCopies.flush().catch(() => undefined), new Promise(resolve => { setTimeout(resolve, 1000); })]);
   }
 
   /** Explicit update acceptance; never abandon an in-flight export. */

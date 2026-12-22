@@ -6,6 +6,8 @@ export interface ReloadGuard {
 
 interface ReloadActions {
   confirm(message: string): boolean;
+  /** Whether unsaved text is being kept in this browser, so the reload offers it again. */
+  copies?(): boolean;
   reload(): void;
 }
 
@@ -35,16 +37,18 @@ export function installReloadGuard(
     tryReload(): boolean {
       if (disposed) return false;
       // Check now, not when the worker was asked to activate: editing may continue
-      // during that wait. No Markdown is ever persisted by this guard.
+      // during that wait.
       if (hasWork() && !actions.confirm(
-        "Reload MDviewer and discard all open documents? Your Markdown is only in memory. " +
-        "Cancel to download your Markdown before reloading.",
+        actions.copies?.()
+          ? "Reload MDviewer? Your open documents will close. Unsaved text is kept in this browser and offered again after the reload."
+          : "Reload MDviewer and discard all open documents? Your Markdown is only in memory. " +
+            "Cancel to download your Markdown before reloading.",
       )) return false;
       reset();
       acceptedReload = true;
-      // Usually consumed by beforeunload immediately. Bound the bypass if a host
-      // blocks navigation without dispatching that event.
-      expiry = setTimeout(reset, 1000);
+      // Usually consumed by beforeunload within a second (the reload first stores unsaved
+      // text). Bound the bypass if a host blocks navigation without dispatching that event.
+      expiry = setTimeout(reset, 2000);
       try { actions.reload(); } catch (error) { reset(); throw error; }
       return true;
     },

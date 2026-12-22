@@ -31,6 +31,19 @@ describe("update reload consent (#58)", () => {
     } finally { guard.destroy(); }
   });
 
+  it("says whether unsaved text is offered again after the reload", () => {
+    const confirm = vi.fn(() => false);
+    let copies = false;
+    const guard = installReloadGuard(() => true, { confirm, copies: () => copies, reload: vi.fn() });
+    try {
+      guard.tryReload();
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("discard all open documents"));
+      copies = true;
+      guard.tryReload();
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("offered again after the reload"));
+    } finally { guard.destroy(); }
+  });
+
   it("rechecks current work at reload time and does not nag for the pristine sample", () => {
     let hasWork = false;
     const confirm = vi.fn(() => false);
@@ -53,7 +66,7 @@ describe("update reload consent (#58)", () => {
       expect(beforeUnload().defaultPrevented).toBe(true);
       reload.mockImplementation(() => undefined);
       guard.tryReload();
-      vi.advanceTimersByTime(1100);
+      vi.advanceTimersByTime(2100);
       expect(beforeUnload().defaultPrevented).toBe(true);
     } finally { guard.destroy(); vi.useRealTimers(); }
   });

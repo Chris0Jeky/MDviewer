@@ -1,6 +1,7 @@
 import "../styles/document.css";
 import "../styles/shiki.css";
 import "./reader.css";
+import "../styles/recovery.css";
 import "./shell/shell.css";
 import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
@@ -31,7 +32,7 @@ import { setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
 import { WEB_WORDS, WINDOWS_WORDS, mountRecoveryUi, type RecoveryUi } from "./recovery/ui";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
-import { downloadMarkdown } from "../export/markdown";
+import { downloadMarkdown, onMarkdownSaved, saveMarkdown } from "../export/markdown";
 import { documentLabels } from "../ui/DocumentNavigation";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -110,6 +111,14 @@ const recovery: RecoveryUi | null = native.recovery ? mountRecoveryUi({
   },
 }) : null;
 const recoveryWriter = recovery?.writer ?? null;
+/** Recovery in this browser rather than in the Windows folder. */
+const webRecovery = !!native.recovery?.browser;
+if (webRecovery) {
+  // A saved or downloaded copy of the text ends its recovery copy (WEB_RECOVERY.md).
+  onMarkdownSaved(text => recoveryWriter?.savedCopy(text));
+  // A phone or a crash may end the page without another event.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") void recoveryWriter?.flush(); });
+}
 let generation = 0;
 let renderGeneration = 0;
 let noticeGeneration = 0;
@@ -372,7 +381,7 @@ async function flushSession(): Promise<void> {
 async function finalizeRecovery(): Promise<void> {
   if (!recoveryWriter) return;
   // A browser page closes, reloads or crashes alike: its unsaved text is kept and offered again.
-  if (native.recovery?.browser) { await recoveryWriter.flush(); return; }
+  if (webRecovery) { await recoveryWriter.flush(); return; }
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([recoveryWriter.finalize().catch(() => undefined), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
   clearTimeout(timer);
@@ -1284,7 +1293,7 @@ function saveCopy(): void {
   const target = docs.saveTarget();
   // A copy shares the one native save dialog with a running PDF export: wait for it.
   if (!target || changingMode || nativeSaveBusy || app?.exportState.busy) return;
-  void Promise.resolve(downloadMarkdown(target.name, target.text)).then(
+  void saveMarkdown(target.name, target.text).then(
     () => report(`Saved a copy of ${target.name}. The open document is unchanged.`),
     error => { if (!(error instanceof SaveCanceled)) report(`Could not save a copy: ${errorText(error)}`); },
   );
@@ -1678,7 +1687,8 @@ const moreMenu: MenuEntry[] = [
   { command: "view.textSmaller" },
   { command: "view.textLarger" },
   { command: "view.pinOnTop", role: "menuitemcheckbox", checked: () => pinnedOnTop },
-  { command: "recovery.toggle", id: "reader-recovery", role: "menuitemcheckbox", checked: () => !!recoveryWriter?.enabled, hidden: () => !recoveryWriter },
+  { command: "recovery.toggle", id: "reader-recovery", role: "menuitemcheckbox", checked: () => !!recoveryWriter?.enabled, hidden: () => !recoveryWriter || (webRecovery && recoveryWriter.current.kind !== "off") },
+  { command: "recovery.turnOff", id: "reader-recovery-off", hidden: () => !webRecovery || recoveryWriter?.current.kind === "off" },
   "separator",
   { command: "palette.open" },
   { command: "document.close", id: "reader-close" },
@@ -1873,8 +1883,13 @@ function hasUnsavedWork(): boolean {
  */
 function reloadForUpdate(): boolean {
   if (changingMode || nativeSaveBusy || app?.exportState.busy) return false;
-  if (hasUnsavedWork() && !window.confirm("Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
-  window.location.reload();
+  // Copies hold Markdown only: unsaved changes to a PDF are lost.
+  const copies = recoveryWriter?.current.kind === "on" && !pdfs.tabs.some(tab => tab.dirty);
+  if (hasUnsavedWork() && !window.confirm(copies
+    ? "Reload MDviewer? Unsaved text is kept in this browser and offered again after the reload."
+    : "Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
+  const flushed = recoveryWriter?.flush().catch(() => undefined) ?? Promise.resolve();
+  void Promise.race([flushed, new Promise(resolve => { setTimeout(resolve, 1000); })]).then(() => window.location.reload());
   return true;
 }
 if (import.meta.env.VITE_MDV_BROWSER_HOST === "1") {
@@ -1916,10 +1931,12 @@ if (native.available) {
     } });
   if (recovery) {
     const { writer } = recovery;
-    registerCommand({ id: "recovery.toggle", title: native.recovery?.browser ? "Keep copies of unsaved text in this browser" : "Keep recovery copies of unsaved edits",
+    registerCommand({ id: "recovery.toggle", title: webRecovery ? "Keep copies of unsaved text in this browser" : "Keep recovery copies of unsaved edits",
       // Off deletes every copy; a failed deletion keeps it off and running this again retries.
       run: async () => { await recovery.turn(writer.current.kind === "deletion-failed" ? false : !writer.enabled); } });
-    registerCommand({ id: "recovery.retry", title: "Retry recovery copies", enabled: () => writer.current.kind === "paused",
+    if (webRecovery) registerCommand({ id: "recovery.turnOff", title: "Turn off and delete copies of unsaved text",
+      enabled: () => writer.current.kind !== "off", run: async () => { await recovery.turn(false); } });
+    registerCommand({ id: "recovery.retry", title: webRecovery ? "Try again to keep copies of unsaved text" : "Retry recovery copies", enabled: () => writer.current.kind === "paused",
       run: () => writer.retry() });
     registerCommand({ id: "recovery.review", title: "Show recovered work", enabled: () => writer.offers.length > 0 || writer.damaged > 0,
       run: () => recovery.review() });

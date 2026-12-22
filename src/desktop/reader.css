@@ -102,7 +102,7 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 body > #desktop-workspace { height: 100%; display: flex; flex-direction: column; }
 body > #desktop-workspace > #app { min-height: 0; flex: 1; width: 100%; }
 .reader-workspace-bar { display: flex; align-items: center; gap: 15px; padding: 7px 12px; border-bottom: 1px solid var(--reader-line); color: var(--reader-muted); background: var(--reader-paper); font-size: 12px; flex: none; }
-@media print { .reader-workspace-bar, .reader-notice, .reader-toast, .recovery-notice, .recovered-work, body > #reader-shell, .reader-skip { display: none !important; } body > #desktop-workspace, body > #desktop-workspace > #app { height: auto !important; display: block !important; } }
+@media print { .reader-workspace-bar, .reader-notice, .reader-toast, body > #reader-shell, .reader-skip { display: none !important; } body > #desktop-workspace, body > #desktop-workspace > #app { height: auto !important; display: block !important; } }
 /* Actionable controls (A3): real buttons with 24 px targets over the static glyphs' position. */
 .desktop-reader .reader-document :is(.am-mark, .am-choice) { position: absolute; left: -5px; top: calc(.3em - 5px); width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 .desktop-reader .reader-document :is(.am-mark, .am-choice):hover { background: var(--reader-hover, #eceff3); }
@@ -130,35 +130,6 @@ body > #desktop-workspace > #app { min-height: 0; flex: 1; width: 100%; }
 .desktop-reader .am-notice .am-notice-keys { font: 11px/1 system-ui, "Segoe UI", sans-serif; opacity: .8; border: 1px solid currentColor; border-radius: 4px; padding: 1px 4px; }
 :root[data-app-theme="dark"] .desktop-reader .am-notice .am-notice-action { color: #3156a6; }
 :root[data-app-theme="sepia"] .desktop-reader .am-notice .am-notice-action { color: #f0c98a; }
-/* Crash recovery's one-time notice (#197): the Undo notice's look, above it, wide enough for its sentence. */
-.recovery-notice { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-  width: min(640px, calc(100vw - 32px)); box-sizing: border-box; padding: 10px 8px 6px 16px; border-radius: 8px; background: var(--reader-fg); color: var(--reader-paper);
-  font: 13px/1.4 system-ui, "Segoe UI", sans-serif; box-shadow: var(--reader-shadow, 0 8px 24px rgb(0 0 0 / .2)); }
-.recovery-notice[hidden] { display: none; }
-.recovery-notice .recovery-notice-text { flex: 1 1 100%; }
-.recovery-notice button { height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: inherit; font-weight: 600; }
-.recovery-notice .recovery-notice-off { margin-left: auto; }
-.recovery-notice .recovery-notice-ok { color: #a7c3ff; }
-:root[data-app-theme="dark"] .recovery-notice .recovery-notice-ok { color: #3156a6; }
-:root[data-app-theme="sepia"] .recovery-notice .recovery-notice-ok { color: #f0c98a; }
-@media (forced-colors: active) { .recovery-notice { border: 1px solid CanvasText; } }
-/* Recovered work (#197 R4): non-modal, beside the document, above the notices. */
-/* Below the shell's menus (40), above its side panel (30): non-modal, never in a menu's way. */
-.recovered-work { position: fixed; top: 64px; right: 16px; z-index: 35; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 180px); overflow: auto;
-  box-sizing: border-box; padding: 12px 16px; border: 1px solid var(--reader-line); border-radius: 8px; background: var(--reader-paper); color: var(--reader-fg);
-  font: 13px/1.45 system-ui, "Segoe UI", sans-serif; box-shadow: var(--reader-shadow, 0 8px 24px rgb(0 0 0 / .2)); }
-.recovered-work[hidden] { display: none; }
-.recovered-work h2 { margin: 0 0 4px; font-size: 15px; }
-.recovered-work p { margin: 0 0 8px; color: var(--reader-muted); }
-.recovered-work-list { list-style: none; margin: 0 0 8px; padding: 0; }
-.recovered-work-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 6px; align-items: center; padding: 8px 0; border-top: 1px solid var(--reader-line); }
-.recovered-work-name { grid-column: 1; font-weight: 600; overflow-wrap: anywhere; }
-.recovered-work-detail { grid-column: 1; grid-row: 2; color: var(--reader-muted); }
-.recovered-work-old .recovered-work-detail { color: var(--reader-fg); font-weight: 600; }
-.recovered-work-list button { grid-row: 1 / span 2; }
-.recovered-work-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.recovered-work-announce { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-@media (forced-colors: active) { .recovered-work { border-color: CanvasText; } }
 @media (forced-colors: active) { .reader-document :is(.am-mark, .am-choice):focus-visible { outline: 2px solid Highlight; } .am-notice { border: 1px solid CanvasText; }
   /* The mark glyphs are icons: keep their own fill, or a done box loses its white check. */
   .reader-document :is(.am-box, .am-radio) { forced-color-adjust: none; } }
