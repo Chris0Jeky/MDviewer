@@ -2,7 +2,7 @@
 export const COPIES_FAILED = "The latest unsaved text could not be kept in this browser. Reload MDviewer and lose it? Cancel to save it first.";
 
 /**
- * Before an accepted reload: store what is waiting, for at most a second. If that fails, ask again, unless the
+ * Before an accepted reload: store what is waiting, for at most three seconds (while another tab is open, looking takes half that). If that fails, ask again, unless the
  * first question already said the text is not kept. Text typed during the wait counts too.
  */
 export async function storeBeforeReload(
@@ -13,7 +13,7 @@ export async function storeBeforeReload(
   const lossAccepted = !copies.protects && hasWork();
   const kept = await Promise.race([
     copies.secure().catch(() => false),
-    new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
+    new Promise<false>(resolve => { setTimeout(resolve, 3000, false); }),
   ]);
   return !kept && !lossAccepted && hasWork() ? COPIES_FAILED : null;
 }

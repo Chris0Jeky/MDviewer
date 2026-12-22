@@ -126,6 +126,25 @@ test("an update reload asks again when the text it promised to keep could not be
   await expect(input(page)).toHaveValue("# Notes\n\nText.\nTyped. More.");
 });
 
+test("an update reload with a second window open asks once and offers the text again", async ({ page }) => {
+  const other = await page.context().newPage();
+  await other.goto("/desktop.html");
+  await other.locator("html[data-shell='ready']").waitFor();
+  await other.keyboard.press("Control+n");
+  await other.locator("#reader-edit #editor-input").fill("# Other window");
+  await eventually(() => texts(page)).toEqual(["# Other window"]);
+  await page.bringToFront();
+  await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
+  const asked: string[] = [];
+  page.on("dialog", dialog => { if (dialog.type() === "confirm") asked.push(dialog.message()); void dialog.accept(); });
+  const loaded = page.waitForEvent("load");
+  await page.evaluate(() => { window.__mdviewerReloadForUpdate?.(); });
+  await loaded;
+  expect(asked).toEqual([expect.stringContaining("offered again after the reload")]);
+  await expect(panel(page).locator("li")).toHaveCount(1);
+  await expect(panel(page)).toContainText("notes.md");
+});
+
 test("a second window is offered only what a closed one left behind", async ({ page }) => {
   const other = await page.context().newPage();
   await other.goto("/desktop.html");

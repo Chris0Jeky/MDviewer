@@ -41,7 +41,7 @@ The issue-backed queue is [Future work](docs/FUTURE_WORK.md) and
 push S1b) on the conflict-safe replace primitive. Crash recovery
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) writes copies of unsaved edits on Windows,
 on by default, and offers them back after a crash (slices R1 to R5). The web app does the same in
-the browser's own storage, until 7 days after its tab closes (`docs/design/WEB_RECOVERY.md`).
+the browser's own storage, expiring 7 days after its tab closes (`docs/design/WEB_RECOVERY.md`).
 
 ## Project Structure
 
@@ -151,7 +151,7 @@ page breaks and breaks the no-slice guarantee. This is the single most important
   25,000,000 bytes per generation, 80 MiB on disk), written by Rust only (`src-tauri/src/recovery.rs`,
   `commands/recovery.rs`); turning it off deletes and verifies, and it is never sent anywhere or logged.
   The second is the browser's own IndexedDB `mdviewer.recovery.v1` (`src/desktop/hosts/web-recovery.ts`,
-  `docs/design/WEB_RECOVERY.md`): on by default with a one-time notice, text and display names only, the same limits, until 7 days after its tab closes,
+  `docs/design/WEB_RECOVERY.md`): on by default with a one-time notice, text and display names only, the same limits, expiring 7 days after its tab closes,
   deleted by **Turn off and delete**, never sent anywhere or logged. Explicit user-selected
   Markdown, data or text copies and PDF saves/exports write the requested output. On Windows, Save (Ctrl+S) writes the open document back to its own file in place and Save As (Ctrl+Shift+S) writes it to a file the user chooses and binds it there (docs/design/FILE_LIFECYCLE.md, #196); Save Markdown stays the explicit copy and does not adopt a binding or clear the dirty baseline. Only the small `Settings` object, the
   SDK keys below, the two library stores, the recovery copies (unless turned off) and, when turned on, the Windows document index persist as app-managed user state. The Windows app keeps `library.json` in its local data folder: recent files, pinned files and project folders, and last-looked-at stamps - absolute paths and timestamps only, never content, capped (500 recents, 64 pins, 64 projects and 5,000 seen stamps), cleared by Clear library. On Windows, once the reader turns on the Documents panel, `index.db` beside it holds the paths, sizes, times, titles and SHA-256 content hashes of the Markdown in pinned folders and a word index of it (every word with its position, so much of the text can be pieced back together) - never a copy of the text, off by default, deleted by Turn off and Clear library (`docs/design/DOCUMENT_INDEX.md` rule 5). The browser host (web shell, Chromium) keeps `mdviewer.library.v1` in IndexedDB: file and folder handles plus display names, relative paths, seen stamps and timestamps only (same caps, 32 session entries), never content; Clear library empties it while keeping the reopen-on-launch preference, and browsers without File System Access do not open it. Bundle Shiki themes/langs, KaTeX fonts, and

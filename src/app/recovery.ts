@@ -51,7 +51,7 @@ export function mountPageRecovery(app: App): PageRecovery {
   function sync(): void {
     const { kind } = writer.current;
     const on = kind === "on";
-    text.textContent = on ? "Unsaved text is kept in this browser until 7 days after you close MDviewer."
+    text.textContent = on ? "Unsaved text is kept in this browser and offered again for 7 days after you close MDviewer."
       : kind === "off" ? "Unsaved text is not kept. Save a copy before closing."
         : "Unsaved text is not being kept. Save a copy before closing.";
     control.hidden = false;

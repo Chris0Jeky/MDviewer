@@ -110,7 +110,7 @@ describe("storeBeforeReload (#197)", () => {
         let work = false;
         const slow = storeBeforeReload({ protects: true, secure: () => new Promise(() => {}) }, () => work);
         work = typed;
-        await vi.advanceTimersByTimeAsync(1000);
+        await vi.advanceTimersByTimeAsync(3000);
         expect(await slow).toBe(typed ? COPIES_FAILED : null);
       }
     } finally { vi.useRealTimers(); }

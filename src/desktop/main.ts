@@ -1898,7 +1898,7 @@ function reloadForUpdate(): boolean {
     ? "Reload MDviewer? Unsaved text is kept in this browser and offered again after the reload."
     : "Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
   const stored = recoveryWriter?.secure().catch(() => false) ?? Promise.resolve(false);
-  void Promise.race([stored, new Promise<false>(resolve => { setTimeout(resolve, 1000, false); })]).then(kept => {
+  void Promise.race([stored, new Promise<false>(resolve => { setTimeout(resolve, 3000, false); })]).then(kept => {
     // The answer above was given on the promise that the text is kept.
     if (copies && !kept && !window.confirm(COPIES_FAILED)) return;
     window.location.reload();
