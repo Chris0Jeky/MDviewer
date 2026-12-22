@@ -1,0 +1,100 @@
+import type { Page } from "@playwright/test";
+import { test, expect, documentTabs, moreMenu, readFile, readyReader, writeFile } from "../desktop-e2e/helpers";
+
+/** Copies of unsaved text in the web shell (#197, docs/design/WEB_RECOVERY.md), in Chromium and Firefox. */
+const panel = (page: Page) => page.locator(".recovered-work");
+const notice = (page: Page) => page.locator(".recovery-notice");
+const input = (page: Page) => page.locator("#reader-edit #editor-input");
+const texts = (page: Page): Promise<string[]> => page.evaluate(() => new Promise((resolve, reject) => {
+  const open = indexedDB.open("mdviewer.recovery.v1");
+  // The app has not made it yet: leave that to the app.
+  open.onupgradeneeded = () => { open.transaction!.abort(); };
+  open.onerror = event => { event.preventDefault(); if (open.error?.name === "AbortError") resolve([]); else reject(open.error); };
+  open.onsuccess = () => {
+    const all = open.result.transaction("texts").objectStore("texts").getAll();
+    all.onsuccess = () => { open.result.close(); resolve(all.result.sort()); };
+  };
+}));
+async function reload(page: Page): Promise<void> {
+  page.once("dialog", dialog => { void dialog.accept(); });
+  await page.reload();
+}
+/** Open a file the way this browser can, and type at its end. */
+async function edit(page: Page, name: string, text: string, typed: string): Promise<void> {
+  if (test.info().project.name.includes("firefox")) {
+    const chooser = page.waitForEvent("filechooser");
+    await page.keyboard.press("Control+O");
+    await (await chooser).setFiles([{ name, mimeType: "text/markdown", buffer: Buffer.from(text) }]);
+  } else {
+    await writeFile(page, name, Buffer.from(text));
+    await page.evaluate(name => { window.__pick = [name]; }, name);
+    await page.keyboard.press("Control+O");
+  }
+  await readyReader(page, "Notes");
+  await page.keyboard.press("Control+e");
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(typed);
+}
+
+test("an edit survives a reload, opens beside the file, and Save ends its copy", async ({ page, browserName }) => {
+  await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
+  await expect(notice(page)).toContainText("in this browser");
+  await notice(page).getByRole("button", { name: "OK" }).click();
+  await expect.poll(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await reload(page);
+  await expect(panel(page)).toContainText("notes.md");
+  await panel(page).getByRole("button", { name: "Restore notes.md" }).click();
+  await expect(documentTabs(page).last()).toHaveText("notes (recovered).md, unsaved changes");
+  await expect(page.locator("#reader-document")).toContainText("Typed.");
+  if (browserName === "chromium") {
+    // The file itself was never touched.
+    expect((await readFile(page, "notes.md")).toString()).toBe("# Notes\n\nText.\n");
+    await page.evaluate(() => { window.__saveAs = "kept.md"; });
+    await page.keyboard.press("Control+Shift+S");
+    await expect(page.locator("#reader-save-state")).toHaveText("Saved");
+    expect((await readFile(page, "kept.md")).toString()).toBe("# Notes\n\nText.\nTyped.");
+  } else {
+    const download = page.waitForEvent("download");
+    await page.keyboard.press("Control+s");
+    await download;
+  }
+  await expect.poll(() => texts(page), { timeout: 15_000 }).toEqual([]);
+});
+
+test("More holds the off switch, which deletes the copies and stays off", async ({ page }) => {
+  await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
+  await expect.poll(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped."]);
+  await moreMenu(page, "Turn off and delete copies of unsaved text");
+  await expect.poll(() => texts(page)).toEqual([]);
+  await expect(notice(page)).toBeHidden();
+  await input(page).focus();
+  await page.keyboard.insertText(" More.");
+  await page.waitForTimeout(2500);
+  expect(await texts(page)).toEqual([]);
+  await reload(page);
+  await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+  await page.waitForTimeout(2000); // the panel would be there by now
+  await expect(panel(page)).toBeHidden();
+  await moreMenu(page, "Keep copies of unsaved text in this browser");
+  await expect(page.locator("#reader-notice")).toContainText("Copies of unsaved text are on.");
+});
+
+test("a second window is offered only what a closed one left behind", async ({ page }) => {
+  const other = await page.context().newPage();
+  await other.goto("/desktop.html");
+  await other.locator("html[data-shell='ready']").waitFor();
+  await other.keyboard.press("Control+n");
+  await other.locator("#reader-edit #editor-input").fill("# Other window");
+  await expect.poll(() => texts(page)).toEqual(["# Other window"]);
+  // Its tab is still open: nothing to offer.
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+  await page.bringToFront();
+  await edit(page, "notes.md", "# Notes\n\nText.\n", "Typed.");
+  await expect.poll(() => texts(page)).toEqual(["# Notes\n\nText.\nTyped.", "# Other window"]);
+  await expect(panel(page)).toBeHidden();
+  await other.close({ runBeforeUnload: false });
+  await reload(page);
+  await expect(panel(page).locator("li")).toHaveCount(2);
+});

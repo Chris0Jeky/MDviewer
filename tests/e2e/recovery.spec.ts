@@ -151,9 +151,8 @@ test("two tabs edit the same file: each keeps its own copy, and only the closed 
   await expect.poll(() => texts(page)).toEqual(["# Same\n\nfirst tab", "# Same\n\nsecond tab"]);
 });
 
-test("a killed browser offers the text at the next start", async ({}, info) => {
+test("a killed browser offers the text at the next start", async ({ baseURL }, info) => {
   const profile = info.outputPath("profile");
-  const { baseURL } = info.project.use;
   const launch = () => chromium.launchPersistentContext(profile, { baseURL });
   let context = await launch();
   let page = context.pages()[0]!;

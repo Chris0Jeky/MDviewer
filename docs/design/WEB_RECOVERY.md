@@ -1,67 +1,62 @@
-# Unsaved text in the browser build: options
+# Unsaved text in the browser
 
-Status: **waiting for the owner's choice** (agent-hq inbox `mdviewer-web-recovery-20261222`). Nothing here is
-built, and the browser build still stores no document text. Prepared 2026-12-22 against main `58d1fde` for
-[#197](https://github.com/Chris0Jeky/MDviewer/issues/197). The Windows app is covered by
-[RECOVERY.md](RECOVERY.md) and does not change.
+Status: **built, on by default** (owner decision 2026-12-22, agent-hq `mdviewer-web-recovery-20261222`: "In the
+browser"). [#197](https://github.com/Chris0Jeky/MDviewer/issues/197). The Windows app has its own contract:
+[RECOVERY.md](RECOVERY.md).
 
-## What happens today
+After a reload, a crash or a closed browser, MDviewer offers the unsaved text back. Nothing is restored without asking,
+and nothing that is open is replaced.
 
-Reloading the web app loses the unsaved text. Measured in Chromium 160 and Firefox 162: type into the editor,
-reload, accept the browser's "leave this page?" question, and the text is gone. `localStorage`, `sessionStorage` and
-IndexedDB held nothing of it before or after. The question is the only protection, and a crash of the browser or the
-tab skips it.
+## Contract
 
-This is by contract: `AGENTS.md` says the web build stores no document content. Changing that is a privacy promise on
-a public site, so it is the owner's choice.
+| | |
+| --- | --- |
+| Where | Both pages of the site: the web app (`/`) and the desktop web shell (`desktop.html`). They share one store. The embed keeps nothing |
+| What | The text and display name of each document with unsaved text. Never a file handle, path or location |
+| Unsaved means | Text that differs from the file it was opened from, or was typed, pasted or restored. A file that was only opened is not copied, and neither is the untouched sample |
+| Limits | 32 documents and 25,000,000 bytes per tab, 80 MiB for all tabs. Over a limit, copying pauses with a message and the last copies stay |
+| When it goes | The text is saved or downloaded, the document is closed, the copy is discarded, or recovery is turned off |
+| Expiry | 7 days after its tab was last open. An open tab renews its copies every hour. An expired copy is never offered, and is erased the next time MDviewer opens or by any tab that is open: a site cannot run while it is closed |
+| Notice | One sentence, the first time there is unsaved text, with **Turn off and delete** and **OK**. It never takes focus and never blocks typing |
+| Off switch | **Turn off and delete** beside "Local session" in the web app's toolbar, and under **More** in the shell. It deletes every copy, in all tabs, and stays off |
+| Sent anywhere | Never. No message between tabs carries text or a name |
 
-## Options
+A download counts as a save, because Firefox and Safari have no other way to save. If the person cancels the browser's
+own download dialog, the page cannot know; the text is still open, and the next edit makes a new copy.
 
-| | Survives | Text is kept | Effort |
-| --- | --- | --- | --- |
-| **A. Nothing** (today) | Nothing | Nowhere | None |
-| **B. A copy in the tab** (`sessionStorage`) | Reload, and a tab the browser itself restores | Until the tab closes; other tabs do not see it, but duplicating the tab copies it | Small: one slice |
-| **C. Copies in the browser** (IndexedDB) | Also closing the tab and restarting the browser | Until restored, discarded or turned off | Large: about the size of Windows R2 to R5 |
-| **D. A file the user picks** (File System Access) | Everything the file survives | In the user's own file | Medium; Chromium only |
+The browser's "leave this page?" question stays. A copy can be a few seconds old, off, or refused.
 
-### A. Nothing
+**Not covered.** Changes to a PDF. Text typed in the last seconds before a crash: a copy is made one second after typing stops, and at most
+every five seconds. Browsers may delete a site's storage by themselves; a private window does it when it closes.
 
-The promise stays as simple as it can be: no document text is stored. People keep losing text to a reload or a crash.
+## How it works
 
-### B. A copy in the tab
+- **Store** (`src/desktop/hosts/web-recovery.ts`): IndexedDB `mdviewer.recovery.v1`, stores `copies` (id, owner, name, size,
+  times), `texts` and `settings`. It implements the Windows `RecoveryHost` interface, so the admission policy and the writer
+  (`src/desktop/recovery/`) are the same code on both.
+- **Two tabs.** Each tab has a random id and holds a Web Lock of that name while it lives. The browser releases it when the
+  tab closes, reloads or crashes. Only copies whose tab is gone are offered, so two tabs with the same file keep one copy
+  each and never touch the other's. Restore takes a copy over in one transaction, so two tabs cannot both restore it.
+- **All or nothing.** Every change is one transaction that reads the setting first. A full disk leaves the previous copies,
+  and nothing is written after any tab turned recovery off.
+- **Versions.** Anything that changes the stored format raises the database version. An older MDviewer that is still open then
+  cannot open the database: it pauses, says so, and never misreads or deletes what the newer one wrote. A damaged record is
+  counted, never opened.
+- **Storage that is blocked, full or missing** pauses recovery with a message in the toolbar. Editing does not depend on it.
+- **Screens** (`src/desktop/recovery/ui.ts`): the notice and the **Recovered work** panel, shared with Windows, with the
+  web's own words (`WEB_WORDS`).
 
-- **Fits the problem.** The loss reported is on reload, and this is the storage made for one tab across reloads.
-- **Size.** Both browsers took 5,242,308 characters, all documents and settings of the tab together. Above that the
-  copy pauses with a visible message, as on Windows. One million characters took 9.7 ms to write in Chromium.
-- **Reach.** A second tab opened on its own read nothing. A duplicated tab, or one the page itself opens,
-  starts with its own copy (browser rule, not measured here). The browser deletes the copy when the tab closes,
-  except that "Reopen closed tab" and session restore can bring it back. The browser may write it to its profile on
-  disk.
-- **Reuses** the admission policy (`src/desktop/recovery/policy.ts`), the notice and the **Recovered work** panel.
-- **Does not** cover closing the tab, or a browser crash without session restore.
+## Proof
 
-### C. Copies in the browser
+- `tests/webhost-e2e/recovery-store.spec.ts`: the store alone, in Chromium and Firefox: tabs, claims, expiry, format change,
+  damage, a full disk, turning off during a write.
+- `tests/e2e/recovery.spec.ts`: the web app in Chromium: reload, a killed browser, two tabs with the same file, save, discard,
+  turn off in one of two tabs, expiry, blocked and full storage.
+- `tests/webhost-e2e/recovery.spec.ts`: the shell, in Chromium and Firefox.
+- By hand, still to do: Safari, a phone, and a screen reader ([ACCEPTANCE.md](../qa/ACCEPTANCE.md)).
 
-The same promise as Windows. It also brings what Windows needed: bounds, damage checks, deletion that is verified, and
-one writer at a time across tabs. The browser can evict the data without asking, so the message must say so. Text stays
-on a shared computer after the tab is closed, which is the main argument against it on a public site.
+## The choice
 
-### D. A file the user picks
-
-No app-managed storage at all: the user chooses a file and the app keeps writing to it. Firefox and Safari do not offer
-this. The browser host of the desktop shell already saves in place this way ([WEB_HOST.md](WEB_HOST.md)), so it helps
-people who start from a file and not those who paste text and reload.
-
-## Recommendation
-
-**B, on by default with the same one-time notice and Turn off as Windows.** It fixes the reported loss with the
-smallest change to the promise: "a copy stays in this tab until you close it". C can follow if people lose work by
-closing tabs; B's policy and panel would be reused.
-
-If the owner chooses B, the slice must:
-
-1. Change the storage statements in `AGENTS.md`, `CLAUDE.md`, README "Privacy and usage data" and
-   IMPLEMENTATION_SPEC in the same PR, and keep the text out of Pulseboard (`tests/pulse.test.ts`).
-2. Keep text and display name only, never a file handle or path. A restored copy opens as new unsaved text.
-3. Write nothing while turned off, and remove the copy on Turn off, on a clean document and on a confirmed discard.
-4. Prove reload, a second tab, a full quota and Turn off in Chromium and Firefox.
+The options put to the owner were: nothing; a copy in the tab only (`sessionStorage`, reload only); copies in the browser
+(this one); and a file the person picks. The first loses text, the second loses it when the tab closes or the browser
+crashes, and the last works in Chromium only and does not help someone who pasted text.

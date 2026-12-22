@@ -40,8 +40,8 @@ The issue-backed queue is [Future work](docs/FUTURE_WORK.md) and
 [#196](https://github.com/Chris0Jeky/MDviewer/issues/196) is implemented on Windows (companion
 push S1b) on the conflict-safe replace primitive. Crash recovery
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197) writes copies of unsaved edits on Windows,
-on by default, and offers them back after a crash (slices R1 to R5). The web/PWA keeps its source download and stores no
-document content.
+on by default, and offers them back after a crash (slices R1 to R5). The web app does the same in
+the browser's own storage, for 7 days (`docs/design/WEB_RECOVERY.md`).
 
 ## Project Structure
 
@@ -92,12 +92,15 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 
 - Narrow diffs; preserve behavior unless asked.
 - Local-first: no document network calls, and no automatic/app-managed document-content persistence
-  except the Windows crash-recovery copies (#197): unless the user turns **Keep recovery copies of unsaved
+  except the recovery copies of unsaved text (#197), on Windows and in the browser. On Windows: unless the user turns **Keep recovery copies of unsaved
   edits** off (it is on by default, owner decision 2026-12-20, announced once by a non-modal notice), the
   Windows app keeps copies of unsaved document text and display names in a native-owned `recovery` folder
   beside `library.json` - random file names, never paths or tokens, at most 32 documents and 25,000,000
   bytes per generation and 80 MiB on disk. Turning it off deletes the folder and verifies it; a clean exit
-  keeps only undecided entries from an earlier crash (`docs/design/RECOVERY.md`). The web/PWA stores none.
+  keeps only undecided entries from an earlier crash (`docs/design/RECOVERY.md`). On the web (owner decision 2026-12-22, `docs/design/WEB_RECOVERY.md`):
+  unless the user presses **Turn off and delete**, copies of unsaved text and display names, never handles or paths, stay
+  in this browser's IndexedDB `mdviewer.recovery.v1`, within the same limits. A copy goes when its text is saved or its
+  document is closed or discarded, and expires 7 days after its tab was last open. It never leaves the browser.
   Explicit user-selected Markdown, data or text copies and PDF saves/exports are supported. Persisted app-managed
   user state is limited to `Settings`, the approved SDK keys below, on Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) - file/folder handles, display names, relative paths and timestamps only, never content. On Windows, once the reader turns on the Documents panel, `index.db` beside it holds the paths, sizes, times, titles and SHA-256 content hashes of the Markdown in pinned folders and a word index of it (every word with its position, so much of the text can be pieced back together) - never a copy of the text, off by default, deleted by Turn off and Clear library (`docs/design/DOCUMENT_INDEX.md` rule 5). The content-free Pulseboard SDK is reached
   only through `src/app/pulse.ts` (closed enums, size buckets, counts; never document content or names;
@@ -142,14 +145,16 @@ page breaks and breaks the no-slice guarantee. This is the single most important
 ## Security / Privacy Guardrails
 
 - Document content never leaves the device. Open document text and latest-close recovery stay in
-  memory. The one automatic document-content storage is the Windows crash-recovery folder (#197,
+  memory. There are two automatic stores of document content, both for unsaved text only. The first is the Windows crash-recovery folder (#197,
   `docs/design/RECOVERY.md`): on by default, it holds copies of unsaved text and display names (never
   paths, tokens or file bindings) under this Windows account's local app data, bounded (32 documents,
   25,000,000 bytes per generation, 80 MiB on disk), written by Rust only (`src-tauri/src/recovery.rs`,
   `commands/recovery.rs`); turning it off deletes and verifies, and it is never sent anywhere or logged.
-  The web/PWA keeps no document content. Explicit user-selected
+  The second is the browser's own IndexedDB `mdviewer.recovery.v1` (`src/desktop/hosts/web-recovery.ts`,
+  `docs/design/WEB_RECOVERY.md`): on by default with a one-time notice, text and display names only, the same limits, 7 days,
+  deleted by **Turn off and delete**, never sent anywhere or logged. Explicit user-selected
   Markdown, data or text copies and PDF saves/exports write the requested output. On Windows, Save (Ctrl+S) writes the open document back to its own file in place and Save As (Ctrl+Shift+S) writes it to a file the user chooses and binds it there (docs/design/FILE_LIFECYCLE.md, #196); Save Markdown stays the explicit copy and does not adopt a binding or clear the dirty baseline. Only the small `Settings` object, the
-  SDK keys below, the two library stores, the Windows recovery folder (unless turned off) and, when turned on, the Windows document index persist as app-managed user state. The Windows app keeps `library.json` in its local data folder: recent files, pinned files and project folders, and last-looked-at stamps - absolute paths and timestamps only, never content, capped (500 recents, 64 pins, 64 projects and 5,000 seen stamps), cleared by Clear library. On Windows, once the reader turns on the Documents panel, `index.db` beside it holds the paths, sizes, times, titles and SHA-256 content hashes of the Markdown in pinned folders and a word index of it (every word with its position, so much of the text can be pieced back together) - never a copy of the text, off by default, deleted by Turn off and Clear library (`docs/design/DOCUMENT_INDEX.md` rule 5). The browser host (web shell, Chromium) keeps `mdviewer.library.v1` in IndexedDB: file and folder handles plus display names, relative paths, seen stamps and timestamps only (same caps, 32 session entries), never content; Clear library empties it while keeping the reopen-on-launch preference, and browsers without File System Access open no database. Bundle Shiki themes/langs, KaTeX fonts, and
+  SDK keys below, the two library stores, the recovery copies (unless turned off) and, when turned on, the Windows document index persist as app-managed user state. The Windows app keeps `library.json` in its local data folder: recent files, pinned files and project folders, and last-looked-at stamps - absolute paths and timestamps only, never content, capped (500 recents, 64 pins, 64 projects and 5,000 seen stamps), cleared by Clear library. On Windows, once the reader turns on the Documents panel, `index.db` beside it holds the paths, sizes, times, titles and SHA-256 content hashes of the Markdown in pinned folders and a word index of it (every word with its position, so much of the text can be pieced back together) - never a copy of the text, off by default, deleted by Turn off and Clear library (`docs/design/DOCUMENT_INDEX.md` rule 5). The browser host (web shell, Chromium) keeps `mdviewer.library.v1` in IndexedDB: file and folder handles plus display names, relative paths, seen stamps and timestamps only (same caps, 32 session entries), never content; Clear library empties it while keeping the reopen-on-launch preference, and browsers without File System Access do not open it. Bundle Shiki themes/langs, KaTeX fonts, and
   Mermaid locally so the tool works offline.
 - The one runtime-network exception is the owner-approved Pulseboard SDK
   (`public/pulseboard.js`, called only through `src/app/pulse.ts`): closed enums, size

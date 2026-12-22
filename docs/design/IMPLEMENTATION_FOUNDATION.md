@@ -407,9 +407,9 @@ with no CSS rule (the root cause of several shipped invisible-UI bugs) now fails
 
 ## 9. Settings persistence
 
-Only `Settings` persists (localStorage key `mdviewer.settings.v1`). **Document bytes are
-never persisted** (privacy + size) — text typed into the editor is no exception: it lives in
-the in-memory `DocStore` and is gone on reload. `loadSettings()` merges parsed over
+`Settings` persists (localStorage key `mdviewer.settings.v1`) and never holds document bytes.
+Documents live in the in-memory `DocStore`; copies of unsaved text are kept apart from both, by
+the recovery store ([WEB_RECOVERY.md](WEB_RECOVERY.md), [RECOVERY.md](RECOVERY.md)). `loadSettings()` merges parsed over
 `DEFAULT_SETTINGS` inside try/catch (tolerates corrupt JSON and private-mode throwing
 storage).
 

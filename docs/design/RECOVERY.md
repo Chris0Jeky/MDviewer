@@ -3,7 +3,7 @@
 Status: **shipped on Windows (R1 to R5): the app keeps copies of unsaved edits, on by default, and offers
 them back after a crash. The real app is killed and restarted in the Windows Desktop workflow on every PR
 ([results](#what-r5-proved)). Still open: the QA charter in [ACCEPTANCE.md](../qa/ACCEPTANCE.md), Narrator
-included, which needs the QA account (AI-14)**. The browser build is a separate question:
+included, which needs the QA account (AI-14)**. The browser build has its own contract:
 [WEB_RECOVERY.md](WEB_RECOVERY.md). Issue
 [#197](https://github.com/Chris0Jeky/MDviewer/issues/197), depending on the reviewed
 [file-lifecycle design](FILE_LIFECYCLE.md) in #196. Prepared 2026-11-05. Current
@@ -32,7 +32,7 @@ Do not imply encryption or cloud sync. While the setting is off, no recovery cod
 document bytes are written. Recovery is on after any install unless the user turned it off. When copies
 exist, the uninstaller names the folder and asks whether to delete them; No, and any silent, passive or
 update run, keeps them (`src-tauri/installer/hooks.nsh`).
-Web/PWA storage behavior is unchanged: it stores no document content. Markdown, plain text and
+The web app keeps its copies in the browser, with its own wording ([WEB_RECOVERY.md](WEB_RECOVERY.md)). Markdown, plain text and
 every readable data kind the editor can change are included; PDFs are not.
 
 The recovery writer only preserves recoverable edits. It does not save originals,

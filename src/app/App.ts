@@ -13,7 +13,7 @@
  *    render on screen if a later render throws.
  *  - Apply CSS-only setting changes (screen theme, code-theme family) without repaginating.
  *
- * Local-first: no document network calls, no document persistence — only `Settings`
+ * Local-first: no document network calls, no document persistence here — only `Settings`
  * round-trips through localStorage. Optional content-free usage events go through
  * ./pulse.ts only (enums, size buckets and page counts; never document text or names).
  */

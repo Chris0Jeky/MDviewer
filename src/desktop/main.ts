@@ -1896,9 +1896,24 @@ if (import.meta.env.VITE_MDV_BROWSER_HOST === "1") {
   window.__mdviewerReloadForUpdate = reloadForUpdate;
 }
 window.addEventListener("beforeunload", event => {
+  // While the browser asks, what was typed last can still be stored.
+  if (webRecovery) void recoveryWriter?.flush();
   if (!changingMode && !nativeSaveBusy && !app?.exportState.busy && !hasUnsavedWork()) return;
   event.preventDefault(); event.returnValue = "";
 });
+// Firefox and Safari have no file access (`available` is false) and still keep copies in the browser.
+if (recovery && (native.available || webRecovery)) {
+  const { writer } = recovery;
+  registerCommand({ id: "recovery.toggle", title: webRecovery ? "Keep copies of unsaved text in this browser" : "Keep recovery copies of unsaved edits",
+    // Off deletes every copy; a failed deletion keeps it off and running this again retries.
+    run: async () => { await recovery.turn(writer.current.kind === "deletion-failed" ? false : !writer.enabled); } });
+  if (webRecovery) registerCommand({ id: "recovery.turnOff", title: "Turn off and delete copies of unsaved text",
+    enabled: () => writer.current.kind !== "off", run: async () => { await recovery.turn(false); } });
+  registerCommand({ id: "recovery.retry", title: webRecovery ? "Try again to keep copies of unsaved text" : "Retry recovery copies", enabled: () => writer.current.kind === "paused",
+    run: () => writer.retry() });
+  registerCommand({ id: "recovery.review", title: "Show recovered work", enabled: () => writer.offers.length > 0 || writer.damaged > 0,
+    run: () => recovery.review() });
+}
 if (native.available) {
   setLibraryOpener(openFromLibrary);
   registerCommand({ id: "library.pinDocument", title: "Pin this document to the library",
@@ -1929,18 +1944,6 @@ if (native.available) {
       if (!next.persisted) { report("The preference could not be saved; it applies until MDviewer closes."); return; }
       report(next.restore ? "MDviewer will reopen your open files next time." : "MDviewer will start empty next time.");
     } });
-  if (recovery) {
-    const { writer } = recovery;
-    registerCommand({ id: "recovery.toggle", title: webRecovery ? "Keep copies of unsaved text in this browser" : "Keep recovery copies of unsaved edits",
-      // Off deletes every copy; a failed deletion keeps it off and running this again retries.
-      run: async () => { await recovery.turn(writer.current.kind === "deletion-failed" ? false : !writer.enabled); } });
-    if (webRecovery) registerCommand({ id: "recovery.turnOff", title: "Turn off and delete copies of unsaved text",
-      enabled: () => writer.current.kind !== "off", run: async () => { await recovery.turn(false); } });
-    registerCommand({ id: "recovery.retry", title: webRecovery ? "Try again to keep copies of unsaved text" : "Retry recovery copies", enabled: () => writer.current.kind === "paused",
-      run: () => writer.retry() });
-    registerCommand({ id: "recovery.review", title: "Show recovered work", enabled: () => writer.offers.length > 0 || writer.damaged > 0,
-      run: () => recovery.review() });
-  }
   registerCommand({ id: "library.clear", title: `Clear library (recent files, pins${documentSearch ? ", projects and the document index" : " and projects"})`,
     run: async () => {
       if (!window.confirm(documentSearch
@@ -2012,6 +2015,8 @@ if (native.available) {
     // Crash recovery reads its setting and folder off the first paint, after the session.
     await recoveryWriter?.start().catch(() => undefined);
   })().catch(error => report(`Desktop integration failed: ${errorText(error)}`));
+} else if (webRecovery) {
+  void recoveryWriter?.start().catch(() => undefined);
 }
 syncDocuments();
 // Every command and shortcut is installed: keys pressed from here on reach the shell.

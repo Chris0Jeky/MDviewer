@@ -70,7 +70,8 @@ last-opened and last-session file and folder paths with timestamps, never conten
 settings, and **Clear library** empties it. Unless you turn off **Keep recovery copies of unsaved edits**
 (on by default, under **More**), it also keeps copies of your unsaved text and the document's display name
 (never its path) in a `recovery` folder beside `library.json`, so you can get your edits back after a crash;
-turning it off deletes them, and the uninstaller asks whether to delete any that are left. Anyone or anything that can read this Windows account's files could read them. If you turn on the **Documents** list, it also keeps `index.db` there:
+turning it off deletes them, and the uninstaller asks whether to delete any that are left. Anyone or anything that can read this Windows account's files could read them. The web app keeps such copies too, in this
+browser's own storage: see [Unsaved text in your browser](#unsaved-text-in-your-browser). If you turn on the **Documents** list, the Windows app also keeps `index.db` there:
 the paths, sizes and times of the Markdown files in your pinned folders, their titles, a hash of each
 file's content, and a word index: each word of their names, titles, headings, folders and text with its
 position, from which much of the text could be pieced back together. It keeps no copy of the text. It is
@@ -81,6 +82,25 @@ reopen-on-launch preference. This is enforced in code: every usage call goes thr
 ([`src/app/pulse.ts`](src/app/pulse.ts)) whose functions accept only fixed choices, and
 [`tests/pulse.test.ts`](tests/pulse.test.ts) opens documents full of marker text and fails if any of
 it reaches a usage call.
+
+### Unsaved text in your browser
+
+The web app keeps a copy of your **unsaved** text in this browser, so that a reload, a crash or a closed browser does not
+lose it. The next time you open MDviewer it lists the copies under **Recovered work**, and you choose **Restore** or
+**Discard**. A restored copy opens as a new document; it never replaces one that is open.
+
+- **What is kept:** the text and the name of each document with unsaved changes, in the IndexedDB database
+  `mdviewer.recovery.v1` of this browser. Not the location of a file, and not a file you only opened. At most 32 documents
+  and 25 MB in one tab, 80 MB in all.
+- **For how long:** until you save or download the text, close the document or discard the copy. A copy left behind
+  expires 7 days after its tab was last open: it is not offered any more, and is erased the next time MDviewer opens in this
+  browser. The browser can delete its storage earlier.
+- **Who can read it:** anyone who uses this browser profile. It is not encrypted. It is never sent anywhere.
+- **How to turn it off:** **Turn off and delete** in the notice you see the first time, beside "Local session" in the
+  toolbar, or under **More** in the desktop web shell. It deletes every copy at once, in all tabs, and stays off.
+  Clearing this site's data in the browser does the same, but MDviewer then starts with copies on again.
+- **Private windows** forget the copies when you close them. Where the browser blocks storage, or it is full, MDviewer
+  says that unsaved text is not being kept, and everything else works.
 
 **What is sent.** The live site (https://mdviewer-c9r.pages.dev only; local runs, previews and
 self-hosted copies send nothing) loads the Pulseboard SDK 3.3.1 from its own origin
@@ -111,7 +131,7 @@ days (planned to move to 400 days).
 - Block `/pulseboard.js` or the collector with a content blocker, or run MDviewer locally
   (`npm start`) — MDviewer works exactly the same without it.
 
-**On your device** the SDK stores your choice (`pulseboard:consent:v3:mdviewer`), a visit marker
+**On your device**, besides the copies of unsaved text described above, the SDK stores your choice (`pulseboard:consent:v3:mdviewer`), a visit marker
 (`pulseboard:visit:mdviewer`: in `localStorage` only the month of your last visit, and in
 `sessionStorage` a copy of this tab's answer, `new` or `returning`, gone when the tab closes; neither
 is written in the EEA until you click OK), a region hint (`pulseboard:region:mdviewer` in `sessionStorage`, just `eea` or `other`, gone when
@@ -150,8 +170,9 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Screen chrome only:** light / dark / sepia. Does not recolour the page sheets or the PDF.
 - **Preview zoom** — Fit / 100% / 50%. Paint-only (`transform: scale`); it never changes page breaks. A pinned page chip tracks which sheet you are on.
 - **Ingestion.** Drag-and-drop, paste, file picker, or **Open Markdown** (`Ctrl/Cmd+O`). Non-Markdown files are skipped with a banner; reads that fail are reported as unreadable, not as the wrong type. Soft confirm at 250 kB; hard refuse at 25 MB.
-- **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact in-memory text to a file. It does not persist the document in the app. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
+- **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact text to a file, and ends the browser's copy of it. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
 - **Close recovery.** Undo the latest close in this tab. Reload or closing the tab clears it. No history store.
+- **Unsaved text survives a reload or a crash.** Kept in this browser for 7 days and offered back; one click turns it off and deletes it ([details](#unsaved-text-in-your-browser)).
 - **Installable PWA** with a prompt-based update (never an unattended swap under a live document) and a Workbox precache of the lazy feature chunks and KaTeX fonts, so Print and math still work offline.
 - **Sanitized HTML.** `markdown-it` runs with `html: true` for KaTeX/Mermaid output; every fragment is run through DOMPurify and a second pass that strips automatic remote-resource loads. Embedded raster data URLs are the only images allowed in the browser; the Windows app also shows local images a document references by a relative path (PNG, JPEG, GIF, WebP, SVG as an image; `../` may reach elsewhere on the same drive), read from disk, never fetched, and shown only in its own window: in the reader and in the Export PDF workspace, so the PDF holds them too.
 
