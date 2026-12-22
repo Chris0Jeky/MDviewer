@@ -335,7 +335,7 @@ fn stage_payloads(
     }
     // A process that died while writing leaves payloads no manifest names. They go before the cap
     // is checked: otherwise a few crashes during large writes fill it and recovery stays paused.
-    collect_unpublished(lock);
+    collect_unpublished(lock, &previous);
     // The cap counts everything already on disk (the published generation, files that could not be
     // collected) plus the new payloads and the manifest temporary it will publish.
     let needed = disk_usage(dir)?
@@ -365,7 +365,7 @@ fn stage_payloads(
         }
         Err(error) => {
             // A full disk is the likely cause: do not keep the half-written payloads on it.
-            collect_unpublished(lock);
+            collect_unpublished(lock, &previous);
             Err(error)
         }
     }
@@ -462,14 +462,18 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
 /// Before a stage, and after one that failed: remove payloads that were never published. Files a
 /// damaged manifest may have named are kept, and so is everything while the published manifest
 /// cannot be flushed: until then a power cut could bring back the previous one and its payloads.
-fn collect_unpublished(lock: &RecoveryLock) {
+fn collect_unpublished(lock: &RecoveryLock, previous: &ManifestState) {
     let dir = lock.dir();
-    match read_manifest(dir).map(|(state, _)| state) {
-        Ok(ManifestState::Valid { .. }) if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() => {
+    // Another program may move the manifest away or back meanwhile: only what this stage started
+    // from counts, and only while it is still so.
+    match (previous, read_manifest(dir).map(|(state, _)| state)) {
+        (ManifestState::Valid { .. }, Ok(ManifestState::Valid { .. }))
+            if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() =>
+        {
             collect_garbage(lock);
         }
         // Nothing is published, so no payload is named anywhere.
-        Ok(ManifestState::Empty) => {
+        (ManifestState::Empty, Ok(ManifestState::Empty)) => {
             remove_unreferenced(dir, &HashSet::new());
         }
         _ => {}

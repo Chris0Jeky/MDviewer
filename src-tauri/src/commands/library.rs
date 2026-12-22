@@ -638,6 +638,11 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
     })
 }
 
+/// Whether `library.json` could be read, so the crash-recovery flags are the user's and not defaults.
+pub(crate) fn recovery_flags_known(app: &AppHandle) -> bool {
+    with_library(app, |library| library.writable)
+}
+
 /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
 pub(crate) fn recovery_flags(app: &AppHandle) -> (bool, bool, bool) {
     with_library(app, |library| {

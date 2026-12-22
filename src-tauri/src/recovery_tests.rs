@@ -270,13 +270,28 @@ fn a_full_volume_keeps_the_previous_generation_and_recovers() {
     delete_all(&lock).unwrap();
 }
 
+/// A backup tool can move the manifest between a stage's first look and its cleanup.
+#[test]
+fn a_manifest_moved_away_during_a_stage_costs_no_payload() {
+    let (_root, dir) = store();
+    let lock = RecoveryLock::acquire(&dir).unwrap();
+    write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
+    let (published, _) = read_manifest(&dir).unwrap();
+    let away = dir.join("away");
+    fs::rename(dir.join(MANIFEST), &away).unwrap();
+    collect_unpublished(&lock, &published);
+    fs::rename(&away, dir.join(MANIFEST)).unwrap();
+    collect_unpublished(&lock, &ManifestState::Empty);
+    assert_eq!(ids(&enumerate(&dir).unwrap()), ["a"]);
+}
+
 #[test]
 fn a_leftover_manifest_temporary_is_ignored_and_collected() {
     let (_root, dir) = store();
     let lock = RecoveryLock::acquire(&dir).unwrap();
     write_generation(&lock, &[entry("a", "a.md", b"kept")]).unwrap();
     fs::write(
-        dir.join(format!("{TEMP_PREFIX}0123")),
+        dir.join(format!("{TEMP_PREFIX}{}", "0123".repeat(8))),
         b"{\"version\":1,\"generation\":9,\"entries\":[]}",
     )
     .unwrap();

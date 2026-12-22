@@ -150,6 +150,13 @@ const freePort = () => new Promise((done, fail) => {
  * Sandbox), so the machine policy for this one executable name carries the port there.
  */
 const POLICY = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+let policyBefore; // what an administrator had set there, or null; undefined until the first launch
+function readPolicy() {
+  try {
+    const out = execFileSync("reg.exe", ["query", POLICY, "/v", "mdviewer.exe"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return /REG_SZ\s+(.*)/.exec(out)?.[1].trim() ?? null;
+  } catch { return null; }
+}
 function setPolicy(args) {
   try {
     execFileSync("reg.exe", args === null ? ["delete", POLICY, "/v", "mdviewer.exe", "/f"]
@@ -157,13 +164,14 @@ function setPolicy(args) {
   } catch { /* Not elevated: the environment variable is honoured instead. */ }
 }
 // However this script ends (a kill apart), no later start of the app gets a debugging port.
-process.on("exit", () => setPolicy(null));
+process.on("exit", () => { if (policyBefore !== undefined) setPolicy(policyBefore); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
 let current = null;
 async function launch(...documents) {
   const port = await freePort();
   const debugging = `--remote-debugging-port=${port}`;
+  if (policyBefore === undefined) policyBefore = readPolicy();
   setPolicy(debugging);
   const child = spawn(exe, documents, { stdio: "ignore",
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging } });
@@ -417,7 +425,7 @@ const scenarios = {
     await crash(app);
   },
 
-  /** Another process holds the folder: visible pause, nothing written or deleted, Retry works once it is free. */
+  /** Another process holds the folder, or library.json cannot be read: visible pause, nothing written or deleted. */
   async "locked-folder"() {
     seed([{ name: "theirs.md", source: Buffer.from("held by the other process") }]);
     const before = files();
@@ -439,6 +447,17 @@ const scenarios = {
       same(await offers(app), ["theirs.md"], "the entry offered after Retry");
       await crash(app);
     } finally { holder.kill(); }
+    // Recovery may have been turned off in a library.json that cannot be read, here because it is a folder.
+    clearState();
+    seed([{ name: "maybe off.md", source: Buffer.from("text") }]);
+    const untouched = files();
+    mkdirSync(join(appData, "library.json"));
+    const app = await launch();
+    await until("the pause to be shown", async () => (await notice(app).textContent()).includes("cannot be read now"));
+    await newDocument(app, "not protected");
+    await sleep(3_000);
+    same(files(), untouched, "the files while the setting is unknown");
+    await crash(app);
   },
 
   /** Damaged and foreign files: the good entry is offered, the bad ones are only counted. */

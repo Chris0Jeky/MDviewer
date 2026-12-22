@@ -21,7 +21,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::commands::library::{recovery_flags, set_recovery_flags, set_recovery_notice_seen};
+use crate::commands::library::{
+    recovery_flags, recovery_flags_known, set_recovery_flags, set_recovery_notice_seen,
+};
 use crate::recovery::{self, EntryInput, RecoveryError, RecoveryLock, StagedGeneration};
 use crate::DesktopState;
 
@@ -406,7 +408,9 @@ fn with_slot<T>(app: &AppHandle, act: impl FnOnce(&mut Inner) -> T) -> T {
 #[tauri::command]
 pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, String> {
     blocking(app, |app| {
-        let dir = recovery_dir(app);
+        // With an unreadable `library.json` nobody knows whether recovery was turned off: it pauses,
+        // and what is in the folder is neither offered nor added to.
+        let dir = recovery_dir(app).filter(|_| recovery_flags_known(app));
         with_slot(app, |inner| {
             let mut flags = read_flags(app);
             status_of(dir.as_deref(), inner, &mut flags, true, &mut |flags| {
