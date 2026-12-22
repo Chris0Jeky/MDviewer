@@ -623,6 +623,9 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   if (kept && !docs.reader.documents.some(open => open.id === kept!.id)) kept = null; // closed since
   const candidate = switching ? kept : null;
   if (!patching) {
+    // This paints the current text; a live redraw still due would scroll it back to the caret.
+    clearTimeout(editTimer);
+    editTimer = undefined;
     rememberReaderPosition();
     if (switching) keepRendered();
     renderedReaderId = null;

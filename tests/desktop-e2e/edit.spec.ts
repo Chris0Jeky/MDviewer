@@ -204,7 +204,7 @@ test("Ctrl+S on an untitled note in the Windows app opens Save As and binds the 
 });
 
 test("after a slow redraw the reader waits longer before the next one, per document", async ({ page }) => {
-  await openFiles(page, [{ name: "slow.md", text: NOTES }, { name: "other.md", text: "# Other\n\nSecond file.\n" }]);
+  await openFiles(page, [{ name: "slow.md", text: NOTES }, { name: "other.md", text: `# Other\n\n${"Second file.\n\n".repeat(200)}` }]);
   await readyReader(page, "Notes");
   await page.keyboard.press("Control+e");
   await expect(edit(page)).toBeFocused();
@@ -254,4 +254,15 @@ test("after a slow redraw the reader waits longer before the next one, per docum
   await edit(page).focus();
   await page.keyboard.press("Control+End");
   expect(await redrawAfter("J")).toBeGreaterThan(1_450);
+  // Leaving a document with a redraw still due: the next one stays where the reader scrolls it.
+  await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+  await page.keyboard.type("K");
+  await selectDocument(page, "other.md");
+  await readyReader(page, "Other");
+  const scroll = page.locator("#reader-scroll");
+  await scroll.evaluate(element => { element.scrollTop = 500; });
+  await page.waitForTimeout(3_000);
+  expect(await scroll.evaluate(element => element.scrollTop)).toBe(500);
+  await selectDocument(page, "slow.md");
+  await expect(page.locator("#reader-document")).toContainText("K");
 });
