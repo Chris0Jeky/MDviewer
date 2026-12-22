@@ -47,7 +47,7 @@ function throwAwayAppData() {
   // The token's user name (GetUserNameW), not %USERNAME%. WDAGUtilityAccount is disabled outside Windows Sandbox.
   const user = userInfo().username;
   const allowed = account.qa === true || user === "WDAGUtilityAccount"
-    || (user === "runneradmin" && process.env.GITHUB_ACTIONS === "true");
+    || (user === "runneradmin" && process.env.RUNNER_ENVIRONMENT === "github-hosted");
   if (!allowed || !account.data) {
     console.error(`NOT_A_THROW_AWAY_ACCOUNT: ${user}. Nothing was launched or deleted.`);
     process.exit(5);
@@ -396,13 +396,16 @@ const scenarios = {
       check(after.entries.some(entry => entry.name === "earlier.md" && entry.text === earlier), "the earlier entry was lost");
       if (committed) check(after.entries.some(entry => entry.text === text), "a published generation lacks the new text");
       else same(after, before, "the previous generation after an interrupted write");
+      // The earlier copy and this round's: a crash's leftovers are gone before the next write.
+      check(payloads().length <= 2, `${payloads().length} payload files after the crash in round ${round}`);
       check(diskBytes() <= MAX_DISK_BYTES, `the folder holds ${diskBytes()} bytes, over the cap`);
       rounds.push({ round, committed, files: payloads().length, bytes: diskBytes() });
       // Keep the folder as this crash left it, but drop the copy of an earlier round.
       if (committed) { rmSync(folder, { recursive: true }); seed([{ name: "earlier.md", source: Buffer.from(earlier) }]); }
     }
     metrics.measurements.crashDuringWrite = rounds;
-    check(rounds.some(round => !round.committed), "no round died before its generation was published, so this proved nothing");
+    check(rounds.some((round, index) => index > 0 && !round.committed && !rounds[index - 1].committed),
+      "no two crashes in a row came before the generation was published, so this proved nothing");
     const app = await launch();
     same(await offers(app), ["earlier.md"], "the entry offered at the end");
     await newDocument(app, "after the crashes");

@@ -15,7 +15,7 @@ try {
     . (Join-Path $PSScriptRoot 'qa/qa-account.ps1')
     # The signed-in account's own name; WDAGUtilityAccount cannot sign in outside Windows Sandbox.
     $user = [Environment]::UserName
-    $throwAway = (Test-QaAccount) -or $user -eq 'WDAGUtilityAccount' -or ($user -eq 'runneradmin' -and $env:GITHUB_ACTIONS -eq 'true')
+    $throwAway = (Test-QaAccount) -or $user -eq 'WDAGUtilityAccount' -or ($user -eq 'runneradmin' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted')
 } catch { $throwAway = $false }
 if (-not $throwAway) { "NOT_A_THROW_AWAY_ACCOUNT: nothing was installed or deleted."; exit 5 }
 # A junction on the way to the folder would lead the deletions into another account's data.
@@ -51,6 +51,9 @@ $recovery = Join-Path $data 'recovery'
 $installed = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MDviewer'
 $copy = Join-Path $recovery ('p-' + ('a' * 32) + '.bin')
 if (Get-Process -Name mdviewer -ErrorAction SilentlyContinue) { 'ALREADY_RUNNING'; exit 3 }
+
+# Nothing that is already there is written over or deleted.
+if ((Test-Path -LiteralPath $recovery) -or (Test-Path -LiteralPath (Join-Path $data 'library.json'))) { "ALREADY_USED: clear $data first."; exit 5 }
 
 function Assert-That([bool]$Condition, [string]$What) { if (-not $Condition) { [Console]::Out.WriteLine("CHECK_FAILED: $What"); exit 1 } }
 function Get-Copies { return @(Get-ChildItem -LiteralPath $recovery -Force -ErrorAction SilentlyContinue | ForEach-Object Name) }
