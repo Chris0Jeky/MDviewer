@@ -209,12 +209,12 @@ test("after a slow redraw the reader waits longer before the next one, per docum
   await page.keyboard.press("Control+e");
   await expect(edit(page)).toBeFocused();
   await page.keyboard.press("Control+End");
-  // Every redraw marks this point: make it as slow as a very large document's.
+  // Every redraw marks its end: make it as slow as a very large document's.
   await page.evaluate(() => {
     const mark = performance.mark.bind(performance);
     performance.mark = (name, options) => {
-      if (name === "mdv:reader-text" && document.title.startsWith("slow.md")) {
-        for (const end = performance.now() + 700; performance.now() < end;) { /* busy */ }
+      if (name === "mdv:reader-rich" && document.title.includes("slow.md")) {
+        for (const end = performance.now() + 1_500; performance.now() < end;) { /* busy */ }
       }
       return mark(name, options);
     };
@@ -240,12 +240,18 @@ test("after a slow redraw the reader waits longer before the next one, per docum
   };
   await redrawAfter("Q");
   await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
-  await page.waitForTimeout(1_000); // the slow redraw ends
-  expect(await redrawAfter("Z")).toBeGreaterThan(650);
+  await page.waitForTimeout(2_000); // the slow redraw ends
+  expect(await redrawAfter("Z")).toBeGreaterThan(1_450);
   // Another document has not been slow.
   await selectDocument(page, "other.md");
   await readyReader(page, "Other");
   await edit(page).focus();
   await page.keyboard.press("Control+End");
-  expect(await redrawAfter("X")).toBeLessThan(650);
+  expect(await redrawAfter("X")).toBeLessThan(1_450);
+  // Its own redraw does not make the slow one forget.
+  await selectDocument(page, "slow.md");
+  await readyReader(page, "Notes");
+  await edit(page).focus();
+  await page.keyboard.press("Control+End");
+  expect(await redrawAfter("J")).toBeGreaterThan(1_450);
 });

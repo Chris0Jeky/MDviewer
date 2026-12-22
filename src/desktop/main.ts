@@ -95,8 +95,8 @@ let renderChain: Promise<void> = Promise.resolve();
 let editor: EditorController | null = null;
 let editing = false;
 let editTimer: ReturnType<typeof setTimeout> | undefined;
-/** What the last live redraw of a document cost; the next one waits as long (`liveDelay`). */
-let liveCost: { id: string; ms: number } | null = null;
+/** What each document's last live redraw cost, by id; its next one waits as long (`liveDelay`). */
+const liveCost = new Map<string, number>();
 let editSplitter: SplitterController | null = null;
 let textSize = 17;
 let nativeSaveBusy = false;
@@ -703,7 +703,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // Diagrams change heights: re-clamp a saved offset unless the reader has scrolled since.
       else if (position && scroll.scrollTop === restoredTop) restore();
       content.setAttribute("aria-busy", "false");
-      if (patching) liveCost = { id: doc.id, ms: performance.now() - startedAt };
+      if (patching) liveCost.set(doc.id, performance.now() - startedAt);
       renderedState = { id: doc.id, name: doc.name, text: renderedText, settings: renderedSettings, warnings: result.warnings };
       const parts = statusParts({ name: doc.name, path: doc.binding?.path, text: doc.text, dirty: doc.dirty, disk: doc.binding?.disk, format: view.data?.label });
       status.textContent = `${parts.where} · ${parts.size}`;
@@ -1086,7 +1086,7 @@ function editInput(text: string): void {
   clearTimeout(editTimer);
   // The reader then follows the caret, now that the edited block exists.
   editTimer = setTimeout(() => { editTimer = undefined; void render([], true).then(followCaret); },
-    liveDelay(liveCost?.id === doc.id ? liveCost.ms : 0));
+    liveDelay(liveCost.get(doc.id) ?? 0));
 }
 
 /** Paint a pending edit now (before hiding Edit, saving or leaving for the workspace). */
