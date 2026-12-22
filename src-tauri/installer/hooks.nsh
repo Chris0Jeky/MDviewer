@@ -44,13 +44,14 @@
     IntOp $0 $0 | $1
     IntOp $0 $0 & 0x400
     ${If} $0 = 0
+      ; The manifest goes first: without it no copy is offered again, even if this stops half-way.
+      Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       !insertmacro RECOVERY_DELETE "p-" ".bin"
       !insertmacro RECOVERY_DELETE "manifest.tmp-" ""
-      Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       ${If} $4 = 1
       ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
         ; Another program holds a copy: a new manifest that names none lets a new installation delete it. The old
-        ; one goes first, so nothing is written through a link and a copy left behind is never offered again.
+        ; one is gone, so nothing is written through a link.
         FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json" w
         FileWrite $0 '{"version":1,"generation":1,"entries":[]}'
         FileClose $0
