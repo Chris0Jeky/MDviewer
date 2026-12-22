@@ -430,6 +430,7 @@ pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, St
 pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<RecoveryStatus, String> {
     blocking(app, move |app| {
         let dir = recovery_dir(app);
+        recovery_flags_known(app); // so a Turn off that was cut short is not forgotten by turning on
         with_slot(app, |inner| {
             let mut flags = read_flags(app);
             set_enabled(dir.as_deref(), inner, &mut flags, enabled, &mut |flags| {

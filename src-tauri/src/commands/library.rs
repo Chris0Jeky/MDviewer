@@ -107,6 +107,20 @@ impl Library {
         true
     }
 
+    /// Whether the recovery flags are known, after asking the file again when it could not be read.
+    fn learn_flags(&mut self) -> bool {
+        if !self.flags_known {
+            let (found, readable) = self.file.as_deref().map(library::load).unwrap_or_default();
+            if readable {
+                self.store.recovery_off = found.recovery_off;
+                self.store.recovery_notice_seen = found.recovery_notice_seen;
+                self.store.recovery_deleting = found.recovery_deleting;
+                self.flags_known = true;
+            }
+        }
+        self.flags_known
+    }
+
     /// Forget everything. Clearing is an explicit request: it writes even after an unreadable load,
     /// once the recovery flags in the file could be read. A made-up "on" would forget a Turn off
     /// whose deletion was cut short.
@@ -114,14 +128,8 @@ impl Library {
         CLEARS.fetch_add(1, Ordering::AcqRel);
         self.store.clear();
         self.ids.clear();
-        if !self.flags_known {
-            let (found, readable) = self.file.as_deref().map(library::load).unwrap_or_default();
-            if !readable {
-                return Err(NOT_CLEARED.into());
-            }
-            self.store.recovery_off = found.recovery_off;
-            self.store.recovery_notice_seen = found.recovery_notice_seen;
-            self.store.recovery_deleting = found.recovery_deleting;
+        if !self.learn_flags() {
+            return Err(NOT_CLEARED.into());
         }
         self.writable = true;
         if let Some(file) = &self.file {
@@ -653,7 +661,7 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
 
 /// Whether `library.json` could be read, so the crash-recovery flags are the user's and not defaults.
 pub(crate) fn recovery_flags_known(app: &AppHandle) -> bool {
-    with_library(app, |library| library.flags_known)
+    with_library(app, Library::learn_flags)
 }
 
 /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
@@ -684,6 +692,8 @@ pub(crate) fn set_recovery_flags(
     deleting: bool,
 ) -> bool {
     with_library(app, |library| {
+        // The user's own choice now, whatever the file could not say.
+        library.flags_known = true;
         library.store.recovery_off = off;
         library.store.recovery_notice_seen = notice_seen;
         library.store.recovery_deleting = deleting;
@@ -753,6 +763,9 @@ mod tests {
             ..Store::default()
         };
         library::save(&file, &left).unwrap();
+        // Retry asks the file again.
+        assert!(library.learn_flags() && library.store.recovery_off);
+        library.flags_known = false;
         library.clear().unwrap();
         let (kept, _) = library::load(&file);
         assert!(kept.recovery_off && kept.recovery_deleting);

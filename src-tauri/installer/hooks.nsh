@@ -46,13 +46,13 @@
     ${If} $0 = 0
       !insertmacro RECOVERY_DELETE "p-" ".bin"
       !insertmacro RECOVERY_DELETE "manifest.tmp-" ""
+      Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       ${If} $4 = 1
-        ; Another program holds a copy: a manifest that names none lets a new installation delete it.
+      ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
+        ; Another program holds a copy: a new manifest that names none lets a new installation delete it.
         FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json" w
         FileWrite $0 '{"version":1,"generation":1,"entries":[]}'
         FileClose $0
-      ${Else}
-        Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\manifest.json"
       ${EndIf}
       Delete "$LOCALAPPDATA\${BUNDLEID}\recovery\recovery.lock"
       RMDir "$LOCALAPPDATA\${BUNDLEID}\recovery"
