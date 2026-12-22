@@ -102,7 +102,9 @@ saving. After a crash, the next start shows **Recovered work**: each copy with i
 size. **Restore** opens it as a new unsaved document named like `notes (recovered).md` (save it
 with Save As), **Discard** and **Discard all** delete copies, and **Later** keeps them for the next
 start (or run **Show recovered work** from the command palette). Copies older than a week are
-marked, never deleted on their own.
+marked, never deleted on their own. A restored copy is saved as UTF-8 with LF line ends, whatever the
+original file used. If copies exist when you uninstall MDviewer, the uninstaller shows their folder and asks
+whether to delete them; a silent uninstall keeps them.
 
 The library remembers recent files and lets you pin files and project folders. A pinned
 project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
@@ -341,7 +343,9 @@ Pulseboard keys.
    account would let `run-all.ps1` clear the owner's library. Every script in `scripts/qa/` that launches
    the app refuses without a matching marker; `run-all.ps1` also clears the QA state before and after
    its checks. `scripts/desktop-smoke.ps1` has no such guard: the Windows Desktop workflow runs it on a
-   clean CI runner, and a local run belongs in the QA account too. Agents work in that account only in a
+   clean CI runner, and a local run belongs in the QA account too. `scripts/desktop-crash-recovery.mjs` and
+   `scripts/test-desktop-uninstall.ps1` clear the recovery folder, so they refuse (exit 5) anywhere but a
+   hosted runner, Windows Sandbox or the QA account. Agents work in that account only in a
    session the owner started there, on a build placed where that account can read it (for example
    `C:\Users\Public\mdviewer-qa\`).
 
@@ -356,9 +360,8 @@ inside the app, not with these scripts.
 [Future work](FUTURE_WORK.md) and [tracker #195](https://github.com/Chris0Jeky/MDviewer/issues/195)
 record the remaining improvements and product decisions. Native file saving
 ([#196](https://github.com/Chris0Jeky/MDviewer/issues/196)) is implemented. Crash recovery
-([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) keeps copies of unsaved edits (above);
-it offers them back after a crash (R4); measured overhead, two-process crash tests and the
-uninstaller prompt (R5) remain.
+([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)) keeps copies of unsaved edits and offers them
+back after a crash (above); the workflow kills and restarts the real app on every PR, and the QA charter remains.
 
 See [the design](design/WINDOWS_READER.md) and [native host contract](../src-tauri/README.md)
 for implementation details.

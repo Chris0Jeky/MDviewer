@@ -41,6 +41,8 @@ workflow and fix this list.
 - [ ] `src-tauri`: `cargo test --release --locked` (runs the Windows-only tests that Linux skips)
 - [ ] `npm run desktop:build`: `src-tauri/target/release/mdviewer.exe` and
       `src-tauri/target/release/bundle/nsis/MDviewer_X.Y.Z_x64-setup.exe`
+- [ ] The workflow's full-volume, crash/restart and install/uninstall steps are green on this commit. They clear
+      app data and refuse to run on the owner's account.
 - [ ] Copy `mdviewer.exe` and the installer to `C:\Users\Public\mdviewer-qa\X.Y.Z\`, where the QA account
       can read them. Then, in the separate Windows QA account (a launch, so never on the owner's account):
       `pwsh -File scripts/desktop-smoke.ps1 -Executable C:\Users\Public\mdviewer-qa\X.Y.Z\mdviewer.exe -OutputDirectory desktop-artifacts/smoke`
@@ -74,7 +76,8 @@ else { 'NOT_QA_ACCOUNT: stop; this is not the QA account' }
       appear under **Open with**, and WebView2 is fetched if missing.
 - [ ] `SOURCE.txt` next to the installed app names the merge commit.
 - [ ] Open an invented `.md`, a data file and a PDF; Edit, Save and Save As; Export PDF; print.
-- [ ] Uninstall removes the app and its file association and leaves user documents alone.
+- [ ] Uninstall removes the app and its file association and leaves user documents alone. With recovery copies
+      present it asks about them: No keeps them, Yes deletes them.
 - [ ] SmartScreen shows the unknown-publisher prompt for the unsigned installer, and the release notes
       say so (1.0 ships unsigned, owner decision 2026-12-20 in
       [#169](https://github.com/Chris0Jeky/MDviewer/issues/169)).
