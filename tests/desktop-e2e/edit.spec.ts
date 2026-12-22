@@ -1,6 +1,10 @@
 import { installFakeHost, fakeCalls } from "./fakeHost";
 import { test, expect, documentTabs, openFiles, readyReader, selectDocument } from "./helpers";
 
+declare global {
+  interface Window { __redraw: Promise<number> }
+}
+
 /** Edit (S5): the source editor beside the live reader, patched block by block as you type. */
 const NOTES = ["# Notes", "", "First paragraph.", "", "```ts", "const kept = 1;", "```", "", "Last paragraph.", ""].join("\n");
 const edit = (page: import("@playwright/test").Page) => page.locator("#reader-edit #editor-input");
@@ -197,4 +201,84 @@ test("Ctrl+S on an untitled note in the Windows app opens Save As and binds the 
   await expect.poll(async () => (await fakeCalls(page)).filter(cmd => cmd.startsWith("save_document"))).toEqual(["save_document_as"]);
   await expect(documentTabs(page)).toHaveText(["plan.md"]);
   await expect(page.locator("#reader-status")).toContainText("C:/notes/plan.md");
+});
+
+test("after a slow redraw the reader waits longer before the next one, per document", async ({ page }) => {
+  await openFiles(page, [{ name: "slow.md", text: NOTES }, { name: "other.md", text: `# Other\n\n${"Second file.\n\n".repeat(200)}` }]);
+  await readyReader(page, "Notes");
+  await page.keyboard.press("Control+e");
+  await expect(edit(page)).toBeFocused();
+  await page.keyboard.press("Control+End");
+  // Every redraw marks its end: make it as slow as a very large document's.
+  await page.evaluate(() => {
+    const mark = performance.mark.bind(performance);
+    performance.mark = (name, options) => {
+      if (name === "mdv:reader-rich" && document.title.includes("slow.md")) {
+        for (const end = performance.now() + 1_500; performance.now() < end;) { /* busy */ }
+      }
+      return mark(name, options);
+    };
+  });
+  /** Type one letter at the end and measure from the edit to the redraw that shows it. */
+  const redrawAfter = async (key: string): Promise<number> => {
+    await page.evaluate(letter => {
+      const reader = document.querySelector("#reader-document")!;
+      const input = document.querySelector("#reader-edit #editor-input")!;
+      window.__redraw = new Promise<number>(done => {
+        let typedAt = 0;
+        input.addEventListener("input", () => { typedAt = performance.now(); }, { once: true });
+        const seen = new MutationObserver(() => {
+          if (!typedAt || !reader.textContent!.includes(letter)) return;
+          seen.disconnect();
+          done(performance.now() - typedAt);
+        });
+        seen.observe(reader, { childList: true, subtree: true, characterData: true });
+      });
+    }, key);
+    await page.keyboard.type(key);
+    return page.evaluate(() => window.__redraw);
+  };
+  await redrawAfter("Q");
+  await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+  await page.waitForTimeout(2_000); // the slow redraw ends
+  expect(await redrawAfter("Z")).toBeGreaterThan(1_450);
+  // Another document has not been slow.
+  await selectDocument(page, "other.md");
+  await readyReader(page, "Other");
+  await edit(page).focus();
+  await page.keyboard.press("Control+End");
+  expect(await redrawAfter("X")).toBeLessThan(1_450);
+  // Its own redraw does not make the slow one forget.
+  await selectDocument(page, "slow.md");
+  await readyReader(page, "Notes");
+  await edit(page).focus();
+  await page.keyboard.press("Control+End");
+  expect(await redrawAfter("J")).toBeGreaterThan(1_450);
+  // Leaving a document with a redraw still due: the next one stays where the reader scrolls it.
+  await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+  await page.keyboard.type("K");
+  await selectDocument(page, "other.md");
+  await readyReader(page, "Other");
+  const scroll = page.locator("#reader-scroll");
+  await scroll.evaluate(element => { element.scrollTop = 500; });
+  await page.waitForTimeout(3_000);
+  expect(await scroll.evaluate(element => element.scrollTop)).toBe(500);
+  await selectDocument(page, "slow.md");
+  await expect(page.locator("#reader-document")).toContainText("K");
+  // The same when the redraw is already under way: switch in the moment its text appears.
+  await expect(page.locator("#reader-document")).toHaveAttribute("aria-busy", "false");
+  await edit(page).focus();
+  await page.evaluate(() => {
+    const reader = document.querySelector("#reader-document")!;
+    const seen = new MutationObserver(() => {
+      if (!reader.textContent!.includes("W")) return;
+      seen.disconnect();
+      [...document.querySelectorAll<HTMLElement>('#shell-tabs [role="tab"]')].find(tab => tab.textContent!.includes("other.md"))!.click();
+    });
+    seen.observe(reader, { childList: true, subtree: true, characterData: true });
+  });
+  await page.keyboard.type("W");
+  await readyReader(page, "Other");
+  await page.waitForTimeout(2_000);
+  expect(await scroll.evaluate(element => element.scrollTop)).toBe(500);
 });

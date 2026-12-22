@@ -23,6 +23,7 @@ import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
 import { patchDocument } from "./reader/patch";
+import { liveDelay } from "./reader/pace";
 import type { EditorController, SplitterController } from "./edit";
 import { mountSelectionCopy } from "./reader/copy";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
@@ -94,6 +95,8 @@ let renderChain: Promise<void> = Promise.resolve();
 let editor: EditorController | null = null;
 let editing = false;
 let editTimer: ReturnType<typeof setTimeout> | undefined;
+/** What each document's last live redraw cost, by id; its next one waits as long (`liveDelay`). */
+const liveCost = new Map<string, number>();
 let editSplitter: SplitterController | null = null;
 let textSize = 17;
 let nativeSaveBusy = false;
@@ -620,6 +623,9 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   if (kept && !docs.reader.documents.some(open => open.id === kept!.id)) kept = null; // closed since
   const candidate = switching ? kept : null;
   if (!patching) {
+    // This paints the current text; a live redraw still due would scroll it back to the caret.
+    clearTimeout(editTimer);
+    editTimer = undefined;
     rememberReaderPosition();
     if (switching) keepRendered();
     renderedReaderId = null;
@@ -653,6 +659,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   // Mermaid's singleton is not re-entrant; serialize and skip obsolete renders.
   renderChain = renderChain.catch(() => undefined).then(async () => {
     if (current !== renderGeneration) return;
+    const startedAt = performance.now();
     const position = patching ? undefined : docs.reader.positions.get(doc.id)?.reader;
     const restore = (): void => {
       const previousBehavior = scroll.style.scrollBehavior;
@@ -699,6 +706,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // Diagrams change heights: re-clamp a saved offset unless the reader has scrolled since.
       else if (position && scroll.scrollTop === restoredTop) restore();
       content.setAttribute("aria-busy", "false");
+      if (patching) liveCost.set(doc.id, performance.now() - startedAt);
       renderedState = { id: doc.id, name: doc.name, text: renderedText, settings: renderedSettings, warnings: result.warnings };
       const parts = statusParts({ name: doc.name, path: doc.binding?.path, text: doc.text, dirty: doc.dirty, disk: doc.binding?.disk, format: view.data?.label });
       status.textContent = `${parts.where} · ${parts.size}`;
@@ -1080,7 +1088,13 @@ function editInput(text: string): void {
   syncDocuments();
   clearTimeout(editTimer);
   // The reader then follows the caret, now that the edited block exists.
-  editTimer = setTimeout(() => { editTimer = undefined; void render([], true).then(followCaret); }, 120);
+  editTimer = setTimeout(() => {
+    editTimer = undefined;
+    const painted = render([], true);
+    const own = renderGeneration;
+    // Not when another render took over: that one keeps its own position.
+    void painted.then(() => { if (own === renderGeneration) followCaret(); });
+  }, liveDelay(liveCost.get(doc.id) ?? 0));
 }
 
 /** Paint a pending edit now (before hiding Edit, saving or leaving for the workspace). */
