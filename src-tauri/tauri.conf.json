@@ -65,6 +65,7 @@
       "nsis": {
         "installMode": "currentUser",
         "displayLanguageSelector": false,
+        "installerHooks": "installer/hooks.nsh",
         "languages": [
           "English"
         ]
