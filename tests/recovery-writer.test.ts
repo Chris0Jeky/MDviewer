@@ -515,6 +515,7 @@ describe("recovery writer (R3)", () => {
       let changed = (): void => {};
       const store = {
         discards: [] as string[][],
+        beforeCommit: async (): Promise<void> => undefined,
         /** What the browser answers to a discard. */
         discard: async (ids: string[]): Promise<boolean> => {
           t.host.status.entries = t.host.status.entries.filter(entry => !ids.includes(entry.id));
@@ -525,6 +526,7 @@ describe("recovery writer (R3)", () => {
         host: {
           ...t.host.api,
           onChange: callback => { changed = callback; return () => {}; },
+          commit: async (stage, publish) => { await store.beforeCommit(); return t.host.api.commit(stage, publish); },
           discard: ids => { store.discards.push(ids); return store.discard(ids); },
         },
         list: () => t.open.docs.map(doc => ({ ...doc })),
@@ -572,6 +574,24 @@ describe("recovery writer (R3)", () => {
       t.writer.touch();
       await Promise.all([first, t.writer.flush()]);
       expect(latest(t.host)?.documents[0]?.text).toBe("newest");
+    });
+
+    it("flush also writes a document opened during a slow write after which another was due", async () => {
+      const t = setupTabs({}, [mine]);
+      let release = (): void => {};
+      await t.writer.start();
+      const slow = new Promise<void>(resolve => { release = resolve; });
+      t.store.beforeCommit = () => slow;
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.open.docs[0] = { ...mine, text: "typed more" };
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(10_000);
+      t.open.docs = [...t.open.docs, { ...mine, key: "k2", name: "b.md", text: "opened last" }];
+      const flushed = t.writer.flush();
+      t.store.beforeCommit = async () => undefined;
+      release();
+      await flushed;
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["typed more", "opened last"]);
     });
 
     it("another tab turning recovery off or on is followed", async () => {

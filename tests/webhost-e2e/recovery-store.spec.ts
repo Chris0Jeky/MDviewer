@@ -180,6 +180,15 @@ test("what was staged before another tab turned recovery off and on again is not
   expect(await write(one.page, [["one", "after"]])).toBe("published");
 });
 
+test("Discard during a Restore that is still reading deletes the copy", async ({ context }) => {
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "to discard"]])).toBe("published");
+  await gone.page.close();
+  const { page } = await tab(context);
+  await page.evaluate(async () => { await Promise.all([window.host.read("left"), window.host.discard!(["left"], false)]); });
+  expect(await raw(page)).toMatchObject({ copies: [], texts: [] });
+});
+
 test("a tab that opens while another turns recovery off sees it off", async ({ context }) => {
   const one = await tab(context);
   expect(await write(one.page, [["one", "text"]])).toBe("published");

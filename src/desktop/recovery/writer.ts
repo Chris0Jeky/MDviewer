@@ -336,12 +336,12 @@ export class RecoveryWriter {
   async flush(): Promise<void> {
     if (!this.policyOn()) return;
     if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
-    await this.writing;
     this.reconcile();
+    // The write under way may hold an older text; what waits is written after it.
+    await this.writing;
     if (this.list() === null) return;
     const ticket = this.policy.begin(true);
     if (ticket) this.run(ticket);
-    // The write that was under way when this was asked for holds an older text.
     await this.writing;
   }
   private run(ticket: RecoveryTicket): void {
