@@ -19,7 +19,7 @@ describe("DocStore: open, switch, close", () => {
 
   it("knows an emptied file that comes back as unsaved, and a new empty document as not", () => {
     const store = new DocStore();
-    const emptied = store.add("notes.md", "", undefined, true);
+    const emptied = store.add("notes.md", "", undefined, null);
     const blank = store.add("Untitled.md", "");
     expect(store.isUnsaved(emptied)).toBe(true);
     expect(store.isUnsaved(blank)).toBe(false);

@@ -49,18 +49,18 @@ export class DocStore {
     return this.openDocs.find((d) => d.id === this.activeId) ?? null;
   }
 
-  /** `unsaved`: the text exists nowhere else (typed, pasted, recovered), so it counts as unsaved at once. */
-  add(name: string, text: string, position?: DocumentPosition, unsaved = false): Doc {
-    return this.addBatch([{ name, text }], true, position, unsaved)[0]!;
+  /** `file`: the text of the file it comes from, by default this one; `null` when it is in no file (typed, pasted, recovered). */
+  add(name: string, text: string, position?: DocumentPosition, file?: string | null): Doc {
+    return this.addBatch([{ name, text }], true, position, file)[0]!;
   }
 
   /** Append once, selecting only the first document when this import still owns focus. */
-  addBatch(docs: readonly Pick<Doc, "name" | "text">[], activate = true, position?: DocumentPosition, unsaved = false): Doc[] {
+  addBatch(docs: readonly Pick<Doc, "name" | "text">[], activate = true, position?: DocumentPosition, file?: string | null): Doc[] {
     const added = docs.map(({ name, text }) => ({ id: nextId(), name, text }));
     if (added.length === 0) return added;
     this.emit("beforechange");
     this.openDocs.push(...added);
-    for (const doc of added) if (!unsaved || !doc.text) this.opened.set(doc.id, unsaved ? null : doc.text);
+    for (const doc of added) if (file !== null || !doc.text) this.opened.set(doc.id, file === undefined ? doc.text : file);
     if (position) this.positions.set(added[0]!.id, position);
     if (activate) this.activeId = added[0]!.id;
     this.emit("change");
@@ -72,6 +72,12 @@ export class DocStore {
     const from = this.opened.get(doc.id);
     // Emptying a file is an edit like any other; a new document that is still empty is not.
     return from === undefined ? doc.text.trim().length > 0 : from !== doc.text;
+  }
+
+  /** The text of the file the document comes from, to add it again after a close; `null` when it is in no file. */
+  fileText(doc: Readonly<Doc>): string | null {
+    const from = this.opened.get(doc.id);
+    return from === undefined ? (this.isUnsaved(doc) ? null : doc.text) : from;
   }
 
   setActive(id: string): void {

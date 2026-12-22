@@ -1268,6 +1268,7 @@ async function saveDocument(as: boolean): Promise<void> {
       // The view depends on the extension, not only the kind (a CSV and a TSV split differently).
       const viewBefore = dataDocumentKind(target.name) && target.name.split(".").pop()!.toLowerCase();
       const applied = docs.completeSave(target, captured, result);
+      if (target.key && applied !== "stale") recoveryWriter?.savedText(target.key, captured);
       syncDocuments();
       // Its local images now resolve in the new folder: the workspace pages (and any export
       // of them) must not keep the old folder's images.

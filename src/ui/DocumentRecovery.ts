@@ -16,7 +16,7 @@ export function mountDocumentRecovery(
   returnFocus: () => void,
   canRestore?: RestoreAdmission,
 ): DocumentRecoveryController {
-  let closed: (Pick<Doc, "name" | "text"> & { unsaved: boolean; position?: DocumentPosition }) | null = null;
+  let closed: (Pick<Doc, "name" | "text"> & { file: string | null; position?: DocumentPosition }) | null = null;
   let destroyed = false;
   const filename = el("strong", { class: "document-recovery-name" });
   const status = el("span", { class: "document-recovery-status" });
@@ -51,7 +51,7 @@ export function mountDocumentRecovery(
     // Consume once before store events can re-enter. A new identity cannot
     // overwrite another document that was opened or edited after this close.
     clear();
-    store.add(snapshot.name, snapshot.text, snapshot.position, snapshot.unsaved);
+    store.add(snapshot.name, snapshot.text, snapshot.position, snapshot.file);
     returnFocus();
   }
 
@@ -69,7 +69,7 @@ export function mountDocumentRecovery(
       if (destroyed || !root.isConnected) return;
       const doc = store.active;
       if (!doc) return;
-      closed = { name: doc.name, text: doc.text, unsaved: store.isUnsaved(doc) };
+      closed = { name: doc.name, text: doc.text, file: store.fileText(doc) };
       closed.position = store.remove(doc.id);
       row.hidden = false;
       filename.textContent = doc.name;

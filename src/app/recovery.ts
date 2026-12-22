@@ -37,7 +37,7 @@ export function mountPageRecovery(app: App): PageRecovery {
     list: () => store.openDocs.map(doc => ({ key: doc.id, name: doc.name, text: doc.text, dirty: store.isUnsaved(doc) })),
     report: message => { problem.textContent = message; },
     busy: () => app.exportState.busy,
-    open: doc => store.add(doc.name, doc.text, undefined, true).id,
+    open: doc => store.add(doc.name, doc.text, undefined, null).id,
     focus: () => {
       // The editor is hidden in Preview.
       const targets = [document.getElementById(IDS.editorInput), document.querySelector<HTMLElement>("[data-document-command='open']")];

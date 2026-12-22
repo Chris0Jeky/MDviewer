@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, documentTabs, moreMenu, readFile, readyReader, writeFile } from "../desktop-e2e/helpers";
+import { test, expect, documentTabs, moreMenu, openPdf, readFile, readyReader, writeFile } from "../desktop-e2e/helpers";
 
 /** A copy waits five seconds after the one before it, which is as long as `expect.poll` waits by default. */
 const eventually = expect.configure({ timeout: 15_000 }).poll;
@@ -97,6 +97,21 @@ test("an edit that is undone ends its copy, and the keep command is not offered 
   await page.keyboard.press("Control+e");
   await input(page).fill("# Notes\n\nText.\n");
   await eventually(() => texts(page)).toEqual([]);
+});
+
+test("the notice leaves the find bar usable in a short window", async ({ page }) => {
+  await page.setViewportSize({ width: 560, height: 420 });
+  await page.goto("/desktop.html");
+  await page.locator("html[data-shell='ready']").waitFor();
+  await page.keyboard.press("Control+n");
+  await openPdf(page);
+  const source = page.locator("#editor-input");
+  await source.fill("a cat");
+  await expect(notice(page)).toBeVisible();
+  await source.press("Control+h");
+  await page.getByRole("searchbox", { name: "Find in Markdown" }).fill("cat");
+  await page.getByRole("button", { name: "Close find", exact: true }).click();
+  await expect(page.getByRole("searchbox", { name: "Find in Markdown" })).toBeHidden();
 });
 
 test("an update reload asks again when the text it promised to keep could not be stored", async ({ page }) => {

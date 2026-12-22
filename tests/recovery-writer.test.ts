@@ -616,6 +616,48 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents).toEqual([]);
     });
 
+    it("text undone to what the file held before Save is copied again once Save wrote another", async () => {
+      const file = { ...mine, text: "A", dirty: false };
+      const t = setupTabs({}, [file]);
+      await t.writer.start();
+      t.open.docs = [{ ...file, text: "B", dirty: true }];
+      await t.writer.flush();
+      t.open.docs = [{ ...file, text: "A", dirty: true }];
+      t.writer.savedText("k1", "B");
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["A"]);
+    });
+
+    it("edited, downloaded and closed at once: Undo close does not copy it, also later", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.open.docs = [{ ...mine, text: "typed more" }];
+      t.writer.savedCopy("typed more");
+      t.open.docs = [];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(1_000);
+      t.open.docs = [{ ...mine, key: "k9", text: "typed more" }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents).toEqual([]);
+    });
+
+    it("a restored copy with the text of a file closed before is kept until it is saved", async () => {
+      const t = setupTabs({ entries: [{ ...left }] }, [{ ...mine, text: "same", dirty: false }]);
+      await t.writer.start();
+      await t.writer.flush();
+      t.open.docs = [];
+      await t.writer.flush();
+      t.open.docs = [{ key: "r", name: "old (recovered).md", text: "same", dirty: true }];
+      t.writer.touch(); // opening a document looks at once, before it is adopted
+      t.writer.adoptRestored("old", { key: "r", text: "same" });
+      await t.writer.flush();
+      expect(t.store.discards.flat()).not.toContain("old");
+      t.open.docs = [{ key: "r", name: "old (recovered).md", text: "same, edited", dirty: true }];
+      await t.writer.flush();
+      expect(latest(t.host)?.documents.map(doc => doc.id)).toEqual(["old"]);
+    });
+
     it("the notice counts as answered here once another tab answered it", async () => {
       const t = setupTabs({ noticeSeen: false }, [mine]);
       await t.writer.start();

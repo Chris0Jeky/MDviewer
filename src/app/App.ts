@@ -351,7 +351,7 @@ export class App {
       return;
     }
     if (!text) return;
-    this.store.add("Untitled.md", text, undefined, true);
+    this.store.add("Untitled.md", text, undefined, null);
     pulseDocOpened("typed", text.length);
   }
 

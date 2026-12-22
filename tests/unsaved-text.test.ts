@@ -16,7 +16,7 @@ describe("DocStore.isUnsaved", () => {
     expect(store.isUnsaved(file)).toBe(false);
     store.updateText(file.id, "");
     expect(store.isUnsaved(file), "a file that was emptied").toBe(true);
-    const typed = store.add("Untitled.md", "typed", undefined, true);
+    const typed = store.add("Untitled.md", "typed", undefined, null);
     expect(store.isUnsaved(typed)).toBe(true);
     store.updateText(typed.id, "  \n");
     expect(store.isUnsaved(typed)).toBe(false);
@@ -34,7 +34,17 @@ describe("DocStore.isUnsaved", () => {
       recovery.closeActive();
       undo.click();
       expect(store.isUnsaved(store.active!)).toBe(edited);
+      // What its file holds is still known: emptying it is an edit, going back to the file's text is none.
+      store.updateText(store.active!.id, "");
+      expect(store.isUnsaved(store.active!)).toBe(true);
+      store.updateText(store.active!.id, "# A");
+      expect(store.isUnsaved(store.active!)).toBe(false);
     }
+    const blank = store.add("Untitled.md", "typed", undefined, null);
+    store.updateText(blank.id, "");
+    recovery.closeActive();
+    undo.click();
+    expect(store.isUnsaved(store.active!)).toBe(false);
     recovery.destroy();
   });
 });

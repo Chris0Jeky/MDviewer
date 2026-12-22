@@ -57,8 +57,9 @@ the README section "Privacy and usage data".
   ([#169](https://github.com/Chris0Jeky/MDviewer/issues/169)). There is no automatic updater.
 - **Recovery copies are a safety net, not a save.** Unsaved Markdown is copied on this device and
   offered again after a crash or a reload, on Windows and on the website
-  ([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)). The website deletes a copy 7 days after
-  MDviewer was last open; unsaved changes to a PDF are not copied. Save before closing.
+  ([#197](https://github.com/Chris0Jeky/MDviewer/issues/197)). The website offers a copy for up to 7
+  days after MDviewer was last open and deletes it at the next visit after that. Unsaved changes to
+  a PDF are not copied. Save before closing.
 - **Documents panel speed.** Start-up, memory and search speed have not yet been measured on large
   real folders ([#414](https://github.com/Chris0Jeky/MDviewer/issues/414)).
 - **Hands-on Windows acceptance is still open.** Install and uninstall, Explorer default-app

@@ -286,7 +286,7 @@ export function installInputHandlers(
       }
       const doc = await openMarkdown(text, "Pasted.md");
       if (lifetime.signal.aborted) return;
-      store.addBatch([doc], request === requestId, undefined, true);
+      store.addBatch([doc], request === requestId, undefined, null);
       pulseDocOpened("paste", doc.text.length);
     })();
   };
