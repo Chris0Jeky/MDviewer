@@ -189,15 +189,18 @@ reopens #302 with the timings, the scenario and the build; the fix then belongs 
 
 Charter (30 min), in the separate Windows QA account only (AI-14), on the newest green Windows build. Invented
 files only. Never on the owner's account: a crash test there would leave the owner's recovery folder changed.
+Rows 1 to 5 and 7 also run on every PR against the real app on a hosted Windows runner
+(`scripts/desktop-crash-recovery.mjs`, `scripts/test-desktop-uninstall.ps1`); row 6 has no such check.
 
 | # | Step | Strongest check | Coverage | Latest result |
 | --- | --- | --- | --- | --- |
-| 1 | First unsaved edit after install: the one-time notice shows the owner's sentence, never takes focus; OK keeps recovery on | `crash-recovery.spec.ts` (fake host) | partial (no real folder) | not run |
-| 2 | Type in a new note and an invented `.md`, wait 2 s, end the process in Task Manager, relaunch: **Recovered work** lists both with name, time and size | `recovered-work.spec.ts`, Rust `commands::recovery` tests | partial (no real crash) | not run |
-| 3 | Restore one: it opens as `name (recovered).md`, unsaved and unbound, with the exact text (include `café` and CRLF lines); Save As writes it | `recovered-work.spec.ts` | partial | not run |
-| 4 | Discard the other, crash again, relaunch: only the restored one's latest text is offered; Discard all clears it | writer unit tests | partial | not run |
-| 5 | Turn recovery off in More: the `recovery` folder beside `library.json` is gone; relaunch: no panel | Rust `turning_off_revokes_first_then_deletes_and_verifies` | partial (no real Windows folder) | not run |
+| 1 | First unsaved edit after install: the one-time notice shows the owner's sentence, never takes focus; OK keeps recovery on | `desktop-crash-recovery.mjs` (`crash-restore-discard`) | covered | not run |
+| 2 | Type in a new note and an invented `.md`, wait 2 s, end the process in Task Manager, relaunch: **Recovered work** lists both with name, time and size | `desktop-crash-recovery.mjs` (`crash-restore-discard`, names only) | partial (time and size not checked) | not run |
+| 3 | Restore one: it opens as `name (recovered).md`, unsaved and unbound, with the exact text (include `café`; a CRLF file comes back with LF lines); Save As writes it | `desktop-crash-recovery.mjs`, `recovered-work.spec.ts` | partial (no real Save As dialog) | not run |
+| 4 | Discard the other, crash again, relaunch: only the restored one's latest text is offered; Discard all clears it | `desktop-crash-recovery.mjs` (Discard), writer unit tests (Discard all) | covered | not run |
+| 5 | Turn recovery off in More: the `recovery` folder beside `library.json` is gone; relaunch: no panel | `desktop-crash-recovery.mjs` (`turn-off`) | covered | not run |
 | 6 | Keyboard and Narrator: Tab reaches Restore, Discard, Discard all and Later; decisions are announced; focus returns to the document | `recovered-work.spec.ts` focus checks | partial (no screen reader) | not run |
+| 7 | Uninstall while copies exist: it names the folder and asks; No keeps them, Yes deletes only them | `test-desktop-uninstall.ps1` with the real installer | covered | not run |
 
 Pass: every row as described, and nothing of the invented text appears outside `%LOCALAPPDATA%\dev.chris0jeky.mdviewer\recovery`
 in the QA account. A failure becomes a `qa` issue for the recovery lane.

@@ -278,7 +278,8 @@ function renderRecoveredWork(): void {
   if (damaged) {
     const note = document.createElement("p");
     note.className = "recovered-work-damaged";
-    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `;
+    note.textContent = `${damaged === 1 ? "One copy" : `${damaged} copies`} could not be read and will not be opened. `
+      + (writer?.held ? "Another program may be using a copy: what you do not discard is tried again at the next start. " : "");
     note.append(button("Discard", "recovered-work-discard-damaged", `Discard ${damaged === 1 ? "the copy" : "the copies"} that could not be read`, () => {
       recoveryWriter?.discardDamaged();
       // Removed by the next generation written (a refused write is reported as a pause).
@@ -353,9 +354,9 @@ function reportRecovery(condition: RecoveryCondition): void {
     case "paused":
       report({
         locked: "Recovery paused: another MDviewer window holds it.",
-        capacity: "Recovery paused: the open documents are over the recovery limit (32 documents, 25 MB). Your edits are still open; save them to keep them.",
+        capacity: "Recovery paused: over the recovery limit (32 documents, 25 MB, 80 MB on disk). Your edits are still open; save them to keep them, then run \u201cRetry recovery copies\u201d.",
         "write-failed": "Recovery paused: copies could not be written. Your edits are still open. Run \u201cRetry recovery copies\u201d to try again.",
-        unavailable: "Recovery copies are unavailable on this computer. Your edits are still open; save them to keep them.",
+        unavailable: "Recovery paused: the recovery folder cannot be read now. Your edits are still open; save them to keep them, or run \u201cRetry recovery copies\u201d.",
         "unknown-version": "Recovery paused: the copies were made by a newer MDviewer and are kept as they are.",
       }[condition.reason]);
       return;

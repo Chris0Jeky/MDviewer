@@ -43,7 +43,7 @@ Do not bulk-read `node_modules`, `dist`, build output, or generated artifacts un
 Use [Future work](docs/FUTURE_WORK.md) and [#195](https://github.com/Chris0Jeky/MDviewer/issues/195)
 for the issue-backed queue. Native Save/Save As [#196](https://github.com/Chris0Jeky/MDviewer/issues/196)
 is implemented on Windows (companion push S1b); crash recovery [#197](https://github.com/Chris0Jeky/MDviewer/issues/197)
-writes copies of unsaved edits on Windows, on by default, and offers them back after a crash (R1-R4; R5 is the Windows crash tests).
+writes copies of unsaved edits on Windows, on by default, and offers them back after a crash (R1 to R5).
 
 ## Human Action Items
 
