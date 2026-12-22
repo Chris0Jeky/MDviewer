@@ -113,6 +113,11 @@ export class RecoveryWriter {
   private readonly seen = new Map<string, { text: string; dirty: boolean }>();
   /** Text a document was last saved as a file with, where that ends its copy (see {@link savedCopy}). */
   private readonly savedTexts = new Map<string, string>();
+  /** Restored or discarded in this run. The host lists them until the next write is on disk: never offered again.
+   * By the time of their text: with a newer one, another tab restored the copy and went on writing. */
+  private readonly decided = new Map<string, number | null>();
+  /** The write under way, for {@link flush}. */
+  private writing: Promise<void> | null = null;
   private settleTimer: unknown = null;
   private settleSince = 0;
   private decideTimer: unknown = null;
@@ -128,7 +133,7 @@ export class RecoveryWriter {
     this.onCondition = options.onCondition ?? (() => {});
     this.onNotice = options.onNotice ?? (() => {});
     this.onOffers = options.onOffers ?? (() => {});
-    this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId });
+    this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
     this.host.onChange?.(() => { void this.refresh(); });
   }
 
@@ -192,6 +197,7 @@ export class RecoveryWriter {
       this.policy.restored(id, doc.key);
       this.seen.set(doc.key, { text: doc.text, dirty: true });
     }
+    this.markDecided(id);
     this.dropOffers(new Set([id]));
   }
 
@@ -200,28 +206,69 @@ export class RecoveryWriter {
     if (!this.policyOn() || this.damagedCount === 0) return;
     this.damagedCount = 0;
     // Through the policy, which also revokes a write in flight that still carries them.
-    for (const id of this.unreadable) this.policy.discardCarried(id);
+    const ids = this.unreadable;
     this.unreadable = [];
-    this.policy.rewrite();
+    this.drop(ids, true);
     this.onOffers();
-    this.decide();
   }
 
   /** Discard one offered entry: the next generation leaves it out. */
   discard(id: string): void {
     if (!this.policyOn()) return;
-    this.policy.discardCarried(id);
+    this.drop([id]);
     this.dropOffers(new Set([id]));
-    this.decide();
   }
 
   /** Discard every offered entry. */
   discardAll(): void {
     if (!this.policyOn()) return;
     // Offers only: a copy that could not be read was not among what the user saw.
-    for (const offer of this.offerList) this.policy.discardCarried(offer.id);
-    this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
+    const ids = this.offerList.map(offer => offer.id);
+    this.drop(ids);
+    this.dropOffers(new Set(ids));
+  }
+
+  /**
+   * Nothing of these is kept. The next generation leaves them out; the browser deletes them at once, because
+   * another tab could still offer them, and no generation touches what a closed tab left.
+   */
+  private drop(ids: readonly string[], damaged = false): void {
+    for (const id of ids) {
+      this.markDecided(id);
+      // Through the policy, which also revokes a write in flight that still carries them.
+      this.policy.discardCarried(id);
+    }
+    if (damaged && !this.host.discard) this.policy.rewrite();
     this.decide();
+    if (!this.host.discard) return;
+    void this.host.discard([...ids], damaged).catch(() => false).then(deleted => {
+      if (deleted) return;
+      // Still there: say so, and offer them again.
+      for (const id of ids) this.decided.delete(id);
+      this.setCondition({ kind: "paused", reason: "write-failed" });
+      void this.refresh();
+    });
+  }
+
+  private markDecided(id: string): void {
+    this.decided.set(id, this.offerList.find(offer => offer.id === id)?.snapshotMs ?? null);
+  }
+
+  /** What the host lists, without what was decided here since. */
+  private undecided(status: RecoveryStatus): RecoveryStatus {
+    return {
+      ...status,
+      entries: status.entries.filter(entry => !this.isDecided(entry)),
+      unreadable: (status.unreadable ?? []).filter(id => !this.decided.has(id)),
+    };
+  }
+  private isDecided({ id, snapshotMs }: RecoveryEntryMeta): boolean {
+    return this.decided.has(id) && (this.decided.get(id) ?? snapshotMs) === snapshotMs;
+  }
+  /** What was discarded and is still listed goes from the disk with one more write (the browser deletes it itself). */
+  private rewriteIfDecided(found: RecoveryStatus): void {
+    if (this.host.discard) return;
+    if (found.entries.some(entry => this.isDecided(entry)) || found.unreadable?.some(id => this.decided.has(id))) this.policy.rewrite();
   }
 
   private dropOffers(ids: ReadonlySet<string>): void {
@@ -290,23 +337,38 @@ export class RecoveryWriter {
     if (!this.policyOn()) return;
     if (this.settleTimer !== null) { this.clearTimer(this.settleTimer); this.settleTimer = null; }
     this.reconcile();
+    // The write under way may hold an older text; what waits is written after it.
+    await this.writing;
     if (this.list() === null) return;
     const ticket = this.policy.begin(true);
-    if (ticket) await this.write(ticket).finally(() => this.decide());
+    if (ticket) this.run(ticket);
+    await this.writing;
+  }
+  private run(ticket: RecoveryTicket): void {
+    const writing: Promise<void> = this.write(ticket).finally(() => {
+      if (this.writing === writing) this.writing = null;
+      this.decide();
+    });
+    this.writing = writing;
   }
 
   /** Another tab changed the setting or decided on a copy: ask the host again. */
   async refresh(): Promise<void> {
     if (this.exiting || !this.status) return;
-    const status = await this.host.status().catch(() => null);
-    if (!status || this.exiting) return;
-    if (!this.policyOn() || !status.enabled || status.state !== "ready") { this.apply(status); return; }
+    const found = await this.host.status().catch(() => null);
+    if (!found || this.exiting) return;
+    // A new epoch: turned off and on again meanwhile, so what this tab had stored is gone.
+    if (found.epoch !== this.status.epoch) this.policy.disable();
+    if (!this.policyOn() || !found.enabled || found.state !== "ready" || found.epoch !== this.status.epoch) { this.apply(found); return; }
+    const status = this.undecided(found);
     this.status = status;
     this.unreadable = status.unreadable ?? [];
     const left = new Set([...status.entries.map(entry => entry.id), ...this.unreadable]);
     this.policy.decidedElsewhere(this.policy.undecided().filter(id => !left.has(id)));
     this.policy.discovered(status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })));
     this.setOffers(status.entries, status.damaged);
+    this.rewriteIfDecided(found);
+    this.decide();
   }
 
   /**
@@ -329,7 +391,8 @@ export class RecoveryWriter {
     return !this.exiting && this.status?.enabled === true && this.status.state === "ready";
   }
 
-  private apply(status: RecoveryStatus): void {
+  private apply(found: RecoveryStatus): void {
+    const status = this.undecided(found);
     this.status = status;
     this.unreadable = status.unreadable ?? [];
     if (!status.enabled) {
@@ -349,9 +412,13 @@ export class RecoveryWriter {
       this.setCondition({ kind: "paused", reason: status.state === "locked" ? "locked" : "unavailable" });
       return;
     }
-    this.seen.clear();
     const open = this.list() ?? [];
-    for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
+    // Back after a pause: what is tracked stays, and reconcile below admits what was opened or typed meanwhile.
+    const resumed = this.policy.active;
+    if (!resumed) {
+      this.seen.clear();
+      for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
+    }
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
     // The size of an unreadable copy is unknown here; the host counts it against the limits.
     this.policy.discovered([...status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })),
@@ -359,7 +426,8 @@ export class RecoveryWriter {
     this.setOffers(status.entries, status.damaged);
     this.setCondition({ kind: "on" });
     this.maybeNotice(open);
-    this.decide();
+    this.rewriteIfDecided(found);
+    if (resumed) this.reconcile(); else this.decide();
   }
 
   private reconcile(): void {
@@ -405,7 +473,7 @@ export class RecoveryWriter {
           return;
         }
         const ticket = this.policy.begin();
-        if (ticket) void this.write(ticket).finally(() => this.decide());
+        if (ticket) this.run(ticket);
         return;
       }
       case "wait":
@@ -491,6 +559,7 @@ export class RecoveryWriter {
     }
     this.policy.resume();
     this.decide();
+    await (this.host.discard && this.refresh());
   }
 
   private cancelTimers(): void {

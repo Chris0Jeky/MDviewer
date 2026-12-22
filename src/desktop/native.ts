@@ -136,6 +136,9 @@ export interface RecoveryHost {
   read(id: string): Promise<{ name: string; text: string } | null>;
   /** The copies are in this browser (WEB_RECOVERY.md): closing the page keeps them, and saving a file ends one. */
   readonly browser?: true;
+  /** Delete these undecided entries now, and with `damaged` stop counting the unreadable ones: a generation of the
+   * browser leaves other tabs' copies alone. False when the storage did not do it. */
+  discard?(ids: string[], damaged: boolean): Promise<boolean>;
   /** Another tab of this browser changed the setting or decided on a copy: ask for the status again. */
   onChange?(callback: () => void): () => void;
 }

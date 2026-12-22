@@ -92,12 +92,15 @@ export interface RecoveryPolicyOptions {
   now: () => number;
   newId: () => string;
   bounds?: RecoveryBounds;
+  /** Carried entries are not part of a generation (the browser), so they do not count against its bounds. */
+  carriedApart?: boolean;
 }
 
 export class RecoveryPolicy {
   private readonly now: () => number;
   private readonly newId: () => string;
   private readonly bounds: RecoveryBounds;
+  private readonly carriedApart: boolean;
 
   private enabled = false;
   private epoch = 0;
@@ -121,6 +124,7 @@ export class RecoveryPolicy {
     this.now = options.now;
     this.newId = options.newId;
     this.bounds = options.bounds ?? RECOVERY_BOUNDS;
+    this.carriedApart = options.carriedApart ?? false;
   }
 
   get currentEpoch(): number {
@@ -135,6 +139,11 @@ export class RecoveryPolicy {
   /** Undecided entries from an earlier crash, in discovery order. */
   undecided(): string[] {
     return [...this.carried.keys()];
+  }
+
+  /** Opted in and not closing: documents and carried entries are tracked. */
+  get active(): boolean {
+    return this.enabled && !this.exiting;
   }
 
   /**
@@ -371,9 +380,9 @@ export class RecoveryPolicy {
   }
 
   private overCapacity(): boolean {
-    let count = this.carried.size;
+    let count = 0;
     let bytes = 0;
-    for (const entry of this.carried.values()) bytes += entry.bytes;
+    if (!this.carriedApart) for (const entry of this.carried.values()) { count += 1; bytes += entry.bytes; }
     for (const doc of this.docs.values()) {
       count += 1;
       bytes += doc.bytes;

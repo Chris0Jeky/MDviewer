@@ -51,6 +51,7 @@ function write(page: Page, documents: Array<[id: string, text: string]>, carried
     return (await window.host.commit(staged.stage, true)).outcome;
   }, { documents, carried });
 }
+const discard = (page: Page, ...ids: string[]) => page.evaluate(ids => window.host.discard!(ids, false), ids);
 const read = (page: Page, id: string) => page.evaluate(id => window.host.read(id), id);
 const ids = (status: RecoveryStatus): string[] => status.entries.map(entry => entry.id).sort();
 /** Everything in the database, read without the store. */
@@ -83,10 +84,10 @@ test("a closed tab's text is offered, restored once and kept until it is saved",
   // Restored, then edited: kept under the same id. Undecided ones are carried.
   expect(await write(third.page, [["a", "typed more"]], ["b"])).toBe("published");
   expect((await raw(third.page)).texts.sort()).toEqual(["second", "typed more"]);
-  // Saved: its copy goes. Discarded: that one too.
-  expect(await write(third.page, [], ["b"])).toBe("published");
-  expect((await raw(third.page)).texts).toEqual(["second"]);
+  // Saved: its copy goes. What was only offered goes when it is discarded, and never by a write.
   expect(await write(third.page, [])).toBe("published");
+  expect((await raw(third.page)).texts).toEqual(["second"]);
+  expect(await discard(third.page, "b")).toBe(true);
   expect(await raw(third.page)).toMatchObject({ copies: [], texts: [] });
 });
 
@@ -96,7 +97,7 @@ test("a reload offers the page's own text, every time", async ({ context }) => {
     expect(await write(page, [[`r${round}`, "text"]])).toBe("published");
     await page.reload();
     expect(ids(await start(page)), `round ${round}`).toEqual([`r${round}`]);
-    expect(await write(page, [])).toBe("published");
+    expect(await discard(page, `r${round}`)).toBe(true);
   }
 });
 
@@ -110,6 +111,133 @@ test("a tab that was just closed is gone at once: its copies are offered to the 
     expect(await other.page.evaluate(async () => (await navigator.locks.query()).held!.length), `round ${round}`).toBe(1);
     expect(ids(await other.page.evaluate(() => window.host.status())), `round ${round}`).toContain(`r${round}`);
   }
+});
+
+test("a write that was staged before a copy was restored here does not delete it", async ({ context }) => {
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "to restore"]])).toBe("published");
+  await gone.page.close();
+  const { page, status } = await tab(context);
+  const outcome = await page.evaluate(async epoch => {
+    const staged = await window.host.stage(epoch, [{ id: "mine", name: "mine.md", snapshotMs: Date.now(), text: "mine" }], []);
+    const text = (await window.host.read("left"))?.text;
+    return staged.outcome === "staged" ? `${text} ${(await window.host.commit(staged.stage, true)).outcome}` : staged.outcome;
+  }, status.epoch);
+  expect(outcome).toBe("to restore published");
+  expect((await raw(page)).texts.sort()).toEqual(["mine", "to restore"]);
+});
+
+test("a write that was staged before a copy was found does not delete it", async ({ context }) => {
+  const page = await emptyPage(context);
+  const { epoch } = await start(page);
+  const other = await tab(context);
+  expect(await write(other.page, [["left", "found later"]])).toBe("published");
+  await other.page.close();
+  // The look and the write overlap: the write starts when the look has begun and ends after it.
+  const outcome = await page.evaluate(async epoch => {
+    const looking = window.host.status();
+    const staging = window.host.stage(epoch, [{ id: "mine", name: "mine.md", snapshotMs: Date.now(), text: "mine" }], []);
+    const found = await looking;
+    const staged = await staging;
+    if (staged.outcome !== "staged") return staged.outcome;
+    return `${found.entries.map(entry => entry.id).join()} ${(await window.host.commit(staged.stage, true)).outcome}`;
+  }, epoch);
+  expect(outcome).toBe("left published");
+  expect((await raw(page)).texts.sort()).toEqual(["found later", "mine"]);
+});
+
+test("a copy discarded while the store looks again is deleted and not offered again", async ({ context }) => {
+  const open = await tab(context);
+  expect(await write(open.page, [["live", "still open"]])).toBe("published");
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "to discard"]])).toBe("published");
+  await gone.page.close();
+  const { page, status } = await tab(context);
+  expect(ids(status)).toEqual(["left"]);
+  const after = await page.evaluate(async () => {
+    // The open tab's copy makes this look wait for a moment.
+    const looking = window.host.status();
+    return { discarded: await window.host.discard!(["left"], false), offered: (await looking).entries.length };
+  });
+  expect(after).toEqual({ discarded: true, offered: 0 });
+  expect((await raw(page)).texts).toEqual(["still open"]);
+});
+
+test("what was staged before another tab turned recovery off and on again is not written", async ({ context }) => {
+  const one = await tab(context);
+  const two = await tab(context);
+  const stage = await one.page.evaluate(async epoch => {
+    const staged = await window.host.stage(epoch, [{ id: "one", name: "one.md", snapshotMs: Date.now(), text: "before" }], []);
+    return staged.outcome === "staged" ? staged.stage : -1;
+  }, one.status.epoch);
+  await two.page.evaluate(async () => { await window.host.set(false); await window.host.set(true); });
+  expect((await one.page.evaluate(stage => window.host.commit(stage, true), stage)).outcome).toBe("stale");
+  expect((await raw(one.page)).texts).toEqual([]);
+  // The next look says so with a new epoch, and then writing goes on.
+  const again = await one.page.evaluate(() => window.host.status());
+  expect(again).toMatchObject({ enabled: true, state: "ready" });
+  expect(again.epoch).not.toBe(one.status.epoch);
+  expect(await write(one.page, [["one", "after"]])).toBe("published");
+});
+
+test("Discard during a Restore that is still reading deletes the copy", async ({ context }) => {
+  const gone = await tab(context);
+  expect(await write(gone.page, [["left", "to discard"]])).toBe("published");
+  await gone.page.close();
+  const { page } = await tab(context);
+  await page.evaluate(async () => { await Promise.all([window.host.read("left"), window.host.discard!(["left"], false)]); });
+  expect(await raw(page)).toMatchObject({ copies: [], texts: [] });
+});
+
+test("a tab that opens while another turns recovery off sees it off", async ({ context }) => {
+  const one = await tab(context);
+  expect(await write(one.page, [["one", "text"]])).toBe("published");
+  const page = await emptyPage(context);
+  // The open tab's copy makes the first look wait for a moment, and the switch turns meanwhile.
+  const [status] = await Promise.all([
+    start(page),
+    new Promise(resolve => setTimeout(resolve, 600)).then(() => one.page.evaluate(() => window.host.set(false))),
+  ]);
+  expect(status).toMatchObject({ enabled: false, state: "off" });
+});
+
+test("all tabs together stay under the limit, and a copy that is replaced does not count twice", async ({ context }) => {
+  test.slow();
+  const big = (page: Page, id: string, megabytes: number) => page.evaluate(async ({ id, megabytes }) => {
+    const { epoch } = await window.host.status();
+    const staged = await window.host.stage(epoch, [{ id, name: id, snapshotMs: Date.now(), text: "x".repeat(megabytes * 1024 * 1024) }], []);
+    return staged.outcome === "staged" ? staged.stage : staged.outcome;
+  }, { id, megabytes });
+  const commit = (page: Page, stage: number | string) => page.evaluate(async stage => (await window.host.commit(stage as number, true)).outcome, stage);
+  const tabs = [await tab(context), await tab(context), await tab(context), await tab(context)].map(each => each.page);
+  for (const page of tabs.slice(0, 3)) expect(await commit(page, await big(page, `${tabs.indexOf(page)}`, 23))).toBe("published");
+  // 69 MiB are in use. Another document in place of 23 of them fits.
+  expect(await commit(tabs[0]!, await big(tabs[0]!, "instead", 23))).toBe("published");
+  expect(await big(tabs[3]!, "too big", 12)).toBe("refused");
+  // Two that fit alone and not together: the second is not written.
+  const [a, b] = [await big(tabs[3]!, "a", 10), await big(tabs[0]!, "b", 23 + 10)];
+  expect(b).toBe("refused"); // Over 25,000,000 bytes for one tab.
+  const c = await big(tabs[1]!, "c", 23.5);
+  expect(await commit(tabs[3]!, a)).toBe("published");
+  expect(await commit(tabs[1]!, c)).toBe("published");
+  const d = await big(tabs[2]!, "d", 23.5);
+  expect(typeof d).toBe("number");
+  expect(await commit(tabs[0]!, await big(tabs[0]!, "e", 23.5))).toBe("published");
+  expect(await commit(tabs[2]!, d)).toBe("failed");
+  expect((await raw(tabs[2]!)).copies.map(copy => copy.id).sort()).toEqual(["2", "a", "c", "e"]);
+});
+
+test("a tab that slept renews its copies within a minute", async ({ context }) => {
+  const page = await emptyPage(context);
+  await page.clock.install();
+  await start(page);
+  expect(await write(page, [["a", "text"]])).toBe("published");
+  const kept = async () => (await raw(page)).copies[0]!.keptMs as number;
+  const before = await kept();
+  // Six days pass on the clock and none on the timers.
+  await page.clock.setSystemTime(before + 6 * DAY);
+  await page.clock.runFor(61_000);
+  await expect.poll(kept).toBeGreaterThan(before + 5 * DAY);
 });
 
 for (const what of ["the database", "the locks", "a transaction"] as const) {
@@ -145,6 +273,7 @@ test("two tabs with the same file keep their own copies, and only one can restor
   // The tab that lost cannot delete it either, and what it does not know of stays.
   const [winner, loser] = both[0] ? [left.page, right.page] : [right.page, left.page];
   expect(await write(loser, [], ["two"])).toBe("published");
+  expect(await discard(loser, "one")).toBe(true);
   expect(ids(await loser.evaluate(() => window.host.status()))).toEqual(["two"]);
   await expect.poll(() => loser.evaluate(() => window.changes)).toBeGreaterThan(0);
   // A Restore that was refused after reading keeps its offer in that tab.
@@ -167,7 +296,7 @@ test("turning off in one tab deletes every copy and stops the others", async ({ 
   expect(await one.page.evaluate(stage => window.host.commit(stage, true), (staged as { stage: number }).stage)).toEqual({ outcome: "stale" });
   await expect.poll(() => one.page.evaluate(() => window.changes)).toBeGreaterThan(0);
   expect(await write(one.page, [["one", "again"]])).toBe("off");
-  expect(await raw(one.page)).toEqual({ copies: [], texts: [], settings: [{ off: true, noticeSeen: false }] });
+  expect(await raw(one.page)).toEqual({ copies: [], texts: [], settings: [{ off: true, noticeSeen: false, turns: 1 }] });
   // It stays off for the next visit, and turning it on again works.
   await two.page.reload();
   expect(await start(two.page)).toMatchObject({ enabled: false, state: "off" });
@@ -221,7 +350,7 @@ function seedVersion1(page: Page, kept: number, version = 1): Promise<void> {
   }), { kept, version });
 }
 
-test("copies of version 1 are read, damaged ones counted and left out by the next write", async ({ context }) => {
+test("copies of version 1 are read, damaged ones counted and deleted", async ({ context }) => {
   const page = await emptyPage(context);
   const kept = Date.now() - DAY;
   await seedVersion1(page, kept);
@@ -234,6 +363,7 @@ test("copies of version 1 are read, damaged ones counted and left out by the nex
   expect(await read(page, "old")).toEqual({ name: "notes.md", text: "hello" });
   expect(await write(page, [], ["old", "future"])).toBe("published");
   expect((await raw(page)).copies.map(copy => copy.id).sort()).toEqual(["future", "old"]);
+  expect((await page.evaluate(() => window.host.status())).damaged, "still counted until it was seen").toBe(2);
 });
 
 test("a newer version's copies are neither read nor changed", async ({ context }) => {
