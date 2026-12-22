@@ -339,6 +339,7 @@ export class RecoveryWriter {
     this.reconcile();
     // The write under way may hold an older text; what waits is written after it.
     await this.writing;
+    this.reconcile();
     if (this.list() === null) return;
     const ticket = this.policy.begin(true);
     if (ticket) this.run(ticket);
@@ -357,8 +358,6 @@ export class RecoveryWriter {
     if (this.exiting || !this.status) return;
     const found = await this.host.status().catch(() => null);
     if (!found || this.exiting) return;
-    // A new epoch: turned off and on again meanwhile, so what this tab had stored is gone.
-    if (found.epoch !== this.status.epoch) this.policy.disable();
     if (!this.policyOn() || !found.enabled || found.state !== "ready" || found.epoch !== this.status.epoch) { this.apply(found); return; }
     const status = this.undecided(found);
     this.status = status;
@@ -392,6 +391,8 @@ export class RecoveryWriter {
   }
 
   private apply(found: RecoveryStatus): void {
+    // Turned off and on again in another tab, perhaps unseen: what this tab had stored is gone, so it starts over.
+    if (this.host.discard && this.status && found.epoch !== this.status.epoch) this.policy.disable();
     const status = this.undecided(found);
     this.status = status;
     this.unreadable = status.unreadable ?? [];

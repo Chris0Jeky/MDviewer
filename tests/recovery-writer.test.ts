@@ -677,6 +677,20 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old"]]);
     });
 
+    it("turned off and on again elsewhere during a pause: Retry writes what is unsaved again", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const written = t.host.published.length;
+      t.host.status.state = "unavailable";
+      await t.changed();
+      Object.assign(t.host.status, { state: "ready", epoch: t.host.status.epoch + 1 });
+      await t.writer.retry();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.host.published).toHaveLength(written + 1);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+    });
+
     it("text typed while the storage did not answer is written after Retry", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();
