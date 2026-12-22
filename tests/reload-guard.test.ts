@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { installReloadGuard } from "../src/app/reloadGuard";
+import { COPIES_FAILED, installReloadGuard, storeBeforeReload } from "../src/app/reloadGuard";
 
 function beforeUnload(): Event {
   const event = new Event("beforeunload", { cancelable: true });
@@ -92,5 +92,27 @@ describe("update reload consent (#58)", () => {
       vi.advanceTimersByTime(2100);
       expect(beforeUnload().defaultPrevented).toBe(true);
     } finally { guard.destroy(); vi.useRealTimers(); }
+  });
+});
+
+describe("storeBeforeReload (#197)", () => {
+  it("asks again when text a reload would lose could not be stored, also text typed meanwhile", async () => {
+    vi.useFakeTimers();
+    try {
+      const copies = { protects: true, flush: async (): Promise<void> => {} };
+      expect(await storeBeforeReload(null, () => true)).toBeNull();
+      expect(await storeBeforeReload(copies, () => true)).toBeNull();
+      const failing = { protects: true, flush: async () => { failing.protects = false; } };
+      expect(await storeBeforeReload(failing, () => true)).toBe(COPIES_FAILED);
+      // The first question already said the text is not kept.
+      expect(await storeBeforeReload(failing, () => true)).toBeNull();
+      for (const typed of [true, false]) {
+        let work = false;
+        const slow = storeBeforeReload({ protects: true, flush: () => new Promise(() => {}) }, () => work);
+        work = typed;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await slow).toBe(typed ? COPIES_FAILED : null);
+      }
+    } finally { vi.useRealTimers(); }
   });
 });

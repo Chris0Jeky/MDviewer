@@ -1,6 +1,23 @@
 /** Asked when a reload was accepted because the text is kept, and then it could not be stored. */
 export const COPIES_FAILED = "The latest unsaved text could not be kept in this browser. Reload MDviewer and lose it? Cancel to save it first.";
 
+/**
+ * Before an accepted reload: store what is waiting, for at most a second. If that fails, ask again, unless the
+ * first question already said the text is not kept. Text typed during the wait counts too.
+ */
+export async function storeBeforeReload(
+  copies: { readonly protects: boolean; flush(): Promise<void> } | null,
+  hasWork: () => boolean,
+): Promise<string | null> {
+  if (!copies) return null;
+  const lossAccepted = !copies.protects && hasWork();
+  const kept = await Promise.race([
+    copies.flush().then(() => copies.protects, () => false),
+    new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
+  ]);
+  return !kept && !lossAccepted && hasWork() ? COPIES_FAILED : null;
+}
+
 /** Navigation protection and the single explicitly accepted service-worker reload. */
 export interface ReloadGuard {
   tryReload(): boolean;

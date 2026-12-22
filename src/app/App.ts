@@ -62,7 +62,7 @@ import { syncThemeColor } from "./themeColor";
 import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
 import { dataDocumentKind, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
 import { installInputHandlers, SIZE_HARD_BYTES, SIZE_SOFT_BYTES } from "./input";
-import { COPIES_FAILED, installReloadGuard, type ReloadGuard } from "./reloadGuard";
+import { installReloadGuard, storeBeforeReload, type ReloadGuard } from "./reloadGuard";
 import type { PageRecovery } from "./recovery";
 import { SAMPLE_MARKDOWN } from "./sampleDoc";
 import {
@@ -222,7 +222,7 @@ export class App {
     app.reloadGuard = installReloadGuard(() => app.hasWork(), {
       confirm: message => window.confirm(message),
       copies: () => app.unsavedCopies?.protects,
-      prepare: () => app.storeCopies(),
+      prepare: () => storeBeforeReload(app.unsavedCopies, () => app.hasWork()),
       reload: () => window.location.reload(),
     });
 
@@ -477,18 +477,6 @@ export class App {
   /** Text a reload would destroy; a file that was emptied counts too. */
   private hasWork(): boolean {
     return hasProtectableWork(this.store.openDocs, SAMPLE_MARKDOWN) || this.store.openDocs.some(doc => this.store.isUnsaved(doc));
-  }
-
-  /** Before an accepted reload: store what is waiting, for at most a second. Asks again if that was promised and failed. */
-  private async storeCopies(): Promise<string | null> {
-    const copies = this.unsavedCopies;
-    if (!copies) return null;
-    const promised = copies.protects && this.hasWork();
-    const kept = await Promise.race([
-      copies.flush().then(() => copies.protects, () => false),
-      new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
-    ]);
-    return promised && !kept ? COPIES_FAILED : null;
   }
 
   /** Explicit update acceptance; never abandon an in-flight export. */
