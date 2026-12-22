@@ -100,6 +100,32 @@ test("a reload offers the page's own text, every time", async ({ context }) => {
   }
 });
 
+test("a tab that was just closed is gone at once: its copies are offered to the next one", async ({ context }) => {
+  const other = await tab(context);
+  for (let round = 0; round < 8; round += 1) {
+    const { page } = await tab(context);
+    expect(await write(page, [[`r${round}`, "text"]], [])).toBe("published");
+    await page.close();
+    // Not after a while: Chromium can take seconds to release it by itself.
+    expect(await other.page.evaluate(async () => (await navigator.locks.query()).held!.length), `round ${round}`).toBe(1);
+    expect(ids(await other.page.evaluate(() => window.host.status())), `round ${round}`).toContain(`r${round}`);
+  }
+});
+
+for (const what of ["the database", "the locks", "a transaction"] as const) {
+  test(`${what} never answering pauses recovery instead of waiting for ever`, async ({ context }) => {
+    test.slow();
+    const page = await emptyPage(context);
+    await page.evaluate(what => {
+      const never = () => new Promise<never>(() => undefined);
+      if (what === "the database") indexedDB.open = () => ({}) as IDBOpenDBRequest;
+      else if (what === "the locks") navigator.locks.query = never;
+      else IDBObjectStore.prototype.getAll = () => ({}) as IDBRequest<unknown[]>;
+    }, what);
+    expect(await start(page)).toMatchObject({ state: "unavailable", entries: [] });
+  });
+}
+
 test("two tabs with the same file keep their own copies, and only one can restore each", async ({ context }) => {
   const one = await tab(context);
   const two = await tab(context);
