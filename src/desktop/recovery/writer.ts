@@ -369,8 +369,17 @@ export class RecoveryWriter {
     this.touch();
   }
 
-  /** The page may be going away: write what is waiting now. Resolves when it is stored, or could not be. */
-  async flush(): Promise<void> {
+  /** Whether unsaved text is being copied now: also false while a Turn off is still under way. */
+  get keeping(): boolean {
+    return this.condition.kind === "on" && this.policyOn() && this.policy.active;
+  }
+
+  /** The page may be going away: write what is waiting now. Resolves to whether all unsaved text is stored. */
+  async flush(): Promise<boolean> {
+    await this.writeWaiting();
+    return this.keeping && this.settleTimer === null && this.policy.next().kind === "idle";
+  }
+  private async writeWaiting(): Promise<void> {
     // A write under way may hold an older text, and the one that follows it too: until nothing waits.
     for (let round = 0; round < 5; round += 1) {
       if (!this.policyOn()) return;

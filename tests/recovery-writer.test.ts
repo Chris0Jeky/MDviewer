@@ -676,6 +676,23 @@ describe("recovery writer (R3)", () => {
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["A"]);
     });
 
+    it("says text is not kept from the moment Turn off is chosen, and flush says whether all is stored", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      expect(t.writer.keeping).toBe(true);
+      expect(await t.writer.flush()).toBe(true);
+      const off = t.writer.setEnabled(false);
+      expect(t.writer.keeping).toBe(false);
+      expect(await t.writer.flush()).toBe(false);
+      await off;
+      await t.writer.setEnabled(true);
+      expect(await t.writer.flush()).toBe(true);
+      t.host.commitResult = { outcome: "failed" };
+      t.open.docs = [{ ...mine, text: "typed more" }];
+      expect(await t.writer.flush()).toBe(false);
+      expect(t.writer.keeping).toBe(false);
+    });
+
     it("a new document with the text of a file closed before has its own copy", async () => {
       const t = setupTabs({}, [{ ...mine, text: "# Notes", dirty: false }]);
       await t.writer.start();

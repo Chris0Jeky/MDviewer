@@ -1893,11 +1893,11 @@ function hasUnsavedWork(): boolean {
 function reloadForUpdate(): boolean {
   if (changingMode || nativeSaveBusy || app?.exportState.busy) return false;
   // Copies hold Markdown only: unsaved changes to a PDF are lost.
-  const copies = recoveryWriter?.current.kind === "on" && !pdfs.tabs.some(tab => tab.dirty);
+  const copies = recoveryWriter?.keeping && !pdfs.tabs.some(tab => tab.dirty);
   if (hasUnsavedWork() && !window.confirm(copies
     ? "Reload MDviewer? Unsaved text is kept in this browser and offered again after the reload."
     : "Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;
-  const stored = recoveryWriter?.flush().then(() => recoveryWriter.current.kind === "on", () => false) ?? Promise.resolve(false);
+  const stored = recoveryWriter?.flush().catch(() => false) ?? Promise.resolve(false);
   void Promise.race([stored, new Promise<false>(resolve => { setTimeout(resolve, 1000, false); })]).then(kept => {
     // The answer above was given on the promise that the text is kept.
     if (copies && !kept && !window.confirm(COPIES_FAILED)) return;

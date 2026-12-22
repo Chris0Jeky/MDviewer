@@ -6,13 +6,13 @@ export const COPIES_FAILED = "The latest unsaved text could not be kept in this 
  * first question already said the text is not kept. Text typed during the wait counts too.
  */
 export async function storeBeforeReload(
-  copies: { readonly protects: boolean; flush(): Promise<void> } | null,
+  copies: { readonly protects: boolean; flush(): Promise<boolean> } | null,
   hasWork: () => boolean,
 ): Promise<string | null> {
   if (!copies) return null;
   const lossAccepted = !copies.protects && hasWork();
   const kept = await Promise.race([
-    copies.flush().then(() => copies.protects, () => false),
+    copies.flush().catch(() => false),
     new Promise<false>(resolve => { setTimeout(resolve, 1000, false); }),
   ]);
   return !kept && !lossAccepted && hasWork() ? COPIES_FAILED : null;

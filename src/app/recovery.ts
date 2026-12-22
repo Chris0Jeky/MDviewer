@@ -12,8 +12,8 @@ import { IDS, el } from "./dom";
 export interface PageRecovery {
   /** Whether unsaved text is being copied now, so a reload offers it again. */
   readonly protects: boolean;
-  /** Write what is waiting before the page goes away. */
-  flush(): Promise<void>;
+  /** Write what is waiting before the page goes away. Resolves to whether all unsaved text is stored. */
+  flush(): Promise<boolean>;
   destroy(): void;
 }
 
@@ -75,7 +75,7 @@ export function mountPageRecovery(app: App): PageRecovery {
   void writer.start().then(sync, sync);
 
   return {
-    get protects() { return writer.current.kind === "on"; },
+    get protects() { return writer.keeping; },
     flush: () => writer.flush(),
     destroy() {
       for (const stop of stops) stop();
