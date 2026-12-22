@@ -390,7 +390,7 @@ fn write_payloads(
                 && old.sha256 == sha256
                 && valid_payload_name(&old.file)
                 // Compared with the file itself: a damaged one is replaced, never carried on.
-                && matches!(read_payload(&dir.join(&old.file), length),
+                && matches!(read_payload(&dir.join(&old.file), length, &mut 0),
                     Ok(Ok(on_disk)) if on_disk == entry.source)
         });
         let file = match kept {
@@ -459,10 +459,11 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
     Ok(manifest.generation)
 }
 
-/// Before a stage, and after one that failed: remove payloads that were never published. Files a
+/// At launch, before a stage, and after one that failed: remove payloads the published manifest does
+/// not name (a crashed write, or a discarded copy another program was holding). Files a
 /// damaged manifest may have named are kept, and so is everything while the published manifest
 /// cannot be flushed: until then a power cut could bring back the previous one and its payloads.
-fn collect_unpublished(lock: &RecoveryLock) {
+pub fn collect_unpublished(lock: &RecoveryLock) {
     let dir = lock.dir();
     match read_manifest(dir).map(|(state, _)| state) {
         Ok(ManifestState::Valid { .. }) if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() => {
@@ -544,6 +545,8 @@ pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
         .map(|entry| entry.id.as_str())
         .collect();
     let mut budget = MAX_GENERATION_BYTES;
+    // Shared by all entries, so many held files cost no more than one.
+    let mut patience = PATIENCE;
     for (index, entry) in manifest.entries.iter().enumerate() {
         let damaged = |damage| DamagedEntry {
             id: entry.id.clone(),
@@ -572,7 +575,8 @@ pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
         // Reserved before reading: a payload that turns out damaged still counts, so a
         // manifest can never make one enumeration read past the generation bound in total.
         budget -= entry.length;
-        match read_payload(&dir.join(&entry.file), entry.length).unwrap_or(Err(Damage::Unreadable))
+        match read_payload(&dir.join(&entry.file), entry.length, &mut patience)
+            .unwrap_or(Err(Damage::Unreadable))
         {
             Ok(source) => {
                 if hex(&Sha256::digest(&source)) != entry.sha256 {
@@ -644,7 +648,7 @@ pub fn delete_all(lock: &RecoveryLock) -> Result<(), RecoveryError> {
 
 /// `Err` only when the file is there and the system refuses to open or read it now.
 fn read_manifest(dir: &Path) -> io::Result<(ManifestState, Option<Manifest>)> {
-    let file = match open_regular(&dir.join(MANIFEST)) {
+    let file = match open_regular(&dir.join(MANIFEST), &mut { PATIENCE }) {
         Ok(file) => file,
         Err(Opened::Missing) => return Ok((ManifestState::Empty, None)),
         Err(Opened::Refused) => return Ok((ManifestState::Damaged, None)),
@@ -681,8 +685,12 @@ fn read_manifest(dir: &Path) -> io::Result<(ManifestState, Option<Manifest>)> {
 /// Read exactly `length` bytes into a buffer of exactly that size (already bounded by the
 /// caller), then probe one byte to tell a longer file from an exact one. The outer error means the
 /// file is there and the system refuses to open or read it now, which says nothing about its bytes.
-fn read_payload(path: &Path, length: u64) -> io::Result<Result<Vec<u8>, Damage>> {
-    let mut file = match open_regular(path) {
+fn read_payload(
+    path: &Path,
+    length: u64,
+    patience: &mut u32,
+) -> io::Result<Result<Vec<u8>, Damage>> {
+    let mut file = match open_regular(path, patience) {
         Ok(file) => file,
         Err(Opened::Missing) => return Ok(Err(Damage::Missing)),
         Err(Opened::Refused) => return Ok(Err(Damage::Link)),
@@ -714,10 +722,14 @@ enum Opened {
     Unreadable(io::Error),
 }
 
+/// How often one operation waits 100 ms for a file another program (a virus scanner, say) holds.
+/// The clean exit has two seconds, so this must stay well below that.
+const PATIENCE: u32 = 5;
+
 /// Open a regular file for reading without following a link at its final component. On
 /// Windows the open itself does not follow reparse points; on Unix the opened handle must be
 /// the very file the path named before the open, so a swap in between is caught.
-fn open_regular(path: &Path) -> Result<File, Opened> {
+fn open_regular(path: &Path, patience: &mut u32) -> Result<File, Opened> {
     let before = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Opened::Missing),
@@ -730,11 +742,8 @@ fn open_regular(path: &Path) -> Result<File, Opened> {
     options.read(true);
     no_follow(&mut options);
     let mut opened = options.open(path);
-    // Another program (a virus scanner, say) can hold a file for a moment.
-    for _ in 0..5 {
-        if !opened.as_ref().is_err_and(held_elsewhere) {
-            break;
-        }
+    while *patience > 0 && opened.as_ref().is_err_and(held_elsewhere) {
+        *patience -= 1;
         std::thread::sleep(std::time::Duration::from_millis(100));
         opened = options.open(path);
     }

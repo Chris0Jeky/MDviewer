@@ -468,6 +468,26 @@ describe("recovery writer (R3)", () => {
       discarded.writer.discardDamaged();
       await vi.advanceTimersByTimeAsync(6_000);
       expect(discarded.host.published.at(-1)?.carried).toEqual([]);
+      // Discard all is about the offered copies, so it leaves this one.
+      const all = setup({ ...crashed(Date.now()), unreadable: ["held"] });
+      await all.writer.start();
+      all.writer.discardAll();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(all.host)).toEqual({ documents: [], carried: ["held"] });
+    });
+
+    it("never publishes a write in flight that still carries a copy discarded meanwhile", async () => {
+      const t = setup({ damaged: 1, unreadable: ["held"] }, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
+      await t.writer.start();
+      let release = (): void => {};
+      t.host.hold = new Promise<void>(resolve => { release = resolve; });
+      await vi.advanceTimersByTimeAsync(1_100); // the write is staged with "held", and waits
+      t.writer.discardDamaged();
+      t.host.hold = null;
+      release();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.host.stages[0]?.carried).toEqual(["held"]);
+      expect(t.host.published.map(generation => generation.carried)).toEqual([[]]);
     });
 
     it("discards the damaged entries by writing a generation without them", async () => {

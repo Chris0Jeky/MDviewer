@@ -200,7 +200,10 @@ fn settle(
     }
     if inner.lock.is_none() {
         match RecoveryLock::acquire(dir) {
-            Ok(lock) => inner.lock = Some(lock),
+            Ok(lock) => {
+                recovery::collect_unpublished(&lock);
+                inner.lock = Some(lock);
+            }
             Err(RecoveryError::LockHeld) => return ("locked", Vec::new(), 0, Vec::new()),
             Err(_) => return ("unavailable", Vec::new(), 0, Vec::new()),
         }
@@ -716,6 +719,38 @@ mod tests {
             assert!(world.on_disk().contains(&old), "{prefix}");
             assert_eq!(world.status().unreadable, [""; 0], "{prefix}");
         }
+    }
+
+    /// Another program can block a deletion: the next launch finishes it.
+    #[cfg(windows)]
+    #[test]
+    fn a_discarded_copy_that_was_held_is_deleted_at_the_next_launch() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut world = World::new();
+        world.status();
+        world.write(&[doc("old", "discarded text")], &[]);
+        let payloads = |world: &World| -> Vec<PathBuf> {
+            fs::read_dir(&world.dir)
+                .unwrap()
+                .map(|item| item.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|end| end == "bin"))
+                .collect()
+        };
+        let mut options = fs::OpenOptions::new();
+        let held = options
+            .read(true)
+            .share_mode(1)
+            .open(&payloads(&world)[0])
+            .unwrap();
+        assert_eq!(
+            world.write(&[], &[]),
+            CommitResult::Published { leftovers: 1 }
+        );
+        drop(held);
+        assert_eq!(payloads(&world).len(), 1);
+        world.inner = Inner::default();
+        assert!(world.status().entries.is_empty());
+        assert!(payloads(&world).is_empty());
     }
 
     #[test]

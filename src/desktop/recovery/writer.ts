@@ -196,6 +196,8 @@ export class RecoveryWriter {
   discardDamaged(): void {
     if (!this.policyOn() || this.damagedCount === 0) return;
     this.damagedCount = 0;
+    // Through the policy, which also revokes a write in flight that still carries them.
+    for (const id of this.unreadable) this.policy.discardCarried(id);
     this.unreadable = [];
     this.policy.rewrite();
     this.onOffers();
@@ -213,7 +215,8 @@ export class RecoveryWriter {
   /** Discard every offered entry. */
   discardAll(): void {
     if (!this.policyOn()) return;
-    this.policy.discardAllCarried();
+    // Offers only: a copy that could not be read was not among what the user saw.
+    for (const offer of this.offerList) this.policy.discardCarried(offer.id);
     this.dropOffers(new Set(this.offerList.map(offer => offer.id)));
     this.decide();
   }
@@ -314,7 +317,9 @@ export class RecoveryWriter {
     const open = this.list() ?? [];
     for (const doc of open) this.seen.set(doc.key, { text: doc.text, dirty: doc.dirty });
     this.policy.enable(open.map(doc => ({ key: doc.key, dirty: doc.dirty, bytes: utf8Length(doc.text) })));
-    this.policy.discovered(status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })));
+    // The size of an unreadable copy is unknown here; the host counts it against the limits.
+    this.policy.discovered([...status.entries.map(entry => ({ recoveryId: entry.id, bytes: entry.bytes })),
+      ...this.unreadable.map(id => ({ recoveryId: id, bytes: 0 }))]);
     this.setOffers(status.entries, status.damaged);
     this.setCondition({ kind: "on" });
     this.maybeNotice(open);
@@ -394,7 +399,7 @@ export class RecoveryWriter {
     }
     let staged;
     try {
-      staged = await this.host.stage(status.epoch, documents, [...ticket.carried, ...this.unreadable], ticket.final);
+      staged = await this.host.stage(status.epoch, documents, ticket.carried, ticket.final);
     } catch {
       staged = { outcome: "failed" as const };
     }
