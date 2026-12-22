@@ -275,7 +275,7 @@ fn stage_payloads(
     let dir = lock.dir();
     refuse_linked_dir(dir)?;
     // A newer build's manifest (a rollback) is left alone with all of its payloads.
-    let (previous, published) = read_manifest(dir);
+    let (previous, published) = read_manifest(dir)?;
     if let ManifestState::UnknownVersion(version) = previous {
         return Err(RecoveryError::UnknownVersion(version));
     }
@@ -356,8 +356,8 @@ fn write_payloads(
                 && old.sha256 == sha256
                 && valid_payload_name(&old.file)
                 // Compared with the file itself: a damaged one is replaced, never carried on.
-                && read_payload(&dir.join(&old.file), length)
-                    .is_ok_and(|on_disk| on_disk == entry.source)
+                && matches!(read_payload(&dir.join(&old.file), length),
+                    Ok(Ok(on_disk)) if on_disk == entry.source)
         });
         let file = match kept {
             Some(old) => old.file.clone(),
@@ -430,12 +430,12 @@ fn publish_manifest(lock: &RecoveryLock, staged: Staged) -> Result<u64, Recovery
 /// cannot be flushed: until then a power cut could bring back the previous one and its payloads.
 fn collect_unpublished(lock: &RecoveryLock) {
     let dir = lock.dir();
-    match read_manifest(dir).0 {
-        ManifestState::Valid { .. } if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() => {
+    match read_manifest(dir).map(|(state, _)| state) {
+        Ok(ManifestState::Valid { .. }) if sync_dir(dir, SyncPoint::BeforeCollect).is_ok() => {
             collect_garbage(lock);
         }
         // Nothing was ever published, so no payload is named anywhere.
-        ManifestState::Empty => {
+        Ok(ManifestState::Empty) => {
             remove_unreferenced(dir, &HashSet::new());
         }
         _ => {}
@@ -448,7 +448,7 @@ fn collect_unpublished(lock: &RecoveryLock) {
 fn collect_garbage(lock: &RecoveryLock) -> Vec<String> {
     let dir = lock.dir();
     let keep: HashSet<String> = match read_manifest(dir) {
-        (ManifestState::Valid { .. }, Some(manifest)) => manifest
+        Ok((ManifestState::Valid { .. }, Some(manifest))) => manifest
             .entries
             .into_iter()
             .map(|entry| entry.file)
@@ -488,10 +488,12 @@ fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {
 /// Read the published generation. Nothing in the directory is trusted: the manifest is read
 /// up to [`MAX_MANIFEST_BYTES`], each payload up to its declared length (itself bounded by
 /// [`MAX_GENERATION_BYTES`] across the generation, damaged ones included), and links are refused. A damaged entry is
-/// listed in `damaged`; the others still enumerate.
+/// listed in `damaged`; the others still enumerate. A file that is there but cannot be opened or read now
+/// (held by another program, access denied) is an error, not damage: its text may be intact, and
+/// the next generation leaves damaged entries out and removes their files.
 pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
     refuse_linked_dir(dir)?;
-    let (state, manifest) = read_manifest(dir);
+    let (state, manifest) = read_manifest(dir)?;
     let mut result = Enumeration {
         manifest: state,
         entries: Vec::new(),
@@ -536,7 +538,7 @@ pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
         // Reserved before reading: a payload that turns out damaged still counts, so a
         // manifest can never make one enumeration read past the generation bound in total.
         budget -= entry.length;
-        match read_payload(&dir.join(&entry.file), entry.length) {
+        match read_payload(&dir.join(&entry.file), entry.length)? {
             Ok(source) => {
                 if hex(&Sha256::digest(&source)) != entry.sha256 {
                     result.damaged.push(damaged(Damage::DigestMismatch));
@@ -605,20 +607,18 @@ pub fn delete_all(lock: &RecoveryLock) -> Result<(), RecoveryError> {
     Ok(())
 }
 
-fn read_manifest(dir: &Path) -> (ManifestState, Option<Manifest>) {
+/// `Err` only when the file is there and the system refuses to open or read it now.
+fn read_manifest(dir: &Path) -> io::Result<(ManifestState, Option<Manifest>)> {
     let file = match open_regular(&dir.join(MANIFEST)) {
         Ok(file) => file,
-        Err(Opened::Missing) => return (ManifestState::Empty, None),
-        Err(Opened::Refused) => return (ManifestState::Damaged, None),
+        Err(Opened::Missing) => return Ok((ManifestState::Empty, None)),
+        Err(Opened::Refused) => return Ok((ManifestState::Damaged, None)),
+        Err(Opened::Unreadable(error)) => return Err(error),
     };
     let mut bytes = Vec::new();
-    if file
-        .take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() as u64 > MAX_MANIFEST_BYTES
-    {
-        return (ManifestState::Damaged, None);
+    file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Ok((ManifestState::Damaged, None));
     }
     // The version is read first, so a future format is reported as such, not as damage.
     #[derive(Deserialize)]
@@ -627,12 +627,12 @@ fn read_manifest(dir: &Path) -> (ManifestState, Option<Manifest>) {
     }
     match serde_json::from_slice::<Version>(&bytes) {
         Ok(Version { version }) if version != FORMAT_VERSION => {
-            return (ManifestState::UnknownVersion(version), None)
+            return Ok((ManifestState::UnknownVersion(version), None))
         }
         Ok(_) => {}
-        Err(_) => return (ManifestState::Damaged, None),
+        Err(_) => return Ok((ManifestState::Damaged, None)),
     }
-    match serde_json::from_slice::<Manifest>(&bytes) {
+    Ok(match serde_json::from_slice::<Manifest>(&bytes) {
         Ok(manifest) => (
             ManifestState::Valid {
                 generation: manifest.generation,
@@ -640,33 +640,43 @@ fn read_manifest(dir: &Path) -> (ManifestState, Option<Manifest>) {
             Some(manifest),
         ),
         Err(_) => (ManifestState::Damaged, None),
-    }
+    })
 }
 
 /// Read exactly `length` bytes into a buffer of exactly that size (already bounded by the
-/// caller), then probe one byte to tell a longer file from an exact one.
-fn read_payload(path: &Path, length: u64) -> Result<Vec<u8>, Damage> {
+/// caller), then probe one byte to tell a longer file from an exact one. The outer error means the
+/// file is there and the system refuses to open or read it now, which says nothing about its bytes.
+fn read_payload(path: &Path, length: u64) -> io::Result<Result<Vec<u8>, Damage>> {
     let mut file = match open_regular(path) {
         Ok(file) => file,
-        Err(Opened::Missing) => return Err(Damage::Missing),
-        Err(Opened::Refused) => return Err(Damage::Link),
+        Err(Opened::Missing) => return Ok(Err(Damage::Missing)),
+        Err(Opened::Refused) => return Ok(Err(Damage::Link)),
+        Err(Opened::Unreadable(error)) => return Err(error),
     };
-    let size = usize::try_from(length).map_err(|_| Damage::OverBound)?;
+    let Ok(size) = usize::try_from(length) else {
+        return Ok(Err(Damage::OverBound));
+    };
     let mut source = vec![0u8; size];
-    file.read_exact(&mut source)
-        .map_err(|_| Damage::Truncated)?;
-    let mut probe = [0u8; 1];
-    match file.read(&mut probe) {
-        Ok(0) => Ok(source),
-        Ok(_) => Err(Damage::LengthMismatch),
-        Err(_) => Err(Damage::Truncated),
+    match file.read_exact(&mut source) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+            return Ok(Err(Damage::Truncated))
+        }
+        Err(error) => return Err(error),
     }
+    let mut probe = [0u8; 1];
+    Ok(match file.read(&mut probe)? {
+        0 => Ok(source),
+        _ => Err(Damage::LengthMismatch),
+    })
 }
 
 enum Opened {
     Missing,
     /// A link or reparse point, something other than a regular file, or swapped under us.
     Refused,
+    /// It is there, and the system would not open it: held by another program, access denied.
+    Unreadable(io::Error),
 }
 
 /// Open a regular file for reading without following a link at its final component. On
@@ -676,7 +686,7 @@ fn open_regular(path: &Path) -> Result<File, Opened> {
     let before = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Opened::Missing),
-        Err(_) => return Err(Opened::Refused),
+        Err(error) => return Err(Opened::Unreadable(error)),
     };
     if is_link(&before) || !before.is_file() {
         return Err(Opened::Refused);
@@ -687,7 +697,7 @@ fn open_regular(path: &Path) -> Result<File, Opened> {
     let file = match options.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Opened::Missing),
-        Err(_) => return Err(Opened::Refused),
+        Err(error) => return Err(Opened::Unreadable(error)),
     };
     if !same_file(&before, &file) || !opened_regular(&file, path) {
         return Err(Opened::Refused);

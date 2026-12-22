@@ -350,9 +350,9 @@ function reportRecovery(condition: RecoveryCondition): void {
     case "paused":
       report({
         locked: "Recovery paused: another MDviewer window holds it.",
-        capacity: "Recovery paused: the open documents are over the recovery limit (32 documents, 25 MB). Your edits are still open; save them to keep them.",
+        capacity: "Recovery paused: over the recovery limit (32 documents, 25 MB, 80 MB on disk). Your edits are still open; save them to keep them, then run \u201cRetry recovery copies\u201d.",
         "write-failed": "Recovery paused: copies could not be written. Your edits are still open. Run \u201cRetry recovery copies\u201d to try again.",
-        unavailable: "Recovery copies are unavailable on this computer. Your edits are still open; save them to keep them.",
+        unavailable: "Recovery paused: the copies cannot be read now. Your edits are still open; save them to keep them, or run \u201cRetry recovery copies\u201d.",
         "unknown-version": "Recovery paused: the copies were made by a newer MDviewer and are kept as they are.",
       }[condition.reason]);
       return;

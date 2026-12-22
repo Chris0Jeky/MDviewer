@@ -201,7 +201,16 @@ fn settle(
             Err(_) => return ("unavailable", Vec::new(), 0),
         }
     }
-    match recovery::enumerate(dir) {
+    let mut listed = recovery::enumerate(dir);
+    // Another program (a virus scanner, say) can hold a file for a moment.
+    for _ in 0..5 {
+        if !matches!(listed, Err(RecoveryError::Io(_))) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        listed = recovery::enumerate(dir);
+    }
+    match listed {
         Ok(found) => {
             let entries = found
                 .entries
@@ -678,6 +687,56 @@ mod tests {
                 ("old".to_owned(), b"from the crash".to_vec())
             ]
         );
+    }
+
+    /// Held by another program is not damage: the copy is neither left out nor deleted.
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_that_cannot_be_opened_now_is_never_dropped() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for prefix in ["p-", "manifest.json"] {
+            let mut world = World::new();
+            world.status();
+            world.write(&[doc("old", "the only copy")], &[]);
+            let path = fs::read_dir(&world.dir)
+                .unwrap()
+                .map(|item| item.unwrap().path())
+                .find(|path| {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    name.starts_with(prefix)
+                })
+                .unwrap();
+            let hold = || {
+                let mut options = fs::OpenOptions::new();
+                options.read(true).share_mode(0).open(&path).unwrap()
+            };
+            // At the next launch: paused, with nothing offered as damaged and nothing written.
+            world.inner = Inner::default();
+            let held = hold();
+            let status = world.status();
+            assert_eq!(
+                (status.state, status.damaged),
+                ("unavailable", 0),
+                "{prefix}"
+            );
+            drop(held);
+            let status = world.status();
+            assert_eq!(
+                (status.state, status.entries.len()),
+                ("ready", 1),
+                "{prefix}"
+            );
+            // While the app runs: the write fails and the published copy stands.
+            let held = hold();
+            let staged = world.stage(&[doc("new", "typed now")], &["old"]);
+            assert!(
+                matches!(staged, StageResult::Failed),
+                "{prefix}: {staged:?}"
+            );
+            drop(held);
+            let kept = [("old".to_owned(), b"the only copy".to_vec())];
+            assert_eq!(world.on_disk(), kept, "{prefix}");
+        }
     }
 
     #[test]
