@@ -203,6 +203,15 @@ impl RecoveryLock {
         &self.dir
     }
 
+    /// The generation this lock knows; [`RecoveryLock::remember`] hands it to the next lock.
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    pub fn remember(&self, generation: u64) {
+        self.generation.set(generation);
+    }
+
     /// The published manifest; an error when it is older than the one this lock knows.
     fn manifest(&self) -> io::Result<(ManifestState, Option<Manifest>)> {
         let read = read_manifest(&self.dir)?;
@@ -570,9 +579,22 @@ fn remove_unreferenced(dir: &Path, keep: &HashSet<String>) -> Vec<String> {
 /// listed as [`Damage::Unreadable`]: its text may be intact, so the caller carries it on. A manifest
 /// in that state is an error, because nothing is known without it; so is one that is gone while
 /// payloads are there (every payload is written after a manifest), because it may come back.
-pub fn enumerate(dir: &Path) -> Result<Enumeration, RecoveryError> {
+pub fn enumerate(lock: &RecoveryLock) -> Result<Enumeration, RecoveryError> {
+    refuse_linked_dir(lock.dir())?;
+    enumerate_from(lock.dir(), lock.manifest()?)
+}
+
+/// [`enumerate`] without the lock: what a test finds on disk.
+#[cfg(test)]
+pub fn on_disk(dir: &Path) -> Result<Enumeration, RecoveryError> {
     refuse_linked_dir(dir)?;
-    let (state, manifest) = read_manifest(dir)?;
+    enumerate_from(dir, read_manifest(dir)?)
+}
+
+fn enumerate_from(
+    dir: &Path,
+    (state, manifest): (ManifestState, Option<Manifest>),
+) -> Result<Enumeration, RecoveryError> {
     if state == ManifestState::Empty && holds_payloads(dir)? {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
