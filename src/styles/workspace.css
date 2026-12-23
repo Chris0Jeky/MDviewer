@@ -100,7 +100,7 @@
    this does not depend on how a browser lays out the inside of <details>. A phone keeps the stacked
    panel and its larger controls. */
 @media screen and (min-width: 761px) {
-  .workspace-formatting { --layout-label: 8.5rem; }
+  .workspace-formatting { --layout-label: 9.25rem; }
   .workspace-formatting[open] { position: relative; }
   .workspace-formatting[open] > summary {
     position: absolute; left: 0; top: 50%; transform: translateY(-50%);

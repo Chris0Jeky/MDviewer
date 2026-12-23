@@ -52,6 +52,19 @@ for (const [width, height] of [[320, 640], [390, 844], [761, 900], [1024, 768], 
   });
 }
 
+test("the panel's name stays clear of the first control in a wide interface font", async ({ page }) => {
+  await openWithPanel(page, 1280, 800);
+  // 18% wider than the usual fonts, as Verdana and DejaVu Sans are; a CI machine may have neither.
+  await page.addStyleTag({ content: ".workspace-formatting > summary { letter-spacing: 1.4px !important }" });
+  const gap = await page.evaluate(() => {
+    const name = new Range();
+    name.selectNodeContents(document.querySelector(".workspace-formatting > summary")!);
+    const label = document.querySelector(".workspace-formatting-controls .toolbar-label")!;
+    return label.getBoundingClientRect().left - name.getBoundingClientRect().right;
+  });
+  expect(gap).toBeGreaterThan(2);
+});
+
 test("shorter labels keep the full names, and margins and the shortcut legend stay usable", async ({ page }) => {
   await openWithPanel(page, 1280, 800);
   for (const [name, label] of [["Code theme", "Code"], ["Body font", "Body font"], ["Font size", "Size"], ["Margins", "Margins"]] as const) {
