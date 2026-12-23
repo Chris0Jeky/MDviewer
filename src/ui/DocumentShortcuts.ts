@@ -31,6 +31,10 @@ export function mountDocumentShortcuts(root: HTMLElement, options: { ownedSave?:
   const navigationHint = privacy.querySelector<HTMLElement>(".workspace-navigation-shortcuts");
   if (navigationHint) hint.append(" · ", navigationHint);
   privacy.append(hint);
+  // Below a wide window the style sheet keeps this line for screen readers only; the
+  // session chip then carries it as a tooltip (workspace.css).
+  const chip = root.querySelector<HTMLElement>(".workspace-session > .workspace-local");
+  if (chip) chip.title = hint.textContent ?? "";
 
   function onKeyDown(event: KeyboardEvent): void {
     if (!root.isConnected || event.defaultPrevented || event.isComposing ||
@@ -51,6 +55,7 @@ export function mountDocumentShortcuts(root: HTMLElement, options: { ownedSave?:
     target.removeEventListener("keydown", onKeyDown);
     if (navigationHint?.isConnected) privacy.append(navigationHint);
     hint.remove();
+    chip?.removeAttribute("title");
     for (const { button, title, keys } of previous) {
       if (title === null) button.removeAttribute("title");
       else button.setAttribute("title", title);

@@ -144,6 +144,8 @@ function segControl<V extends string>(
 /**
  * Build a labelled native <select>. The visible <label> is associated via `for`.
  * Selecting fires `onPick` with the raw string value (caller narrows the type).
+ * `short` is a shorter visible label: it must be part of `label`, which stays the
+ * accessible name (WCAG 2.5.3) and becomes the tooltip.
  */
 function selectControl(
   id: string,
@@ -151,6 +153,7 @@ function selectControl(
   options: ReadonlyArray<Opt<string>>,
   current: string,
   onPick: (value: string) => void,
+  short?: string,
 ): { field: HTMLElement; select: HTMLSelectElement } {
   const select = el("select", {
     id,
@@ -164,8 +167,8 @@ function selectControl(
   }
   select.addEventListener("change", () => onPick(select.value));
 
-  const labelEl = el("label", { class: CLASSES.toolbarLabel, htmlFor: id }, label);
-  const field = el("div", { class: CLASSES.toolbarField }, labelEl, select);
+  const labelEl = el("label", { class: CLASSES.toolbarLabel, htmlFor: id }, short ?? label);
+  const field = el("div", { class: CLASSES.toolbarField, title: short ? label : "" }, labelEl, select);
   return { field, select };
 }
 
@@ -324,6 +327,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     CODE_THEMES,
     s.codeTheme,
     (value) => app.updateSettings({ codeTheme: value as CodeThemeId }),
+    "Code",
   );
   const docFont = selectControl(
     "doc-font-select",
@@ -331,6 +335,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     DOC_FONTS,
     s.docFont,
     (value) => app.updateSettings({ docFont: value as DocFont }),
+    "Font",
   );
   const fontSize = selectControl(
     "font-size-select",
@@ -338,6 +343,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     FONT_SIZES,
     String(s.fontSizePt),
     (value) => app.updateSettings({ fontSizePt: toFontSizePt(value) }),
+    "Size",
   );
   const typeGroup = group(
     "Typography",
@@ -353,18 +359,19 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     s.paperSize,
     (value) => app.updateSettings({ paperSize: value }),
   );
-  const margins = segControl(
+  const margins = selectControl(
+    "margins-select",
     "Margins",
     MARGINS,
     s.margins,
-    (value) => app.updateSettings({ margins: value }),
+    (value) => app.updateSettings({ margins: value as MarginPreset }),
   );
+  margins.field.title = "Page margins: Narrow 12.7 mm, Normal 20 mm, Wide 30 mm";
   const pageGroup = group(
     "Page",
     el("span", { class: CLASSES.toolbarLabel }, "Paper"),
     paperSize.group,
-    el("span", { class: CLASSES.toolbarLabel }, "Margins"),
-    margins.group,
+    margins.field,
   );
 
   // ---- Group E: layout toggles + running header ----
@@ -401,6 +408,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     type: "text",
     value: s.runningHeader,
     placeholder: "Running header…",
+    title: "Running header text, printed at the top of each page",
     attrs: {
       "aria-label": "Running header text",
       maxlength: "120",
@@ -553,7 +561,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     viewMode.sync(cur.viewMode);
     screenTheme.sync(cur.screenTheme);
     paperSize.sync(cur.paperSize);
-    margins.sync(cur.margins);
+    margins.select.value = cur.margins;
     toc.sync(cur.showToc);
     pageNumbers.sync(cur.showPageNumbers);
     titlePage.sync(cur.titlePage);
