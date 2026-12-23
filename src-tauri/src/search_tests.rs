@@ -1332,12 +1332,11 @@ fn whoever_opens_an_index_of_the_version_before_first_brings_it_up_to_date() {
             let hit = &newest(db, false, 5, None, |_| Some(true)).unwrap()[0];
             assert_eq!(hit.since, hit.changed);
             assert!(!hit.read);
-            // No walk has noted yet what each path holds: a look before now counts for no text
-            // that comes to a path from here on.
+            // No walk has noted yet what each path holds.
             let walked: i64 = db
                 .query_row("SELECT walked FROM state", [], |row| row.get(0))
                 .unwrap();
-            assert!(walked >= start);
+            assert!(walked <= -start);
         }
     }
 }

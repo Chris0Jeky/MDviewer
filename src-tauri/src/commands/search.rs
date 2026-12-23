@@ -1007,6 +1007,32 @@ mod tests {
         shelf.expect(&[("c/plan.md", "changed")]);
     }
 
+    /// The first walk after an update from a version that noted no walk: what was opened before it
+    /// counts neither for the text an edit replaced nor for one moved over another.
+    #[test]
+    fn the_first_walk_after_the_update_takes_no_look_for_another_text() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/copy.md", "# Same", 50);
+        shelf.write("c/edited.md", "# Same", 50);
+        shelf.write("c/plan.md", "# Plan", 50);
+        shelf.write("c/draft.md", "# Draft", 55);
+        shelf.walk();
+        shelf
+            .db
+            .execute("UPDATE state SET walked=-900000", [])
+            .unwrap();
+        // Edited, and only then opened: the copy still holds the text nobody opened.
+        shelf.write("c/edited.md", "# Same, edited", 60);
+        shelf.open("c/edited.md", 70);
+        shelf.open("c/plan.md", 70);
+        shelf.remove("c/plan.md");
+        shelf.rename("c/draft.md", "c/plan.md");
+        shelf.walk();
+        let marks = shelf.marks();
+        assert_eq!(marks[0], ("c/copy.md".to_owned(), "new"));
+        assert!(marks.iter().all(|(_, mark)| !mark.is_empty()), "{marks:?}");
+    }
+
     /// A move that also dates the file anew does not make the text newer.
     #[test]
     fn a_new_date_with_a_new_name_is_not_a_change() {

@@ -116,7 +116,8 @@ pub fn open(file: &Path) -> Result<Connection> {
                             -- Words or paths of an unpinned folder, or of a removed or
                             -- rewritten document, may still be in the file until `tidy`.
                             leftover INTEGER NOT NULL DEFAULT 0,
-                            -- When the last walk that came to its end began.
+                            -- When the last walk that came to its end began. Below zero: no walk
+                            -- was noted before the update to this version, at minus this time.
                             walked INTEGER NOT NULL DEFAULT 0);
          CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
              contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');",
@@ -151,8 +152,8 @@ fn migrate(db: &mut Connection) -> Result<()> {
     }
     if [PREFIX_HASHED, READ_BY_PATH].contains(&version) {
         // Removed paths may be in the file since before `rewrite` existed. When a path got its text
-        // was not noted: at the latest of the times known, so an older look does not count for it,
-        // and for the same reason the last walk counts as now. A file dated ahead got it by now.
+        // was not noted: at the latest of the times known, so an older look does not count for it.
+        // A file dated ahead got it by now.
         tx.execute_batch(
             "ALTER TABLE docs ADD COLUMN read INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE files ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
@@ -161,7 +162,7 @@ fn migrate(db: &mut Connection) -> Result<()> {
         )?;
         let now = now_ms() as i64;
         tx.execute("UPDATE files SET since=min(since, ?)", [now])?;
-        tx.execute("UPDATE state SET leftover=1, walked=?", [now])?;
+        tx.execute("UPDATE state SET leftover=1, walked=?", [-now])?;
         tx.execute_batch(GONE)?;
         tx.pragma_update(None, "user_version", SCHEMA)?;
     }
@@ -1334,18 +1335,20 @@ fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<
         .query_row([&page.hash[..]], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     // A file that is moved keeps its date, so the date can be from before the text came here. At
-    // the last walk this path held another text, or this text was elsewhere.
-    let mut since = written;
+    // the last walk this path held another text, or this text was elsewhere. When that walk was not
+    // noted, the new text counts from the update on, and the old one only until the new one's date.
+    let (mut since, mut until) = (written, written);
     if replaced.is_some() || gone.is_some() {
-        let walked = db
+        let walked: i64 = db
             .prepare_cached("SELECT walked FROM state")?
             .query_row([], |row| row.get(0))?;
-        since = since.max(walked);
+        since = since.max(walked.abs());
+        until = until.max(walked);
     }
     // An edit of a text that was read, here or before it came here, is a change, not new.
     let mut read = 0;
     if let Some((old, from)) = replaced {
-        leave(db, old, &key, from, Some(since), opened)?;
+        leave(db, old, &key, from, Some(until), opened)?;
         let old: i64 = db
             .prepare_cached("SELECT read FROM docs WHERE id=?")?
             .query_row([old], |row| row.get(0))?;
