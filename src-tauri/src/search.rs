@@ -111,8 +111,8 @@ pub fn open(file: &Path) -> Result<Connection> {
          CREATE TABLE state(baseline INTEGER NOT NULL,
                             -- The folders at the last walk, one per line.
                             roots TEXT NOT NULL DEFAULT '',
-                            -- Words of an unpinned folder, or of a removed or rewritten
-                            -- document, may still be in the file until it is merged.
+                            -- Words or paths of an unpinned folder, or of a removed or
+                            -- rewritten document, may still be in the file until `tidy`.
                             leftover INTEGER NOT NULL DEFAULT 0);
          CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
              contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');",
@@ -879,8 +879,9 @@ fn checkpoint(db: &Connection) -> bool {
     .unwrap_or(false)
 }
 
-/// Words of removed or rewritten documents stay in the file until the word index is merged.
-/// Merge it when they may be there; `false` when there was nothing to do. The indexer calls
+/// Words of removed or rewritten documents stay in the file until the word index is merged, and
+/// their paths and titles can stay in the unused part of a page until the file is written anew.
+/// Do both when they may be there; `false` when there was nothing to do. The indexer calls
 /// this after every walk, and when it has been idle for a while after reported changes.
 pub fn tidy(db: &mut Connection, control: &Control) -> Result<bool> {
     if is_tidy(db)? {
@@ -890,19 +891,32 @@ pub fn tidy(db: &mut Connection, control: &Control) -> Result<bool> {
     // Until the log is written into the file and emptied, it still holds the removed words: a
     // search holding a snapshot leaves the index untidy, and the next tidy tries again (merging
     // a merged index costs next to nothing).
-    if !control.stopped() && checkpoint(db) {
+    if !control.stopped() && rewrite(db)? && checkpoint(db) {
         db.execute("UPDATE state SET leftover=0", [])?;
         checkpoint(db);
     }
     Ok(true)
 }
 
-/// No removed or rewritten words wait in the file.
+/// Write the whole file anew, so that only what is stored now is in it. `secure_delete` clears a
+/// row where it is deleted, but SQLite does not clear the copy that stays behind when it moves
+/// rows to another page to balance them (`rebuildPage`), and such a copy outlives its row (#414).
+/// `false` when it could not be done now, as with a busy index or a full disk: the file is as it
+/// was, and the next tidy tries again.
+fn rewrite(db: &Connection) -> Result<bool> {
+    match db.execute_batch("VACUUM") {
+        Ok(()) => Ok(true),
+        Err(error) if is_damaged(&error) => Err(error),
+        Err(_) => Ok(false),
+    }
+}
+
+/// No removed or rewritten words or paths wait in the file.
 pub fn is_tidy(db: &Connection) -> Result<bool> {
     db.query_row("SELECT NOT leftover FROM state", [], |row| row.get(0))
 }
 
-/// Removed or rewritten words may be in the file until `tidy` runs.
+/// Removed or rewritten words and paths may be in the file until `tidy` runs.
 fn untidy(db: &Connection) -> Result<()> {
     db.prepare_cached("UPDATE state SET leftover=1")?
         .execute([])
@@ -1238,6 +1252,8 @@ fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Resu
 }
 
 fn forget(db: &Connection, file: i64) -> Result<()> {
+    // Its path can stay behind even when another copy keeps the document.
+    untidy(db)?;
     let doc: i64 = db
         .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc")?
         .query_row([file], |row| row.get(0))?;

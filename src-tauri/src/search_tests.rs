@@ -1271,3 +1271,80 @@ fn an_index_of_prefix_hashes_reads_its_long_files_again() {
     assert_eq!(hits.len(), 1, "one document, not two");
     assert_eq!(hits[0].changed, before, "reading it again is not a change");
 }
+
+/// Issue #414: SQLite clears a deleted row where it is, but not the copy that stays behind when
+/// it moves the row to another page. Only writing the file anew removes that copy.
+#[test]
+fn a_removed_path_leaves_no_copy_in_the_unused_part_of_a_page() {
+    let mut world = World::new();
+    let mut dice = 1u64;
+    for round in 0..20 {
+        let tx = write(&mut world.db).unwrap();
+        for n in 0..300 {
+            // Scattered names of many lengths, the same in every run: they make SQLite move rows.
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let pad = "x".repeat((dice >> 58) as usize);
+            let kind = ["zanzibar", "keep"][usize::from(n % 3 == 0)];
+            let key = format!("{:06x}{pad}{kind}{round}", dice >> 40);
+            tx.execute(
+                "INSERT INTO files(key,path,size,modified,doc,twin,version)
+                     VALUES(?1,?1,1,1,?2,?2,1)",
+                params![key, round * 300 + n],
+            )
+            .unwrap();
+        }
+        tx.execute("DELETE FROM files WHERE key LIKE '%zanzibar%'", [])
+            .unwrap();
+        tx.commit().unwrap();
+    }
+    assert!(checkpoint(&world.db));
+    assert!(
+        world.file_holds("zanzibar"),
+        "without a copy left behind this test proves nothing"
+    );
+    untidy(&world.db).unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(is_tidy(&world.db).unwrap());
+    assert!(!world.file_holds("zanzibar"));
+    let kept: i64 = world
+        .db
+        .query_row("SELECT count(*) FROM files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 20 * 100);
+}
+
+/// The path of a removed copy is cleaned up too, although its document stays with another copy.
+#[test]
+fn a_removed_copy_leaves_the_index_to_be_tidied() {
+    let mut world = World::new();
+    // The newer one is read first and stands for the document.
+    world.write("one.md", "# Same", 2);
+    let copy = world.write("two.md", "# Same", 1);
+    world.sync();
+    assert!(is_tidy(&world.db).unwrap());
+    fs::remove_file(&copy).unwrap();
+    let paths = HashSet::from([copy]);
+    let roots = [world.root()];
+    touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap();
+    assert_eq!(world.newest(false), ["one.md"]);
+    assert!(!is_tidy(&world.db).unwrap());
+}
+
+/// The index cannot be written anew while something else writes to it: that is not a failure, and
+/// the next tidy finishes.
+#[test]
+fn a_busy_index_is_tidied_later() {
+    let mut world = World::new();
+    world.db.busy_timeout(Duration::ZERO).unwrap();
+    world.write("one.md", "# Alpha", 1);
+    world.sync();
+    untidy(&world.db).unwrap();
+    let mut panel = open_reader(&world.dir.path().join("index.db")).unwrap();
+    let tx = write(&mut panel).unwrap();
+    assert!(!rewrite(&world.db).unwrap());
+    assert!(!is_tidy(&world.db).unwrap());
+    tx.commit().unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(is_tidy(&world.db).unwrap());
+    assert_eq!(world.newest(false), ["one.md"]);
+}
