@@ -34,7 +34,7 @@ Export click → capture document id/name/text and settings NOW
 | Concern | Owning seam | Tests / contract |
 | --- | --- | --- |
 | Reader shell: bar, tabs, More menu, palette, panel (Library, Outline), status (S3) | `src/desktop/shell/{tabs,menu,palette,panel,library-panel,status}.ts`, `src/desktop/shell/shell.css`, `desktop.html` | `tests/desktop-e2e/{shell,library}.spec.ts`, spec §14 |
-| Documents panel and search over all pinned folders (Windows, opt-in) | `src-tauri/src/search.rs` (engine: `walk`, `sync`, `touch`, `tidy`, `find`, `newest`, `snippet`; clone versions from git `HEAD`), `src-tauri/src/commands/search.rs` (thread, watcher, `search_*` commands), `src/desktop/shell/documents-panel.ts`, `native.search` in `src/desktop/native.ts` | `src-tauri/src/search_tests.rs` (rules and speed budget), `tests/desktop-e2e/documents.spec.ts`, `tests/desktop-documents.test.ts`, `docs/design/DOCUMENT_INDEX.md` |
+| Documents panel and search over all pinned folders (Windows, opt-in) | `src-tauri/src/search.rs` (engine: `walk`, `sync`, `touch`, `tidy`, `find`, `newest`, `snippet`; clone versions from git `HEAD`), `src-tauri/src/commands/search.rs` (thread, watcher, `search_*` commands), `src/desktop/shell/documents-panel.ts`, `native.search` in `src/desktop/native.ts` | `src-tauri/src/search_tests.rs` (rules and speed budget), `src-tauri/src/search_scale_tests.rs` (large folders, by hand), `tests/desktop-e2e/documents.spec.ts`, `tests/desktop-documents.test.ts`, `docs/design/DOCUMENT_INDEX.md` |
 | Windows continuous reader and lazy workspace handoff | `src/desktop/{main,documents,commands,panels,session,render,workspace,native}.ts`, `desktop.html`, `vite.desktop.config.ts` | `tests/desktop-{session,lifetime,foundations}.test.ts`, `tests/desktop-e2e/` (including bounded Undo recovery), spec §14; `docs/WINDOWS_DESKTOP.md` |
 | Crash recovery admission policy (#197 R2; pure, driven by the writer) | `src/desktop/recovery/policy.ts` (`RecoveryPolicy`, `RECOVERY_BOUNDS`): coalescing, epochs, generations, save/close/Undo Close/restore/clean-exit transitions over an injected clock | `tests/recovery-policy.test.ts` (one row per plan transition); `docs/design/RECOVERY.md`, `docs/design/RECOVERY_IMPLEMENTATION_PLAN.md` |
 | Crash recovery native store (#197 R1; hard class) | `src-tauri/src/recovery.rs` (`RecoveryLock`, `write_generation`, `enumerate`, `delete_all`; bounds `MAX_ENTRIES`, `MAX_GENERATION_BYTES`, `MAX_DISK_BYTES`): versioned manifest, flushed payloads then atomic manifest rename, bounded reads that never trust the manifest's sizes, links/reparse points refused, delete-all with verification, exclusive directory lock; `collect_unpublished` removes files no manifest names, and an unchanged entry keeps its payload file | `src-tauri/src/recovery_tests.rs` (Rust unit tests per the plan's R1 list; junction tests on Windows, symlink tests elsewhere) |
@@ -441,12 +441,15 @@ Tests: `tests/desktop-lazy-highlight.test.ts`, `tests/highlight-reader.test.ts`,
 
 Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md` §16.
 
-- `src/pdf/engine.ts`: the only PDFium caller (`openPdf`, `PdfDocument`, `PdfOpenError`, `heap`).
+- `src/pdf/engine.ts`: the only PDFium caller (`openPdf`, `PdfDocument`, `PdfOpenError`, `heap`, `unloadEngine`).
 - `src/pdf/view.ts` + `pdf.css`: the reading view (`mountPdf`); `src/pdf/index.ts` is the lazy entry.
 - `src/pdf/journal.ts` (P2): `PdfEdit`, `Journal`, `apply`, `describe`; page edits live on `PdfDocument`.
 - `src/desktop/pdfs.ts`: eager PDF tab store (`PdfTabs`, `isPdfFile`, `hasPdfSignature`, caps).
 - Shell wire-up in `src/desktop/main.ts`: `pdfShown`, `showPdf`, `closePdfView`, `openWebLink`, the
   PDF branches of `readFiles`, `activateDocument`, `closeDocumentById`, `resizeText`, `render`.
+  Weight (PDF_WORKBENCH.md): `suspendPdfLater` (10 s hidden) and the `unloadEngine` call on the last close;
+  `PdfView.suspend` / `resume` and `PdfSession.refresh` / `disposed` in `view.ts`; rows `pdfWeight` in
+  `scripts/desktop-smoke.ps1`.
 - Native (P1b): `src-tauri/src/commands/pdf.rs` (`read_pdf`, `release_pdf`, `PdfStore` /
   `PdfReservation`, `MAX_PDF_TABS`, the PDF token registry, two-slot `ReadSlots`),
   `file_policy.rs` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES`, `MAX_PDF_TABS`, `is_pdf_name`,
@@ -454,7 +457,8 @@ Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md`
   `commands/open.rs` (`kind: "pdf"`, no watcher), `main.rs` (`DesktopState::epoch`,
   `clear_documents_with`, `on_page_load` registry/watch clear). `Host.readPdf` / `Host.releasePdf`
   in `src/desktop/native.ts`, Tauri side in `src/desktop/hosts/tauri.ts`, `openNativePdfs` in `main.ts`.
-- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
+- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/pdf-unload.test.ts`, `tests/pdf-mount.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
+  `tests/desktop-e2e/pdf-weight.spec.ts`,
   `tests/desktop-e2e/pdf-native.spec.ts`, `tests/desktop-e2e/pdf-pages.spec.ts` (fake host: `pdfs` seed, `read_pdf`), Rust tests in `commands/pdf.rs`.
 
 ## Development dependency compatibility

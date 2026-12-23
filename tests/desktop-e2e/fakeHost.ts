@@ -25,6 +25,8 @@ export interface FakeSeed {
   templates?: Record<string, [string, string]>;
   /** Where Save As "chooses" to write. */
   saveAs?: { name: string; dir: string };
+  /** Keep the Save As dialog open until `__fake.closeDialog()`. */
+  holdSaveAs?: boolean;
   /** Files passed at launch, [name, text]: the first `take_pending_files` returns them, bound. */
   pending?: Array<[string, string]>;
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
@@ -66,6 +68,12 @@ export interface FakeState {
   index: { on: boolean; indexing: boolean; done: number; total: number; version: number; failed: boolean; hits: FakeHit[] };
   /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
   forward(files: Array<[string, string]>): void;
+  /** Let a Save As held by `holdSaveAs` answer. */
+  closeDialog(): void;
+  /** The PDFs `library_open` and `read_pdf` serve, by library id: change one to simulate a file edited on disk. */
+  pdfs: Record<string, [string, string]>;
+  /** Delay every `read_pdf` answer by this many milliseconds (a slow read). */
+  pdfReadDelayMs: number;
   recovery: FakeRecovery;
 }
 declare global { interface Window { __fake: FakeState } }
@@ -89,10 +97,14 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
     };
     const pending: Array<[string, string]> = [...(seed.pending ?? [])];
     let pendingSequence = 0;
+    let pdfOpens = 0;
     const fake: FakeState = {
       calls: [], files: {}, savedExports: [], emit,
       index: { on: seed.documents?.on ?? false, indexing: false, done: 0, total: 0, version: 1, failed: false, hits: [...(seed.documents?.hits ?? [])] },
       forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
+      closeDialog: () => undefined,
+      pdfs: Object.fromEntries(Object.entries(seed.pdfs ?? {}).map(([id, [name, bytes]]) => [id, [name, bytes]])),
+      pdfReadDelayMs: 0,
       recovery: { enabled: seed.recovery?.enabled ?? true, noticeSeen: seed.recovery?.noticeSeen ?? false, epoch: 1, published: null },
     };
     const staged = new Map<number, NonNullable<FakeRecovery["published"]>>();
@@ -203,9 +215,15 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         return { files: files.map(({ seen, ...file }) => ({ ...file, unseen: !seen && !state.seen.has(file.id) })), truncated: false };
       },
       library_open: ({ id }) => {
-        const pdf = seed.pdfs?.[id as string];
+        const pdf = fake.pdfs[id as string];
         if (pdf) {
-          const token = (id as string).padEnd(32, "0");
+          // Like `commands/pdf.rs`: every open file holds a slot, one opened again included.
+          const released = fake.calls.filter(([cmd]) => cmd === "release_pdf").length;
+          if (pdfOpens - released >= 16) {
+            return { documents: [], errors: [{ name: pdf[0], message: "Close a PDF first — at most 16 PDFs can be open." }], canceled: false };
+          }
+          // A fresh capability on every open, as the host registers one per opened file.
+          const token = `${id as string}-${++pdfOpens}`.padEnd(32, "0");
           return { documents: [{ name: pdf[0], text: "", bytes: 0, token, path: `C:\\work\\${pdf[0]}`, dir: "C:\\work", encoding: "utf-8", eol: "none", kind: "pdf" }], errors: [], canceled: false };
         }
         const [name, text] = seed.texts?.[id as string] ?? ["missing.md", "# Missing\n"];
@@ -244,14 +262,16 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       search_mark_read: () => { for (const hit of fake.index.hits) state.seen.add(hit.id); },
       library_add_project: () => null,
       library_clear: () => { state.recent = []; state.pinned = []; state.projects = []; },
-      save_document_as: () => {
+      save_document_as: async () => {
+        if (seed.holdSaveAs) await new Promise<void>(resolve => { fake.closeDialog = resolve; });
         if (!seed.saveAs) return { outcome: "canceled" };
         const { name, dir } = seed.saveAs;
         return { outcome: "saved", token: "s".repeat(32), generation: ++saved, name, path: `${dir}/${name}`, dir, encoding: "utf-8", eol: "lf" };
       },
-      read_pdf: ({ token }) => {
-        const found = Object.entries(seed.pdfs ?? {}).find(([id]) => id.padEnd(32, "0") === token);
+      read_pdf: async ({ token }) => {
+        const found = Object.entries(fake.pdfs).find(([id]) => (token as string).startsWith(`${id}-`));
         if (!found) throw new Error("revoked");
+        if (fake.pdfReadDelayMs) await new Promise(resolve => setTimeout(resolve, fake.pdfReadDelayMs));
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
       read_asset: ({ token, src }) => {

@@ -21,6 +21,7 @@ export function mountTabs(host: HTMLElement, actions: {
 }): Tabs {
   let items: readonly TabItem[] = [];
   let disabled = false;
+  let shown = "";
 
   const tabOf = (id: string): HTMLElement | null =>
     [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.dataset.docId === id) ?? null;
@@ -28,6 +29,11 @@ export function mountTabs(host: HTMLElement, actions: {
   function render(next: readonly TabItem[], activeId: string | null, isDisabled: boolean): void {
     items = next;
     disabled = isDisabled;
+    // Every repaint of the page comes here. Replacing a tab between the press and the release of a mouse
+    // button loses the click, so tabs that would look the same stay.
+    const now = JSON.stringify([next, activeId, isDisabled]);
+    if (now === shown) return;
+    shown = now;
     const hadFocus = host.contains(document.activeElement);
     host.replaceChildren(...next.map(item => {
       const wrap = document.createElement("div");

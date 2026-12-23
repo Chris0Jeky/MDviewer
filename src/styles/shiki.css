@@ -30,8 +30,6 @@
  * --shiki-dark swap, scoped to #editor-highlight in editor.css, and does not use
  * the .shiki class at all.
  *
- * The @media print force-light rules below stay as belt-and-braces.
- *
  * Imported by main.ts. Class names match dom.ts (.shiki, .line,
  * .line.highlighted, .with-line-numbers).
  * ========================================================================== */
@@ -80,23 +78,21 @@
  * -------------------------------------------------------------------------- */
 
 /* -----------------------------------------------------------------------------
- * PRINT — force the LIGHT side, always. The exported PDF must be dark-on-white
- * regardless of the screen theme, so we re-assert the inline light values
- * (--shiki-light / --shiki-light-bg, populated because defaultColor:"light")
- * and a white background with !important, defeating any dark-screen swap above.
+ * PRINT — the same inline light colors as the preview. Do not set `color` here:
+ * with defaultColor "light" Shiki writes the light color inline and no
+ * --shiki-light variable, so an override falls back to `inherit` and prints every
+ * token black. Nord alone has no light side: it prints as plain dark text on white.
  * -------------------------------------------------------------------------- */
 @media print {
-  .shiki,
-  .shiki span {
-    color: var(--shiki-light, inherit) !important;
-    background-color: transparent !important;
-  }
-
   .shiki {
-    background-color: var(--shiki-light-bg, #ffffff) !important;
-    border-color: #d7dbe0 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  .shiki.nord,
+  .shiki.nord span {
+    color: inherit !important;
+    background-color: transparent !important;
   }
 }
 

@@ -21,7 +21,7 @@ editor loads only when you edit, and pagination only when you choose Export PDFâ
 
 **Next development:** [prioritized work and acceptance criteria](docs/FUTURE_WORK.md),
 tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [Save and Save As](docs/design/FILE_LIFECYCLE.md) are implemented. On Windows the app keeps
-[recovery copies of unsaved edits](docs/design/RECOVERY.md) (on by default; turn off under More); after a crash, a **Recovered work** panel offers them back. The web app still downloads an explicit Markdown copy.
+[recovery copies of unsaved edits](docs/design/RECOVERY.md) (on by default; turn off under More); after a crash, a **Recovered work** panel offers them back. The web app keeps the same [copies in the browser](docs/design/WEB_RECOVERY.md); its Save downloads a Markdown copy.
 
 - [What it is](#what-it-is)
 - [Why it exists](#why-it-exists)
@@ -292,7 +292,7 @@ Versions from [`package.json`](package.json) at this commit. CI (`.github/workfl
 | Language / build | TypeScript 6, Vite 8, ESLint 10, `engines.node` `^24.15.0 \|\| >=26` |
 | UI | Vanilla TypeScript. No React/Vue/Svelte. Toolbar, editor, splitter and canvas are small DOM builders. |
 | Markdown | markdown-it 15 + footnote, anchor, toc-done-right, container, attrs, task-lists. `html: true`, then DOMPurify. |
-| Highlight / math / diagrams | Shiki 4 (fine-grained core + Oniguruma WASM; extra grammars on demand), KaTeX 0.19, Mermaid 12 |
+| Highlight / math / diagrams | Shiki 4 (fine-grained core + Oniguruma WASM; extra grammars on demand), KaTeX 0.19, Mermaid 13 |
 | Pagination | Paged.js 0.4.3 â€” the only pagination engine |
 | Export | `window.print()`; html2canvas-pro + jsPDF 4 as fallback; Blob download for source `.md` |
 | Tests | Vitest 5 + jsdom; Playwright Chromium e2e, including the no-cutoff geometry check |

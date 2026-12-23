@@ -25,8 +25,8 @@ export interface FallbackPdfOptions {
   /**
    * Cooperative cancellation (#201). Checked before each page, before PDF assembly and before
    * the save handoff, and passed to the renderer. Once the save is handed off it is ignored.
-   * Aborting never makes the call settle early: it returns when every reader of `host` has
-   * settled, so the caller may keep its lease until then. `signal.reason` is what it throws.
+   * After an abort the call settles once the renderer has and nothing reads `host` any more, so
+   * the caller keeps its lease until then. `signal.reason` is what it throws.
    */
   signal?: AbortSignal;
   /** Called once per rasterized page with the 1-based page and the total. */
@@ -351,8 +351,9 @@ async function capturePage(page: HTMLElement, scale: number, signal: AbortSignal
       useCORS: true,
       iframeContainer: rendererContainer,
       ignoreElements: offline?.ignoreElements,
-      // html2canvas-pro 2.6 stops its own iframe-load, stylesheet, image and paint steps at the next
-      // checkpoint. Its `fonts.ready` wait and synchronous layout/paint cannot be interrupted.
+      // html2canvas-pro stops at the signal: its iframe-load, stylesheet, font, image, callback and
+      // paint steps (2.6.8). Only synchronous layout/paint cannot be interrupted. It no longer waits
+      // for `onclone` to finish, so every await in that callback must itself end at the signal.
       signal,
       onclone: async (cloneDocument, sheet) => {
         signal.throwIfAborted();

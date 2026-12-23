@@ -1480,6 +1480,38 @@ impl Query {
     }
 }
 
+/// The ids of the `limit` best matches, best first, and whether each has a file in `pins`.
+/// `only_inside` ranks only those that do.
+fn best(
+    db: &Connection,
+    query: &Query,
+    limit: i64,
+    pins: &Option<String>,
+    only_inside: bool,
+) -> Result<(Vec<i64>, bool)> {
+    let filter = if only_inside {
+        "AND EXISTS(SELECT 1 FROM files m WHERE m.doc=words.rowid AND (PINNED m))"
+    } else {
+        ""
+    };
+    // Words in the name and title count most, then headings, then folders and the text.
+    let mut statement = db.prepare_cached(&pinned_sql(&format!(
+        "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
+             FROM words WHERE words MATCH :query {filter} ORDER BY score LIMIT :limit)
+         SELECT id, EXISTS(SELECT 1 FROM files m WHERE m.doc=best.id AND (PINNED m))
+             FROM best ORDER BY score"
+    )))?;
+    let rows = statement.query_map(
+        rusqlite::named_params! {
+            ":query": query.expression(), ":limit": limit, ":pins": pins,
+        },
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+    )?;
+    let rows: Vec<(i64, bool)> = rows.collect::<Result<_>>()?;
+    let inside = rows.iter().all(|(_, inside)| *inside);
+    Ok((rows.into_iter().map(|(id, _)| id).collect(), inside))
+}
+
 /// The best matches first, each document once, of those with a file in `pins` (`None`: all).
 pub fn find(
     db: &Connection,
@@ -1490,28 +1522,26 @@ pub fn find(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    // Words in the name and title count most, then headings, then folders and the text. Documents
-    // outside the pins are left out before the best are chosen, so they take no place among them.
-    let mut statement = db.prepare_cached(&pinned_sql(&format!(
-        "WITH best AS MATERIALIZED (SELECT rowid AS id, bm25(words,10,10,3,2,1) AS score
-             FROM words WHERE words MATCH :query
-                 AND EXISTS(SELECT 1 FROM files m WHERE m.doc=words.rowid AND (PINNED m))
-             ORDER BY score LIMIT :limit)
-         SELECT {HIT} JOIN best b ON b.id=d.id ORDER BY b.score"
-    )))?;
     // More than asked for: outdated versions among them drop out.
-    let mut hits: Vec<Hit> = statement
-        .query_map(
-            rusqlite::named_params! {
-                ":query": query.expression(),
-                ":limit": (limit * 3) as i64,
-                ":pins": pins_param(pins),
-            },
-            hit,
-        )?
-        .collect::<Result<_>>()?;
-    hits.truncate(limit);
-    Ok(hits)
+    let wanted = (limit * 3) as i64;
+    let pins = pins_param(pins);
+    // One view of the index for all questions below: the indexer may write in between, and a
+    // number it frees can be given to another document. Ends when it is dropped.
+    let db = db.unchecked_transaction()?;
+    // Looking up the folder of every match costs more than ranking them (#414), so the best of
+    // the whole index are taken first. They are the best of the pinned folders too when all of
+    // them are inside; otherwise documents outside must be left out before the best are chosen,
+    // so that they take no place among them.
+    let best = match best(&db, query, wanted, &pins, false)? {
+        (ids, true) => ids,
+        (_, false) => best(&db, query, wanted, &pins, true)?.0,
+    };
+    let mut statement = db.prepare_cached(&pinned_sql(&format!(
+        "SELECT {HIT} JOIN json_each(:best) b ON b.value=d.id ORDER BY b.key"
+    )))?;
+    let best = serde_json::to_string(&best).expect("a list of numbers");
+    let hits = statement.query_map(rusqlite::named_params! {":best": best, ":pins": pins}, hit)?;
+    hits.take(limit).collect()
 }
 
 #[cfg(test)]
@@ -1630,6 +1660,9 @@ pub fn snippet(path: &Path, query: &Query) -> Option<Snippet> {
     Some(out)
 }
 
+#[cfg(test)]
+#[path = "search_scale_tests.rs"]
+mod scale_tests;
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod tests;

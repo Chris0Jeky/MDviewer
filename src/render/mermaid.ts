@@ -27,8 +27,8 @@ function escapeHtml(s: string): string {
 
 /**
  * Render every Mermaid block under `root` in place. Returns counts so the caller can decide
- * whether to surface a "N diagrams failed" warning. Idempotent on already-rendered docs
- * (selectors only match unrendered `code.language-mermaid` / `.mermaid` sources).
+ * whether to surface a "N diagrams failed" warning. Idempotent on already-rendered docs: Mermaid's
+ * own SVG root carries `class="mermaid"`, so nothing inside an `<svg>` counts as a source.
  */
 let diagramSerial = 0;
 
@@ -40,35 +40,28 @@ export async function renderAllMermaid(
     root.querySelectorAll<HTMLElement>(
       "pre > code.language-mermaid, code.language-mermaid, .mermaid",
     ),
-  );
+  ).filter((el) => !el.closest("svg"));
   if (blocks.length === 0) return { rendered: 0, failed: 0 };
 
   const mermaid = (await import("mermaid")).default;
   if (!initialized) {
+    // The overrides below keep Mermaid 11/12's fonts, text metrics and limits where 13 moved its
+    // defaults: diagram geometry feeds page breaking.
+    // Mermaid 13 draws labels only as SVG <text> (no <foreignObject>, which DOMPurify removes,
+    // unless an HTML-labels plugin is registered; none is).
     mermaid.initialize({
       startOnLoad: false,
-      theme,
+      // Mermaid 13 gave the names "default" and "dark" to new themes; the old ones are "classic*".
+      theme: theme === "default" ? "classic" : theme === "dark" ? "classic-dark" : theme,
       securityLevel: "strict",
-      // Mermaid 12 changed its own defaults: ELK layout and the neo look (drop
-      // shadows, recolored nodes) replaced dagre/classic. Diagram geometry feeds
-      // page breaking, so the preserved appearance is pinned explicitly — a future
-      // visual migration must change these lines deliberately, never by upgrade.
-      layout: "dagre",
-      look: "classic",
-      // Root-level option covers every diagram type; diagram-specific htmlLabels
-      // is deprecated in Mermaid 11. SVG text sanitizes and prints reliably.
-      htmlLabels: false,
-      // SVG-native labels survive sanitization and print reliably. Mermaid's
-      // default HTML labels use <foreignObject>, which DOMPurify removes.
-      //
-      // Mermaid 12 also narrowed text metrics: flowchart wrappingWidth 200→120
-      // and a new minNodeWidth floor of 120 (both new on state diagrams too),
-      // which wraps "Markdown source" onto two lines and widens small nodes.
-      // The v11 values are pinned back so identical input renders identical
-      // geometry — verified label-by-label against 11.17.2 in real Chromium for
-      // flowchart, state, class and sequence diagrams. Sequence/class need no
-      // section: their v12 defaults only add theme/look, which the root pins
-      // above already beat (same verification run).
+      // 13's defaults are another font, straight edges with rounded corners and 5,000 edges.
+      fontFamily: '"trebuchet ms", verdana, arial, sans-serif',
+      curve: "basis",
+      maxEdges: 500,
+      // Literal colours, not var()/color-mix(): the SVG must paint the same in the raster export
+      // and no page variable may restyle it.
+      output: { cssVariables: false },
+      // Text metrics of Mermaid 11: 13 wraps at 120px and floors nodes at 120px wide.
       flowchart: { useMaxWidth: false, wrappingWidth: 200, minNodeWidth: 0 },
       state: { wrappingWidth: 200, minNodeWidth: 0 },
     });

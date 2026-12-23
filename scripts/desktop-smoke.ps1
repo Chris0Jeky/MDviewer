@@ -971,11 +971,43 @@ try {
     foreach ($offset in $pdfOffsets) { $pdfSource += ("{0:D10} 00000 n `n" -f $offset) }
     $pdfSource += "trailer`n<< /Size $($pdfObjects.Count + 1) /Root 1 0 R >>`nstartxref`n$pdfXref`n%%EOF`n"
     [System.IO.File]::WriteAllBytes($pdfPath, [System.Text.Encoding]::ASCII.GetBytes($pdfSource))
+    # PDF weight (PDF_WORKBENCH.md, "Weight"): recorded numbers, never a threshold. One row before any
+    # PDF, one with a PDF open (engine loaded) and one after it closed, each after the same settle.
+    # Neither a sample nor the close may fail the run: a problem is recorded in notMeasured and the
+    # functional results above stand.
+    $weight = [ordered]@{ settleSeconds = 12; rows = [ordered]@{}; notMeasured = $null }
+    function Add-PdfWeightRow([string]$Stage) {
+        try {
+            Start-Sleep -Seconds $weight.settleSeconds
+            $sample = Get-MemorySample $Stage
+            $metrics.samples += $sample
+            $weight.rows[$Stage] = [ordered]@{
+                processCount = $sample.processCount; privateBytes = $sample.privateBytes
+                workingSetBytes = $sample.workingSetBytes; privateWorkingSetBytes = $sample.privateWorkingSetBytes
+            }
+            Write-Host ("PDF weight {0}: processes {1}, private {2:N1} MB, working set {3:N1} MB" -f $Stage, $sample.processCount, ($sample.privateBytes / 1MB), ($sample.workingSetBytes / 1MB))
+        } catch { $weight.notMeasured = "${Stage}: $($_.Exception.Message)" }
+    }
+    Add-PdfWeightRow 'pdf-before'
     $sixth = Start-OwnedProcess $exe @($pdfName) $fixtureDirectory
     if (-not $sixth.WaitForExit([Math]::Min(15000, $TimeoutSeconds * 1000))) {
         throw 'The PDF launch stayed alive instead of forwarding to the existing instance.'
     }
     [void](Wait-ForHeading 'pdf:Page 1' 'pdf-document.png')
+    Add-PdfWeightRow 'pdf-open'
+    try {
+        # The tab's close button is hidden until the pointer is over it, so UI Automation cannot
+        # see it: close through More > Close document. The document that shows next proves it.
+        Invoke-SmokeAction 'button' 'More'
+        Invoke-SmokeAction 'button' '#reader-close'
+        [void](Wait-ForHeading ([System.IO.Path]::GetFileName($csvSaveAsPath)) 'pdf-closed.png')
+        Add-PdfWeightRow 'pdf-closed'
+    } catch { $weight.notMeasured = "pdf-closed: $($_.Exception.Message)" }
+    # Closing the last PDF drops the engine: the numbers may be missing, the app may not.
+    $app.Refresh()
+    if ($app.HasExited) { throw 'The application exited when its last PDF closed.' }
+    if ($weight.notMeasured) { Write-Host "PDF weight not fully measured. $($weight.notMeasured)" }
+    $metrics.pdfWeight = $weight
     $metrics.pdf = [ordered]@{ forwardedPdfPageRegionVerified = $true }
     $metrics.data = [ordered]@{
         csvHeadingVerified = $true; csvSaveAsExactRawBytes = $true; csvSaveAs = $csvSaveAsEvidence

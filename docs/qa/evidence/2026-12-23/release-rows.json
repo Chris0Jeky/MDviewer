@@ -1,0 +1,301 @@
+[
+ {
+  "what": "place",
+  "ok": null,
+  "seen": "{\"printers\":[],\"webview2\":\"159.0.4402.72\",\"windows\":\"Microsoft Windows 11 Enterprise 26100.10251\"}"
+ },
+ {
+  "what": "setup files",
+  "ok": null,
+  "seen": {
+   "old": "46b7cad711c19956de8d105e8124a4af08ce0f8a30056c2cead7b1eac7ad5d99",
+   "new": "bb9cea03e6698f09fe3189c9027a9835c126f5c18f175948b010af425b9b23cd"
+  }
+ },
+ {
+  "what": "0.2.0 installs without questions",
+  "ok": true,
+  "seen": "[{\"DisplayName\":\"MDviewer\",\"DisplayVersion\":\"0.2.0\",\"InstallLocation\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\"\",\"Publisher\":\"chris0jeky\"}]"
+ },
+ {
+  "what": "0.2.0 leaves a library with two recent files",
+  "ok": true,
+  "seen": {
+   "session": 2
+  }
+ },
+ {
+  "what": "1.0.0 installs over it; Windows lists one MDviewer, at 1.0.0",
+  "ok": true,
+  "seen": "[{\"DisplayName\":\"MDviewer\",\"DisplayVersion\":\"1.0.0\",\"InstallLocation\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\"\",\"Publisher\":\"chris0jeky\"}]"
+ },
+ {
+  "what": "version of the installed file",
+  "ok": true,
+  "seen": "1.0.0 / 1.0.0"
+ },
+ {
+  "what": "the installed SOURCE.txt names the same commit as the downloaded build",
+  "ok": true,
+  "seen": "tree/1c555eedc84becb82831b55d273f38bbe8915842"
+ },
+ {
+  "what": "installed files",
+  "ok": null,
+  "seen": "LICENSE.txt, mdviewer.exe, NATIVE_THIRD_PARTY_NOTICES.txt, RUST_STDLIB_NOTICES.html, SOURCE.txt, THIRD_PARTY_LICENSES.txt, THIRD_PARTY_NOTICES.md, uninstall.exe"
+ },
+ {
+  "what": "the upgrade does not touch the library",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "what": "1.0.0 reopens the 0.2.0 session, both files, and shows one",
+  "ok": true,
+  "seen": {
+   "session": [
+    "plan.md",
+    "résumé 日本 notes.md"
+   ],
+   "heading": "Plan"
+  }
+ },
+ {
+  "what": ".md opens with MDviewer",
+  "ok": true,
+  "seen": "{\"openWith\":[null],\"app\":\"MDviewer\",\"command\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\\mdviewer.exe\\\" \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Markdown document\"}"
+ },
+ {
+  "what": ".markdown opens with MDviewer",
+  "ok": true,
+  "seen": "{\"openWith\":[null],\"app\":\"MDviewer\",\"command\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\\mdviewer.exe\\\" \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Markdown document\"}"
+ },
+ {
+  "what": ".json is left alone",
+  "ok": true,
+  "seen": "{\"openWith\":[null],\"app\":\"Pick an application\",\"command\":\"C:\\\\Windows\\\\system32\\\\OpenWith.exe \\\"%1\\\"\",\"default\":null,\"progid\":\"Unknown\"}"
+ },
+ {
+  "what": "Windows opens a file with a space in its name",
+  "ok": true,
+  "seen": "ok"
+ },
+ {
+  "what": "double-click: two words.markdown",
+  "ok": true,
+  "seen": "Two words"
+ },
+ {
+  "what": "double-click: résumé 日本 notes.md goes to the open window",
+  "ok": true,
+  "seen": {
+   "processes": 1,
+   "tabs": [
+    "two words.markdown",
+    "plan.md",
+    "résumé 日本 notes.md"
+   ]
+  }
+ },
+ {
+  "what": "a file that is already open keeps one tab",
+  "ok": true,
+  "seen": [
+   "two words.markdown",
+   "plan.md",
+   "résumé 日本 notes.md"
+  ]
+ },
+ {
+  "what": "opened again after a change on disk, it shows the new text in the same tab",
+  "ok": true,
+  "seen": [
+   "two words.markdown",
+   "plan.md",
+   "résumé 日本 notes.md"
+  ]
+ },
+ {
+  "what": "a PDF opened twice keeps one tab and its unsaved page turn",
+  "ok": true,
+  "seen": {
+   "tabs": [
+    "two words.markdown",
+    "plan.md",
+    "résumé 日本 notes.md",
+    "one page.pdf, unsaved changes"
+   ],
+   "wide": true
+  }
+ },
+ {
+  "what": "key presses reach the window",
+  "ok": true,
+  "seen": "front=True"
+ },
+ {
+  "what": "Ctrl+E opens the source and puts the cursor in it",
+  "ok": true,
+  "seen": "TEXTAREA#editor-input Markdown source"
+ },
+ {
+  "what": "Ctrl+Z takes typing back",
+  "ok": true,
+  "seen": "\"# Plan\\n\\n- [ ] first box\\n- [ ] second box\\none two one\""
+ },
+ {
+  "what": "Ctrl+Y brings it back",
+  "ok": true,
+  "seen": "\"# Plan\\n\\n- [ ] first box\\n- [ ] second box\\none two one\\n\""
+ },
+ {
+  "what": "Ctrl+F finds in the source",
+  "ok": true,
+  "seen": "1 of 2 matches"
+ },
+ {
+  "what": "Enter goes to the next match",
+  "ok": true,
+  "seen": "2 of 2 matches"
+ },
+ {
+  "what": "Escape closes Find and returns to the text",
+  "ok": true,
+  "seen": "TEXTAREA#editor-input Markdown source"
+ },
+ {
+  "what": "Ctrl+H opens Replace with the cursor in it",
+  "ok": true,
+  "seen": "INPUT# Replace with"
+ },
+ {
+  "what": "typing a replacement and Enter replaces one match",
+  "ok": true,
+  "seen": "\"# Plan\\n\\n- [ ] first box\\n- [ ] second box\\none two three\\n\""
+ },
+ {
+  "what": "Ctrl+Z takes the replacement back",
+  "ok": true,
+  "seen": "\"# Plan\\n\\n- [ ] first box\\n- [ ] second box\\none two one\\n\""
+ },
+ {
+  "what": "Ctrl+S writes the file and keeps its line endings",
+  "ok": true,
+  "seen": "\"# Plan\\r\\n\\r\\n- [ ] first box\\r\\n- [ ] second box\\r\\none two one\\r\\n\""
+ },
+ {
+  "what": "Ctrl+N opens an empty document with the cursor in it",
+  "ok": true,
+  "seen": "TEXTAREA#editor-input Markdown source"
+ },
+ {
+  "what": "Alt+Shift+P and N switch documents and keep the draft",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "what": "Ctrl+E closes the source again",
+  "ok": true,
+  "seen": "ARTICLE#reader-document Markdown document"
+ },
+ {
+  "what": "reading: every control Windows can focus has a name",
+  "ok": true,
+  "seen": {
+   "elements": 37,
+   "controls": 16,
+   "unnamed": []
+  }
+ },
+ {
+  "what": "reading: Tab reaches the panel, the tabs, Edit and More, and comes back to where it began",
+  "ok": true,
+  "seen": {
+   "stops": 10,
+   "missed": [],
+   "order": [
+    "Button Turn off <BUTTON# >",
+    "Button OK <BUTTON# >",
+    "Hyperlink Skip to document <A# >",
+    "Button Library and outline <BUTTON#shell-panel-toggle Library and outline>",
+    "TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 >",
+    "Button Edit <BUTTON#reader-edit-toggle >",
+    "Button More <BUTTON#shell-more More>",
+    "Hyperlink Unicode name <A# >",
+    "Button Copy link to section <BUTTON# Copy link to section>",
+    "Button Copy section as Markdown <BUTTON# Copy section as Markdown>",
+    "Button Turn off <BUTTON# >",
+    "Button OK <BUTTON# >",
+    "Document résumé 日本 notes.md — MDviewer <BODY# >",
+    "Hyperlink Skip to document <A# >",
+    "Button Library and outline <BUTTON#shell-panel-toggle Library and outline>",
+    "TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 >"
+   ]
+  }
+ },
+ {
+  "what": "editing: every control Windows can focus has a name",
+  "ok": true,
+  "seen": {
+   "elements": 44,
+   "controls": 20,
+   "unnamed": []
+  }
+ },
+ {
+  "what": "editing: Tab types a tab in the source",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "what": "editing: Shift+Tab leaves the source, so the keyboard is not trapped",
+  "ok": true,
+  "seen": "Button Find"
+ },
+ {
+  "what": "uninstall removes the program",
+  "ok": true,
+  "seen": "folder gone"
+ },
+ {
+  "what": "Windows lists no MDviewer",
+  "ok": true,
+  "seen": "[]"
+ },
+ {
+  "what": ".md no longer opens with MDviewer",
+  "ok": true,
+  "seen": "{\"openWith\":[null],\"app\":\"Pick an application\",\"command\":\"C:\\\\Windows\\\\system32\\\\OpenWith.exe \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Unknown\"}"
+ },
+ {
+  "what": ".markdown no longer opens with MDviewer",
+  "ok": true,
+  "seen": "{\"openWith\":[null],\"app\":\"Pick an application\",\"command\":\"C:\\\\Windows\\\\system32\\\\OpenWith.exe \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Unknown\"}"
+ },
+ {
+  "what": "every document has the same bytes as before",
+  "ok": true,
+  "seen": "one page.pdf, plan.md, résumé 日本 notes.md, settings.json, table.csv, two words.markdown"
+ },
+ {
+  "what": "app data after a silent uninstall",
+  "ok": null,
+  "seen": "EBWebView, library.json, recovery"
+ },
+ {
+  "what": "a clean install registers .md",
+  "ok": true,
+  "seen": "{\"openWith\":[null],\"app\":\"MDviewer\",\"command\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\\mdviewer.exe\\\" \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Markdown document\"}"
+ },
+ {
+  "what": "first start of a clean install opens and shows data files",
+  "ok": true,
+  "seen": {
+   "tabs": [
+    "settings.json",
+    "table.csv"
+   ],
+   "page": "settings.json\nJSON · 28 B · object with 2 keys\n\n\n\nKey\nValue\n\n\n\n\na\n1\n\n\nb\ntrue, nu"
+  }
+ }
+]

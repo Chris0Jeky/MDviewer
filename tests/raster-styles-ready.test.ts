@@ -253,6 +253,39 @@ it("requires onclone to have completed before using a returned canvas", async ()
   expect(save).not.toHaveBeenCalled();
 });
 
+it("ends its own clone callback on cancel, so a late font set never reads the source sheet (#201)", async () => {
+  // html2canvas-pro 2.6.8 stops waiting for onclone the moment the signal fires, so the export
+  // settles and the lease is handed on. The callback has to stop by itself.
+  const controller = new AbortController();
+  let releaseFonts!: () => void;
+  let page!: HTMLElement;
+  let ended = false;
+  capture.mockImplementationOnce((source, options) => {
+    page = source;
+    const mounted = mountRasterClone(source, options);
+    Object.defineProperty(mounted.copy, "fonts", { value: { ready: new Promise<void>(resolve => { releaseFonts = resolve; }) } });
+    // Like the renderer, call back later: the adapter observes stylesheets once this returns.
+    void Promise.resolve().then(() => mounted.options.onclone(mounted.copy, mounted.sheet))
+      .catch(() => undefined).then(() => { ended = true; });
+    return new Promise((_resolve, reject) => {
+      controller.signal.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+    });
+  });
+  const outcome = expect(exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS, { signal: controller.signal }))
+    .rejects.toThrow("stopped by the user");
+  await flushCallback();
+  expect(ended, "the callback is parked on the font set").toBe(false);
+  controller.abort(new Error("stopped by the user"));
+  await outcome;
+  await flushCallback();
+  expect(ended).toBe(true);
+  const read = vi.spyOn(page, "closest");
+  releaseFonts();
+  await flushCallback();
+  expect(read).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("stops a stalled clone stylesheet wait on cancel, disposes its timers and listeners, and permits a retry (#201)", async () => {
   vi.useFakeTimers();
   const host = sourcePages();

@@ -58,7 +58,7 @@ let focusBox: (() => void) | null = null;
 export function focusDocuments(): void { focusWanted = true; focusBox?.(); }
 
 export function mountDocuments(host: HTMLElement, search: DocumentSearch): () => void {
-  const status = node("p", "shell-library-note");
+  const status = node("p", "shell-library-note shell-docs-status");
   status.setAttribute("role", "status");
   const off = node("div", "shell-docs-off");
   const on = node("div", "shell-docs-on");

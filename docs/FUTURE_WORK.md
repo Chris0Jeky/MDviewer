@@ -59,7 +59,7 @@ identifies a dependency; **Deferred** is deliberately lower priority.
 | --- | --- | --- |
 | Shipped on Windows (#226, #231) | [#196 — Save / Save As and file ownership](https://github.com/Chris0Jeky/MDviewer/issues/196) | Implement the reviewed [file-lifecycle contract](design/FILE_LIFECYCLE.md) after proving conflict-safe Windows compare/replace. A hash check followed by atomic replacement alone is insufficient; current Save Copy remains available. |
 | Shipped on Windows and the web · QA charter open | [#197 — Crash/session recovery](https://github.com/Chris0Jeky/MDviewer/issues/197) | The [recovery contract](design/RECOVERY.md) is implemented (R1 to R5), with [crash tests and measurements](design/RECOVERY.md#what-r5-proved). Next: the QA charter (AI-14) and re-reading the recovery flags from `library.json` before every write, so a second Windows session cannot undo Turn off. The web app keeps copies in the browser, expiring 7 days after the tab closes ([contract](design/WEB_RECOVERY.md), owner decision 2026-12-22). Owner decisions 2026-12-20: approved, on by default with a one-time notice ([plan](design/RECOVERY_IMPLEMENTATION_PLAN.md#owner-decisions-2026-12-20)). Copies of unsaved edits are kept on Windows since R3. |
-| Done · closed | [#201 — Bounded raster cancellation](https://github.com/Chris0Jeky/MDviewer/issues/201) | Cooperative cancel and a per-page progress bound shipped on #200's status row; a hard bound for the renderer's uninterruptible waits would need isolation (see `RASTER_OFFLINE_CAPTURE.md`). |
+| Done · closed | [#201 — Bounded raster cancellation](https://github.com/Chris0Jeky/MDviewer/issues/201) | Cooperative cancel and a per-page progress bound shipped on #200's status row; a hard bound for the renderer's synchronous layout and paint would need isolation (see `RASTER_OFFLINE_CAPTURE.md`). |
 | Soon · Measure first | [#202 — Measured authoring responsiveness](https://github.com/Chris0Jeky/MDviewer/issues/202) | Refresh workloads and profile actual bottlenecks before choosing an optimization; preserve output/ownership and demonstrate improvement against the same baseline. Native comparisons stay in #169. |
 | Done · #351 | [#204 — Unicode heading/TOC identity](https://github.com/Chris0Jeky/MDviewer/issues/204) | Consistent heading IDs and encoded fragments across reader, TOC/page numbers and vector/Print PDF links; preserve raster visual output. Include duplicates and compatibility. CSS selector escaping already exists. |
 | Later · Waiting on upstream | [#206 — Preview engagement accounting](https://github.com/Chris0Jeky/MDviewer/issues/206) | Fix the marked-pane scroll latch upstream and import a regenerated locked SDK with behavioral/consent controls. No manual vendored edit. |
@@ -91,7 +91,7 @@ and record its own commit/tree/checksums instead of carrying forward old evidenc
 ## Maintenance and intentionally deferred choices
 
 - **Dependency bridges:** remove the Shiki/jsdom byte-stream shim and scoped
-  minimatch/glob/KaTeX/lodash overrides only when upstream versions satisfy the
+  minimatch/glob/KaTeX overrides only when upstream versions satisfy the
   documented criteria and actual-consumer tests pass. See
   [DEVELOPMENT_DEPENDENCIES.md](DEVELOPMENT_DEPENDENCIES.md),
   [library notes](design/LIBRARY_NOTES.md) and canonical spec §2. A version bump alone

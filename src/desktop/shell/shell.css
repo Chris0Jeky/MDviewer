@@ -165,6 +165,9 @@
 .shell-docs-place { display: block; margin-top: 1px; color: var(--reader-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell-docs-line { margin-top: 3px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .shell-docs-line mark { background: var(--reader-sel); color: inherit; font-weight: 600; border-radius: 2px; }
+/* Below a long list the progress line would be out of sight: it stays at the panel's lower edge. */
+.shell-docs-status { position: sticky; bottom: -16px; margin: 0 -8px -16px; padding: 6px 16px; border-top: 1px solid var(--reader-line); background: var(--reader-paper); }
+.shell-docs-status:empty { margin: 0; padding: 0; border: 0; }
 .shell-docs-foot { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--reader-line); }
 @media (max-width: 860px) { .shell-panel:has(> #shell-panel-body-documents:not([hidden])) { width: min(380px, 100vw - 48px); } }
 @media (forced-colors: active) { .shell-docs-line mark { background: Highlight; color: HighlightText; } .shell-docs-filter[aria-pressed="true"] { border: 2px solid Highlight; } }
