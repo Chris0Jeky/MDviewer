@@ -50,8 +50,8 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 
 ## Current State (snapshot)
 
-- **2026-12-23 (measured on the owner's own folders)** — Searching 33,300 Markdown files is fast (one word 3 to 14 ms, before its matching lines are read). The first
-  list took 5 to 6 minutes in the checked 1.0 build; [#493](https://github.com/Chris0Jeky/MDviewer/pull/493) brings it to 2 s
+- **2026-12-23 (measured on the owner's own folders)** — Searching 33,300 Markdown files is fast (one word: medians of 3 to 14 ms, worst 167 ms, before its matching lines are read; engine only, not the window). The first
+  list took 5 to 6 minutes with the engine of the checked 1.0 build; [#493](https://github.com/Chris0Jeky/MDviewer/pull/493) brings it to 2 s
   and is not in that build. For search by meaning EmbeddingGemma found more than words (36 of 65 first, against 26); a larger model was not better
   ([numbers](docs/design/DOCUMENT_INDEX.md)). **OPEN owner items: AI-14** and the two inbox questions above. Delegated, not accepted:
   as below, plus AI-6 for the shorter bars ([#492](https://github.com/Chris0Jeky/MDviewer/pull/492)).
