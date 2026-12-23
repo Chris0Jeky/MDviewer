@@ -1359,6 +1359,24 @@ fn a_removed_name_does_not_stay_with_a_copy_that_cannot_be_read() {
     assert_eq!(world.sync_roots(&roots), 0);
 }
 
+/// Of several copies left, one that can be read stands for the document, so it stays findable.
+#[test]
+fn a_copy_that_can_be_read_stands_before_one_that_cannot() {
+    let mut world = World::new();
+    let text = "# Same\n\ntulip";
+    let removed = world.write("here/a.md", text, 3);
+    world.write("drive/b.md", text, 2);
+    let kept = world.write("here/z.md", text, 1);
+    let roots = [world.root().join("here"), world.root().join("drive")];
+    world.sync_roots(&roots);
+    fs::rename(&roots[1], world.root().join("away")).unwrap();
+    fs::remove_file(removed).unwrap();
+    world.sync_roots(&roots);
+    let hits = find(&world.db, &Query::parse("tulip "), 20, None).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, kept);
+}
+
 /// The index cannot be cleaned up while something else writes to it: that is not a failure, and
 /// the next tidy finishes.
 #[test]

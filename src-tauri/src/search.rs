@@ -1284,29 +1284,33 @@ fn settle(db: &Connection, doc: i64) -> Result<()> {
             Ok((row.get(0)?, row.get::<_, String>(1)?.into()))
         })?
         .collect::<Result<_>>()?;
-    let Some((_, first)) = copies.first() else {
+    if copies.is_empty() {
         untidy(db)?;
         db.prepare_cached("DELETE FROM docs WHERE id=?")?
             .execute([doc])?;
         db.prepare_cached("DELETE FROM words WHERE rowid=?")?
             .execute([doc])?;
         return Ok(());
-    };
+    }
     let (hash, key): (Vec<u8>, String) = db
         .prepare_cached("SELECT hash, key FROM docs WHERE id=?")?
         .query_row([doc], |row| Ok((row.get(0)?, row.get(1)?)))?;
     if copies.iter().any(|(copy, _)| *copy == key) {
         return Ok(());
     }
-    let path = copies
-        .iter()
-        .map(|(_, path)| path)
-        .find(|path| is_report(path))
-        .unwrap_or(first);
-    // Edited since it was indexed: its own change is on the way.
-    let page = read(path).filter(|page| page.hash[..] == hash[..]);
+    // One named or filed as a report first, then the oldest; of those, one that can be read.
+    let mut paths: Vec<&PathBuf> = copies.iter().map(|(_, path)| path).collect();
+    paths.sort_by_key(|path| !is_report(path));
+    let same = |path: &&PathBuf| {
+        let page = read(path).filter(|page| page.hash[..] == hash[..])?;
+        Some(((*path).clone(), page))
+    };
     untidy(db)?;
-    describe(db, doc, path, page.as_ref())
+    match paths.iter().find_map(same) {
+        Some((path, page)) => describe(db, doc, &path, Some(&page)),
+        // None can be read, or all were edited since: their own change is on the way.
+        None => describe(db, doc, paths[0], None),
+    }
 }
 
 /// What agents write for a person to read: reports, plans, reviews and the like, by the words in

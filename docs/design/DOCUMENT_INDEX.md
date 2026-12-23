@@ -144,9 +144,9 @@ changed file, because it writes a segment per commit.
   says so.
 - An index written before this clean-up existed is written anew the next time an indexed document is
   edited or removed, or a folder is unpinned, not when the app is updated.
-- When a document's file is removed while its other copy cannot be read (on a drive that is not
-  plugged in, or locked), the document stays listed at that copy but is not found by search until a
-  walk has read the copy again.
+- When a document's file is removed while none of its other copies can be read (on a drive that is not
+  plugged in, or locked), the document stays listed at one of them but is not found by search until a
+  walk has read that copy again.
 - Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
   document changed; past that, only a change of the file's size does.
 - A read document renamed or moved outside MDviewer is a new path, so it is marked **New**.
