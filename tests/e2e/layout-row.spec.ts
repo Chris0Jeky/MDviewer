@@ -36,7 +36,7 @@ test("the bars take at most 170 px at 1280x800, with the layout controls on one 
   expect(await page.locator(".workspace-session").evaluate((el) => (el as HTMLElement).offsetHeight)).toBeLessThanOrEqual(46);
 });
 
-for (const [width, height] of [[1024, 768], [1280, 800], [1366, 768], [390, 844]] as const) {
+for (const [width, height] of [[320, 640], [390, 844], [761, 900], [1024, 768], [1280, 800], [1366, 768], [1920, 1080]] as const) {
   test(`nothing in the bars overflows sideways at ${width}px`, async ({ page }) => {
     await openWithPanel(page, width, height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -54,13 +54,15 @@ for (const [width, height] of [[1024, 768], [1280, 800], [1366, 768], [390, 844]
 
 test("shorter labels keep the full names, and margins and the shortcut legend stay usable", async ({ page }) => {
   await openWithPanel(page, 1280, 800);
-  for (const [name, label] of [["Code theme", "Code"], ["Body font", "Font"], ["Font size", "Size"], ["Margins", "Margins"]] as const) {
+  for (const [name, label] of [["Code theme", "Code"], ["Body font", "Body font"], ["Font size", "Size"], ["Margins", "Margins"]] as const) {
     const select = page.getByRole("combobox", { name, exact: true });
     await expect(select).toBeVisible();
     await expect(page.locator(`label[for="${await select.getAttribute("id")}"]`)).toHaveText(label);
   }
   await page.getByRole("combobox", { name: "Margins", exact: true }).selectOption("wide");
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("mdviewer.settings.v1") ?? "{}").margins)).toBe("wide");
+  await page.evaluate(() => window.__mdviewer!.updateSettings({ margins: "narrow" }));
+  await expect(page.getByRole("combobox", { name: "Margins", exact: true })).toHaveValue("narrow");
   // On a laptop the legend is off the line, still in the page for a screen reader, and a tooltip.
   const legend = page.locator(".workspace-shortcuts");
   await expect(legend).toContainText("open/save Markdown");

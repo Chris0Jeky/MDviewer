@@ -335,7 +335,6 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     DOC_FONTS,
     s.docFont,
     (value) => app.updateSettings({ docFont: value as DocFont }),
-    "Font",
   );
   const fontSize = selectControl(
     "font-size-select",
@@ -366,7 +365,7 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     s.margins,
     (value) => app.updateSettings({ margins: value as MarginPreset }),
   );
-  margins.field.title = "Page margins: Narrow 12.7 mm, Normal 20 mm, Wide 30 mm";
+  margins.select.title = "Page margins: Narrow 12.7 mm, Normal 20 mm, Wide 30 mm";
   const pageGroup = group(
     "Page",
     el("span", { class: CLASSES.toolbarLabel }, "Paper"),

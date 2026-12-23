@@ -100,15 +100,16 @@
    this does not depend on how a browser lays out the inside of <details>. A phone keeps the stacked
    panel and its larger controls. */
 @media screen and (min-width: 761px) {
-  .workspace-formatting { --layout-label: 8rem; }
+  .workspace-formatting { --layout-label: 8.5rem; }
   .workspace-formatting[open] { position: relative; }
   .workspace-formatting[open] > summary {
     position: absolute; left: 0; top: 50%; transform: translateY(-50%);
-    width: var(--layout-label); padding: 6px 4px 6px 12px;
+    width: var(--layout-label); padding: 6px 4px 6px 12px; white-space: nowrap;
   }
   .workspace-formatting[open] .workspace-formatting-hint { display: none; }
   .workspace-formatting[open] > .workspace-formatting-controls {
-    --ctl-h: 28px; gap: 4px 6px; padding: 5px 10px 5px var(--layout-label);
+    /* 5.8px keeps the preview at the same fraction of a pixel as with the panel closed (#494). */
+    --ctl-h: 28px; gap: 4px 6px; padding: 5px 10px 5.8px var(--layout-label);
   }
   .workspace-formatting-controls .toolbar-group { row-gap: 4px; }
   .workspace-formatting-controls .toolbar-field { gap: 4px; }
