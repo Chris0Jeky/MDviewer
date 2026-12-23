@@ -80,7 +80,7 @@ describe("PdfTabs and the native PDF signature boundary", () => {
       expect(tabs.tabs).toHaveLength(3);
     });
 
-    it("still reopens an open file at the tab limit, but not a new one", () => {
+    it("does not count an open file against its own tab limit (the Windows host refuses earlier)", () => {
       const tabs = new PdfTabs();
       for (let index = 0; index < MAX_PDF_TABS; index += 1) tabs.add(`d${index}.pdf`, header, "1".repeat(32), `C:\\w\\d${index}.pdf`);
       expect(tabs.reopen("d3.pdf", header, "9".repeat(32), "C:\\w\\d3.pdf")).toMatchObject({ kept: true });

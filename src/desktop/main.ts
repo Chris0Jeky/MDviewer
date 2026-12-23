@@ -12,7 +12,7 @@ import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
-import { PdfTabs, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
+import { PdfTabs, type PdfTab, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
 import type { PdfSession, PdfView } from "../pdf";
 import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
@@ -693,24 +693,26 @@ async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolea
       releasePdfToken(doc.token);
       continue;
     }
+    let replaced: PdfTab | undefined;
     try {
       const bytes = await native.readPdf(doc.token);
       // The tab may have changed or closed while the bytes were read: decide now.
       const result = pdfs.reopen(doc.name, bytes, doc.token, path);
       if ("problem" in result) { problems.push(`${doc.name}: ${result.problem}`); releasePdfToken(doc.token); continue; }
       shown = result.tab.id;
-      if (result.kept) { if (result.tab.token !== doc.token) releasePdfToken(doc.token); continue; }
-      const old = result.replaced;
-      if (!old) continue;
-      // The old bytes' view, session and capability go; a shown one is mounted again on the new bytes.
-      if (pdfView?.id === old.id) { closePdfView(true); reshow ||= pdfShown(); }
-      pdfSessions.get(old.id)?.dispose();
-      pdfSessions.delete(old.id);
-      if (old.token) releasePdfToken(old.token);
+      if (result.kept) { releasePdfToken(doc.token); continue; }
+      replaced = result.replaced;
     } catch (error) {
       problems.push(`${doc.name}: ${errorText(error) === "changed" ? "the file changed after it was chosen. Open it again." : errorText(error)}`);
       releasePdfToken(doc.token);
     }
+    if (!replaced) continue;
+    // The old bytes' view, session and capability go; a shown one is mounted again on the new bytes.
+    // Outside the try: a failure here must not release the token the tab now holds.
+    if (replaced.token) releasePdfToken(replaced.token);
+    if (pdfView?.id === replaced.id) { closePdfView(true); reshow ||= pdfShown(); }
+    pdfSessions.get(replaced.id)?.dispose();
+    pdfSessions.delete(replaced.id);
   }
   if (problems.length) report(problems.join(" "));
   if (!shown) return;

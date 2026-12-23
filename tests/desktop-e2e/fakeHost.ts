@@ -217,6 +217,11 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       library_open: ({ id }) => {
         const pdf = fake.pdfs[id as string];
         if (pdf) {
+          // Like `commands/pdf.rs`: every open file holds a slot, one opened again included.
+          const released = fake.calls.filter(([cmd]) => cmd === "release_pdf").length;
+          if (pdfOpens - released >= 16) {
+            return { documents: [], errors: [{ name: pdf[0], message: "Close a PDF first — at most 16 PDFs can be open." }], canceled: false };
+          }
           // A fresh capability on every open, as the host registers one per opened file.
           const token = `${id as string}-${++pdfOpens}`.padEnd(32, "0");
           return { documents: [{ name: pdf[0], text: "", bytes: 0, token, path: `C:\\work\\${pdf[0]}`, dir: "C:\\work", encoding: "utf-8", eol: "none", kind: "pdf" }], errors: [], canceled: false };

@@ -205,7 +205,7 @@ test("a slow read of an open PDF does not take the view from a later choice", as
   await expect(page.getByRole("tab", { name: /\.pdf$/ })).toHaveCount(1);
 });
 
-test("at the tab limit an open PDF still reopens, and a new one is refused", async ({ page }) => {
+test("with 16 PDFs open the host refuses any more, an open one included, and the tabs stay", async ({ page }) => {
   test.setTimeout(120_000);
   const bytes = Buffer.from(linkedDocument()).toString("base64");
   const ids = Array.from({ length: 17 }, (_, index) => `r${index + 1}`);
@@ -225,11 +225,9 @@ test("at the tab limit an open PDF still reopens, and a new one is refused", asy
   }
   await expect(page.getByRole("tab", { name: /\.pdf$/ })).toHaveCount(16);
 
-  await recent.getByRole("button", { name: /^file-r3\.pdf/ }).click();
-  await expect(page.getByRole("tab", { name: "file-r3.pdf" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab", { name: /\.pdf$/ })).toHaveCount(16);
-
-  await recent.getByRole("button", { name: /^file-r17\.pdf/ }).click();
-  await expect(page.locator("#reader-status, [role=status]").filter({ hasText: "at most 16 PDFs" }).first()).toBeVisible();
+  for (const [id, name] of [["r3", "file-r3.pdf"], ["r17", "file-r17.pdf"]]) {
+    await recent.getByRole("button", { name: new RegExp(`^file-${id}\\.pdf`) }).click();
+    await expect(page.locator("#reader-status, [role=status]").filter({ hasText: `${name}: Close a PDF first` }).first()).toBeVisible();
+  }
   await expect(page.getByRole("tab", { name: /\.pdf$/ })).toHaveCount(16);
 });
