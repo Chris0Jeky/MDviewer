@@ -118,6 +118,37 @@ test.describe("Chromium: the file the user picked", () => {
     await expect(page.locator("#reader-document p")).toHaveText("Third version.");
   });
 
+  test("picking a file that is already open shows its tab: no second tab, unsaved text kept", async ({ page }) => {
+    await writeFile(page, "again.md", Buffer.from("# Again\n\nFirst.\n"));
+    await writeFile(page, "other.md", Buffer.from("# Other\n"));
+    await openPicked(page, "again.md", "Again");
+    await openPicked(page, "other.md", "Other");
+    await expect(documentTabs(page)).toHaveText(["again.md", "other.md"]);
+    await openPicked(page, "again.md", "Again");
+    await expect(documentTabs(page)).toHaveText(["again.md", "other.md"]);
+    await expect(documentTabs(page).first()).toHaveAttribute("aria-selected", "true");
+
+    // With unsaved text: the tab shows and the text stays; a file of the same name elsewhere is another file.
+    await appendInEdit(page, "Typed.");
+    await page.keyboard.press("Control+e");
+    await expect(page.locator("#reader-edit")).toBeHidden();
+    await openPicked(page, "other.md", "Other");
+    await expect(documentTabs(page)).toHaveText(["again.md, unsaved changes", "other.md"]);
+    await openPicked(page, "again.md", "Again");
+    await expect(documentTabs(page)).toHaveText(["again.md, unsaved changes", "other.md"]);
+    await expect(documentTabs(page).first()).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#reader-document")).toContainText("Typed.");
+  });
+
+  test("picking an open file whose text changed on disk shows its tab with the newer text", async ({ page }) => {
+    await writeFile(page, "news.md", Buffer.from("# News\n\nFirst.\n"));
+    await openPicked(page, "news.md", "News");
+    await writeFile(page, "news.md", Buffer.from("# News\n\nSecond.\n"));
+    await openPicked(page, "news.md", "News");
+    await expect(documentTabs(page)).toHaveText(["news.md"]);
+    await expect(page.locator("#reader-document p")).toHaveText("Second.");
+  });
+
   test("a canceled picker opens nothing and reports nothing", async ({ page }) => {
     await page.keyboard.press("Control+O");
     await page.waitForTimeout(300); // nothing should happen; give it the chance to
