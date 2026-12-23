@@ -265,7 +265,8 @@ PDF memory is held only while it is in use.
 - **A PDF hidden for 10 s gives its page bitmaps back.** Behind a Markdown tab or the workspace, the
   view releases every drawn page and its engine page handles, and draws them again on return. The
   document, edits, undo history, zoom, scroll position and find results stay. Pages holding a text
-  selection stay drawn, and so do thumbnails (at most 120 px a side). Live redraws of the other document
+  selection stay drawn (a mouse click on a tab clears the selection by itself; the arrow keys on the
+  tab strip keep it), and so do thumbnails (at most 120 px a side). Live redraws of the other document
   do not restart the 10 s. Switching between two PDFs releases the hidden one at once, because only one
   view is mounted.
 - **Measurement.** The native smoke records `pdfWeight` in `metrics.json`: the process tree's private
