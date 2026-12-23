@@ -36,7 +36,7 @@ import.meta.hot?.dispose(detachDocumentShortcuts);
 
 // This page is for writing: its preview shows print pages beside the source. Someone who only
 // came to read is better served by the reader, which nothing else here points to.
-document.querySelector(".empty-actions")?.insertAdjacentHTML("beforebegin",
+document.querySelector(".empty-actions")?.insertAdjacentHTML("afterend",
   // The reader opens folders only where the browser can hand one over.
   `<p class="empty-reader">Only want to read${"showDirectoryPicker" in window ? ", or have a whole folder" : ""}? <a href="/desktop.html">Open the reader</a></p>`);
 
