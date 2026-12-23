@@ -31,6 +31,15 @@ test("printed code has the colours of the preview", async ({ page }) => {
   await page.emulateMedia({ media: "print" });
   expect(await colours()).toEqual(preview);
   expect(await paper()).toBe(background);
+
+  // Nord has no light side: on paper its code is plain dark text, never light text or a dark block.
+  await page.emulateMedia({ media: "screen" });
+  await page.locator("#code-theme-select").selectOption("nord", { force: true });
+  await expect(page.locator("#paged-output .shiki.nord")).toHaveCount(1);
+  await waitForPagination(page);
+  await page.emulateMedia({ media: "print" });
+  expect(new Set(await colours())).toEqual(new Set([await page.locator("#paged-output .doc").first().evaluate(node => getComputedStyle(node).color)]));
+  expect(await paper()).toBe("rgba(0, 0, 0, 0)");
 });
 
 test("Download PDF draws a callout title without gaps between its letters", async ({ page }) => {
@@ -41,7 +50,9 @@ test("Download PDF draws a callout title without gaps between its letters", asyn
     range.selectNodeContents(node);
     const box = range.getBoundingClientRect();
     return {
-      text: node.textContent!.trim(), em: parseFloat(getComputedStyle(node).fontSize) / sheet.width,
+      text: node.textContent!.trim(),
+      // The preview is zoomed: scale the font size as the boxes are.
+      em: parseFloat(getComputedStyle(node).fontSize) * (node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth) / sheet.width,
       left: (box.left - sheet.left) / sheet.width, width: box.width / sheet.width,
       top: (box.top - sheet.top) / sheet.height, height: box.height / sheet.height,
     };

@@ -81,12 +81,18 @@
  * PRINT — the same inline light colors as the preview. Do not set `color` here:
  * with defaultColor "light" Shiki writes the light color inline and no
  * --shiki-light variable, so an override falls back to `inherit` and prints every
- * token black.
+ * token black. Nord alone has no light side: it prints as plain dark text on white.
  * -------------------------------------------------------------------------- */
 @media print {
   .shiki {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  .shiki.nord,
+  .shiki.nord span {
+    color: inherit !important;
+    background-color: transparent !important;
   }
 }
 
