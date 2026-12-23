@@ -131,7 +131,7 @@ for (const layout of layouts) {
       // still being written hung teardown for 60 s on a Windows runner (#363).
       await (await downloaded).path();
       await expect(strip).toHaveAttribute("data-phase", "download-requested");
-      await expect(live).toHaveText("PDF download requested.");
+      await expect(live).toHaveText("PDF sent to your browser. Look in its downloads.");
       await expect(page.locator(".export-secondary")).toBeEnabled();
       expect(await sourcePosition(page)).toEqual(before);
       expect(await focusPreserved()).toBe(true);
@@ -178,7 +178,7 @@ test("failed PDF capture exposes failure and a successful retry clears it", asyn
   const downloaded = page.waitForEvent("download");
   await page.evaluate(() => { void window.__mdviewer!.exportPdf(); });
   await (await downloaded).path(); // the file, not only the event (#363)
-  await expect(page.locator("#app > #export-status > #export-status-live")).toHaveText("PDF download requested.");
+  await expect(page.locator("#app > #export-status > #export-status-live")).toHaveText("PDF sent to your browser. Look in its downloads.");
   await expect(page.locator("#error-card")).toBeHidden();
   await expect(page.locator(".export-secondary")).toBeEnabled();
   await expect(editor).toBeFocused();
