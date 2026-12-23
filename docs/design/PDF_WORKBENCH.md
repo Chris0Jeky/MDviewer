@@ -244,12 +244,37 @@ extended `tests/desktop-csp.test.ts`; it is not assumed now.
 | Open PDF tabs / host PDF tokens | 16, released on page (re)load | `PdfTabs`; native PDF registry |
 | Saved PDF size | 200 MB; an incremental save that would pass it is offered as a full rewrite (which drops earlier revisions) or refused | native `save_pdf`; web before download |
 | One page bitmap | 16,384 px per side and 32 million pixels; the zoom clamps to fit | `src/pdf` engine |
-| Pages rendered at once | visible pages plus one screen ahead, at most 12 live bitmaps; others released | P1 view |
+| Pages rendered at once | visible pages plus one screen ahead, at most 12 live bitmaps; others released. A hidden PDF releases them after 10 s ("Weight") | P1 view |
 | Pages | no hard cap; 1,000 pages must stay responsive (P1 proof) | — |
 | PDF bytes held in memory | 400 MB across all open PDFs (each file's original bytes are kept for Revert) | shell PDF tabs |
 | WASM heap | open refused, with an error, when the engine reports out-of-memory; that PDF closes | `src/pdf` engine |
 | Undo journal | 500 entries; older entries fold into the base | `src/pdf` |
 | Merge or insert inputs | 50 files and 400 MB in total per operation | P2 |
+
+## Weight
+
+PDF memory is held only while it is in use.
+
+- **Nothing PDF loads before a PDF is opened**: no `src/pdf` chunk and no engine.
+- **The last PDF tab closes: the engine goes.** A running WASM instance can never shrink its memory, so
+  `unloadEngine()` drops the instance and the next PDF starts a fresh one. While a document is open or
+  still opening, the drop waits for it. Each `PdfDocument` keeps the instance that made its pointers.
+  The PDFium package defines debug getters on `globalThis` that would keep the first instance's memory
+  reachable for the life of the page; `engine.ts` removes them as the instance starts. The browser
+  reclaims the memory at its next collection, not at the moment of closing.
+- **A PDF hidden for 10 s gives its page bitmaps back.** Behind a Markdown tab or the workspace, the
+  view releases every drawn page and its engine page handles, and draws them again on return. The
+  document, edits, undo history, zoom, scroll position and find results stay. Pages holding a text
+  selection stay drawn, and so do thumbnails (at most 120 px a side). Live redraws of the other document
+  do not restart the 10 s. Switching between two PDFs releases the hidden one at once, because only one
+  view is mounted.
+- **Measurement.** The native smoke records `pdfWeight` in `metrics.json`: the process tree's private
+  bytes and working set before any PDF (`pdf-before`), with one open (`pdf-open`) and after closing it
+  (`pdf-closed`), each after 12 s. They are records, never a threshold, and `pdf-closed` can include
+  memory the browser has not collected yet. The 10 s release has no native row; the desktop browser
+  tests cover it.
+- **Not chosen:** running PDFium in a worker that is terminated on the last close. It needs
+  `worker-src 'self'` and a wider CSP test; it is the fallback if the rows show the memory not coming back.
 
 ## Retype ladder (P4) mapped to the engine
 
