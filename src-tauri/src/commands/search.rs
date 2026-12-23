@@ -33,8 +33,8 @@ const TIDY_GAP: Duration = Duration::from_secs(10 * 60);
 /// Changes are collected until it has been quiet this long, but never longer than `GATHER`.
 const QUIET: Duration = Duration::from_secs(2);
 const GATHER: Duration = Duration::from_secs(10);
-/// Above this share of CPU in use the indexer gives way: up to `YIELD` per batch, so it still
-/// finishes on a PC that is always busy.
+/// Above this share of CPU in use the indexer gives way: at most as long as it worked, and up to
+/// `YIELD` at a time, so it still finishes soon on a PC that is always busy.
 const BUSY_PERCENT: u64 = 85;
 const YIELD: Duration = Duration::from_millis(1_500);
 const MAX_LIST: usize = 2_000;
@@ -357,17 +357,31 @@ fn watch(
     Some(watcher)
 }
 
-/// Gives way to other work while the PC is busy.
+/// Gives way to other work while the PC is busy, for as long as it worked since it last did and
+/// never longer than `YIELD`: on a PC that is always busy the index takes about twice as long,
+/// not thirty times (#414).
 #[derive(Default)]
-struct Busy {
+pub(crate) struct Busy {
     last: std::cell::Cell<Option<(u64, u64)>>,
+    worked_since: std::cell::Cell<Option<Instant>>,
 }
 
 impl Busy {
-    fn give_way(&self, stop: &AtomicBool) {
-        let until = Instant::now() + YIELD;
-        while self.is_busy() && Instant::now() < until && !stop.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(250));
+    pub(crate) fn give_way(&self, stop: &AtomicBool) {
+        self.wait(stop, &|| self.is_busy());
+        self.worked_since.set(Some(Instant::now()));
+    }
+    fn wait(&self, stop: &AtomicBool, busy: &dyn Fn() -> bool) {
+        const STEP: Duration = Duration::from_millis(250);
+        let now = Instant::now();
+        let worked = self.worked_since.get().map(|since| now - since);
+        let until = now + worked.unwrap_or(STEP).min(YIELD);
+        while busy() && !stop.load(Ordering::Acquire) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(STEP));
         }
     }
     fn is_busy(&self) -> bool {
@@ -720,6 +734,28 @@ mod tests {
         assert_eq!(busy_share((5, 100), (5, 100)), 0);
         #[cfg(windows)]
         assert!(cpu_times().is_some_and(|(idle, total)| idle <= total && total > 0));
+    }
+
+    /// Issue #414: a pause of up to `YIELD` after every few files made a first index of 10,000
+    /// files take five minutes instead of ten seconds on a busy PC.
+    #[test]
+    fn a_pause_on_a_busy_pc_is_no_longer_than_the_work_before_it() {
+        let stop = AtomicBool::new(false);
+        let pause = |worked: Duration, busy: &dyn Fn() -> bool| {
+            let gives = Busy::default();
+            gives.worked_since.set(Instant::now().checked_sub(worked));
+            let start = Instant::now();
+            gives.wait(&stop, busy);
+            start.elapsed()
+        };
+        let short = pause(Duration::from_millis(100), &|| true);
+        assert!(short >= Duration::from_millis(100), "{short:?}");
+        assert!(short < Duration::from_millis(900), "{short:?}");
+        let long = pause(Duration::from_secs(60), &|| true);
+        assert!(long >= YIELD, "{long:?}");
+        assert!(long < YIELD * 3, "{long:?}");
+        let idle = pause(Duration::from_secs(60), &|| false);
+        assert!(idle < Duration::from_millis(200), "{idle:?}");
     }
 
     /// The whole life of the thread against a temporary folder: first index, a change noticed by
