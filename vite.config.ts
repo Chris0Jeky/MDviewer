@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { oneCopy } from "./vite.one-copy.ts";
 
 /**
  * The <meta name="description"> from index.html, repeated here because the web-app manifest
@@ -14,6 +15,7 @@ const DESCRIPTION =
 export default defineConfig({
   root: ".",
   plugins: [
+    oneCopy(),
     VitePWA({
       // "prompt", never "autoUpdate". A new deployment must not swap the bundle out from
       // under a live document: pagination and export run against modules already in memory,

@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { oneCopy } from "./vite.one-copy.ts";
 
 // The embeddable <mdviewer-reader> element (src/embed/reader.ts). `npm run embed:build` writes
 // dist-embed/mdviewer-reader.js plus the chunks it loads on demand (code grammars, diagrams), its
@@ -7,6 +8,7 @@ import { defineConfig } from "vite";
 // plain build with one JS entry, not Vite's library mode, which would inline the fonts as base64.
 export default defineConfig({
   publicDir: false,
+  plugins: [oneCopy()],
   base: "./",
   build: {
     outDir: "dist-embed",
