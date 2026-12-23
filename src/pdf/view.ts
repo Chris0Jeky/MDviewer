@@ -35,6 +35,10 @@ export interface PdfView {
   focusFind(): void;
   /** Re-fill the shell outline (after the shell switched back to this PDF). */
   showOutline(): void;
+  /** Release every drawn page (the tab is hidden); `resume` draws them again. */
+  suspend(): void;
+  /** The view is on screen again. */
+  resume(): void;
   /** `keepDocument` leaves the engine document open (an internal rebuild after an edit). */
   destroy(keepDocument?: boolean): void;
 }
@@ -50,6 +54,10 @@ export interface PdfSession {
   page: number;
   thumbs: boolean;
   selected: Set<number>;
+  /** The tab was closed; work that finishes later must leave the document alone. */
+  disposed?: boolean;
+  /** Rebuild whichever view shows this session now; unset while none is mounted. */
+  refresh?: (() => void) | undefined;
   /** Release the engine document (closing the tab; safe to call more than once). */
   dispose(): void;
 }
@@ -106,7 +114,9 @@ function button(label: string | SVGSVGElement, title: string, className = "pdf-b
 /** Mount a PDF into `host`. Resolves once the document is open (or the password prompt shows). */
 export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView> {
   const root = el("div", "pdf-view");
-  host.replaceChildren(root);
+  // A superseded mount can run after the newer one (two `import("../pdf")` calls do not always
+  // resolve in order): it must leave what is on screen alone.
+  if (!options.signal?.aborted) host.replaceChildren(root);
   let view: PdfView | null = null;
   let destroyed = false;
 
@@ -115,20 +125,32 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
     zoomBy: step => view?.zoomBy(step),
     focusFind: () => view?.focusFind(),
     showOutline: () => view?.showOutline(),
-    destroy: (keepDocument = false) => { destroyed = true; view?.destroy(keepDocument); root.remove(); },
+    suspend: () => view?.suspend(),
+    resume: () => view?.resume(),
+    destroy: (keepDocument = false) => {
+      destroyed = true;
+      if (owned?.refresh === rebuild) owned.refresh = undefined;
+      view?.destroy(keepDocument);
+      root.remove();
+    },
   };
 
+  // Work that outlives a view (an insert reading files) rebuilds through `session.refresh`, so it
+  // reaches the view that shows the session now, never a destroyed one.
+  let owned: PdfSession | null = null;
+  const rebuild = (): void => {
+    view?.destroy(true);
+    view = buildView(root, owned!.doc, options, owned!);
+  };
   const mountSession = (session: PdfSession): void => {
-    const rebuild = (): void => {
-      view?.destroy(true);
-      view = buildView(root, session.doc, options, session, rebuild);
-    };
     try {
-      view = buildView(root, session.doc, options, session, rebuild);
+      view = buildView(root, session.doc, options, session);
     } catch (error) {
       session.doc.close();
       throw error;
     }
+    owned = session;
+    session.refresh = rebuild;
   };
 
   const attempt = async (password: string): Promise<boolean> => {
@@ -138,11 +160,12 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
         mountSession(options.session);
         return true;
       }
+      if (destroyed || options.signal?.aborted) { root.remove(); return true; } // no engine for a dropped view
       const doc = await openPdf(options.bytes, password);
       if (destroyed || options.signal?.aborted) { doc.close(); root.remove(); return true; }
       const session: PdfSession = {
         doc, journal: new Journal(options.bytes, password), zoom: 1, page: 0, thumbs: false, selected: new Set(),
-        dispose: () => session.doc.close(),
+        dispose: () => { session.disposed = true; session.doc.close(); },
       };
       mountSession(session);
       options.onSession?.(session);
@@ -191,7 +214,7 @@ function passwordPrompt(root: HTMLElement, options: PdfViewOptions, attempt: (pa
   queueMicrotask(() => input.focus());
 }
 
-function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: PdfSession, rebuild: () => void): PdfView {
+function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: PdfSession): PdfView {
   const sizes = Array.from({ length: doc.pageCount }, (_, i) => doc.pageSize(i));
   let zoom = session.zoom;
   let current = Math.min(session.page, doc.pageCount - 1);
@@ -310,14 +333,17 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const visible = new Set<number>();
   let queued = false;
   let closed = false;
+  let suspended = false;
+  // Built while hidden (an insert finished behind another tab): the page is scrolled to on resume.
+  let unplaced = !!root.closest("[hidden]");
   /** The pages to hold drawn: the MAX_LIVE visible pages nearest the current one. */
   const wanted = (): number[] => [...visible].sort((a, b) => Math.abs(a - current) - Math.abs(b - current)).slice(0, MAX_LIVE);
   const drawQueue = (): void => {
-    if (queued || closed) return;
+    if (queued || closed || suspended) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      if (closed) return;
+      if (closed || suspended) return;
       const next = wanted().find(i => live.get(i)?.zoom !== zoom);
       if (next === undefined) return;
       draw(next);
@@ -353,6 +379,8 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   };
 
   const release = (i: number): void => {
+    // A zero-sized canvas gives its backing store back now, not at the next garbage collection.
+    for (const canvas of pages[i]!.querySelectorAll("canvas")) canvas.width = canvas.height = 0;
     pages[i]!.replaceChildren();
     live.delete(i);
     doc.releasePage(i);
@@ -598,7 +626,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       return item;
     }));
     showSelection();
-    syncPage();
+    if (!unplaced) syncPage(); // a hidden view has no positions to read the page from
   };
   const setThumbs = (open: boolean): void => {
     thumbs.hidden = !open;
@@ -627,13 +655,14 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     remember(focusPage);
     options.onDirty?.(session.journal.dirty);
     options.status(`${options.name} · ${describe(change)} · not saved`);
-    rebuild();
+    session.refresh?.();
   };
   const step = async (direction: "undo" | "redo"): Promise<void> => {
     if (busy || (direction === "undo" ? !session.journal.canUndo : !session.journal.canRedo)) return;
     busy = true;
     try {
       const next = await (direction === "undo" ? session.journal.undo() : session.journal.redo());
+      if (session.disposed) { next.close(); return; } // the tab closed meanwhile
       const old = session.doc;
       session.doc = next;
       old.close();
@@ -642,7 +671,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       options.onDirty?.(session.journal.dirty);
       options.status(`${options.name} · ${direction === "undo" ? "Undone" : "Redone"}`);
       busy = false;
-      rebuild();
+      session.refresh?.();
     } catch (error) {
       busy = false;
       options.status(`${options.name} · ${error instanceof Error ? error.message : "That could not be undone."}`);
@@ -702,6 +731,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       }
       at += 1;
     }
+    if (session.disposed) return; // the tab closed while the files were read
     let focus = after + 1;
     let inserted = 0;
     let failure: string | null = null;
@@ -728,7 +758,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     } else {
       options.status(`${options.name} · inserted ${changes.length} file${changes.length === 1 ? "" : "s"} · not saved`);
     }
-    rebuild();
+    session.refresh?.();
   };
   extract.addEventListener("click", () => {
     const pages = targets();
@@ -818,10 +848,10 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
 
   layout();
   for (const page of pages) observer.observe(page);
-  showOutline();
+  if (!unplaced) showOutline(); // hidden: the panel belongs to what is on screen; the shell asks on return
+  if (current > 0) goTo(current); // before the thumbnails, which read the page back from the scroll position
   if (session.thumbs) setThumbs(true);
   showSelection();
-  if (current > 0) goTo(current);
   if (!session.journal.dirty) options.status(`${options.name} · page ${current + 1} of ${doc.pageCount} · PDF`);
 
   return {
@@ -829,9 +859,24 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     zoomBy,
     focusFind: () => { find.focus(); find.select(); },
     showOutline,
+    suspend: () => {
+      suspended = true;
+      // Pages holding the reader's text selection stay, so it is still there on return.
+      const selection = window.getSelection();
+      // A Range compares DOM positions; Selection.containsNode sees nothing in a hidden view.
+      const held = selection && !selection.isCollapsed && root.contains(selection.anchorNode) ? selection.getRangeAt(0) : null;
+      for (const i of [...live.keys()]) if (!held?.intersectsNode(pages[i]!)) release(i);
+    },
+    resume: () => {
+      if (!suspended && !unplaced) return;
+      suspended = false;
+      if (unplaced) { unplaced = false; goTo(current); }
+      drawQueue();
+    },
     destroy: (keepDocument = false) => {
       remember(current);
       closed = true;
+      for (const i of [...live.keys()]) release(i); // a kept document holds no page handles
       ++findGeneration;
       window.clearTimeout(findTimer);
       observer.disconnect();

@@ -69,6 +69,8 @@ const pdfs = new PdfTabs();
 /** Edit sessions (open document, journal, view state) kept per PDF tab until the tab closes. */
 const pdfSessions = new Map<string, PdfSession>();
 let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController } | null = null;
+/** The PDF chunk, once a PDF view asked for it (never loaded just to close a tab). */
+let pdfModule: Promise<typeof import("../pdf")> | null = null;
 /** A PDF is shown when one is active and no reader document is. */
 const pdfShown = (): boolean => !app && !!pdfs.active && !docs.reader.activeId;
 const isPdfTab = (id: string): boolean => pdfs.tabs.some(tab => tab.id === id);
@@ -460,6 +462,7 @@ function rememberReaderPosition(): void {
  */
 function render(importErrors: readonly string[] = [], patch = false): Promise<void> {
   if (pdfShown()) { ++renderGeneration; syncDocuments(); showPdf(); return Promise.resolve(); }
+  if (!pdfHost.hidden) suspendPdfLater(); // only on leaving: a live redraw must not restart the wait
   pdfHost.hidden = true;
   scroll.hidden = false;
   const patching = patch && !!docs.reader.active && renderedReaderId === docs.reader.active.id;
@@ -585,25 +588,37 @@ function focusPdf(): void {
   docs.reader.activeId = null;
 }
 
+/** A hidden PDF view gives its page bitmaps back after this long (PDF_WORKBENCH.md, "Weight"). */
+const PDF_SUSPEND_MS = 10_000;
+let suspendTimer = 0;
+function suspendPdfLater(): void {
+  window.clearTimeout(suspendTimer);
+  suspendTimer = window.setTimeout(() => {
+    void pdfView?.view.then(view => view.suspend(), () => undefined);
+  }, PDF_SUSPEND_MS);
+}
+
 /** Show the active PDF tab, mounting its view (and loading the PDF chunk) when needed. */
 function showPdf(): void {
+  window.clearTimeout(suspendTimer);
   const tab = pdfs.active;
   if (!tab) return;
   scroll.hidden = true;
   pdfHost.hidden = false;
-  if (pdfView?.id === tab.id) { void pdfView.view.then(view => view.showOutline(), () => undefined); return; }
+  if (pdfView?.id === tab.id) { void pdfView.view.then(view => { view.showOutline(); view.resume(); }, () => undefined); return; }
   closePdfView(true);
   outline.replaceChildren();
   status.textContent = `Opening ${tab.name}…`;
   saveState.textContent = "";
   const abort = new AbortController();
   const kept = pdfSessions.get(tab.id);
-  const view = import("../pdf").then(module => module.mountPdf(pdfHost, {
+  pdfModule = import("../pdf");
+  const view = pdfModule.then(module => module.mountPdf(pdfHost, {
     name: tab.name, bytes: tab.bytes, outline, openExternal: openWebLink, signal: abort.signal,
     saveCopy: savePdfCopy, openPdf: openPdfBytes,
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
-    onDirty: dirty => { tab.dirty = dirty; syncDocuments(); },
+    onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
     status: text => { if (pdfView?.id === tab.id && pdfShown()) status.textContent = text; },
   }));
   const current = { id: tab.id, view, abort };
@@ -636,7 +651,7 @@ function openPdfBytes(name: string, bytes: Uint8Array): void {
   const problem = pdfs.add(name, bytes);
   if (problem) { report(`${name}: ${problem}`); return; }
   pdfs.activeId = pdfs.lastAdded;
-  pdfs.active!.dirty = true;
+  pdfs.active!.dirty = pdfs.active!.made = true;
   ++generation;
   focusPdf();
   void render();
@@ -1120,6 +1135,8 @@ function closeDocumentById(id: string): void {
     const token = pdfs.tabs.find(tab => tab.id === id)?.token;
     if (token) void native.releasePdf(token).catch(() => undefined);
     pdfs.close(id);
+    // The last PDF closed: the engine goes once nothing holds a document on it (weight).
+    if (!pdfs.tabs.length) void pdfModule?.then(module => module.unloadEngine(), () => undefined);
     report("");
     if (!wasShown) { syncDocuments(); return; }
     if (!pdfs.active && docs.reader.documents.length) docs.reader.activeId = docs.reader.documents.at(-1)!.id;

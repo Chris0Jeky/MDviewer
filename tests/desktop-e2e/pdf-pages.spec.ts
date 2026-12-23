@@ -87,6 +87,23 @@ test("reorder, rotate, delete, insert, undo and Save a copy: the saved file has 
   } finally { doc.close(); }
 });
 
+test("with thumbnails open, repeating an action goes on from the page on screen", async ({ page }) => {
+  await openPdfFile(page, "book.pdf", await longDocument(8, 2));
+  await view(page).getByRole("button", { name: "Page thumbnails" }).click();
+  const number = view(page).getByRole("spinbutton", { name: "Page number" });
+  await number.fill("6");
+  await number.press("Enter");
+  await expect(pagesBar(page).locator(".pdf-target")).toHaveText("Page 6");
+  for (const left of [7, 6]) {
+    await pagesBar(page).getByRole("button", { name: /^Delete/ }).click();
+    await expect(view(page).locator(".pdf-page")).toHaveCount(left);
+    await expect(pagesBar(page).locator(".pdf-target")).toHaveText("Page 6");
+  }
+  const download = page.waitForEvent("download");
+  await pagesBar(page).getByRole("button", { name: "Save a copy…" }).click();
+  expect(await order(new Uint8Array(readFileSync((await (await download).path())!)))).toEqual([1, 2, 3, 4, 5, 8]);
+});
+
 test("Extract opens the selected pages as a new PDF tab; closing an edited PDF asks first", async ({ page }) => {
   await openPdfFile(page, "book.pdf", await longDocument(3, 1));
   await view(page).getByRole("button", { name: "Page thumbnails" }).click();
@@ -96,6 +113,11 @@ test("Extract opens the selected pages as a new PDF tab; closing an edited PDF a
   await pagesBar(page).getByRole("button", { name: "Extract to a new PDF" }).click();
   await expect(page.getByRole("tab", { name: /book \(2 pages\)\.pdf/ })).toHaveAttribute("aria-selected", "true");
   await expect(view(page).locator(".pdf-page")).toHaveCount(2);
+  // Undoing the only edit does not make a file of it: it still asks.
+  await pagesBar(page).getByRole("button", { name: "Rotate right" }).click();
+  await expect(view(page).locator(".pdf-page").first()).toHaveCSS("width", "792px");
+  await pagesBar(page).getByRole("button", { name: "Undo (Ctrl+Z)" }).click();
+  await expect(view(page).locator(".pdf-page").first()).toHaveCSS("width", "612px");
   page.once("dialog", dialog => { expect(dialog.message()).toContain("Discard unsaved changes"); void dialog.dismiss(); });
   await page.keyboard.press("Control+W");
   await expect(page.getByRole("tab", { name: /book \(2 pages\)\.pdf/ })).toHaveCount(1);

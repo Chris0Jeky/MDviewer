@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNoticeFile } from "./lib/noticeFiles.mjs";
 import {
   gitMetadataProbe,
   resolveArchiveIdentity,
@@ -73,7 +74,7 @@ for (const [packagePath, metadata] of Object.entries(lock.packages ?? {}).sort((
   const version = packageJson.version ?? metadata.version ?? "unknown";
   const declared = packageJson.license ?? metadata.license ?? "not declared";
   const noticeFiles = readdirSync(packageDir)
-    .filter((file) => /^(licen[cs]e|copying|notice)([-_.]|$)/i.test(file))
+    .filter(isNoticeFile)
     .sort();
 
   const texts = noticeFiles.map((file) => {
