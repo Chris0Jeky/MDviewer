@@ -16,7 +16,7 @@
 > the pull request that adds this. **Merged today:** #470, #471, #474 to #482. **Measured:** the Documents panel at 1,000, 10,000 and
 > 50,000 files ([DOCUMENT_INDEX.md](docs/design/DOCUMENT_INDEX.md)). **Prototype, not in the app:** search by meaning (#477,
 > `prototypes/`). **1.0:** [RELEASE_BLOCKERS_v1.0.md](docs/RELEASE_BLOCKERS_v1.0.md); the release is the owner's.
-> **Resume in this order.** (1) What is left of #414. (2) An already open file still opens twice as a PDF and in the web app.
+> **Resume in this order.** (1) What is left of #414 (#472, #473). (2) #483: an open PDF or browser file opened again shows its tab.
 > (3) The crash-recovery charter, once AI-14 is done. **Open owner items: AI-14 and the two inbox questions in `ACTION_ITEMS.md`.**
 
 > **PREVIOUS CHECKPOINT - 2026-12-19 (Documents panel merged).** Read from GitHub and git on 2026-12-19. **Main**
