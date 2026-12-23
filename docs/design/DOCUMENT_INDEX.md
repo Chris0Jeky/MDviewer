@@ -117,8 +117,8 @@ What it showed, worst first:
   processor busy, before and after: 1,000 files 32 s and 2.5 s; 10,000 files 394 s and 48 s; 50,000
   files 804 s and 241 s. The newest file could be found after 18 s in the last of them, now 1.7 s.
 - **Looking up the folder of every match cost more than ranking the matches.** Fixed: the best are
-  ranked first and only their folders are looked up. The slower way remains while a folder that was
-  just unpinned is still in the index. At 50,000 files a search for three words took 82 ms before and
+  ranked first and only their folders are looked up. While a folder that was just unpinned is still
+  in the index both ways may run, which takes longer than the old one alone. At 50,000 files a search for three words took 82 ms before and
   31 ms after, one common word 163 ms and 80 ms.
 - **Common words stay the slowest search:** a word in nearly every document is ranked in every one
   of them. At 50,000 files a long question of such words takes over a quarter of a second.
@@ -127,6 +127,26 @@ What it showed, worst first:
   lowest priority. Not changed: a longer wait would leave deleted words in the file for longer.
 
 One real git checkout of 10,000 files gave the same times, except 500 edited files (3 s).
+
+**The whole app.** The same files in Windows Sandbox (Windows 11, 6 GB, WebView2 159), on the PC above at
+100% processor use, so these are close to a worst case. Search is timed from the last letter typed to
+the drawn list and includes the 120 ms wait for more typing; middle of five.
+
+| Files | 1,000 | 10,000 | 50,000 |
+|---|---|---|---|
+| First rows after **Turn on** | 0.2 s | 2.8 s | 3.7 s |
+| Whole first index (processor time) | 0.6 s (0.5 s) | 84 s (52 s) | 405 s (299 s) |
+| Longest gap between two drawn frames meanwhile | 32 ms | 188 ms | 219 ms |
+| Search, three words | 135 ms | 149 ms | 165 ms |
+| Search, a question of ten common words | 135 ms | 190 ms | 478 ms |
+| Search while typing, two letters | 134 ms | 183 ms | 354 ms |
+| Next run: rows after opening the panel | 0.2 s | 0.9 s | 0.2 s |
+| A new file can be found after | 2.0 s | 4.5 s | 3.3 s |
+| Most memory of `mdviewer.exe` | 38 MB | 46 MB | 65 MB |
+
+Rule 1 holds: before the panel is opened the app uses 26 MB and 0.2 to 0.4 s of processor time, the
+same with no folder and with 50,000 files. Start-up time was not measured: in that Sandbox WebView2
+itself took 5 to 60 s to start, whatever the folder.
 
 ## Why full text
 

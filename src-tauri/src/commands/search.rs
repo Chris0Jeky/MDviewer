@@ -740,6 +740,7 @@ mod tests {
     /// files take five minutes instead of ten seconds on a busy PC.
     #[test]
     fn a_pause_on_a_busy_pc_is_no_longer_than_the_work_before_it() {
+        let start = Instant::now();
         let stop = AtomicBool::new(false);
         let pause = |worked: Duration, busy: &dyn Fn() -> bool| {
             let gives = Busy::default();
@@ -751,11 +752,16 @@ mod tests {
         let short = pause(Duration::from_millis(100), &|| true);
         assert!(short >= Duration::from_millis(100), "{short:?}");
         assert!(short < Duration::from_millis(900), "{short:?}");
-        let long = pause(Duration::from_secs(60), &|| true);
+        let long = pause(Duration::from_secs(5), &|| true);
         assert!(long >= YIELD, "{long:?}");
         assert!(long < YIELD * 3, "{long:?}");
-        let idle = pause(Duration::from_secs(60), &|| false);
+        let idle = pause(Duration::from_secs(5), &|| false);
         assert!(idle < Duration::from_millis(200), "{idle:?}");
+        // The work is counted from the end of the last pause.
+        let gives = Busy::default();
+        gives.give_way(&stop);
+        let since = gives.worked_since.get();
+        assert!(since.is_some_and(|since| since > start && since <= Instant::now()));
     }
 
     /// The whole life of the thread against a temporary folder: first index, a change noticed by
