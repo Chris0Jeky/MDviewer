@@ -65,7 +65,7 @@ bullets, numbered lists and tasks. Ctrl/Cmd+B, I and K apply Bold, Italic and Li
 while writing in the source. Each command is one Undo step; selected placeholder
 text is ready to replace. Unsafe or ambiguous Markdown boundaries leave source and
 selection unchanged and explain the refusal. Escape closes the controls and returns
-to the source. In a window narrower than 1500 px the shortcut legend is the tooltip of
+to the source. In a window between 761 and 1499 px wide the shortcut legend is the tooltip of
 **Local session**. In a short window it yields space while Format is open; the memory warning, Save action and all command controls remain available.
 
 The previous/next arrow buttons cycle open documents. On Windows/Linux, use
