@@ -4,6 +4,14 @@ A local web page that searches a folder of Markdown files by meaning, wholly on 
 find out whether this is worth building into the Windows app. It is **not part of MDviewer**: nothing in the
 app imports it, and no build or test of the app includes it. Delete the folder to remove it.
 
+## What it showed
+
+Not ready to build into the app. On the made-up notes below, meaning finds what words cannot. On a larger
+private set of real notes and questions, tested apart from this page, this model put the right note first
+about as often as word search did, and the two together gained only a little. It also needs a 164 MB download
+and, on a busy PC, about 24 minutes to read 1,000 files, every time the page is opened. A larger model did
+better on that set but takes longer to read a folder; it is not in this page.
+
 ## Start it
 
 Node 24 or newer, in this folder:
