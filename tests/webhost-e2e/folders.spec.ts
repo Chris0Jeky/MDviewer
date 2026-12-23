@@ -65,6 +65,24 @@ test.describe("Chromium: a granted folder", () => {
     await expect(doc(page).locator("h1")).toHaveText("Index");
   });
 
+  test("the empty window opens a folder and shows its files", async ({ page }) => {
+    await project(page);
+    await page.evaluate(() => { window.__folder = "proj"; });
+    await page.getByRole("button", { name: "Open a folder…" }).click();
+    const panel = page.locator("#shell-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Agent files" })).toBeVisible();
+    await panel.getByText("Plan.md", { exact: true }).click();
+    await readyReader(page, "Plan");
+
+    // Back on the empty window with the library still open, a second folder joins the list.
+    await writeFile(page, "more/Second.md", Buffer.from("# Second\n"));
+    await page.keyboard.press("Control+W");
+    await page.evaluate(() => { window.__folder = "more"; });
+    await page.getByRole("button", { name: "Open a folder…" }).click();
+    await expect(panel.getByText("Second.md", { exact: true })).toBeVisible();
+  });
+
   test("the granted folder is a project: a bounded scan, and New from template reads its templates", async ({ page }) => {
     await project(page);
     await page.evaluate(() => { window.__folder = "proj"; });

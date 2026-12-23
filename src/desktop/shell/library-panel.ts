@@ -1,5 +1,5 @@
 import { native, type LibraryEntry, type ProjectFile } from "../native";
-import { openLibraryEntry } from "../library";
+import { expandedProjects, openLibraryEntry } from "../library";
 
 /**
  * The Library panel body (S4 panel): Pinned, Recent, Projects and Activity from the native
@@ -93,8 +93,6 @@ export function mountLibrary(host: HTMLElement): () => void {
   activity.heading.after(showActivity);
   activity.list.hidden = true;
   host.append(pinned.root, recent.root, projects.root, activity.root);
-  /** Projects the reader expanded stay expanded when the library re-reads. */
-  const expandedProjects = new Set<string>();
 
   const open = (id: string) => () => { void openLibraryEntry(id).then(refresh, () => undefined); };
   /** A small text button beside a row; the library re-reads after it acts and says what happened. */

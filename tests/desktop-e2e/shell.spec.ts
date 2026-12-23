@@ -40,7 +40,7 @@ test("every former reader control is a command in the palette", async ({ page })
   await openFiles(page, DOCS);
   await readyReader(page, "Alpha");
   const titles = ["New document", "Open files…", "Close document", "Next document", "Previous document", "Light theme", "Dark theme",
-    "Sepia theme", "Follow Windows theme", "Smaller text", "Larger text", "Edit the source beside the document", "Export PDF…", "Print or export PDF…", "Save a copy…",
+    "Sepia theme", onBrowserHost() ? "Follow the system theme" : "Follow Windows theme", "Smaller text", "Larger text", "Edit the source beside the document", "Export PDF…", "Print…", "Save a copy…",
     "Show or hide the library and outline", "Show the outline", "Copy reference (path and selected lines)"];
   await page.keyboard.press("Control+k");
   const input = page.getByRole("combobox", { name: "Search commands and files" });

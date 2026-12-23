@@ -20,7 +20,7 @@ import { mountTabs } from "./shell/tabs";
 import { mountMenu, type MenuEntry } from "./shell/menu";
 import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
-import { setLibraryOpener } from "./library";
+import { expandedProjects, setLibraryOpener } from "./library";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -1232,6 +1232,17 @@ function openSample(): void {
   void render(errors);
 }
 element("reader-sample").addEventListener("click", openSample);
+const openFolderEmpty = element<HTMLButtonElement>("reader-folder-empty");
+openFolderEmpty.hidden = !native.available;
+openFolderEmpty.addEventListener("click", () => {
+  void native.library.addProject().then(async id => {
+    if (!id) return;
+    report(""); // a folder refused before this one
+    expandedProjects.add(id); // the library lists its files
+    window.dispatchEvent(new Event("mdviewer:library-changed"));
+    await openPanel("library", true);
+  }).catch((error: unknown) => { report(errorText(error)); });
+});
 function resizeText(delta: number): void {
   if (pdfShown()) { void pdfView?.view.then(view => view.zoomBy(delta), () => undefined); return; }
   textSize = Math.min(26, Math.max(13, textSize + delta));
@@ -1642,17 +1653,20 @@ async function printOrExport(): Promise<void> {
   }
   await app?.exportPrint();
 }
-registerCommand({ id: "export.pdf", title: "Print or export PDF…", keys: ["Mod+P"],
+registerCommand({ id: "export.pdf", title: "Print…", keys: ["Mod+P"],
   enabled: () => !changingMode && !nativeSaveBusy && !!(app ? app.store.active : docs.reader.active), run: printOrExport });
 
-for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", "Follow Windows theme"]] as const) {
+/** The shell runs in a browser tab: words and commands about Windows do not belong there. */
+const inBrowser = native.recovery?.browser === true;
+for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", inBrowser ? "Follow the system theme" : "Follow Windows theme"]] as const) {
   registerCommand({ id: `view.theme.${choice}`, title, run: () => setTheme(choice) });
 }
 const themeChecked = (choice: string) => (): boolean =>
   choice === "system" ? settings.followSystemTheme : !settings.followSystemTheme && settings.screenTheme === choice;
 
 let pinnedOnTop = false;
-if (native.available) {
+// A browser page has no window of its own to keep on top.
+if (native.available && !inBrowser) {
   registerCommand({ id: "view.pinOnTop", title: "Keep on top of other windows", run: async () => {
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
