@@ -1,0 +1,10 @@
+[
+  { "question": "How do I protect my salad greens from being eaten?", "note": "garden/slugs.md" },
+  { "question": "Why did our website go down at the weekend?", "note": "software/outage-review.md" },
+  { "question": "A colleague seems exhausted and overworked", "note": "work/burnout-conversation.md" },
+  { "question": "What should you do when your dinghy tips over?", "note": "sailing-club/capsize-drill.md" },
+  { "question": "I've shut myself outside the house. Who can let me in?", "note": "household/spare-keys.md" },
+  { "question": "Why did the batch refuse to puff up?", "note": "bakery/flat-bread-problem.md" },
+  { "question": "How long should the meat sauce simmer?", "note": "household/ricetta-ragu.md" },
+  { "question": "What are we bringing to grandma?", "note": "household/lista-bunica.md" }
+]
