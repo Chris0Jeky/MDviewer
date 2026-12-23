@@ -114,7 +114,9 @@ function button(label: string | SVGSVGElement, title: string, className = "pdf-b
 /** Mount a PDF into `host`. Resolves once the document is open (or the password prompt shows). */
 export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView> {
   const root = el("div", "pdf-view");
-  host.replaceChildren(root);
+  // A superseded mount can run after the newer one (two `import("../pdf")` calls do not always
+  // resolve in order): it must leave what is on screen alone.
+  if (!options.signal?.aborted) host.replaceChildren(root);
   let view: PdfView | null = null;
   let destroyed = false;
 
