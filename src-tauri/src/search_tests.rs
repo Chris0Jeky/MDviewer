@@ -480,6 +480,98 @@ fn stopping_keeps_what_is_committed_and_removes_nothing() {
     assert_eq!(world.sync(), BATCH);
 }
 
+/// A first index shows documents before every folder has been walked (#414), and ends the same.
+#[test]
+fn a_first_index_shows_something_before_the_walk_ends() {
+    let build = || {
+        let world = World::new();
+        for at in 0..400u64 {
+            // Ten in the pinned folder itself, the rest in folders below it.
+            let folder = if at < 10 {
+                ".".into()
+            } else {
+                (at / 10).to_string()
+            };
+            let text = format!("# Document {at}\n\nword{at}");
+            world.write(&format!("{folder}/{at}.md"), text, at);
+        }
+        // A newer copy stands for the document, although the older one is met first.
+        world.write("old copy.md", "# Twice\n\ntwice", 500);
+        world.write("20/new copy.md", "# Twice\n\ntwice", 501);
+        world
+    };
+    let state = |world: &World| {
+        let root = world.root();
+        let hits = newest(&world.db, false, 1_000, None, |_| Some(true)).unwrap();
+        let hits: Vec<_> = hits
+            .into_iter()
+            .map(|hit| {
+                let path = hit.path.strip_prefix(&root).unwrap().to_path_buf();
+                (path, hit.title, hit.changed)
+            })
+            .collect();
+        (hits, world.find("twice"), world.find("word7"))
+    };
+    let mut whole = build();
+    assert_eq!(whole.sync(), 402);
+    assert_eq!(whole.find("twice"), ["new copy.md"]);
+    let nothing = HashMap::new;
+    for (look, early) in [(Duration::ZERO, true), (Duration::from_secs(600), false)] {
+        let mut world = build();
+        let seen = RefCell::new(Vec::new());
+        let control = Control {
+            stop: &NO_STOP,
+            progress: &|done, total| seen.borrow_mut().push((done, total)),
+            pause: &|| {},
+        };
+        let root = world.root();
+        // A pinned folder inside a pinned folder is read once.
+        let roots = [root.clone(), root.join("20")];
+        let changed = sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap();
+        assert_eq!(changed, 402);
+        let seen = seen.borrow().clone();
+        // No time at all: only the pinned folders' own files were met, 11 in each.
+        assert_eq!(seen.contains(&(22, 0)), early, "{seen:?}");
+        assert!(seen.contains(&(0, 402)) && seen.ends_with(&[(402, 402)]));
+        assert_eq!(state(&world), state(&whole));
+        assert!(is_tidy(&world.db).unwrap());
+        // Later walks look at nothing twice.
+        let again = sync_within(&mut world.db, &roots, &control, &nothing, look);
+        assert_eq!(again.unwrap(), 0);
+    }
+}
+
+/// The app is closed after the first documents were shown and before the walk ended.
+#[test]
+fn a_first_index_cut_short_ends_the_same_later() {
+    let mut world = World::new();
+    // The list was turned on before the folder held anything.
+    assert_eq!(world.sync(), 0);
+    world.write("a.md", "# Same\n\nokapi", 1);
+    world.write("gone.md", "# Gone\n\nzanzibar", 2);
+    world.write("sub/b.md", "# Same\n\nokapi", 3);
+    let (roots, nothing) = ([world.root()], HashMap::new);
+    let stop = AtomicBool::new(false);
+    let control = Control {
+        stop: &stop,
+        progress: &|done, _| stop.store(done > 0, Ordering::Release),
+        pause: &|| {},
+    };
+    let look = Duration::ZERO;
+    sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap();
+    assert_eq!(world.find("okapi"), ["a.md"], "shown before the walk");
+    assert_eq!(world.find("zanzibar"), ["gone.md"]);
+    // Stopped from the start: nothing is read and nothing forgotten.
+    sync_within(&mut world.db, &roots, &free(&stop), &nothing, look).unwrap();
+    assert_eq!(world.find("okapi"), ["a.md"]);
+    fs::remove_file(world.root().join("gone.md")).unwrap();
+    assert_eq!(world.sync(), 2);
+    assert_eq!(world.find("okapi"), ["b.md"], "the newer copy stands");
+    assert!(world.find("zanzibar").is_empty());
+    assert!(!world.file_holds("zanzibar") && !world.file_holds("gone.md"));
+    assert_eq!(world.sync(), 0);
+}
+
 #[test]
 fn reads_odd_files_and_stores_no_document_text() {
     let mut world = World::new();
@@ -697,66 +789,6 @@ fn a_folder_left_out_takes_no_place_among_the_best() {
     let hits = search(Some(&kept));
     assert_eq!(hits.len(), 10);
     assert!(hits.iter().all(|path| path.starts_with(&kept[0])));
-}
-
-/// Run by hand on real folders; prints numbers only. `MDV_ROOTS` is a `;` list of folders,
-/// `MDV_DB` the index file, `MDV_ASK` an optional JSON array of `{q}`, `MDV_OUT` its answers.
-#[test]
-#[ignore = "measures the reader's own folders"]
-fn measure_real_folders() {
-    let var = |name: &str| std::env::var(name).ok();
-    let roots: Vec<PathBuf> = var("MDV_ROOTS")
-        .expect("MDV_ROOTS")
-        .split(';')
-        .map(PathBuf::from)
-        .collect();
-    let file = PathBuf::from(var("MDV_DB").expect("MDV_DB"));
-    let mut db = open(&file).unwrap();
-    let start = Instant::now();
-    let control = Control {
-        stop: &NO_STOP,
-        progress: &|done, total| {
-            if done % 2_000 == 0 {
-                eprintln!("{done}/{total} {:?}", start.elapsed());
-            }
-        },
-        pause: &|| {},
-    };
-    let changed = sync(&mut db, &roots, &control).unwrap();
-    eprintln!(
-        "sync: {changed} files, {} documents, {:?}",
-        count(&db).unwrap(),
-        start.elapsed()
-    );
-    let Some(ask) = var("MDV_ASK") else { return };
-    let ask: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(ask).unwrap()).unwrap();
-    let start = Instant::now();
-    let reader = open_reader(&file).unwrap();
-    eprintln!("open reader: {:?}", start.elapsed());
-    for round in ["cold", "warm"] {
-        let (mut times, mut answers) = (Vec::new(), Vec::new());
-        for question in &ask {
-            let start = Instant::now();
-            let query = Query::parse(question["q"].as_str().unwrap());
-            let hits = find(&reader, &query, 20, None).unwrap();
-            times.push(start.elapsed());
-            answers.push(hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>());
-        }
-        let first = times[0];
-        times.sort();
-        eprintln!(
-            "{round}: first {first:?}, median {:?}, 95% {:?}, slowest {:?}",
-            times[times.len() / 2],
-            times[times.len() * 95 / 100],
-            times[times.len() - 1]
-        );
-        if let Some(out) = var("MDV_OUT") {
-            fs::write(out, serde_json::to_vec(&answers).unwrap()).unwrap();
-        }
-    }
-    let start = Instant::now();
-    let list = newest(&reader, true, 200, None, |_| Some(true)).unwrap();
-    eprintln!("newest {} reports: {:?}", list.len(), start.elapsed());
 }
 
 /// Issue #414: the words of an edited or deleted document must not stay in `index.db` until some

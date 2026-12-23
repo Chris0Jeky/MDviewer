@@ -37,6 +37,12 @@ const MAX_TEXT: u64 = 2_000_000;
 const MAX_HASHED: u64 = 32 * 1024 * 1024;
 /// Files committed together, and how often the caller may pause the work.
 const BATCH: usize = 50;
+/// A first index looks this long for something to show before it walks every folder (`glimpse`).
+const GLIMPSE: Duration = Duration::from_secs(2);
+/// ... and reads this many of the files it met.
+const GLIMPSED: usize = 200;
+/// Stands in `state.roots` while the index holds only those; no folder has this name.
+const PROVISIONAL: &str = "?";
 /// Folders that hold copies, dependencies, build output or archives. Compared in lower case and
 /// only below a pinned folder, so pinning one of these on purpose still works.
 #[rustfmt::skip]
@@ -711,7 +717,13 @@ fn found(path: PathBuf, metadata: &fs::Metadata, repo: Option<Arc<Repo>>) -> Fou
 
 /// Visit every Markdown file below `root`. Returns the places that could not be read: what the
 /// index knows below them is kept, so an unplugged drive never empties the list.
-fn walk(root: &Path, control: &Control, visit: &mut dyn FnMut(Found)) -> Vec<PathBuf> {
+/// `enough` is asked after each folder and may end the walk early.
+fn walk(
+    root: &Path,
+    control: &Control,
+    enough: &dyn Fn() -> bool,
+    visit: &mut dyn FnMut(Found),
+) -> Vec<PathBuf> {
     let mut unread = Vec::new();
     let mut stack: Vec<(PathBuf, Option<Arc<Repo>>)> = vec![(root.to_path_buf(), None)];
     let mut dirs = 0usize;
@@ -757,6 +769,9 @@ fn walk(root: &Path, control: &Control, visit: &mut dyn FnMut(Found)) -> Vec<Pat
             {
                 visit(found(entry.path(), &metadata, repo.clone()));
             }
+        }
+        if enough() {
+            break;
         }
     }
     unread
@@ -856,11 +871,26 @@ pub fn sync_opened(
     control: &Control,
     opened: &dyn Fn() -> HashMap<String, u64>,
 ) -> Result<usize> {
+    sync_within(db, roots, control, opened, GLIMPSE)
+}
+
+fn sync_within(
+    db: &mut Connection,
+    roots: &[PathBuf],
+    control: &Control,
+    opened: &dyn Fn() -> HashMap<String, u64>,
+    look: Duration,
+) -> Result<usize> {
     let started = now_ms() as i64;
     let mut opened = Opened::new(opened);
+    glimpse(db, roots, control, &mut opened, look)?;
+    // What `glimpse` read, now or in a run that ended before its walk did, is read again: which of
+    // several copies stands for a document follows from the order they are read in.
+    let mut glimpsed: bool =
+        db.query_row("SELECT roots=? FROM state", [PROVISIONAL], |row| row.get(0))?;
     let mut known: HashMap<String, Known> = db
-        .prepare("SELECT key, id, size, modified, twin FROM files")?
-        .query_map([], |row| {
+        .prepare("SELECT key, id, size, modified, twin FROM files WHERE NOT ?")?
+        .query_map([glimpsed], |row| {
             let known = Known {
                 id: row.get(1)?,
                 size: row.get(2)?,
@@ -875,7 +905,7 @@ pub fn sync_opened(
     let mut added = HashSet::new();
     let mut unread: Vec<String> = Vec::new();
     for root in roots {
-        let missed = walk(root, control, &mut |file| {
+        let missed = walk(root, control, &|| false, &mut |file| {
             let key = seen_key(&file.path);
             // Overlapping pinned folders reach one file twice.
             let new = match known.get_mut(&key) {
@@ -903,10 +933,13 @@ pub fn sync_opened(
     let unpinned = before
         .lines()
         .any(|root| !pinned.iter().any(|now| now == root));
-    db.execute(
-        "UPDATE state SET roots=?1, leftover=(leftover OR ?2)",
-        params![pinned.join("\n"), unpinned],
-    )?;
+    let pinned = pinned.join("\n");
+    if !glimpsed {
+        db.execute(
+            "UPDATE state SET roots=?1, leftover=(leftover OR ?2)",
+            params![pinned, unpinned],
+        )?;
+    }
     let gone: Vec<i64> = known
         .iter()
         .filter(|(key, file)| {
@@ -937,19 +970,14 @@ pub fn sync_opened(
         if control.stopped() {
             return Ok(0);
         }
-        // Read outside the transaction: a slow disk must not hold the write lock.
-        let pages: Vec<_> = batch
-            .iter()
-            .filter_map(|f| Some((f, read(&f.path)?)))
-            .collect();
-        opened.refresh();
-        let tx = write(db)?;
-        for (file, page) in &pages {
-            store(&tx, file, page, &opened)?;
-        }
-        tx.commit()?;
+        // Replaced in one step, so the list is never empty in between.
+        let replace = std::mem::take(&mut glimpsed).then_some(pinned.as_str());
+        store_batch(db, batch, &mut opened, replace)?;
         (control.progress)(((n + 1) * BATCH).min(total), total);
         (control.pause)();
+    }
+    if glimpsed {
+        store_batch(db, &[], &mut opened, Some(&pinned))?;
     }
     // What went before this walk and is nowhere now is not a rename any more.
     db.execute("DELETE FROM gone WHERE at<?", [started])?;
@@ -963,6 +991,93 @@ pub fn sync_opened(
     let _ = checkpoint(db);
     db.execute_batch("PRAGMA shrink_memory")?;
     Ok(total + gone.len())
+}
+
+/// The first index only: walking every folder can take minutes (five for 66,000 folders on a busy
+/// PC, #414), and until it ends nothing is known to be the newest. So look for a moment, share the
+/// time among the folders, and index the newest of what turned up. The first batch after the walk
+/// replaces them. Folders that are walked within the time are left to that walk.
+fn glimpse(
+    db: &mut Connection,
+    roots: &[PathBuf],
+    control: &Control,
+    opened: &mut Opened,
+    look: Duration,
+) -> Result<()> {
+    // Texts that just went are recognised by the walk when they come back (`gone`): not twice.
+    let known = "SELECT EXISTS(SELECT 1 FROM files) OR EXISTS(SELECT 1 FROM gone)";
+    if db.query_row(known, [], |row| row.get(0))? {
+        return Ok(());
+    }
+    let start = Instant::now();
+    let mut files: HashMap<String, Found> = HashMap::new();
+    let cut = std::cell::Cell::new(false);
+    let brief = Control {
+        stop: control.stop,
+        progress: &|_, _| {},
+        pause: &|| {},
+    };
+    for (n, root) in (1u32..).zip(roots) {
+        let until = look * n / roots.len() as u32;
+        // Asked after each folder, so every pinned folder gives at least its own files.
+        let enough = || {
+            let late = start.elapsed() >= until;
+            cut.set(cut.get() || late);
+            late
+        };
+        walk(root, &brief, &enough, &mut |file| {
+            files.entry(seen_key(&file.path)).or_insert(file);
+        });
+    }
+    if !cut.get() || control.stopped() {
+        return Ok(());
+    }
+    let mut files: Vec<Found> = files.into_values().collect();
+    files.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
+    files.truncate(GLIMPSED);
+    stamp_versions(files.iter_mut(), global_cache(), STAGED_BUDGET);
+    // First, so that no early file can ever be taken for a settled one.
+    db.execute("UPDATE state SET roots=?", [PROVISIONAL])?;
+    let mut done = 0;
+    for batch in files.chunks(BATCH) {
+        if control.stopped() {
+            break;
+        }
+        store_batch(db, batch, opened, None)?;
+        done += batch.len();
+        // How many there are in all is not known yet.
+        (control.progress)(done, 0);
+        (control.pause)();
+    }
+    Ok(())
+}
+
+/// Read a batch of files and index them in one transaction. With `replace`, the pinned folders,
+/// they take the place of all that is there: what `glimpse` read.
+fn store_batch(
+    db: &mut Connection,
+    batch: &[Found],
+    opened: &mut Opened,
+    replace: Option<&str>,
+) -> Result<()> {
+    // Read outside the transaction: a slow disk must not hold the write lock.
+    let pages: Vec<_> = batch
+        .iter()
+        .filter_map(|f| Some((f, read(&f.path)?)))
+        .collect();
+    opened.refresh();
+    let tx = write(db)?;
+    if let Some(pinned) = replace {
+        untidy(&tx)?;
+        tx.execute_batch(
+            "DELETE FROM files; DELETE FROM docs; INSERT INTO words(words) VALUES('delete-all');",
+        )?;
+        tx.execute("UPDATE state SET roots=?", [pinned])?;
+    }
+    for (file, page) in &pages {
+        store(&tx, file, page, opened)?;
+    }
+    tx.commit()
 }
 
 /// Write the log into the file, so what was removed is gone from both.
