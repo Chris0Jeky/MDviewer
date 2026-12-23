@@ -85,3 +85,21 @@ test("tablet toolbar keeps full-width controls without sideways scroll", async (
   await expect(page.getByRole("button", { name: "Print / Save as PDF", exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("toolbar-768.png") });
 });
+
+test("laptop toolbar keeps its actions on one row, whatever the file is called", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, DOC, "quarterly-results-and-appendix-final-version.md");
+  expect(await waitForPagination(page)).toBeGreaterThan(0);
+  for (const width of [1180, 1239, 1240, 1280, 1366, 1440, 1560]) {
+    await page.setViewportSize({ width, height: 800 });
+    const row = await page.locator(".workspace-actions").evaluate((el) => {
+      const boxes = [...el.querySelectorAll("button, select")].map((item) => item.getBoundingClientRect());
+      const middles = boxes.map((box) => box.top + box.height / 2);
+      return { spread: Math.max(...middles) - Math.min(...middles), right: Math.max(...boxes.map((box) => box.right)) };
+    });
+    expect(row.spread, `one row at ${width}`).toBeLessThanOrEqual(3);
+    expect(row.right, `nothing past the edge at ${width}`).toBeLessThanOrEqual(width);
+  }
+  // Without its visible label the picker still has its name.
+  await expect(page.getByRole("combobox", { name: "Active document" })).toBeVisible();
+});

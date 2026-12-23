@@ -80,6 +80,21 @@
 .canvas-overlay-anchor { position: sticky; top: 0; height: 0; z-index: 40; pointer-events: none; }
 .canvas-overlay-anchor > .paginating-overlay { bottom: auto; height: var(--canvas-viewport-height, 100vh); }
 
+/* On a laptop the actions keep one row: with a document open, Print dropped alone onto a second one.
+   The view buttons and the picker keep their names for a screen reader; "Screen" stays in sight,
+   because Light, Dark and Sepia read as a setting of the document without it. A long file name gives
+   way first. */
+@media (min-width: 1180px) and (max-width: 1560px) {
+  body > #app .workspace-actions { flex-wrap: nowrap; gap: 10px; }
+  body > #app .workspace-actions > * { flex-shrink: 0; }
+  body > #app .workspace-actions > :is([aria-label="Document"], [aria-label="View"]) .toolbar-label { display: none; }
+  body > #app .workspace-actions > [aria-label="Document"],
+  body > #app .workspace-actions .toolbar-field { flex: 0 1 auto; min-width: 0; }
+  body > #app .workspace-actions .doc-switcher { width: 100%; min-width: 72px; }
+}
+@media (min-width: 1180px) and (max-width: 1239px) {
+  body > #app .workspace-actions .toolbar-label { display: none; }
+}
 @media (max-width: 1100px) {
   .workspace-actions { gap: 10px; padding: 12px 16px; }
   .workspace-actions > .toolbar-spacer { display: none; }
