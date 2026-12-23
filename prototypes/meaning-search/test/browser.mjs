@@ -184,6 +184,35 @@ async function madeUp(browser) {
   // A page may not call anywhere else, even if it tried.
   assert.equal(await page.evaluate(() => fetch("https://example.com/").then(() => "sent", () => "blocked")), "blocked");
 
+  // Pause holds, Resume carries on, Stop keeps what was read; deleting the model mid-read is quiet.
+  const read = () => page.locator("#read-progress").evaluate((p) => p.value);
+  const startReading = async () => {
+    await page.reload();
+    await page.locator("#made-up").click();
+    await page.waitForFunction(() => document.querySelector("#read-progress").value >= 3);
+  };
+  await startReading();
+  await page.locator("#pause").click();
+  await page.waitForTimeout(1500);
+  const held = await read();
+  await page.waitForTimeout(1500);
+  assert.equal(await read(), held, "nothing is read while paused");
+  assert.ok(held < 60, "paused before the end");
+  await page.locator("#pause").click();
+  await page.waitForFunction((was) => document.querySelector("#read-progress").value > was, held);
+  await page.locator("#stop").click();
+  await page.locator("#reading-heading", { hasText: "Stopped" }).waitFor();
+  assert.match(await page.locator("#cost").textContent(), /Left out/);
+  console.log(`pause held at ${held} of 60; stopped at ${await read()} of 60`);
+  await startReading();
+  await page.locator("#delete").click();
+  await page.locator("#model-status", { hasText: "deleted" }).waitFor();
+  assert.equal(await page.locator("#read-status").textContent(), "");
+  const without = await read();
+  await page.locator("#get").click(); // download (here: copy) again, and the reading carries on by itself
+  await waitRead(page);
+  console.log(`model deleted at ${without} of 60, fetched again, reading finished`);
+
   // A damaged copy in storage is refused, and the "kept" button does not download it again.
   await page.evaluate(async () => (await caches.open("meaning-search-model")).put("/local-models/bekko/tokenizer.json", new Response("junk")));
   await page.reload();
@@ -235,7 +264,7 @@ async function realFolder(browser) {
   console.log((await costs(page)).join("\n"));
   for (const question of ["where do we keep the release notes", "a problem with the delivery"]) console.log(`after reading, a question answered in ${await ask(page, question)} ms`);
   const outside = requests.filter((url) => !url.startsWith(`${base}/`) && !url.startsWith("data:"));
-  console.log(`requests to anywhere but 127.0.0.1: ${outside.length}; reached the network detector: ${escaped.length}; page errors: ${problems.length}`);
+  console.log(`requests to anywhere but 127.0.0.1: ${outside.length}; reached the network detector (the browser's own services): ${[...new Set(escaped)].join(", ") || "none"}; page errors: ${problems.length}`);
   await context.close();
   server.close();
 }

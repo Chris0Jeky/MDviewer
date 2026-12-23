@@ -104,6 +104,7 @@ async function getModel(mayDownload) {
 }
 
 async function deleteModel() {
+  model = "absent"; // first, so that reading stops quietly and carries on once the model is back
   stopWorker();
   await caches.delete(CACHE_NAME);
   setModel("absent", "The model is deleted from this browser.");
