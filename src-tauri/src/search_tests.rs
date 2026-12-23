@@ -1389,6 +1389,38 @@ fn a_removed_name_does_not_stay_with_a_copy_that_cannot_be_read() {
     assert_eq!(world.sync_roots(&roots), 0);
 }
 
+/// A document left without words is found again by the first copy of it that can be read: the same
+/// file moved, or a copy on another drive that comes back, not only the one it is listed at.
+#[test]
+fn any_copy_that_can_be_read_gives_the_words_back() {
+    for moved in [true, false] {
+        let mut world = World::new();
+        let text = "# Same\n\ntulip";
+        let first = world.write("here/a.md", text, 3);
+        world.write("drive/b.md", text, 2);
+        world.write("other/c.md", text, 1);
+        let roots = ["here", "drive", "other"].map(|name| world.root().join(name));
+        world.sync_roots(&roots);
+        let away = ["away", "gone"].map(|name| world.root().join(name));
+        fs::rename(&roots[1], &away[0]).unwrap();
+        fs::rename(&roots[2], &away[1]).unwrap();
+        let now = if moved {
+            fs::rename(first, world.root().join("here/moved.md")).unwrap();
+            "moved.md"
+        } else {
+            fs::remove_file(first).unwrap();
+            world.sync_roots(&roots);
+            assert!(world.find("tulip ").is_empty());
+            fs::rename(&away[1], &roots[2]).unwrap();
+            "c.md"
+        };
+        world.sync_roots(&roots);
+        assert_eq!(world.find("tulip "), [now]);
+        assert_eq!(world.newest(false), [now]);
+        assert_eq!(world.sync_roots(&roots), 0);
+    }
+}
+
 /// Of several copies left, one that can be read stands for the document, so it stays findable.
 #[test]
 fn a_copy_that_can_be_read_stands_before_one_that_cannot() {
