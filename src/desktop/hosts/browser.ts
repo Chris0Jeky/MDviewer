@@ -102,6 +102,14 @@ async function queryOnly(handle: Handle): Promise<boolean> {
   try { return await handle.queryPermission({ mode: "read" }) === "granted"; } catch { return false; }
 }
 
+/** The token of an open document bound to this very file (`isSameEntry`), if any; a file without a handle has no identity. */
+async function boundTo(handle: Handle): Promise<string | null> {
+  for (const [token, binding] of bindings) {
+    try { if (await binding.handle.isSameEntry(handle)) return token; } catch { /* no identity: not the same */ }
+  }
+  return null;
+}
+
 /**
  * Read one handle as a fresh bound document. `request` may prompt for permission (a picker,
  * drop, link or library click); `query` only checks an already granted permission and fails
@@ -147,9 +155,10 @@ async function readOneWithCharge(handle: Handle, prompt: "request" | "query", li
     throw new Error("Decoded text exceeds the 25 MB limit. Open fewer or smaller files.");
   }
   const token = newToken();
+  const bound = await boundTo(handle); // before this file's own binding exists
   bindings.set(token, { handle, size: read.size, textBytes: decodedBytes, modified: read.modified, digest: read.digest, encoding, eol, generation: 0 });
   return {
-    document: { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol },
+    document: { name: handle.name, text, bytes: read.size, token, path: handle.name, dir: "", encoding, eol, ...(bound ? { bound } : {}) },
     chargedBytes: Math.max(read.size, decodedBytes),
   };
 }

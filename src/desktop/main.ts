@@ -12,7 +12,7 @@ import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
-import { PdfTabs, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
+import { PdfTabs, type PdfTab, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
 import type { PdfSession, PdfView } from "../pdf";
 import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
@@ -672,30 +672,55 @@ async function openNativePdfs(documents: OpenBatch["documents"], showLast: boole
   pendingPdfOpens += 1;
   try { await addNativePdfs(documents, showLast, request); } finally { pendingPdfOpens -= 1; }
 }
+const releasePdfToken = (token: string): void => { void native.releasePdf(token).catch(() => undefined); };
+
+/**
+ * A PDF that is already open keeps its one tab (FILE_LIFECYCLE.md): a tab with unsaved page changes
+ * keeps them, a clean one with the same bytes is shown as it is, and a clean one whose file changed
+ * on disk takes the new bytes in its place. The new token is released unless it now owns the tab.
+ */
 async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolean, request: number): Promise<void> {
   const problems: string[] = [];
-  let opened = false;
+  let shown: string | null = null;
+  let reshow = false;
   for (const doc of documents) {
     if (!doc.token) { problems.push(`${doc.name}: this PDF is not linked to its file.`); continue; }
-    if (pdfs.tabs.length >= MAX_PDF_TABS) {
+    const path = doc.path && doc.dir ? doc.path : "";
+    const open = pdfs.byPath(path);
+    if (open?.dirty) { shown = open.id; releasePdfToken(doc.token); continue; }
+    if (!open && pdfs.tabs.length >= MAX_PDF_TABS) {
       problems.push(`${doc.name}: Close a PDF first — at most ${MAX_PDF_TABS} PDFs can be open.`);
-      void native.releasePdf(doc.token).catch(() => undefined);
+      releasePdfToken(doc.token);
       continue;
     }
+    let replaced: PdfTab | undefined;
     try {
-      const problem = pdfs.add(doc.name, await native.readPdf(doc.token), doc.token);
-      if (problem) { problems.push(`${doc.name}: ${problem}`); void native.releasePdf(doc.token); } else opened = true;
+      const bytes = await native.readPdf(doc.token);
+      // The tab may have changed or closed while the bytes were read: decide now.
+      const result = pdfs.reopen(doc.name, bytes, doc.token, path);
+      if ("problem" in result) { problems.push(`${doc.name}: ${result.problem}`); releasePdfToken(doc.token); continue; }
+      shown = result.tab.id;
+      if (result.kept) { releasePdfToken(doc.token); continue; }
+      replaced = result.replaced;
     } catch (error) {
       problems.push(`${doc.name}: ${errorText(error) === "changed" ? "the file changed after it was chosen. Open it again." : errorText(error)}`);
-      void native.releasePdf(doc.token);
+      releasePdfToken(doc.token);
     }
+    if (!replaced) continue;
+    // The old bytes' view, session and capability go; a shown one is mounted again on the new bytes.
+    // Outside the try: a failure here must not release the token the tab now holds.
+    if (replaced.token) releasePdfToken(replaced.token);
+    if (pdfView?.id === replaced.id) { closePdfView(true); reshow ||= pdfShown(); }
+    pdfSessions.get(replaced.id)?.dispose();
+    pdfSessions.delete(replaced.id);
   }
   if (problems.length) report(problems.join(" "));
-  if (!opened) return;
+  if (!shown) return;
   // Reading bytes takes time: only the newest open may still take the view.
   if (app && showLast) report("The PDF opened in a tab. Return to the reading view to see it.");
-  if (showLast && request === generation && !app && !changingMode) { pdfs.activeId = pdfs.lastAdded; focusPdf(); void render(); }
-  else { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale read adds its tab without taking the active mark
+  if (showLast && request === generation && !app && !changingMode) { pdfs.activeId = shown; focusPdf(); void render(); }
+  else if (reshow) void render();
+  else { pdfs.activeId ??= shown; syncDocuments(); } // a stale read adds its tab without taking the active mark
 }
 
 function commitBatch(batch: OpenBatch, request: number, retainedErrors: readonly string[] = []): string[] {

@@ -297,16 +297,19 @@ export class DesktopDocuments {
 
   /**
    * The open document bound to exactly this file; the active one if several are (Save As over an open file).
-   * Only a host that reports a folder knows which file it is: a browser file carries its name alone.
+   * A host that reports a folder names a file by its path; the browser host, whose file carries a name
+   * alone, says `bound` when the handle is the same entry as an open document's (a file without one has no identity).
    */
   private openAt(file: IncomingDocument): { id: string; token: string } | null {
-    if (!file.path || !file.dir) return null;
+    const named = !!file.path && !!file.dir;
+    if (!named && !file.bound) return null;
     const app = this.workspace;
     const open = app
       ? app.store.openDocs.map(doc => ({ id: doc.id, binding: this.baselines.get(doc.id)?.binding }))
       : this.reader.documents;
     const activeId = app ? app.store.activeId : this.reader.activeId;
-    const same = open.filter(doc => doc.binding?.path === file.path && doc.binding?.token !== this.leaving);
+    const same = open.filter(doc => doc.binding && doc.binding.token !== this.leaving
+      && (doc.binding.token === file.bound || (named && doc.binding.path === file.path)));
     const found = same.find(doc => doc.id === activeId) ?? same[0];
     return found?.binding ? { id: found.id, token: found.binding.token } : null;
   }
@@ -321,7 +324,8 @@ export class DesktopDocuments {
     const reopened = new Set<string>();
     for (const doc of batch) {
       const open = this.openAt(doc);
-      const token = open?.token ?? (doc.dir ? documents.find(other => other.path === doc.path)?.token : null);
+      const twin = doc.dir ? documents.find(other => other.path === doc.path) : documents.find(other => !!doc.bound && other.token === doc.bound);
+      const token = open?.token ?? twin?.token;
       if (!token) { documents.push(doc); continue; }
       if (open) reopened.add(open.token);
       if (doc.token && doc.token !== token) this.onRelease(doc.token);
