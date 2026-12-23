@@ -146,8 +146,9 @@ which preserves render ownership and the existing no-save controls.
 
 One `AbortController` per raster export, owned by `App.exportPdf` and passed as
 `FallbackPdfOptions.signal`. A rejected promise is never taken for "stopped": the export settles only
-after everything that can read the render host has, so `withRenderLock` is not released early and no late
-callback can touch a replacement host.
+after the renderer has, and by then nothing may still read the render host, so `withRenderLock` is not
+released early and no late callback can touch a replacement host. For the `onclone` callback that rests on
+the rule below, not on waiting for it.
 
 | Phase | Behavior on cancel |
 | --- | --- |
@@ -175,13 +176,12 @@ Print / Save as PDF. The watchdog stops at the save handoff.
 **The renderer does not wait for `onclone`.** From html2canvas-pro 2.6.8, its font, image and callback
 waits reject at the signal even while the work behind them is still pending. The export can then settle and
 hand on the lease, so every await in the adapter's `onclone` callback must end at the signal by itself: a
-callback left waiting would read the source sheet after the lease was gone
-(`tests/raster-styles-ready.test.ts`). `tests/e2e/export-cancel.spec.ts` parks the clone's font set at each
-wait and proves a cancel ends both without the stall being released.
+callback left waiting would read the source sheet after the lease was gone.
+`tests/raster-styles-ready.test.ts` proves that for its font wait. `tests/e2e/export-cancel.spec.ts` parks the
+clone's font set at each wait and proves that the export ends on cancel without the stall being released.
 
 **Known limitation.** A JavaScript timer cannot preempt a synchronous main-thread section: a long layout or
-paint step finishes before a cancel is seen, and Cancel stays at `cancel-requested` with the lease held until
-it yields. Render preparation is not interruptible either. Print remains the fallback. A hard bound would need
+paint step finishes before a click on Cancel is even handled, and the lease is held until then. Render preparation is not interruptible either. Print remains the fallback. A hard bound would need
 renderer isolation (a worker or a separate document), which is not designed here.
 
 ## Historical diagnosis and required acceptance

@@ -8,8 +8,9 @@ import { readRasterPdf } from "../helpers/rasterPdf";
  * in Chromium; the only simulated part is the stall itself.
  *
  * A clone font set that never settles is waited on twice: by the renderer, then by the adapter's
- * onclone callback. Both waits end at the signal (the renderer's since html2canvas-pro 2.6.8), so a
- * cancel finishes without the stall ever being released. That the render lease is held for as long
+ * onclone callback. The renderer stops waiting for either at the signal (since html2canvas-pro 2.6.8),
+ * so a cancel finishes without the stall ever being released. That the callback itself ends too is
+ * proven in tests/raster-styles-ready.test.ts. That the render lease is held for as long
  * as a renderer has not settled is proven with a controlled renderer in
  * tests/app-export-lifetime.test.ts and tests/export-download.test.ts.
  */

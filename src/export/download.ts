@@ -25,8 +25,8 @@ export interface FallbackPdfOptions {
   /**
    * Cooperative cancellation (#201). Checked before each page, before PDF assembly and before
    * the save handoff, and passed to the renderer. Once the save is handed off it is ignored.
-   * Aborting never makes the call settle early: it returns when every reader of `host` has
-   * settled, so the caller may keep its lease until then. `signal.reason` is what it throws.
+   * After an abort the call settles once the renderer has and nothing reads `host` any more, so
+   * the caller keeps its lease until then. `signal.reason` is what it throws.
    */
   signal?: AbortSignal;
   /** Called once per rasterized page with the 1-based page and the total. */
