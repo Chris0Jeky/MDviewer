@@ -102,6 +102,11 @@ export function mountBanner(root: HTMLElement): BannerController {
     dismissBtn,
   );
 
+  // The empty page starts below the warning, whose height depends on the file name and the width.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => root.style.setProperty("--warning-height", `${warningBanner.offsetHeight}px`)).observe(warningBanner);
+  }
+
   // A quiet, non-alerting line with actions (never printed: it is not in #paged-output).
   const offerBar = el("div", { class: "canvas-offer", attrs: { role: "status", hidden: "" } });
 

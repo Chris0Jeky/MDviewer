@@ -549,7 +549,7 @@
 
 /* A warning (a skipped file) lies over the top of the pane: the title starts below it. */
 #app > #workspace > #canvas:has(> .canvas-notices > #warning-banner:not([hidden])) > #empty-state {
-  padding-top: 60px;
+  padding-top: calc(var(--warning-height, 60px) + 16px); /* 16px: the warning's own top */
 }
 
 #app > #workspace > #canvas > #empty-state .empty-card {

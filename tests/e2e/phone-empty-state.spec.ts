@@ -63,10 +63,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 320, height: 640 
     await page.setViewportSize(viewport);
     await page.goto("/");
     await expect(page.locator("#empty-state")).toBeVisible();
-    await page.setInputFiles("#file-input", { name: "photo.png", mimeType: "image/png", buffer: Buffer.from("x") });
+    await page.setInputFiles("#file-input", { name: "Screenshot of the greenhouse plan 2026-12-23 142501.png", mimeType: "image/png", buffer: Buffer.from("x") });
     const warning = page.locator("#warning-banner");
     await expect(warning).toBeVisible();
-    const box = (await warning.boundingBox())!;
-    expect((await page.locator("#empty-state .empty-title").boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+    await expect.poll(async () => {
+      const box = (await warning.boundingBox())!;
+      return (await page.locator("#empty-state .empty-title").boundingBox())!.y - (box.y + box.height);
+    }).toBeGreaterThanOrEqual(8);
   });
 }
