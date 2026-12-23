@@ -8,6 +8,8 @@ export interface OpenBatch {
     token?: string | null; path?: string; dir?: string;
     encoding?: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be";
     eol?: "lf" | "crlf" | "cr" | "mixed" | "none";
+    /** Browser host: the token of an open document bound to this very file; the shell shows that tab and releases this one. */
+    bound?: string;
     /** `"pdf"`: `text` is empty, the token is a PDF token and the bytes come from `readPdf`. */
     kind?: "pdf";
   }>;
