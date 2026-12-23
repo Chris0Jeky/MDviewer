@@ -16,7 +16,7 @@ code, tables or pictures in half when they fit on a page. Your documents stay on
   them back at the next start. This is on by default; turn it off under **More**. It is a safety
   net, so keep saving. Changes to a PDF are not covered.
 - **Tabs, a library and your last session.** Recent files, pinned files and project folders are one
-  click away, and the files you had open come back.
+  click away, and the files you had open come back. Opening a file twice shows its tab.
 - **One search for all your notes.** The Documents panel (`Ctrl+Shift+F`) lists the Markdown in your
   project folders, newest first, and searches all of it. It is off until you turn it on.
 - **More kinds of files.** JSON, YAML, TOML, CSV, logs, notebooks, source code and more open as
