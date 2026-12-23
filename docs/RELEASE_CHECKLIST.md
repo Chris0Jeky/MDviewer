@@ -86,8 +86,8 @@ else { 'NOT_QA_ACCOUNT: stop; this is not the QA account' }
 
 - [ ] Tag the merge commit `vX.Y.Z` and push the tag.
 - [ ] Create the GitHub release from `docs/RELEASE_NOTES_vX.Y.md` (remove the draft banner). Attach the
-      installer, the portable ZIP and the SHA-256 list. Attach only files that passed the
-      [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte.
+      installer and the SHA-256 list, and the portable ZIP only if that exact ZIP was unpacked, run and
+      hashed. Attach only files that passed the [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte.
 - [ ] Web: the merge to `main` starts the live deploy (`deploy.yml` runs on every push to `main`). Approve it if `production` still has a required reviewer, confirm the run is green and
       uploaded (not skipped as superseded), then smoke the live URL (`docs/DEPLOYMENT.md`).
 - [ ] After release: in `CHANGELOG.md`, change `[X.Y.Z] — unreleased` to the release date; update the
