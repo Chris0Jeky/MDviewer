@@ -11,7 +11,8 @@ Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
 > owner-state rule: the native smoke below does not say which account runs it, and the QA-account
 > guard tests and the QA app-data reset are missing. Build, check and install 1.0 from
 > [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) with `X.Y.Z` = `1.0.0` and 0.2.0 as the previous
-> release. If the two lists disagree, the template wins.
+> release. If the two lists disagree, the template wins. What still blocks 1.0:
+> [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md).
 
 ## 1. Before building
 
@@ -74,17 +75,15 @@ Run from the repository root unless a step says `src-tauri`.
 - [ ] `SOURCE.txt` next to the installed app names the merge commit.
 - [ ] Open an invented `.md`, a data file and a PDF; Edit, Save and Save As; Export PDF; print.
 - [ ] Uninstall removes the app and its file association, and leaves user documents alone.
-- [ ] SmartScreen shows the unknown-publisher prompt for the unsigned installer. Expected until the
-      signing decision in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
+- [ ] SmartScreen shows the unknown-publisher prompt for the unsigned installer. Expected: 1.0 ships
+      unsigned (owner decision 2026-12-20, [#169](https://github.com/Chris0Jeky/MDviewer/issues/169)).
 
 ## 5. Release (owner only)
 
 - [ ] Tag the merge commit `v1.0.0` and push the tag.
 - [ ] Create the GitHub release from `docs/RELEASE_NOTES_v1.0.md` (remove the draft banner). Attach
       the installer, the portable ZIP and the SHA-256 list.
-- [ ] Web: deploying 1.0 to the live site is a separate, manual `deploy.yml` dispatch. **AI-9**
-      (harden the `production` environment before the first automated deploy) is still open in
-      `ACTION_ITEMS.md`.
+- [ ] Web: nothing to do. Every merge to `main` deploys the web app (owner decision 2026-12-20).
 - [ ] After release: in `CHANGELOG.md`, change `[1.0.0] — unreleased` to the release date; update
       the `ACTION_ITEMS.md` snapshot and `ORCHESTRATOR.md`.
 

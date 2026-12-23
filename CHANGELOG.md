@@ -9,7 +9,7 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 ## [1.0.0] — unreleased
 
-Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `7e63cbc`.
+Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `1c555ee`.
 Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
 
 ### Page-safe PDFs (the core)
@@ -34,6 +34,11 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   CSS [#103, #145, #153].
 - Both PDF paths work offline once the app's assets are cached, and refuse cleanly when required
   CSS or fonts are missing [#114, #178].
+- Equations wider than the page or a table cell are fitted to it, and a numbered equation keeps its
+  label clear [#425, #430, #433]. A shrunk code block inside a quote stays whole [#435].
+- Print keeps the colours of code, which used to come out black. Download PDF has no grey frame around
+  the page and no gap inside callout titles [#458, #481].
+- Long documents lay out faster: a 1 MB one takes about half the time [#436, #438].
 
 ### Rendering
 
@@ -67,6 +72,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 - The companion shell also runs in Chromium browsers (`desktop.html`): open and Save over the File
   System Access API, follow open files, granted folders, and a Library and session kept across
   reloads (handles and names only, never content) [#323, #355, #357, #359, #402].
+- Unsaved text is offered again after a reload, a crash or a closed browser. The copies stay in this
+  browser, expire 7 days after the tab closes, and can be turned off and deleted [#464, #467].
 
 ### Windows app (preview)
 
@@ -85,6 +92,11 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   [#226, #231, #331, #394].
 - Open files follow changes on disk, with a non-modal bar when you have unsaved edits; busy
   append-only logs are tail-read [#233, #311, #330, #332, #396].
+- **Unsaved text survives a crash**: copies of unsaved Markdown are kept on this PC and offered back at the
+  next start. On by default; turning it off deletes them, and the uninstaller asks about leftover ones
+  [#446, #453, #462].
+- Opening a file that is already open shows its tab, PDFs included, with the newest version when it has no
+  unsaved changes [#479, #482, #483]. In a Chromium browser text files do the same [#483]. A click on a tab right after typing is no longer lost [#482].
 - Reopen the last session's files on launch (paths only; can be turned off) [#241, #336].
 - Relative links between Markdown files, `@path` imports, local images next to a document, and
   Back/Forward (`Alt+Left/Right`) [#239, #283, #377].
@@ -96,11 +108,13 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   search across them. Off until turned on; the index holds no copy of the document text [#413].
   Edited and deleted documents leave the index promptly, the newest copy of a document in several
   clones is the one listed, the list rechecks while it stays open, and an unpinned folder drops
-  out at once [#420].
+  out at once [#420]. The first index of a large folder no longer crawls on a busy PC, and its progress
+  stays in view [#471, #476].
 - **Read PDFs** in their own tab: pages drawn on demand, text selection, Find, outline,
   thumbnails, zoom and password prompts. PDF scripts and launch actions never run [#322, #344, #392].
 - **PDF pages**: reorder, rotate, delete, duplicate, insert blank pages, images or pages from other
-  PDFs, extract, undo/redo and **Save a copy** [#356].
+  PDFs, extract, undo/redo and **Save a copy** [#356]. Zoomed out, they work on the page you asked for
+  [#478]. Closed and hidden PDFs give their memory back [#475].
 - Start-up paints in the theme colour, the native window follows the screen theme, and switching
   back to a tab takes about 50 ms [#294, #297, #391].
 - Writing space is larger by default, and editor controls appear only once the workspace is ready
@@ -157,8 +171,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 - Node 24 is the supported floor (Node 20 dropped) [#64, #159]. CI covers typecheck, lint, unit
   tests, the production build, Chromium e2e with the no-cutoff test, Firefox authoring, the
   browser host, and a Windows build with a native smoke of the real executable.
-- `npm start` builds and serves the app locally; deploys are a manual, reviewed promotion of a
-  tested build [#116, #117, #126].
+- `npm start` builds and serves the app locally; every merge to `main` tests and deploys the web app
+  [#116, #117, #126, #445].
 - Many dependency updates through Dependabot, each qualified against the PDF tests.
 - The native clippy gate passes on Linux as well as Windows [#418]. The agent safety hooks
   validate their input, redact failure details and scope their exceptions more tightly
