@@ -114,8 +114,8 @@ What it showed, worst first:
 
 - **On a busy PC the pauses took far longer than the work.** Fixed. The indexer slept up to 1.5 s
   before every 50 files, whatever they had taken. The whole first index with other work keeping the
-  processor busy, before and after: 1,000 files 32 s and 2.5 s; 10,000 files 394 s and 48 s. For
-  50,000 files it is now 241 s.
+  processor busy, before and after: 1,000 files 32 s and 2.5 s; 10,000 files 394 s and 48 s; 50,000
+  files 804 s and 241 s. The newest file could be found after 18 s in the last of them, now 1.7 s.
 - **Looking up the folder of every match cost more than ranking the matches.** Fixed: the best are
   ranked first and only their folders are looked up. The slower way remains while a folder that was
   just unpinned is still in the index. At 50,000 files a search for three words took 82 ms before and
