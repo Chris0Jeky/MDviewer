@@ -37,6 +37,10 @@ const MAX_TEXT: u64 = 2_000_000;
 const MAX_HASHED: u64 = 32 * 1024 * 1024;
 /// Files committed together, and how often the caller may pause the work.
 const BATCH: usize = 50;
+/// A first index looks this long for something to show before it walks every folder (`glimpse`).
+const GLIMPSE: Duration = Duration::from_secs(2);
+/// ... and reads this many of the files it met.
+const GLIMPSED: usize = 200;
 /// Folders that hold copies, dependencies, build output or archives. Compared in lower case and
 /// only below a pinned folder, so pinning one of these on purpose still works.
 #[rustfmt::skip]
@@ -856,8 +860,19 @@ pub fn sync_opened(
     control: &Control,
     opened: &dyn Fn() -> HashMap<String, u64>,
 ) -> Result<usize> {
+    sync_within(db, roots, control, opened, GLIMPSE)
+}
+
+fn sync_within(
+    db: &mut Connection,
+    roots: &[PathBuf],
+    control: &Control,
+    opened: &dyn Fn() -> HashMap<String, u64>,
+    look: Duration,
+) -> Result<usize> {
     let started = now_ms() as i64;
     let mut opened = Opened::new(opened);
+    let early = glimpse(db, roots, control, &mut opened, look)?;
     let mut known: HashMap<String, Known> = db
         .prepare("SELECT key, id, size, modified, twin FROM files")?
         .query_map([], |row| {
@@ -937,17 +952,7 @@ pub fn sync_opened(
         if control.stopped() {
             return Ok(0);
         }
-        // Read outside the transaction: a slow disk must not hold the write lock.
-        let pages: Vec<_> = batch
-            .iter()
-            .filter_map(|f| Some((f, read(&f.path)?)))
-            .collect();
-        opened.refresh();
-        let tx = write(db)?;
-        for (file, page) in &pages {
-            store(&tx, file, page, &opened)?;
-        }
-        tx.commit()?;
+        store_batch(db, batch, &mut opened)?;
         (control.progress)(((n + 1) * BATCH).min(total), total);
         (control.pause)();
     }
@@ -962,7 +967,80 @@ pub fn sync_opened(
     // A reader may hold the log open; the next run truncates it then.
     let _ = checkpoint(db);
     db.execute_batch("PRAGMA shrink_memory")?;
-    Ok(total + gone.len())
+    Ok(early + total + gone.len())
+}
+
+/// The first index only: walking every folder can take minutes (66,000 folders on a busy PC took
+/// five, #414), and until it ends nothing is known to be the newest. So look for a moment, share
+/// the time among the folders, and index the newest of what turned up; the walk then finds these
+/// unchanged. Folders that are walked within the time are left to that walk. Returns how many
+/// files were indexed.
+fn glimpse(
+    db: &mut Connection,
+    roots: &[PathBuf],
+    control: &Control,
+    opened: &mut Opened,
+    look: Duration,
+) -> Result<usize> {
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM files)", [], |row| row.get(0))? {
+        return Ok(0);
+    }
+    let start = Instant::now();
+    let mut files: HashMap<String, Found> = HashMap::new();
+    let mut all = true;
+    for (n, root) in (1u32..).zip(roots) {
+        let until = look * n / roots.len() as u32;
+        let enough = AtomicBool::new(false);
+        let check = || {
+            if control.stopped() || start.elapsed() >= until {
+                enough.store(true, Ordering::Release);
+            }
+        };
+        let brief = Control {
+            stop: &enough,
+            progress: &|_, _| {},
+            pause: &check,
+        };
+        walk(root, &brief, &mut |file| {
+            files.insert(seen_key(&file.path), file);
+            check();
+        });
+        all &= !enough.load(Ordering::Acquire);
+    }
+    if all || control.stopped() {
+        return Ok(0);
+    }
+    let mut files: Vec<Found> = files.into_values().collect();
+    files.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
+    files.truncate(GLIMPSED);
+    stamp_versions(files.iter_mut(), global_cache(), STAGED_BUDGET);
+    let mut done = 0;
+    for batch in files.chunks(BATCH) {
+        if control.stopped() {
+            break;
+        }
+        store_batch(db, batch, opened)?;
+        done += batch.len();
+        // How many there are in all is not known yet.
+        (control.progress)(done, 0);
+        (control.pause)();
+    }
+    Ok(done)
+}
+
+/// Read a batch of files and index them in one transaction.
+fn store_batch(db: &mut Connection, batch: &[Found], opened: &mut Opened) -> Result<()> {
+    // Read outside the transaction: a slow disk must not hold the write lock.
+    let pages: Vec<_> = batch
+        .iter()
+        .filter_map(|f| Some((f, read(&f.path)?)))
+        .collect();
+    opened.refresh();
+    let tx = write(db)?;
+    for (file, page) in &pages {
+        store(&tx, file, page, opened)?;
+    }
+    tx.commit()
 }
 
 /// Write the log into the file, so what was removed is gone from both.

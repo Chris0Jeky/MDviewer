@@ -480,6 +480,65 @@ fn stopping_keeps_what_is_committed_and_removes_nothing() {
     assert_eq!(world.sync(), BATCH);
 }
 
+/// A first index shows documents before every folder has been walked (#414), and ends the same.
+#[test]
+fn a_first_index_shows_something_before_the_walk_ends() {
+    let build = || {
+        let world = World::new();
+        for n in 0..40u64 {
+            for m in 0..10u64 {
+                let at = n * 10 + m;
+                let text = format!("# Document {at}\n\nword{at}");
+                world.write(&format!("{n}/{at}.md"), text, at);
+            }
+        }
+        world
+    };
+    let mut whole = build();
+    assert_eq!(whole.sync(), 400);
+    for (look, early) in [(Duration::ZERO, true), (Duration::from_secs(600), false)] {
+        let mut world = build();
+        let seen = RefCell::new(Vec::new());
+        let control = Control {
+            stop: &NO_STOP,
+            progress: &|done, total| seen.borrow_mut().push((done, total)),
+            pause: &|| {},
+        };
+        let (roots, nothing) = ([world.root()], HashMap::new);
+        let changed = sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap();
+        assert_eq!(changed, 400, "each file is read once");
+        let seen = seen.borrow().clone();
+        // One folder of ten was met before the time was up.
+        assert_eq!(seen.contains(&(10, 0)), early, "{seen:?}");
+        let rest = if early { 390 } else { 400 };
+        assert!(
+            seen.contains(&(0, rest)) && seen.ends_with(&[(rest, rest)]),
+            "{seen:?}"
+        );
+        assert_eq!(count(&world.db).unwrap(), 400);
+        assert_eq!(world.newest(false), whole.newest(false));
+        // Later walks look at nothing twice.
+        assert_eq!(
+            sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap(),
+            0
+        );
+    }
+    // Stopped at once: nothing was read.
+    let mut world = build();
+    let stop = AtomicBool::new(true);
+    let roots = [world.root()];
+    let nothing = HashMap::new;
+    let changed = sync_within(
+        &mut world.db,
+        &roots,
+        &free(&stop),
+        &nothing,
+        Duration::ZERO,
+    );
+    assert_eq!(changed.unwrap(), 0);
+    assert_eq!(count(&world.db).unwrap(), 0);
+}
+
 #[test]
 fn reads_odd_files_and_stores_no_document_text() {
     let mut world = World::new();

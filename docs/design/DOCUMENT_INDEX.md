@@ -27,8 +27,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    before each batch of 50 files for as long as it worked since the last pause, at most 1.5 s. So on
    a PC that is always busy the index takes about twice as long, and is still complete.
 3. **Only changed files are read.** A file is read when its size or modification time differs from
-   the index. Newest files are read first, so a first run is useful within seconds. After that, OS change
-   notices keep the index current; the folders are walked again when a project is pinned or unpinned,
+   the index. Newest files are read first. What is newest is known only once every folder was walked, so a
+   first index first looks around for 2 seconds and indexes the newest 200 files it met, then walks. After
+   that, OS change notices keep the index current; the folders are walked again when a project is pinned or unpinned,
    when the panel is shown more than ten minutes after the last walk or after the OS reported lost
    notices, and every ten minutes while the panel stays on screen. Windows does not report every
    lost notice (its notice buffer can overflow without a signal), so the walk on time is what catches up.
