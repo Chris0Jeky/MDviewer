@@ -159,6 +159,25 @@ Rule 1 holds: before the panel is opened the app uses 26 MB and 0.2 to 0.4 s of 
 same with no folder and with 50,000 files. Start-up time was not measured: in that Sandbox WebView2
 itself took 5 to 60 s to start, whatever the folder.
 
+**Real folders.** Measured on 2026-12-23 with `measure_real_folders` on the owner's project folders, read only: 33,300
+Markdown files (266 MB, 17,800 different documents) in 66,000 folders, about one file in ten there. The engine without the window, on the PC above while other work kept it 40 to 100% busy. The three runs
+met different loads, so compare the size of the times, not the exact numbers.
+
+| | Before | After (`glimpse`) |
+|---|---|---|
+| First documents can be listed after | 312 s and 356 s | 6.5 s |
+| Every folder walked after | 312 s and 356 s | 91 s |
+| Full index after | 1,120 s and 714 s | 201 s |
+| Check with nothing changed | 163 s and 74 s | 40 s |
+| Peak memory of the engine | 38 MB | 39 MB |
+| `index.db` | 81 MB | 81 MB |
+| Search, one word: median, worst of 200 | 6 to 14 ms, 167 ms | 6 ms, 29 ms |
+| Search, a whole question: median, worst of 65 | 46 to 80 ms, 2.5 s | 30 ms, 249 ms |
+
+What the invented files had not shown: **walking the folders takes longer than reading the documents**, and
+nothing was listed until it ended. A first index now shows the newest 200 of what it meets in two seconds and
+goes on. The other times differ because of the load, not because of that change.
+
 ## Why full text
 
 Measured on 2026-12-19 on about 26,500 real documents (250 MB), and for quality on a 6,600-document

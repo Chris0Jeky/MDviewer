@@ -970,11 +970,11 @@ fn sync_within(
     Ok(early + total + gone.len())
 }
 
-/// The first index only: walking every folder can take minutes (66,000 folders on a busy PC took
-/// five, #414), and until it ends nothing is known to be the newest. So look for a moment, share
-/// the time among the folders, and index the newest of what turned up; the walk then finds these
-/// unchanged. Folders that are walked within the time are left to that walk. Returns how many
-/// files were indexed.
+/// The first index only: walking every folder can take minutes (five for 66,000 folders on a busy
+/// PC, #414), and until it ends nothing is known to be the newest. So look for a moment, share the
+/// time among the folders, and index the newest of what turned up; the walk then finds these
+/// unchanged. Folders that are walked within the time are left to that walk. Returns how many files
+/// were indexed.
 fn glimpse(
     db: &mut Connection,
     roots: &[PathBuf],
