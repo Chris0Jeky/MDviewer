@@ -989,6 +989,24 @@ mod tests {
         shelf.expect(&[moved[0], moved[1], ("c/read-3.md", "changed")]);
     }
 
+    /// With the time the index itself notes for a walk, not the shelf's: an unread text moved over
+    /// a read one, keeping its older date, is not taken for the text that was read there.
+    #[test]
+    fn a_look_before_the_last_walk_does_not_count_for_a_text_moved_there_since() {
+        let mut shelf = Shelf::new();
+        let now = crate::library::now_ms() / 1_000;
+        shelf.write("c/plan.md", "# Plan", now - 3_000);
+        shelf.write("c/draft.md", "# Draft", now - 2_500);
+        shelf.open("c/plan.md", now - 2_000);
+        let walk = |shelf: &mut Shelf| shelf.walk_until(&AtomicBool::new(false), &|| {});
+        walk(&mut shelf);
+        shelf.expect(&[("c/draft.md", "new"), ("c/plan.md", "")]);
+        shelf.remove("c/plan.md");
+        shelf.rename("c/draft.md", "c/plan.md");
+        walk(&mut shelf);
+        shelf.expect(&[("c/plan.md", "changed")]);
+    }
+
     /// A move that also dates the file anew does not make the text newer.
     #[test]
     fn a_new_date_with_a_new_name_is_not_a_change() {

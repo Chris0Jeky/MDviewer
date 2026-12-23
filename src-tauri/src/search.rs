@@ -151,14 +151,17 @@ fn migrate(db: &mut Connection) -> Result<()> {
     }
     if [PREFIX_HASHED, READ_BY_PATH].contains(&version) {
         // Removed paths may be in the file since before `rewrite` existed. When a path got its text
-        // was not noted: at the latest of the times known, so an older look does not count for it.
+        // was not noted: at the latest of the times known, so an older look does not count for it,
+        // and for the same reason the last walk counts as now. A file dated ahead got it by now.
         tx.execute_batch(
             "ALTER TABLE docs ADD COLUMN read INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE files ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
              UPDATE files SET since=max(modified, (SELECT changed FROM docs WHERE id=doc));
-             ALTER TABLE state ADD COLUMN walked INTEGER NOT NULL DEFAULT 0;
-             UPDATE state SET leftover=1;",
+             ALTER TABLE state ADD COLUMN walked INTEGER NOT NULL DEFAULT 0;",
         )?;
+        let now = now_ms() as i64;
+        tx.execute("UPDATE files SET since=min(since, ?)", [now])?;
+        tx.execute("UPDATE state SET leftover=1, walked=?", [now])?;
         tx.execute_batch(GONE)?;
         tx.pragma_update(None, "user_version", SCHEMA)?;
     }
@@ -982,7 +985,7 @@ pub fn tidy(db: &mut Connection, control: &Control) -> Result<bool> {
     let anew = done(merge(db, control))? && !control.stopped() && rewrite(db)?;
     // Until the log is written into the file and emptied, it still holds the removed words: a
     // search holding a snapshot leaves the index untidy, and the next tidy tries again (merging
-    // a merged index costs next to nothing). Also after a failure: on a full disk the log of the
+    // a merged index costs next to nothing, writing the file anew does not). Also after a failure: on a full disk the log of the
     // attempt would go on filling it.
     if checkpoint(db) && anew {
         done(db.execute("UPDATE state SET leftover=0", []))?;
@@ -1313,9 +1316,9 @@ fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<
     // A clock that runs ahead must not pin a document to the top of the list.
     let written = file.modified.min(now_ms() as i64);
     let key = seen_key(&file.path);
-    let before: Option<(i64, i64, i64)> = db
-        .prepare_cached("SELECT doc, modified, since FROM files WHERE key=?")?
-        .query_row([&key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+    let before: Option<(i64, i64)> = db
+        .prepare_cached("SELECT doc, since FROM files WHERE key=?")?
+        .query_row([&key], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let known: Option<(i64, bool, String)> = db
         .prepare_cached("SELECT id, report, key FROM docs WHERE hash=?")?
@@ -1341,7 +1344,7 @@ fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<
     }
     // An edit of a text that was read, here or before it came here, is a change, not new.
     let mut read = 0;
-    if let Some((old, _, from)) = replaced {
+    if let Some((old, from)) = replaced {
         leave(db, old, &key, from, Some(since), opened)?;
         let old: i64 = db
             .prepare_cached("SELECT read FROM docs WHERE id=?")?
@@ -1353,9 +1356,13 @@ fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<
         Some((doc, report, stands)) => {
             db.prepare_cached("UPDATE docs SET changed=min(changed, ?2) WHERE id=?1")?
                 .execute([doc, written])?;
-            // Of several copies, one named or filed as a report stands for the document. One that
-            // stands for it and could not be read then (`settle`) gives its words now.
-            let owed = stands == key && before.is_some_and(|(_, at, _)| at == READ_AGAIN);
+            // Of several copies, one named or filed as a report stands for the document. If the one
+            // that stands could not be read (`settle`), the first that can gives its words now.
+            let owed = db
+                .prepare_cached("SELECT modified=?2 FROM files WHERE key=?1")?
+                .query_row(params![stands, READ_AGAIN], |row| row.get(0))
+                .optional()?
+                .unwrap_or(false);
             if owed || (!report && is_report(&file.path)) {
                 untidy(db)?;
                 describe(db, doc, &file.path, Some(page))?;
@@ -1401,16 +1408,16 @@ fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<
 }
 
 /// Let the file at `path` stand for the document: its name and folder are listed and searched.
-/// Without a page (the file could not be read) it is listed without words, because those there are
-/// name the file that stood for it before, and the next walk that reaches the file reads it.
+/// Without a page (no copy could be read) it is listed without words, because those there are name
+/// the file that stood for it before, and the next walk that reaches any copy reads it.
 fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Result<()> {
     db.prepare_cached("UPDATE docs SET key=?2, report=?3 WHERE id=?1")?
         .execute(params![doc, seen_key(path), is_report(path)])?;
     db.prepare_cached("DELETE FROM words WHERE rowid=?")?
         .execute([doc])?;
     let Some(page) = page else {
-        db.prepare_cached("UPDATE files SET modified=?2 WHERE key=?1")?
-            .execute(params![seen_key(path), READ_AGAIN])?;
+        db.prepare_cached("UPDATE files SET modified=?2 WHERE doc=?1")?
+            .execute([doc, READ_AGAIN])?;
         return Ok(());
     };
     let name = path.file_stem().unwrap_or_default().to_string_lossy();

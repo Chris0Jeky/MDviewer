@@ -1307,6 +1307,7 @@ fn as_version(db: &Connection, version: i64) {
 /// The panel may ask before the indexer has opened an index of the version before.
 #[test]
 fn whoever_opens_an_index_of_the_version_before_first_brings_it_up_to_date() {
+    let start = now_ms() as i64;
     for panel_first in [true, false] {
         let mut world = World::new();
         let file = world.dir.path().join("index.db");
@@ -1331,8 +1332,27 @@ fn whoever_opens_an_index_of_the_version_before_first_brings_it_up_to_date() {
             let hit = &newest(db, false, 5, None, |_| Some(true)).unwrap()[0];
             assert_eq!(hit.since, hit.changed);
             assert!(!hit.read);
+            // No walk has noted yet what each path holds: a look before now counts for no text
+            // that comes to a path from here on.
+            let walked: i64 = db
+                .query_row("SELECT walked FROM state", [], |row| row.get(0))
+                .unwrap();
+            assert!(walked >= start);
         }
     }
+}
+
+/// A file dated next year was not given its text next year: it can be read now.
+#[test]
+fn a_file_dated_ahead_can_be_read_after_the_update() {
+    let mut world = World::new();
+    let ahead = now_ms() / 1_000 + 1_000_000;
+    world.write("ahead.md", "# Ahead", ahead);
+    world.sync();
+    as_version(&world.db, READ_BY_PATH);
+    world.db = open(&world.dir.path().join("index.db")).unwrap();
+    let hit = &newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0];
+    assert!(hit.since <= now_ms());
 }
 
 #[test]
@@ -1444,6 +1464,38 @@ fn a_removed_name_does_not_stay_with_a_copy_that_cannot_be_read() {
         assert_eq!(world.find(word), ["plain.md"], "{word}");
     }
     assert_eq!(world.sync_roots(&roots), 0);
+}
+
+/// A document left without words is found again by the first copy of it that can be read: the same
+/// file moved, or a copy on another drive that comes back, not only the one it is listed at.
+#[test]
+fn any_copy_that_can_be_read_gives_the_words_back() {
+    for moved in [true, false] {
+        let mut world = World::new();
+        let text = "# Same\n\ntulip";
+        let first = world.write("here/a.md", text, 3);
+        world.write("drive/b.md", text, 2);
+        world.write("other/c.md", text, 1);
+        let roots = ["here", "drive", "other"].map(|name| world.root().join(name));
+        world.sync_roots(&roots);
+        let away = ["away", "gone"].map(|name| world.root().join(name));
+        fs::rename(&roots[1], &away[0]).unwrap();
+        fs::rename(&roots[2], &away[1]).unwrap();
+        let now = if moved {
+            fs::rename(first, world.root().join("here/moved.md")).unwrap();
+            "moved.md"
+        } else {
+            fs::remove_file(first).unwrap();
+            world.sync_roots(&roots);
+            assert!(world.find("tulip ").is_empty());
+            fs::rename(&away[1], &roots[2]).unwrap();
+            "c.md"
+        };
+        world.sync_roots(&roots);
+        assert_eq!(world.find("tulip "), [now]);
+        assert_eq!(world.newest(false), [now]);
+        assert_eq!(world.sync_roots(&roots), 0);
+    }
 }
 
 /// Of several copies left, one that can be read stands for the document, so it stays findable.

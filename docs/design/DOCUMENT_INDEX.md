@@ -212,15 +212,18 @@ changed file, because it writes a segment per commit.
   says so.
 - When a document's file is removed while none of its other copies can be read (on a drive that is not
   plugged in, or locked), the document stays listed at one of them but is not found by search until a
-  walk has read that copy again.
+  walk has read any copy of it, a new one included.
 - Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
   document changed; past that, only a change of the file's size does.
 - A rename or a move is recognised by the text, of files the index had seen. A document renamed before
   MDviewer first indexed it, or renamed and edited before it looks again, is marked **New**. So are
   one that comes back after a full walk has ended without it, and an empty file.
-- Opening a path counts for the text it held then, as far as that can be known. When it is not
-  certain, the document is marked **Changed** or **New**, although it may have been read. One case errs
-  the other way: a file moved over another one, keeping its own older date, counts as read if that
-  name was opened after the last full walk and before the move.
+- Opening a path counts for the text it held then, as far as that can be known. When MDviewer knows it
+  is not certain, the document is marked **Changed** or **New**, although it may have been read.
+- A text that was never opened can show as read when its name held more than one text between two looks
+  at the folder, or when it was moved to a name that was opened before, keeping its older date. For
+  example: `report.md` is renamed, another program writes a new `report.md`, you open that one, and it
+  is renamed too before the panel looks again. The first text then counts as the one you read.
 - An index from before version 4 did not note when a path got its text. Files that were given a newer
-  date after they were read, with the same text, are marked **Changed** once after the update.
+  date after they were read, with the same text, are marked **Changed** once after the update. So is a
+  document that was edited and then read before the first look after it.
