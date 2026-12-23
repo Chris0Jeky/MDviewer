@@ -34,6 +34,22 @@ describe("PdfTabs and the native PDF signature boundary", () => {
     expect(other.tabs).toHaveLength(0);
   });
 
+  it("a copy with the name and bytes of an open tab is that tab, with its unsaved changes; any other is added", () => {
+    const tabs = new PdfTabs();
+    const first = tabs.addCopy("a.pdf", header);
+    tabs.tabs[0]!.dirty = true;
+    expect(tabs.addCopy("a.pdf", header.slice())).toBe(first);
+    expect(tabs.tabs).toMatchObject([{ id: first, dirty: true }]);
+    expect(tabs.addCopy("b.pdf", header)).not.toBe(first);
+    expect(tabs.addCopy("a.pdf", new TextEncoder().encode("%PDF-1.7\nnewer\n"))).not.toBe(first);
+    expect(tabs.tabs.map(tab => tab.name)).toEqual(["a.pdf", "b.pdf", "a.pdf"]);
+    // Pages extracted here are not a file, whatever they are called.
+    tabs.tabs[1]!.made = true;
+    tabs.addCopy("b.pdf", header);
+    expect(tabs.tabs).toHaveLength(4);
+    expect(() => tabs.addCopy("c.pdf", new TextEncoder().encode("nope"))).toThrow("This file is not a PDF.");
+  });
+
   describe("a PDF whose file is already open", () => {
     const newer = new TextEncoder().encode("%PDF-1.7\nnewer\n");
     const open = () => {

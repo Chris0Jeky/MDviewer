@@ -55,7 +55,7 @@ const DOCUMENT_TYPES: PickerType[] = [
 ];
 /** PDFs (PDF_WORKBENCH.md, P1b): opened by handle, read on demand by `readPdf`, never decoded as text. */
 const MAX_PDF_BYTES = 200_000_000;
-const pdfBindings = new Map<string, { handle: Handle; size: number; modified: number }>();
+const pdfBindings = new Map<string, { handle: Handle; size: number; modified: number; fileKey: string }>();
 
 interface Binding {
   handle: Handle;
@@ -102,6 +102,21 @@ async function queryOnly(handle: Handle): Promise<boolean> {
   try { return await handle.queryPermission({ mode: "read" }) === "granted"; } catch { return false; }
 }
 
+/**
+ * Bind an opened PDF to a new token. `fileKey` is that of an open PDF of this very file
+ * (`isSameEntry`), or a new one. The map also yields entries added while it is walked and nothing
+ * waits between the walk and the `set`, so two opens at once agree on the key.
+ */
+async function bindPdf(handle: Handle, size: number, modified: number): Promise<{ token: string; fileKey: string }> {
+  const token = newToken();
+  let fileKey = token;
+  for (const binding of pdfBindings.values()) {
+    try { if (await binding.handle.isSameEntry(handle)) { fileKey = binding.fileKey; break; } } catch { /* no identity: not the same */ }
+  }
+  pdfBindings.set(token, { handle, size, modified, fileKey });
+  return { token, fileKey };
+}
+
 /** The token of an open document bound to this very file (`isSameEntry`), if any; a file without a handle has no identity. */
 async function boundTo(handle: Handle): Promise<string | null> {
   for (const [token, binding] of bindings) {
@@ -133,10 +148,9 @@ async function readOneWithCharge(handle: Handle, prompt: "request" | "query", li
     if (file.size > MAX_PDF_BYTES) throw new Error("PDFs larger than 200 MB cannot be opened.");
     const head = new Uint8Array(await file.slice(0, 1028).arrayBuffer());
     if (!hasPdfSignature(head)) throw new Error("This file is not a PDF.");
-    const token = newToken();
-    pdfBindings.set(token, { handle, size: file.size, modified: file.lastModified });
+    const { token, fileKey } = await bindPdf(handle, file.size, file.lastModified);
     return {
-      document: { name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf" },
+      document: { name: handle.name, text: "", bytes: file.size, token, path: handle.name, dir: "", encoding: "utf-8", eol: "none", kind: "pdf", fileKey },
       chargedBytes: 0,
     };
   }

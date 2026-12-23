@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, documentTabs, readFile, readyReader, writeFile } from "../desktop-e2e/helpers";
+import { linkedDocument, longDocument } from "../helpers/pdfCorpus";
 
 /**
  * Open and Save on the browser host (web parity W1). In Chromium the files are real
@@ -149,6 +150,41 @@ test.describe("Chromium: the file the user picked", () => {
     await expect(page.locator("#reader-document p")).toHaveText("Second.");
   });
 
+  test("picking a PDF that is already open shows its tab: no second tab, page changes kept, newer bytes taken", async ({ page }) => {
+    const pick = async (name: string): Promise<void> => {
+      await page.evaluate(name => { window.__pick = [name]; }, name);
+      await page.keyboard.press("Control+O");
+    };
+    const pages = page.locator("#reader-pdf .pdf-view .pdf-page");
+    await writeFile(page, "paper.pdf", Buffer.from(linkedDocument()));
+    await writeFile(page, "notes.md", Buffer.from("# Notes\n"));
+    await pick("paper.pdf");
+    await expect(pages).toHaveCount(2);
+    await openPicked(page, "notes.md", "Notes");
+    await pick("paper.pdf");
+    await expect(page.locator("#reader-pdf")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "paper.pdf" })).toHaveAttribute("aria-selected", "true");
+    await expect(documentTabs(page)).toHaveText(["notes.md", "paper.pdf"]);
+
+    // The file changed on disk and the tab has nothing unsaved: the same tab, the new pages.
+    await writeFile(page, "paper.pdf", Buffer.from(await longDocument(3, 2)));
+    await pick("paper.pdf");
+    await expect(pages).toHaveCount(3);
+    await expect(documentTabs(page)).toHaveText(["notes.md", "paper.pdf"]);
+
+    // With a page turned and not saved, the tab keeps it.
+    const view = page.locator("#reader-pdf .pdf-view");
+    await view.getByRole("button", { name: "Page thumbnails" }).click();
+    await view.locator(".pdf-thumb").first().click();
+    await view.getByRole("toolbar", { name: "Pages" }).getByRole("button", { name: "Rotate right" }).click();
+    await expect(pages.first()).toHaveCSS("width", "792px");
+    await openPicked(page, "notes.md", "Notes");
+    await pick("paper.pdf");
+    await expect(page.locator("#reader-pdf")).toBeVisible();
+    await expect(pages.first()).toHaveCSS("width", "792px");
+    await expect(documentTabs(page)).toHaveText(["notes.md", "paper.pdf, unsaved changes"]);
+  });
+
   test("a canceled picker opens nothing and reports nothing", async ({ page }) => {
     await page.keyboard.press("Control+O");
     await page.waitForTimeout(300); // nothing should happen; give it the chance to
@@ -169,5 +205,20 @@ test.describe("Firefox: no picker API, so a copy", () => {
     const download = page.waitForEvent("download");
     await page.keyboard.press("Control+s");
     expect((await download).suggestedFilename()).toBe("notes.md");
+  });
+
+  test("a PDF chosen again, the same name and bytes, shows its tab", async ({ page }) => {
+    const choose = async (name: string, bytes: Uint8Array): Promise<void> => {
+      const chooser = page.waitForEvent("filechooser");
+      await page.keyboard.press("Control+O");
+      await (await chooser).setFiles([{ name, mimeType: "application/pdf", buffer: Buffer.from(bytes) }]);
+    };
+    await choose("paper.pdf", linkedDocument());
+    await expect(page.locator("#reader-pdf .pdf-view .pdf-page")).toHaveCount(2);
+    await choose("other.pdf", await longDocument(3, 2));
+    await expect(page.locator("#reader-pdf .pdf-view .pdf-page")).toHaveCount(3);
+    await choose("paper.pdf", linkedDocument());
+    await expect(page.getByRole("tab", { name: "paper.pdf" })).toHaveAttribute("aria-selected", "true");
+    await expect(documentTabs(page)).toHaveText(["paper.pdf", "other.pdf"]);
   });
 });

@@ -685,7 +685,7 @@ async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolea
   let reshow = false;
   for (const doc of documents) {
     if (!doc.token) { problems.push(`${doc.name}: this PDF is not linked to its file.`); continue; }
-    const path = doc.path && doc.dir ? doc.path : "";
+    const path = doc.path && doc.dir ? doc.path : doc.fileKey ?? "";
     const open = pdfs.byPath(path);
     if (open?.dirty) { shown = open.id; releasePdfToken(doc.token); continue; }
     if (!open && pdfs.tabs.length >= MAX_PDF_TABS) {
@@ -753,16 +753,14 @@ async function readFiles(files: File[], retainedErrors: readonly string[] = []):
   const request = ++generation;
   const batch: OpenBatch = { documents: [], errors: [], canceled: false };
   let total = 0;
-  let openedPdf = false;
+  let openedPdf: string | null = null; // the PDF tab this import shows
   report("");
   for (const file of files.slice(0, 32)) {
     try {
       if (isPdfFile(file.name, file.type)) {
         if (app || changingMode) throw new Error("Return to the reading view to open a PDF.");
         if (file.size > MAX_PDF_BYTES) throw new Error("PDFs larger than 200 MB cannot be opened.");
-        const problem = pdfs.add(file.name, new Uint8Array(await file.arrayBuffer()));
-        if (problem) throw new Error(problem);
-        openedPdf = true;
+        openedPdf = pdfs.addCopy(file.name, new Uint8Array(await file.arrayBuffer()));
         continue;
       }
       if (!isMarkdownFile(file.name, file.type)) throw new Error("Only Markdown, PDF, data, text, HTML, source code, diff, XML, subtitle, notebook and config files are supported.");
@@ -783,13 +781,14 @@ async function readFiles(files: File[], retainedErrors: readonly string[] = []):
     }
   }
   if (files.length > 32) batch.errors.push({ name: "Extra files", message: "Open at most 32 files at once." });
+  if (openedPdf && !isPdfTab(openedPdf)) openedPdf = null; // closed while a later file was read
   // A batch of only PDFs shows the last one; Markdown in the same batch takes the view instead.
   // Only the newest import may take the view (a slow PDF read must not override a later choice).
-  const showPdfNow = openedPdf && !batch.documents.length && request === generation && !app && !changingMode;
-  if (showPdfNow) { pdfs.activeId = pdfs.lastAdded; focusPdf(); }
+  const showPdfNow = !!openedPdf && !batch.documents.length && request === generation && !app && !changingMode;
+  if (showPdfNow) { pdfs.activeId = openedPdf; focusPdf(); }
   commitBatch(batch, request, retainedErrors);
   if (showPdfNow) void render([...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)]);
-  else if (openedPdf) { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale import adds its tab without taking the active mark
+  else if (openedPdf) { pdfs.activeId ??= openedPdf; syncDocuments(); } // a stale import adds its tab without taking the active mark
 }
 
 async function open(): Promise<void> {

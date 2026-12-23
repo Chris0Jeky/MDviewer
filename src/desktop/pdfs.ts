@@ -11,7 +11,7 @@ export const MAX_PDF_TABS = 16;
 /** `token` is the host's PDF capability for a natively opened file (released on close). */
 export interface PdfTab {
   id: string; name: string; bytes: Uint8Array; token?: string; dirty?: boolean;
-  /** The file's path as the host reported it (display and identity only; never sent back). */
+  /** Which file this is: its path as the host reported it, or the browser host's `fileKey` (identity only; never sent back). */
   path?: string;
   /** Made here and never a file (Extract): unsaved even with every edit undone. */
   made?: boolean;
@@ -46,7 +46,7 @@ export class PdfTabs {
 
   get active(): PdfTab | undefined { return this.tabs.find(tab => tab.id === this.activeId); }
 
-  /** The first tab open on exactly this host path; made tabs and browser files have none. */
+  /** The first tab open on exactly this file; made tabs and files read without a host have no path. */
   byPath(path: string): PdfTab | undefined {
     return path ? this.tabs.find(tab => tab.path === path) : undefined;
   }
@@ -104,6 +104,19 @@ export class PdfTabs {
     const tab = this.tabs.find(candidate => candidate.id === this.lastAdded);
     if (problem || !tab) return { problem: problem ?? "This PDF was closed." };
     return { tab, kept: false, ...(open ? { replaced: open } : {}) };
+  }
+
+  /**
+   * Add a PDF the browser handed over with no link to its file (a plain file input, as in Firefox);
+   * returns its tab's id, or throws. Only its name and bytes can tell which file it is: with both the
+   * same as an open tab's, that tab is the one, with any unsaved page changes. Made tabs never match.
+   */
+  addCopy(name: string, bytes: Uint8Array): string {
+    const open = this.tabs.find(tab => !tab.made && tab.name === name && samePdfBytes(tab.bytes, bytes));
+    if (open) return open.id;
+    const problem = this.add(name, bytes);
+    if (problem) throw new Error(problem);
+    return this.lastAdded!;
   }
 
   /** Remove a tab; the active PDF moves to its neighbour. */
