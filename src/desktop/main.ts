@@ -12,7 +12,7 @@ import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
-import { PdfTabs, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
+import { PdfTabs, type PdfTab, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
 import type { PdfSession, PdfView } from "../pdf";
 import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
@@ -69,6 +69,8 @@ const pdfs = new PdfTabs();
 /** Edit sessions (open document, journal, view state) kept per PDF tab until the tab closes. */
 const pdfSessions = new Map<string, PdfSession>();
 let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController } | null = null;
+/** The PDF chunk, once a PDF view asked for it (never loaded just to close a tab). */
+let pdfModule: Promise<typeof import("../pdf")> | null = null;
 /** A PDF is shown when one is active and no reader document is. */
 const pdfShown = (): boolean => !app && !!pdfs.active && !docs.reader.activeId;
 const isPdfTab = (id: string): boolean => pdfs.tabs.some(tab => tab.id === id);
@@ -460,6 +462,7 @@ function rememberReaderPosition(): void {
  */
 function render(importErrors: readonly string[] = [], patch = false): Promise<void> {
   if (pdfShown()) { ++renderGeneration; syncDocuments(); showPdf(); return Promise.resolve(); }
+  if (!pdfHost.hidden) suspendPdfLater(); // only on leaving: a live redraw must not restart the wait
   pdfHost.hidden = true;
   scroll.hidden = false;
   const patching = patch && !!docs.reader.active && renderedReaderId === docs.reader.active.id;
@@ -585,25 +588,37 @@ function focusPdf(): void {
   docs.reader.activeId = null;
 }
 
+/** A hidden PDF view gives its page bitmaps back after this long (PDF_WORKBENCH.md, "Weight"). */
+const PDF_SUSPEND_MS = 10_000;
+let suspendTimer = 0;
+function suspendPdfLater(): void {
+  window.clearTimeout(suspendTimer);
+  suspendTimer = window.setTimeout(() => {
+    void pdfView?.view.then(view => view.suspend(), () => undefined);
+  }, PDF_SUSPEND_MS);
+}
+
 /** Show the active PDF tab, mounting its view (and loading the PDF chunk) when needed. */
 function showPdf(): void {
+  window.clearTimeout(suspendTimer);
   const tab = pdfs.active;
   if (!tab) return;
   scroll.hidden = true;
   pdfHost.hidden = false;
-  if (pdfView?.id === tab.id) { void pdfView.view.then(view => view.showOutline(), () => undefined); return; }
+  if (pdfView?.id === tab.id) { void pdfView.view.then(view => { view.showOutline(); view.resume(); }, () => undefined); return; }
   closePdfView(true);
   outline.replaceChildren();
   status.textContent = `Opening ${tab.name}…`;
   saveState.textContent = "";
   const abort = new AbortController();
   const kept = pdfSessions.get(tab.id);
-  const view = import("../pdf").then(module => module.mountPdf(pdfHost, {
+  pdfModule = import("../pdf");
+  const view = pdfModule.then(module => module.mountPdf(pdfHost, {
     name: tab.name, bytes: tab.bytes, outline, openExternal: openWebLink, signal: abort.signal,
     saveCopy: savePdfCopy, openPdf: openPdfBytes,
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
-    onDirty: dirty => { tab.dirty = dirty; syncDocuments(); },
+    onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
     status: text => { if (pdfView?.id === tab.id && pdfShown()) status.textContent = text; },
   }));
   const current = { id: tab.id, view, abort };
@@ -636,7 +651,7 @@ function openPdfBytes(name: string, bytes: Uint8Array): void {
   const problem = pdfs.add(name, bytes);
   if (problem) { report(`${name}: ${problem}`); return; }
   pdfs.activeId = pdfs.lastAdded;
-  pdfs.active!.dirty = true;
+  pdfs.active!.dirty = pdfs.active!.made = true;
   ++generation;
   focusPdf();
   void render();
@@ -657,30 +672,55 @@ async function openNativePdfs(documents: OpenBatch["documents"], showLast: boole
   pendingPdfOpens += 1;
   try { await addNativePdfs(documents, showLast, request); } finally { pendingPdfOpens -= 1; }
 }
+const releasePdfToken = (token: string): void => { void native.releasePdf(token).catch(() => undefined); };
+
+/**
+ * A PDF that is already open keeps its one tab (FILE_LIFECYCLE.md): a tab with unsaved page changes
+ * keeps them, a clean one with the same bytes is shown as it is, and a clean one whose file changed
+ * on disk takes the new bytes in its place. The new token is released unless it now owns the tab.
+ */
 async function addNativePdfs(documents: OpenBatch["documents"], showLast: boolean, request: number): Promise<void> {
   const problems: string[] = [];
-  let opened = false;
+  let shown: string | null = null;
+  let reshow = false;
   for (const doc of documents) {
     if (!doc.token) { problems.push(`${doc.name}: this PDF is not linked to its file.`); continue; }
-    if (pdfs.tabs.length >= MAX_PDF_TABS) {
+    const path = doc.path && doc.dir ? doc.path : "";
+    const open = pdfs.byPath(path);
+    if (open?.dirty) { shown = open.id; releasePdfToken(doc.token); continue; }
+    if (!open && pdfs.tabs.length >= MAX_PDF_TABS) {
       problems.push(`${doc.name}: Close a PDF first — at most ${MAX_PDF_TABS} PDFs can be open.`);
-      void native.releasePdf(doc.token).catch(() => undefined);
+      releasePdfToken(doc.token);
       continue;
     }
+    let replaced: PdfTab | undefined;
     try {
-      const problem = pdfs.add(doc.name, await native.readPdf(doc.token), doc.token);
-      if (problem) { problems.push(`${doc.name}: ${problem}`); void native.releasePdf(doc.token); } else opened = true;
+      const bytes = await native.readPdf(doc.token);
+      // The tab may have changed or closed while the bytes were read: decide now.
+      const result = pdfs.reopen(doc.name, bytes, doc.token, path);
+      if ("problem" in result) { problems.push(`${doc.name}: ${result.problem}`); releasePdfToken(doc.token); continue; }
+      shown = result.tab.id;
+      if (result.kept) { releasePdfToken(doc.token); continue; }
+      replaced = result.replaced;
     } catch (error) {
       problems.push(`${doc.name}: ${errorText(error) === "changed" ? "the file changed after it was chosen. Open it again." : errorText(error)}`);
-      void native.releasePdf(doc.token);
+      releasePdfToken(doc.token);
     }
+    if (!replaced) continue;
+    // The old bytes' view, session and capability go; a shown one is mounted again on the new bytes.
+    // Outside the try: a failure here must not release the token the tab now holds.
+    if (replaced.token) releasePdfToken(replaced.token);
+    if (pdfView?.id === replaced.id) { closePdfView(true); reshow ||= pdfShown(); }
+    pdfSessions.get(replaced.id)?.dispose();
+    pdfSessions.delete(replaced.id);
   }
   if (problems.length) report(problems.join(" "));
-  if (!opened) return;
+  if (!shown) return;
   // Reading bytes takes time: only the newest open may still take the view.
   if (app && showLast) report("The PDF opened in a tab. Return to the reading view to see it.");
-  if (showLast && request === generation && !app && !changingMode) { pdfs.activeId = pdfs.lastAdded; focusPdf(); void render(); }
-  else { pdfs.activeId ??= pdfs.lastAdded; syncDocuments(); } // a stale read adds its tab without taking the active mark
+  if (showLast && request === generation && !app && !changingMode) { pdfs.activeId = shown; focusPdf(); void render(); }
+  else if (reshow) void render();
+  else { pdfs.activeId ??= shown; syncDocuments(); } // a stale read adds its tab without taking the active mark
 }
 
 function commitBatch(batch: OpenBatch, request: number, retainedErrors: readonly string[] = []): string[] {
@@ -1120,6 +1160,8 @@ function closeDocumentById(id: string): void {
     const token = pdfs.tabs.find(tab => tab.id === id)?.token;
     if (token) void native.releasePdf(token).catch(() => undefined);
     pdfs.close(id);
+    // The last PDF closed: the engine goes once nothing holds a document on it (weight).
+    if (!pdfs.tabs.length) void pdfModule?.then(module => module.unloadEngine(), () => undefined);
     report("");
     if (!wasShown) { syncDocuments(); return; }
     if (!pdfs.active && docs.reader.documents.length) docs.reader.activeId = docs.reader.documents.at(-1)!.id;
@@ -1257,6 +1299,7 @@ async function saveDocument(as: boolean): Promise<void> {
   }
   const captured = target.text; // Later edits, tab switches or a slow dialog never change these bytes.
   nativeSaveBusy = true;
+  docs.leaving = as ? target.binding?.token ?? null : null;
   syncDocuments();
   let result: SaveResult;
   try {
@@ -1268,6 +1311,7 @@ async function saveDocument(as: boolean): Promise<void> {
     return;
   } finally {
     nativeSaveBusy = false;
+    docs.leaving = null;
     syncDocuments();
   }
   switch (result.outcome) {
@@ -1968,6 +2012,7 @@ if (native.available) {
       catch (error) { report(errorText(error)); }
     } });
   docs.onRelease = token => { void native.releaseDocument(token).catch(() => undefined); };
+  docs.onReopen = token => { void followChange(token); };
   // A host without an export dialog (the browser) keeps exports as ordinary downloads.
   const exportTo = native.save?.bind(native);
   if (exportTo) setDownloadDestination(async (blob, filename) => {

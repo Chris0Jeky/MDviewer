@@ -80,6 +80,10 @@ export class DesktopDocuments {
   workspace: App | null = null;
   /** Called with a closed document's token so the host can revoke it. */
   onRelease: (token: string) => void = () => {};
+  /** Called with the token of an open document whose file was opened again: its text may be behind the disk. */
+  onReopen: (token: string) => void = () => {};
+  /** The document a pending Save As is about to give another file: opening its old file must not show it. */
+  leaving: string | null = null;
 
   /** The active document, captured for Save. */
   saveTarget(): SaveTarget | null {
@@ -291,8 +295,52 @@ export class DesktopDocuments {
     return this.boundedWorkspace(this.workspace).append(docs);
   }
 
-  /** Add an opened batch to whichever mode owns documents now; returns admission errors. */
-  addBatch(documents: OpenBatch["documents"], owns: boolean): string[] {
+  /**
+   * The open document bound to exactly this file; the active one if several are (Save As over an open file).
+   * A host that reports a folder names a file by its path; the browser host, whose file carries a name
+   * alone, says `bound` when the handle is the same entry as an open document's (a file without one has no identity).
+   */
+  private openAt(file: IncomingDocument): { id: string; token: string } | null {
+    const named = !!file.path && !!file.dir;
+    if (!named && !file.bound) return null;
+    const app = this.workspace;
+    const open = app
+      ? app.store.openDocs.map(doc => ({ id: doc.id, binding: this.baselines.get(doc.id)?.binding }))
+      : this.reader.documents;
+    const activeId = app ? app.store.activeId : this.reader.activeId;
+    const same = open.filter(doc => doc.binding && doc.binding.token !== this.leaving
+      && (doc.binding.token === file.bound || (named && doc.binding.path === file.path)));
+    const found = same.find(doc => doc.id === activeId) ?? same[0];
+    return found?.binding ? { id: found.id, token: found.binding.token } : null;
+  }
+
+  /**
+   * Add an opened batch to whichever mode owns documents now; returns admission errors. A file that is
+   * already open keeps its one tab, with any unsaved text: that tab is shown, no second one is added.
+   */
+  addBatch(batch: OpenBatch["documents"], owns: boolean): string[] {
+    const first = batch[0];
+    const documents: OpenBatch["documents"] = [];
+    const reopened = new Set<string>();
+    for (const doc of batch) {
+      const open = this.openAt(doc);
+      const twin = doc.dir ? documents.find(other => other.path === doc.path) : documents.find(other => !!doc.bound && other.token === doc.bound);
+      const token = open?.token ?? twin?.token;
+      if (!token) { documents.push(doc); continue; }
+      if (open) reopened.add(open.token);
+      if (doc.token && doc.token !== token) this.onRelease(doc.token);
+    }
+    const errors = this.appendBatch(documents, owns);
+    const shown = owns && first ? this.openAt(first) : null;
+    if (shown) {
+      if (this.workspace) this.workspace.store.setActive(shown.id);
+      else this.reader.activeId = shown.id;
+    }
+    for (const token of reopened) this.onReopen(token);
+    return errors;
+  }
+
+  private appendBatch(documents: OpenBatch["documents"], owns: boolean): string[] {
     const incoming = documents.map(doc => ({ name: doc.name, text: doc.text, binding: bindingOf(doc) }));
     const app = this.workspace;
     const target = app ? this.boundedWorkspace(app) : this.reader;

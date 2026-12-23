@@ -669,6 +669,36 @@ fn stays_within_the_speed_budget() {
     });
 }
 
+/// The best are ranked over the whole index first (#414): with every folder pinned, and with one
+/// left out, a search still gives what ranking only the pinned files gives.
+#[test]
+fn a_folder_left_out_takes_no_place_among_the_best() {
+    let mut world = World::new();
+    for n in 0..40 {
+        // The folder left out holds the better matches, more of them than a search looks at.
+        world.write(&format!("left/{n}.md"), format!("# Okapi {n}"), n);
+        world.write(&format!("kept/{n}.md"), format!("# Note {n}\n\nokapi"), n);
+    }
+    world.sync();
+    let search = |pins: Option<&[PathBuf]>| {
+        find(&world.db, &Query::parse("okapi "), 10, pins)
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.path)
+            .collect::<Vec<_>>()
+    };
+    let everywhere = search(None);
+    assert_eq!(everywhere.len(), 10);
+    assert!(everywhere
+        .iter()
+        .all(|path| path.starts_with(world.root().join("left"))));
+    assert_eq!(search(Some(&[world.root()])), everywhere);
+    let kept = [world.root().join("kept")];
+    let hits = search(Some(&kept));
+    assert_eq!(hits.len(), 10);
+    assert!(hits.iter().all(|path| path.starts_with(&kept[0])));
+}
+
 /// Run by hand on real folders; prints numbers only. `MDV_ROOTS` is a `;` list of folders,
 /// `MDV_DB` the index file, `MDV_ASK` an optional JSON array of `{q}`, `MDV_OUT` its answers.
 #[test]

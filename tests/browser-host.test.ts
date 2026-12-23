@@ -101,6 +101,35 @@ describe("browser host: open and save", () => {
     expect(doc.token).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  it("names the open document a picked file is already bound to, once per file and while it stays open", async () => {
+    const notes = new FakeHandle("notes.md", utf8("# Notes\n"));
+    const first = await open(notes);
+    expect(first.bound).toBeUndefined();
+
+    const again = await open(notes);
+    expect(again).toMatchObject({ bound: first.token, text: "# Notes\n" });
+    expect(again.token).not.toBe(first.token);
+    expect((await open(new FakeHandle("notes.md", utf8("# Other\n")))).bound).toBeUndefined(); // same name, another file
+
+    // One batch naming a file twice: the second says it is the first's.
+    const other = new FakeHandle("other.md", utf8("# O\n"));
+    pick = [other, other];
+    const batch = await host.open();
+    expect(batch.documents.map(doc => doc.bound)).toEqual([undefined, batch.documents[0]!.token]);
+
+    // Once the first binding goes, the file is no longer bound to anything but its own.
+    await host.releaseDocument!(first.token!);
+    await host.releaseDocument!(again.token!);
+    expect((await open(notes)).bound).toBeUndefined();
+  });
+
+  it("a handle with no identity to compare is never reported bound", async () => {
+    const plain = new FakeHandle("plain.md", utf8("# P\n"));
+    await open(plain);
+    plain.isSameEntry = async () => { throw new TypeError("not supported"); };
+    expect((await open(plain)).bound).toBeUndefined();
+  });
+
   it("a canceled picker opens nothing", async () => {
     expect(await host.open()).toEqual({ documents: [], errors: [], canceled: true });
   });

@@ -190,8 +190,10 @@ holds the render host through capture/print and native save settlement. It reuse
 matching completed paginated render; otherwise it prepares the captured input through
 the normal pipeline. Later renders, switches and closes remain queued behind that lease.
 
-The exported PDF is **always dark-on-white** regardless of the screen theme, because `@media print`
-forces the Shiki light side and light callout backgrounds.
+The exported PDF is **always dark-on-white** regardless of the screen theme: Shiki writes the light side
+inline and nothing on the paper swaps it, so print and Download PDF show the preview's colours. The one
+exception is the Nord code theme, which has only a dark side: print turns its code into plain dark text on
+white, Download PDF keeps the dark block.
 
 ## Threading and performance model
 
