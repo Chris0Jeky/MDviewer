@@ -1,4 +1,5 @@
-//! How the document index behaves on large folders (#414). Run by hand, on invented files only:
+//! How the document index behaves on large folders (#414). Run by hand: `measure_real_folders`
+//! only reads folders that exist, the others write and read invented files:
 //!
 //! `MDV_SCALE_DIR` (an empty or earlier folder of this test), `MDV_FILES` (default 10,000) and
 //! `MDV_ONE_CHECKOUT` (set: one real git repository), then
@@ -349,7 +350,9 @@ fn measure_giving_way() {
 fn measure_real_folders() {
     let list = |name: &str| -> Option<Vec<String>> {
         let file = std::env::var_os(name)?;
-        Some(serde_json::from_slice(&fs::read(file).unwrap()).unwrap())
+        // The reason would quote the file, and what this prints is shared.
+        let list = serde_json::from_slice(&fs::read(file).unwrap()).ok();
+        Some(list.unwrap_or_else(|| panic!("{name} is not a list of texts")))
     };
     let folders = |name| list(name).map(|all| all.iter().map(PathBuf::from).collect::<Vec<_>>());
     let roots = folders("MDV_ROOTS").expect("MDV_ROOTS");

@@ -28,8 +28,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    a PC that is always busy the index takes about twice as long, and is still complete.
 3. **Only changed files are read.** A file is read when its size or modification time differs from
    the index. Newest files are read first. What is newest is known only once every folder was walked, so a
-   first index first looks around for 2 seconds and indexes the newest 200 files it met, then walks. After
-   that, OS change notices keep the index current; the folders are walked again when a project is pinned or unpinned,
+   first index first looks around for 2 seconds and indexes the newest 200 files it met, then walks and
+   replaces those. After that, OS change notices keep the index current; the folders are walked again
+   when a project is pinned or unpinned,
    when the panel is shown more than ten minutes after the last walk or after the OS reported lost
    notices, and every ten minutes while the panel stays on screen. Windows does not report every
    lost notice (its notice buffer can overflow without a signal), so the walk on time is what catches up.
@@ -203,7 +204,7 @@ changed file, because it writes a segment per commit.
 
 - `src-tauri/src/search.rs`: the engine (walk, sync, ranking, snippets). No Tauri.
 - `src-tauri/src/commands/search.rs`: the thread, the folder watcher, the five `search_*` commands.
-- `src-tauri/src/search_scale_tests.rs`: the measurement on large invented folders, run by hand.
+- `src-tauri/src/search_scale_tests.rs`: the measurements on large folders, invented and real, run by hand.
 - `src/desktop/shell/documents-panel.ts`: the panel. `native.search` exists on the Tauri host only.
 
 ## Known limits

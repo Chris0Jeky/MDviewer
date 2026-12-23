@@ -485,17 +485,37 @@ fn stopping_keeps_what_is_committed_and_removes_nothing() {
 fn a_first_index_shows_something_before_the_walk_ends() {
     let build = || {
         let world = World::new();
-        for n in 0..40u64 {
-            for m in 0..10u64 {
-                let at = n * 10 + m;
-                let text = format!("# Document {at}\n\nword{at}");
-                world.write(&format!("{n}/{at}.md"), text, at);
-            }
+        for at in 0..400u64 {
+            // Ten in the pinned folder itself, the rest in folders below it.
+            let folder = if at < 10 {
+                ".".into()
+            } else {
+                (at / 10).to_string()
+            };
+            let text = format!("# Document {at}\n\nword{at}");
+            world.write(&format!("{folder}/{at}.md"), text, at);
         }
+        // A newer copy stands for the document, although the older one is met first.
+        world.write("old copy.md", "# Twice\n\ntwice", 500);
+        world.write("20/new copy.md", "# Twice\n\ntwice", 501);
         world
     };
+    let state = |world: &World| {
+        let root = world.root();
+        let hits = newest(&world.db, false, 1_000, None, |_| Some(true)).unwrap();
+        let hits: Vec<_> = hits
+            .into_iter()
+            .map(|hit| {
+                let path = hit.path.strip_prefix(&root).unwrap().to_path_buf();
+                (path, hit.title, hit.changed)
+            })
+            .collect();
+        (hits, world.find("twice"), world.find("word7"))
+    };
     let mut whole = build();
-    assert_eq!(whole.sync(), 400);
+    assert_eq!(whole.sync(), 402);
+    assert_eq!(whole.find("twice"), ["new copy.md"]);
+    let nothing = HashMap::new;
     for (look, early) in [(Duration::ZERO, true), (Duration::from_secs(600), false)] {
         let mut world = build();
         let seen = RefCell::new(Vec::new());
@@ -504,39 +524,50 @@ fn a_first_index_shows_something_before_the_walk_ends() {
             progress: &|done, total| seen.borrow_mut().push((done, total)),
             pause: &|| {},
         };
-        let (roots, nothing) = ([world.root()], HashMap::new);
+        let root = world.root();
+        // A pinned folder inside a pinned folder is read once.
+        let roots = [root.clone(), root.join("20")];
         let changed = sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap();
-        assert_eq!(changed, 400, "each file is read once");
+        assert_eq!(changed, 402);
         let seen = seen.borrow().clone();
-        // One folder of ten was met before the time was up.
-        assert_eq!(seen.contains(&(10, 0)), early, "{seen:?}");
-        let rest = if early { 390 } else { 400 };
-        assert!(
-            seen.contains(&(0, rest)) && seen.ends_with(&[(rest, rest)]),
-            "{seen:?}"
-        );
-        assert_eq!(count(&world.db).unwrap(), 400);
-        assert_eq!(world.newest(false), whole.newest(false));
+        // No time at all: only the pinned folders' own files were met, 11 in each.
+        assert_eq!(seen.contains(&(22, 0)), early, "{seen:?}");
+        assert!(seen.contains(&(0, 402)) && seen.ends_with(&[(402, 402)]));
+        assert_eq!(state(&world), state(&whole));
+        assert!(is_tidy(&world.db).unwrap());
         // Later walks look at nothing twice.
-        assert_eq!(
-            sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap(),
-            0
-        );
+        let again = sync_within(&mut world.db, &roots, &control, &nothing, look);
+        assert_eq!(again.unwrap(), 0);
     }
-    // Stopped at once: nothing was read.
-    let mut world = build();
-    let stop = AtomicBool::new(true);
-    let roots = [world.root()];
-    let nothing = HashMap::new;
-    let changed = sync_within(
-        &mut world.db,
-        &roots,
-        &free(&stop),
-        &nothing,
-        Duration::ZERO,
-    );
-    assert_eq!(changed.unwrap(), 0);
-    assert_eq!(count(&world.db).unwrap(), 0);
+}
+
+/// The app is closed after the first documents were shown and before the walk ended.
+#[test]
+fn a_first_index_cut_short_ends_the_same_later() {
+    let mut world = World::new();
+    world.write("a.md", "# Same\n\nokapi", 1);
+    world.write("gone.md", "# Gone\n\nzanzibar", 2);
+    world.write("sub/b.md", "# Same\n\nokapi", 3);
+    let (roots, nothing) = ([world.root()], HashMap::new);
+    let stop = AtomicBool::new(false);
+    let control = Control {
+        stop: &stop,
+        progress: &|done, _| stop.store(done > 0, Ordering::Release),
+        pause: &|| {},
+    };
+    let look = Duration::ZERO;
+    sync_within(&mut world.db, &roots, &control, &nothing, look).unwrap();
+    assert_eq!(world.find("okapi"), ["a.md"], "shown before the walk");
+    assert_eq!(world.find("zanzibar"), ["gone.md"]);
+    // Stopped from the start: nothing is read and nothing forgotten.
+    sync_within(&mut world.db, &roots, &free(&stop), &nothing, look).unwrap();
+    assert_eq!(world.find("okapi"), ["a.md"]);
+    fs::remove_file(world.root().join("gone.md")).unwrap();
+    assert_eq!(world.sync(), 2);
+    assert_eq!(world.find("okapi"), ["b.md"], "the newer copy stands");
+    assert!(world.find("zanzibar").is_empty());
+    assert!(!world.file_holds("zanzibar") && !world.file_holds("gone.md"));
+    assert_eq!(world.sync(), 0);
 }
 
 #[test]
