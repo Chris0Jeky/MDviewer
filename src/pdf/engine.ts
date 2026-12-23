@@ -41,6 +41,26 @@ const FPDF_ANNOT = 0x01;
 const FPDF_REVERSE_BYTE_ORDER = 0x10;
 
 let engine: Promise<WrappedPdfiumModule> | null = null;
+/** Documents open, plus opens still waiting for the engine. */
+let users = 0;
+let unloadWanted = false;
+
+/**
+ * Drop the engine so its WASM memory (which a running instance can never shrink) becomes garbage and
+ * the next PDF starts a fresh, small instance (PDF_WORKBENCH.md, "Weight"). While a document is open
+ * or opening, the drop waits for the last one to close. A new open cancels the request. Each
+ * PdfDocument keeps the instance that made its pointers, so none can reach another instance.
+ */
+export function unloadEngine(): void {
+  unloadWanted = true;
+  dropIdleEngine();
+}
+
+function dropIdleEngine(): void {
+  if (!unloadWanted || users > 0) return;
+  unloadWanted = false;
+  engine = null;
+}
 
 /** The module's byte view of WASM memory (present at runtime, missing from the package's types). */
 export function heap(P: WrappedPdfiumModule): Uint8Array {
@@ -55,8 +75,9 @@ export function loadEngine(wasmBinary?: ArrayBuffer): Promise<WrappedPdfiumModul
     module.PDFiumExt_Init();
     return module;
   })();
-  engine.catch(() => { engine = null; });
-  return engine;
+  const loading = engine;
+  loading.catch(() => { if (engine === loading) engine = null; });
+  return loading;
 }
 
 async function fetchWasm(): Promise<ArrayBuffer> {
@@ -67,7 +88,14 @@ async function fetchWasm(): Promise<ArrayBuffer> {
 }
 
 export async function openPdf(bytes: Uint8Array, password = ""): Promise<PdfDocument> {
-  return new PdfDocument(await loadEngine(), bytes, password);
+  unloadWanted = false;
+  users += 1;
+  try {
+    return new PdfDocument(await loadEngine(), bytes, password);
+  } finally {
+    users -= 1;
+    dropIdleEngine();
+  }
 }
 
 export class PdfDocument {
@@ -89,6 +117,7 @@ export class PdfDocument {
       throw new PdfOpenError(code);
     }
     this.pageCount = P.FPDF_GetPageCount(this.doc);
+    users += 1;
   }
 
   /** Displayed page size in points (the page's own rotation applied). */
@@ -272,6 +301,7 @@ export class PdfDocument {
 
   /** Insert pages of another PDF (all when `pages` is omitted) at `at`. */
   insertPdf(bytes: Uint8Array, at: number, pages?: readonly number[], password = ""): void {
+    this.checkInsert(at); // a closed document must not start work on its old engine instance
     const other = new PdfDocument(this.P, bytes, password);
     try {
       const chosen = pages ?? Array.from({ length: other.pageCount }, (_, i) => i);
@@ -400,6 +430,8 @@ export class PdfDocument {
     P.FPDF_CloseDocument(this.doc);
     P.pdfium.wasmExports.free(this.memory);
     this.doc = 0;
+    users -= 1;
+    dropIdleEngine();
   }
 
   /** Release a page's handles (the view calls this for pages scrolled far away). */
