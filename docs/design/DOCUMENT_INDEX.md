@@ -50,10 +50,15 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    text (the table is contentless, and snippets are read from the live file when a result is shown),
    but from the words and their positions much of a document's text can be pieced back together.
    So it is off by default and deleted by Turn off and Clear library. The words of an edited or
-   deleted document stay in the file until the word index is merged: at the end of every walk, and
-   once the indexer has had nothing to do for 30 seconds (at most once every ten minutes, because a
-   merge rewrites the whole index). The merged index replaces the old one only once no search
-   holds an older view of it; until then the next merge tries again. Unpinning a folder leaves its
+   deleted document, and the path and title of a removed one, can stay in the file until the word
+   index is merged and the file is written anew: at the end of every walk, and once the indexer has
+   had nothing to do for 30 seconds (at most once every ten minutes, because this rewrites the
+   whole index). Writing it anew (`VACUUM`) is needed because SQLite clears a deleted row where it
+   is, but not a copy it left behind in the unused part of a page when it moved the row before. It
+   needs free disk space for two more copies of the index for a moment: one in the index's own log,
+   and one in a temporary file in the system's temporary folder, which goes when it is done (a power
+   cut at that moment can leave it there). The clean file replaces the old one only once no search
+   holds an older view of it; until then, or when the disk is full or the index is busy, the next clean-up tries again. Unpinning a folder leaves its
    files out of the list and the search at once (another pinned copy then stands for a document)
    and removes their words at the walk it starts.
 6. **The webview sends no path.** Results carry opaque library ids and open through
@@ -81,7 +86,7 @@ documents; CI runs it on a release build on a shared runner:
 | Check with nothing changed | 5 s |
 | One search | 250 ms |
 | One edited file | 1 s |
-| Merging the word index after an edit (when idle, off the reader's path) | 15 s |
+| Merging the word index and writing the file anew after an edit (when idle, off the reader's path) | 15 s |
 
 `tests/desktop-e2e/documents.spec.ts` asserts that no search code is loaded and no search command
 is sent before the panel is shown. `measure_real_folders` (ignored) measures real folders by hand.
@@ -195,6 +200,16 @@ changed file, because it writes a segment per commit.
   checkout that is behind its remote shows its older text.
 - The OS refuses to eject a removable drive while a pinned folder on it is being watched.
 - A renamed folder, or one moved to the Recycle Bin, is noticed at the next full check, not at once.
+- While the file is written anew, **Turn off**, **Clear library** and **Mark all as read** wait, and
+  the list and search wait behind **Mark all as read**. Measured on Linux with
+  invented files: 0.2 s of the 0.9 s clean-up for 10,000 files (50 MB index), and 1 s of 4.2 s for
+  50,000 (240 MB). A slow disk takes longer; after five seconds **Mark all as read** gives up and
+  says so.
+- An index written before this clean-up existed is written anew the next time an indexed document is
+  edited or removed, or a folder is unpinned, not when the app is updated.
+- When a document's file is removed while none of its other copies can be read (on a drive that is not
+  plugged in, or locked), the document stays listed at one of them but is not found by search until a
+  walk has read any copy of it, a new one included.
 - Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
   document changed; past that, only a change of the file's size does.
 - A read document renamed or moved outside MDviewer is a new path, so it is marked **New**.

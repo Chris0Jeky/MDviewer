@@ -1301,3 +1301,195 @@ fn an_index_of_prefix_hashes_reads_its_long_files_again() {
     assert_eq!(hits.len(), 1, "one document, not two");
     assert_eq!(hits[0].changed, before, "reading it again is not a change");
 }
+
+/// Issue #414: SQLite clears a deleted row where it is, but not the copy that stays behind when
+/// it moves the row to another page. Only writing the file anew removes that copy.
+#[test]
+fn a_removed_path_leaves_no_copy_in_the_unused_part_of_a_page() {
+    let mut world = World::new();
+    let mut dice = 1u64;
+    for round in 0..20 {
+        let tx = write(&mut world.db).unwrap();
+        for n in 0..300 {
+            // Scattered names of many lengths, the same in every run: they make SQLite move rows.
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let pad = "x".repeat((dice >> 58) as usize);
+            let kind = ["zanzibar", "keep"][usize::from(n % 3 == 0)];
+            let key = format!("{:06x}{pad}{kind}{round}", dice >> 40);
+            tx.execute(
+                "INSERT INTO files(key,path,size,modified,doc,twin,version)
+                     VALUES(?1,?1,1,1,?2,?2,1)",
+                params![key, round * 300 + n],
+            )
+            .unwrap();
+        }
+        tx.execute("DELETE FROM files WHERE key LIKE '%zanzibar%'", [])
+            .unwrap();
+        tx.commit().unwrap();
+    }
+    assert!(checkpoint(&world.db));
+    assert!(
+        world.file_holds("zanzibar"),
+        "without a copy left behind this test proves nothing"
+    );
+    untidy(&world.db).unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(is_tidy(&world.db).unwrap());
+    assert!(!world.file_holds("zanzibar"));
+    let kept: i64 = world
+        .db
+        .query_row("SELECT count(*) FROM files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 20 * 100);
+}
+
+/// The path of a removed copy is cleaned up too, although its document stays with another copy.
+#[test]
+fn a_removed_copy_leaves_the_index_to_be_tidied() {
+    let mut world = World::new();
+    // The newer one is read first and stands for the document.
+    world.write("one.md", "# Same", 2);
+    let copy = world.write("two.md", "# Same", 1);
+    world.sync();
+    assert!(is_tidy(&world.db).unwrap());
+    fs::remove_file(&copy).unwrap();
+    let paths = HashSet::from([copy]);
+    let roots = [world.root()];
+    touch(&mut world.db, &paths, &roots, &free(&NO_STOP)).unwrap();
+    assert_eq!(world.newest(false), ["one.md"]);
+    assert!(!is_tidy(&world.db).unwrap());
+}
+
+/// A document whose file was removed while its other copy could not be read (a drive that is not
+/// plugged in) must not go on being found by the name and folder of the removed file.
+#[test]
+fn a_removed_name_does_not_stay_with_a_copy_that_cannot_be_read() {
+    let mut world = World::new();
+    let text = "# Same\n\ntulip";
+    let removed = world.write("here/quokka/numbat.md", text, 2);
+    world.write("drive/plain.md", text, 1);
+    let roots = [world.root().join("here"), world.root().join("drive")];
+    world.sync_roots(&roots);
+    assert_eq!(world.find("numbat "), ["numbat.md"]);
+    // Unplugged, as in the test of missing folders above.
+    let away = world.root().join("away");
+    fs::rename(&roots[1], &away).unwrap();
+    fs::remove_file(removed).unwrap();
+    world.sync_roots(&roots);
+    assert_eq!(world.newest(false), ["plain.md"]);
+    for word in ["numbat", "quokka"] {
+        assert!(world.find(&format!("{word} ")).is_empty(), "{word}");
+        assert!(!world.file_holds(word), "{word} is still in the file");
+    }
+    fs::rename(&away, &roots[1]).unwrap();
+    assert_eq!(world.sync_roots(&roots), 1, "read again");
+    for word in ["plain ", "tulip "] {
+        assert_eq!(world.find(word), ["plain.md"], "{word}");
+    }
+    assert_eq!(world.sync_roots(&roots), 0);
+}
+
+/// A document left without words is found again by the first copy of it that can be read: the same
+/// file moved, or a copy on another drive that comes back, not only the one it is listed at.
+#[test]
+fn any_copy_that_can_be_read_gives_the_words_back() {
+    for moved in [true, false] {
+        let mut world = World::new();
+        let text = "# Same\n\ntulip";
+        let first = world.write("here/a.md", text, 3);
+        world.write("drive/b.md", text, 2);
+        world.write("other/c.md", text, 1);
+        let roots = ["here", "drive", "other"].map(|name| world.root().join(name));
+        world.sync_roots(&roots);
+        let away = ["away", "gone"].map(|name| world.root().join(name));
+        fs::rename(&roots[1], &away[0]).unwrap();
+        fs::rename(&roots[2], &away[1]).unwrap();
+        let now = if moved {
+            fs::rename(first, world.root().join("here/moved.md")).unwrap();
+            "moved.md"
+        } else {
+            fs::remove_file(first).unwrap();
+            world.sync_roots(&roots);
+            assert!(world.find("tulip ").is_empty());
+            fs::rename(&away[1], &roots[2]).unwrap();
+            "c.md"
+        };
+        world.sync_roots(&roots);
+        assert_eq!(world.find("tulip "), [now]);
+        assert_eq!(world.newest(false), [now]);
+        assert_eq!(world.sync_roots(&roots), 0);
+    }
+}
+
+/// Of several copies left, one that can be read stands for the document, so it stays findable.
+#[test]
+fn a_copy_that_can_be_read_stands_before_one_that_cannot() {
+    let mut world = World::new();
+    let text = "# Same\n\ntulip";
+    let removed = world.write("here/a.md", text, 3);
+    world.write("drive/b.md", text, 2);
+    let kept = world.write("here/z.md", text, 1);
+    let roots = [world.root().join("here"), world.root().join("drive")];
+    world.sync_roots(&roots);
+    fs::rename(&roots[1], world.root().join("away")).unwrap();
+    fs::remove_file(removed).unwrap();
+    world.sync_roots(&roots);
+    let hits = find(&world.db, &Query::parse("tulip "), 20, None).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, kept);
+}
+
+/// The index cannot be cleaned up while something else writes to it: that is not a failure, and
+/// the next tidy finishes.
+#[test]
+fn a_busy_index_is_tidied_later() {
+    let mut world = World::new();
+    world.db.busy_timeout(Duration::ZERO).unwrap();
+    world.write("one.md", "# Alpha", 1);
+    world.sync();
+    untidy(&world.db).unwrap();
+    let mut panel = open_reader(&world.dir.path().join("index.db")).unwrap();
+    let tx = write(&mut panel).unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(!is_tidy(&world.db).unwrap());
+    tx.commit().unwrap();
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
+    assert!(is_tidy(&world.db).unwrap());
+    assert_eq!(world.newest(false), ["one.md"]);
+}
+
+/// A rewrite that fails, as on a full disk, leaves the index untidy but its log emptied: the log
+/// would go on filling the disk.
+#[test]
+fn a_failed_rewrite_leaves_no_log_behind() {
+    let mut world = World::new();
+    world.write("one.md", "# Alpha\n\nkookaburra", 1);
+    world.sync();
+    let log = world.dir.path().join("index.db-wal");
+    let logged = || fs::metadata(&log).map_or(0, |log| log.len());
+    untidy(&world.db).unwrap();
+    assert!(logged() > 0);
+    // `VACUUM` attaches a temporary database, so it fails where none may be attached.
+    let attached = |most: i32| {
+        // SAFETY: the connection is open, and this only reads and sets a number in it.
+        unsafe {
+            rusqlite::ffi::sqlite3_limit(
+                world.db.handle(),
+                rusqlite::ffi::SQLITE_LIMIT_ATTACHED,
+                most,
+            )
+        }
+    };
+    let usual = attached(0);
+    assert!(!rewrite(&world.db).unwrap());
+    let (db, stop) = (&mut world.db, free(&NO_STOP));
+    assert!(tidy(db, &stop).unwrap());
+    assert!(!is_tidy(db).unwrap());
+    assert_eq!(logged(), 0);
+    // SAFETY: as above.
+    unsafe {
+        rusqlite::ffi::sqlite3_limit(db.handle(), rusqlite::ffi::SQLITE_LIMIT_ATTACHED, usual)
+    };
+    assert!(tidy(db, &stop).unwrap());
+    assert!(is_tidy(db).unwrap());
+}
