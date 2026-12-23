@@ -38,6 +38,7 @@ test("the empty writing page points someone who only wants to read at the reader
   await page.goto("/");
   const link = page.locator("#empty-state").getByRole("link", { name: "Open the reader" });
   await expect(link).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#zoom-control")).toBeHidden(); // it covered the card's buttons on a phone
   await link.click();
   await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
   await expect(page.getByRole("button", { name: "Open…" })).toBeVisible();

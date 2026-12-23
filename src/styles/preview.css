@@ -628,7 +628,13 @@
   outline-offset: 2px;
 }
 
+/* Without a document the page count and zoom do nothing, and on a phone they cover the card's buttons. */
+#app > #workspace > #canvas:has(> #empty-state:not([hidden])) :is(#page-chip, #zoom-control) {
+  display: none;
+}
+
 #app > #workspace > #canvas > #empty-state .empty-reader {
+  margin: 0;
   font-size: 14px;
   color: var(--fg-muted);
 }
