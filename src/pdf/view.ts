@@ -499,10 +499,17 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
 
   // Navigation
   const offsetOf = (i: number): number => pages[i]!.offsetTop - column.offsetTop;
+  /** The page asked for, and where that left the scroll. It stays the current page until the reader scrolls. */
+  let aimed: { page: number; top: number } | null = null;
   function goTo(i: number, within = 0): void {
     scroller.scrollTop = offsetOf(i) + within;
+    aimed = { page: i, top: scroller.scrollTop };
+    syncPage(); // no scroll event comes when every page is already in view
   }
   const currentPage = (): number => {
+    // Zoomed out, the middle of the pane can be on a later page than the one just asked for.
+    if (aimed?.top === scroller.scrollTop) return aimed.page;
+    aimed = null;
     const middle = scroller.scrollTop + scroller.clientHeight / 2;
     let low = 0, high = pages.length - 1;
     while (low < high) {
@@ -511,7 +518,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     }
     return low;
   };
-  const syncPage = (): void => {
+  function syncPage(): void {
     const page = currentPage();
     if (page === current && pageInput.value === String(page + 1)) return;
     current = page;
@@ -519,7 +526,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     options.status(`${options.name} · page ${page + 1} of ${doc.pageCount} · PDF`);
     for (const thumb of thumbs.children) thumb.toggleAttribute("aria-current", (thumb as HTMLElement).dataset.page === String(page));
     if (!session.selected.size) target.textContent = `Page ${page + 1}`;
-  };
+  }
   scroller.addEventListener("scroll", syncPage, { passive: true });
   pageInput.addEventListener("change", () => {
     const n = Math.min(doc.pageCount, Math.max(1, Math.round(Number(pageInput.value)) || 1));
