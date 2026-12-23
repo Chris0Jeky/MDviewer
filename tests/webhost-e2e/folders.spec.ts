@@ -71,6 +71,7 @@ test.describe("Chromium: a granted folder", () => {
     await page.getByRole("button", { name: "Open a folder…" }).click();
     const panel = page.locator("#shell-panel");
     await expect(panel).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Agent files" })).toBeVisible();
     await panel.getByText("Plan.md", { exact: true }).click();
     await readyReader(page, "Plan");
   });

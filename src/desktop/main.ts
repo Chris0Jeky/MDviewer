@@ -9,18 +9,18 @@ import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import { COPIES_FAILED } from "../app/reloadGuard";
 import type { App } from "../app/App";
 import type { Doc } from "../app/state";
-import { inBrowser, native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
+import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
 import { PdfTabs, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
 import type { PdfSession, PdfView } from "../pdf";
-import { installShortcuts, registerCommand, runCommand } from "./commands";
+import { installShortcuts, registerCommand } from "./commands";
 import { registerPanel } from "./panels";
 import { mountTabs } from "./shell/tabs";
 import { mountMenu, type MenuEntry } from "./shell/menu";
 import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
-import { setLibraryOpener } from "./library";
+import { expandedProjects, setLibraryOpener } from "./library";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -1209,7 +1209,14 @@ function openSample(): void {
 element("reader-sample").addEventListener("click", openSample);
 const openFolderEmpty = element<HTMLButtonElement>("reader-folder-empty");
 openFolderEmpty.hidden = !native.available;
-openFolderEmpty.addEventListener("click", () => { runCommand("library.addProject"); });
+openFolderEmpty.addEventListener("click", () => {
+  void native.library.addProject().then(async id => {
+    if (!id) return;
+    expandedProjects.add(id); // the library lists its files
+    window.dispatchEvent(new Event("mdviewer:library-changed"));
+    await openPanel("library", true);
+  }).catch((error: unknown) => { report(errorText(error)); });
+});
 function resizeText(delta: number): void {
   if (pdfShown()) { void pdfView?.view.then(view => view.zoomBy(delta), () => undefined); return; }
   textSize = Math.min(26, Math.max(13, textSize + delta));
@@ -1623,6 +1630,8 @@ async function printOrExport(): Promise<void> {
 registerCommand({ id: "export.pdf", title: "Print…", keys: ["Mod+P"],
   enabled: () => !changingMode && !nativeSaveBusy && !!(app ? app.store.active : docs.reader.active), run: printOrExport });
 
+/** The shell runs in a browser tab: words and commands about Windows do not belong there. */
+const inBrowser = native.recovery?.browser === true;
 for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", inBrowser ? "Follow the system theme" : "Follow Windows theme"]] as const) {
   registerCommand({ id: `view.theme.${choice}`, title, run: () => setTheme(choice) });
 }
@@ -1972,7 +1981,6 @@ if (native.available) {
         if (await native.library.addProject()) {
           report("Project pinned to the library.");
           window.dispatchEvent(new Event("mdviewer:library-changed"));
-          if (!app) await openPanel("library"); // the folder's files are listed there
         }
       } catch (error) { report(errorText(error)); }
     } });

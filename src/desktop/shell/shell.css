@@ -39,7 +39,7 @@
 .desktop-reader .shell-menu-item:hover, .desktop-reader .shell-menu-item:focus-visible { background: var(--reader-hover); }
 .shell-menu-item:focus-visible { outline-offset: -2px; }
 .shell-menu-check { flex: none; width: 14px; color: var(--reader-accent); }
-.shell-menu-title { flex: 1; }
+.shell-menu-title { flex: 1; white-space: normal; }
 .shell-menu-keys { color: var(--reader-muted); font-size: 12px; }
 /* Faded text, not opacity, so a focus ring on a disabled item keeps its contrast. */
 .shell-menu-item[aria-disabled="true"] { color: var(--reader-muted); cursor: default; }
