@@ -1,6 +1,10 @@
 import { test, expect } from "@playwright/test";
 import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
 
+// The service worker stores every file soon after the first visit, the PDF libraries too, and would answer
+// in place of the network that these tests watch and cut.
+test.use({ serviceWorkers: "block" });
+
 // jsPDF and html2canvas-pro are about 1 MB that only Download PDF needs. A static import anywhere in
 // the app brings them back to every visit, so this reads the scripts the page has really loaded.
 test("the page loads the PDF libraries only when a PDF is asked for", async ({ page }) => {
