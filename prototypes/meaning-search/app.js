@@ -35,7 +35,11 @@ function startWorker() {
     if (data.error) request?.reject(new Error(data.error));
     else request?.resolve(data.result);
   };
-  worker.onerror = (event) => stopWorker(event.message || "The model stopped unexpectedly.");
+  // The worker itself failed (a file is missing, or it ran out of memory). Say so, and let the reader start again.
+  worker.onerror = async (event) => {
+    stopWorker();
+    setModel((await isKept()) ? "kept" : "absent", `The model stopped. ${event.message || "Is everything installed (npm ci)?"}`);
+  };
 }
 
 function stopWorker(why = "Stopped.") {
@@ -329,8 +333,18 @@ function show(s, query, vector, state) {
 }
 
 /** For results that share no word with the question, ask the model which line comes closest. */
+let looking = null; // the question whose lines are being looked at now
 async function findLines(s, query, mine) {
-  if (model !== "ready" || asked.query !== query || mode() === "words") return;
+  if (model !== "ready" || asked.query !== query || mode() === "words" || looking === mine) return;
+  looking = mine;
+  try {
+    await bestLines(s, query, mine);
+  } finally {
+    if (looking === mine) looking = null;
+  }
+}
+
+async function bestLines(s, query, mine) {
   for (const hit of hits.slice(0, TOP)) {
     const key = lineKey(hit, query);
     const lines = readableLines(s.passages[hit.passage].text).slice(0, 24);

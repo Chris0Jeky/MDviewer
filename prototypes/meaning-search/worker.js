@@ -19,7 +19,7 @@ async function fetchFile(cache, url, file, mayDownload, onBytes) {
     }
   }
   if (!mayDownload) throw new Error("The model is no longer kept here.");
-  const response = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+  const response = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
   if (!response.ok) throw new Error(`The download failed (${response.status}).`);
   const bytes = await checkFile(await readExactly(response, file, onBytes), file);
   const stored = await cache.put(url, new Response(bytes)).then(() => true, () => false);
