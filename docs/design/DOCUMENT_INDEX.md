@@ -161,23 +161,25 @@ same with no folder and with 50,000 files. Start-up time was not measured: in th
 itself took 5 to 60 s to start, whatever the folder.
 
 **Real folders.** Measured on 2026-12-23 with `measure_real_folders` on the owner's project folders, read only: 33,300
-Markdown files (266 MB, 17,800 different documents) in 66,000 folders, about one file in ten there. The engine without the window, on the PC above while other work kept it 40 to 100% busy. The three runs
+Markdown files (266 MB, 17,800 different documents) in 66,000 folders, about one file in ten there. The engine without the window, on the PC above while other work kept it 40 to 100% busy. The four runs
 met different loads, so compare the size of the times, not the exact numbers.
 
-| | Before | After (`glimpse`) |
-|---|---|---|
-| First documents can be listed after | 312 s and 356 s | 6.5 s |
-| Every folder walked after | 312 s and 356 s | 91 s |
-| Full index after | 1,120 s and 714 s | 201 s |
-| Check with nothing changed | 163 s and 74 s | 40 s |
-| Peak memory of the engine | 38 MB | 39 MB |
-| `index.db` | 81 MB | 81 MB |
-| Search, one word: median, worst of 200 | 6 to 14 ms, 167 ms | 6 ms, 29 ms |
-| Search, a whole question: median, worst of 65 | 46 to 80 ms, 2.5 s | 30 ms, 249 ms |
+| | Before | First version of `glimpse` | As merged (#493) |
+|---|---|---|---|
+| First documents can be listed after | 312 s and 356 s | 6.5 s | 2.1 s |
+| Every folder walked after | 312 s and 356 s | 91 s | 28 s |
+| Full index after | 1,120 s and 714 s | 201 s | 137 s |
+| Check with nothing changed | 163 s and 74 s | 40 s | 10 s |
+| Peak memory of the engine | 38 MB | 39 MB | 38 MB |
+| `index.db` | 81 MB | 81 MB | 81 MB |
+| Search, one word: median, worst of 200 | 6 to 14 ms, 167 ms | 6 ms, 29 ms | 3 ms, 24 ms |
+| Search, a whole question: median, worst of 65 | 40 to 80 ms, 2.5 s | 27 to 30 ms, 249 ms | 16 ms, 46 ms |
+| The same, with the matching lines of every hit | 179 to 364 ms, 3.0 s | 84 to 104 ms, 342 ms | 61 to 63 ms, 210 ms |
 
-What the invented files had not shown: **walking the folders takes longer than reading the documents**, and
+What the invented files had not shown: **walking the folders alone can take minutes**, and
 nothing was listed until it ended. A first index now shows the newest 200 of what it meets in two seconds and
-goes on. The other times differ because of the load, not because of that change.
+goes on. The other times differ because of the load and because Windows still held the files in
+memory from the runs before, not because of that change.
 
 ## Why full text
 
@@ -193,9 +195,25 @@ questions and 13 paraphrases that avoid the document's own words.
 
 Meaning-based search did not put the right document first more often; merged with full text it
 finds more of them in the top 10. Paraphrases stay weak in every variant (3 to 4 of 13 first).
-That does not clearly beat full text, so it is not built. If it is added, it is a second, optional
+These smaller models did not clearly beat full text, so it was not built then. If it is added, it is a second, optional
 signal merged by rank, computed only while the PC is idle, with 8-bit 256-dimension vectors
 (26 of 32 in the top 10, the same as full size).
+
+Tried again on 2026-12-23 with two larger models, on this PC only: 65 questions over 6,622 documents
+(24,000 pieces). The number of questions with the right document first, and in the first three:
+
+| | First | First three | Download |
+|---|---|---|---|
+| SQLite FTS5 | 26 of 65 | 38 | none |
+| EmbeddingGemma 300M, 8 bits | 36 | 49 | 334 MB |
+| merged with FTS5 | 36 | 47 | |
+| Harrier 0.6B, 8 bits | 33 | 40 | 639 MB |
+| merged with FTS5 | 34 | 44 | |
+
+EmbeddingGemma ranked the right document higher than FTS5 on 34 questions and lower on 11 (p = 0.001). The
+larger model was not better. Preparing 1,000 files took about 7 minutes on a graphics card (RX 9070 XT) and
+8 hours (EmbeddingGemma) or 14 (Harrier) on four processor threads, on a PC full of other work. Whether it is
+built is the owner's choice (`mdviewer-meaning-after-trial-20261223`).
 
 Tantivy was also measured: a smaller index (87 MB), but 2.5 times the memory and 120 ms instead of 4 ms for one
 changed file, because it writes a segment per commit.

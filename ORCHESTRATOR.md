@@ -12,7 +12,14 @@
 > **2026-12-22:** the owner chose copies in the browser for the website (`mdviewer-web-recovery-20261222`, option b):
 > live since #467 (`e2bba7e`), on by default, 7 days ([contract](docs/design/WEB_RECOVERY.md)). Its QA charter is "#197 — Unsaved text in the browser".
 
-> **CURRENT CHECKPOINT - 2026-12-23 (1.0 checked, Documents panel measured).** **Main** `1c555ee` (merge of #483) plus
+> **CURRENT CHECKPOINT - 2026-12-23 (measured on the owner's folders).** **Main** `0ddd837` (merge of #492) plus the pull
+> request that adds this. **Merged since the checkpoint below:** #493, the first list within seconds on large folders, and #492, the
+> bars above the page take 152 px instead of 244 at 1280x800; both live. **Measured:** the owner's 33,300 files and a second model
+> for search by meaning ([DOCUMENT_INDEX.md](docs/design/DOCUMENT_INDEX.md)). The checked 1.0 build `1c555ee` has neither change.
+> **Resume in this order.** (1) The answers to the two inbox questions in `ACTION_ITEMS.md`. (2) #494: a page filled by footnotes
+> is refused at some window positions. (3) The rest of the list below. **Open owner items: AI-14 and the two inbox questions.**
+
+> **PREVIOUS CHECKPOINT - 2026-12-23 (1.0 checked, Documents panel measured).** **Main** `1c555ee` (merge of #483) plus
 > the pull request that adds this. **Merged today:** #470, #471, #474 to #483. **Measured:** the Documents panel at 1,000, 10,000 and
 > 50,000 files ([DOCUMENT_INDEX.md](docs/design/DOCUMENT_INDEX.md)). **Prototype, not in the app:** search by meaning (#477,
 > `prototypes/`). **1.0:** [RELEASE_BLOCKERS_v1.0.md](docs/RELEASE_BLOCKERS_v1.0.md); the release is the owner's.

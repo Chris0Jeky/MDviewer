@@ -54,7 +54,7 @@ actionable follow-ups #254, native PDF bounds #346, tail reload #329, replace re
 `ORCHESTRATOR.md` current checkpoint.
 
 **Documents panel (Windows, opt-in):** one list and one full-text search box over all pinned folders;
-contract, speed budget and the measured case against meaning-based search for now are in
+contract, speed budget and what was measured about search by meaning (not in the app; the owner decides) are in
 [Document index](design/DOCUMENT_INDEX.md).
 
 **#169 and AI-6/AI-7/AI-8 remain open** (AI-6, AI-7, AI-8, AI-10 and the hands-on #169 boxes are delegated to agent QA by owner decision 2026-11-13, not accepted; the #169 signing decision stays with the owner). AI-9 closed on 2026-12-20 with the first automatic deploy. Document contents remain in memory except recovery copies of unsaved text (#197) and explicit user-requested saves (Windows Save/Save As and browser local copies; only library metadata, paths and handle references persist as above); Windows Save/Save As (#196) writes in place through the conflict-safe replace
