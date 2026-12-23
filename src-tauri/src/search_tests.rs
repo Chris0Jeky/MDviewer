@@ -545,6 +545,8 @@ fn a_first_index_shows_something_before_the_walk_ends() {
 #[test]
 fn a_first_index_cut_short_ends_the_same_later() {
     let mut world = World::new();
+    // The list was turned on before the folder held anything.
+    assert_eq!(world.sync(), 0);
     world.write("a.md", "# Same\n\nokapi", 1);
     world.write("gone.md", "# Gone\n\nzanzibar", 2);
     world.write("sub/b.md", "# Same\n\nokapi", 3);

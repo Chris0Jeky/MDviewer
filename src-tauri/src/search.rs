@@ -41,6 +41,8 @@ const BATCH: usize = 50;
 const GLIMPSE: Duration = Duration::from_secs(2);
 /// ... and reads this many of the files it met.
 const GLIMPSED: usize = 200;
+/// Stands in `state.roots` while the index holds only those; no folder has this name.
+const PROVISIONAL: &str = "?";
 /// Folders that hold copies, dependencies, build output or archives. Compared in lower case and
 /// only below a pinned folder, so pinning one of these on purpose still works.
 #[rustfmt::skip]
@@ -884,11 +886,8 @@ fn sync_within(
     glimpse(db, roots, control, &mut opened, look)?;
     // What `glimpse` read, now or in a run that ended before its walk did, is read again: which of
     // several copies stands for a document follows from the order they are read in.
-    let mut glimpsed: bool = db.query_row(
-        "SELECT roots='' AND walked=0 AND EXISTS(SELECT 1 FROM files) FROM state",
-        [],
-        |row| row.get(0),
-    )?;
+    let mut glimpsed: bool =
+        db.query_row("SELECT roots=? FROM state", [PROVISIONAL], |row| row.get(0))?;
     let mut known: HashMap<String, Known> = db
         .prepare("SELECT key, id, size, modified, twin FROM files WHERE NOT ?")?
         .query_map([glimpsed], |row| {
@@ -1005,7 +1004,9 @@ fn glimpse(
     opened: &mut Opened,
     look: Duration,
 ) -> Result<()> {
-    if db.query_row("SELECT EXISTS(SELECT 1 FROM files)", [], |row| row.get(0))? {
+    // Texts that just went are recognised by the walk when they come back (`gone`): not twice.
+    let known = "SELECT EXISTS(SELECT 1 FROM files) OR EXISTS(SELECT 1 FROM gone)";
+    if db.query_row(known, [], |row| row.get(0))? {
         return Ok(());
     }
     let start = Instant::now();
@@ -1028,13 +1029,15 @@ fn glimpse(
             files.entry(seen_key(&file.path)).or_insert(file);
         });
     }
-    if !cut.get() {
+    if !cut.get() || control.stopped() {
         return Ok(());
     }
     let mut files: Vec<Found> = files.into_values().collect();
     files.sort_unstable_by_key(|file| std::cmp::Reverse(file.modified));
     files.truncate(GLIMPSED);
     stamp_versions(files.iter_mut(), global_cache(), STAGED_BUDGET);
+    // First, so that no early file can ever be taken for a settled one.
+    db.execute("UPDATE state SET roots=?", [PROVISIONAL])?;
     let mut done = 0;
     for batch in files.chunks(BATCH) {
         if control.stopped() {
