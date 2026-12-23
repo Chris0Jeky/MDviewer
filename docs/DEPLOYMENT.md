@@ -221,8 +221,8 @@ MDviewer ships a Workbox-generated service worker (`vite-plugin-pwa`, `generateS
 web-app manifest. `dist/sw.js`, `dist/workbox-<hash>.js`, and `dist/manifest.webmanifest` are
 build artifacts — nothing to configure at deploy time.
 
-- The precache is deliberately the **whole** application (~248 entries, ~16 MiB): every lazy
-  chunk (Paged.js, Mermaid 12 including its bundled ELK engine, jsPDF/html2canvas-pro, Shiki
+- The precache is deliberately the **whole** application (~371 entries, ~14 MiB): every lazy
+  chunk (Paged.js, Mermaid 13, jsPDF/html2canvas-pro, Shiki
   grammars and engine), the KaTeX `woff2` fonts, and the PDFium `wasm` engine (~4.4 MiB,
   fetched by `src/pdf/engine.ts` when a PDF first opens) — the `.wasm` glob and the 8 MiB
   per-file precache limit exist so Workbox does not silently drop it. This is what makes

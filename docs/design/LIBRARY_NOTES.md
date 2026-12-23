@@ -24,17 +24,17 @@ Keep `tests/raster-clone.test.ts`, `tests/raster-pseudo-visibility.test.ts`, `te
 
 Current qualification also requires the online/offline saved-PDF pixels and damaged controls, delayed/failed CSS, real cached-CSS/font loss with no-save cleanup and restored-cache retry, and footnote numeral checks. These are the `raster-visual`, `raster-styles-ready`, `raster-fonts-ready`, `raster-offline-frame` and `raster-footnotes` browser suites, with the corresponding unit contracts. Whole-export cancellation and bounds remain tracked in [#201](https://github.com/Chris0Jeky/MDviewer/issues/201); individual readiness deadlines do not bound all upstream work.
 
-## Mermaid 12 migration (supersedes #74)
+## Mermaid 13 migration
 
-`src/render/mermaid.ts` pins the preserved v11 rendering explicitly because Mermaid 12 changed its own defaults: ELK layout and the `neo` look replaced dagre/classic, flowchart `wrappingWidth` narrowed 200→120, and a new `minNodeWidth` floor of 120 appeared (both new on state diagrams too). The shipped config is root `layout: "dagre"`, `look: "classic"`, `theme: "default"`, plus `flowchart`/`state` sections restoring `wrappingWidth: 200` and `minNodeWidth: 0`. Sequence/class need no section: their v12 defaults only add theme/look, which the root pins already beat. A future visual migration must change these lines deliberately, never by upgrade.
+Mermaid 13 is a rewrite that lays out without a DOM and writes presentation attributes instead of a `<style>` block. `src/render/mermaid.ts` pins what 13 would otherwise change:
 
-`package.json` carries an `overrides` pin, `lodash-es: ^4.18.1`: mermaid 12 pulls chevrotain 11, whose lodash-es range admits only vulnerable releases (5 high advisories without the override; `npm audit` is 0 with it). Drop the override once mermaid or chevrotain ships a fixed lodash-es floor.
+- `theme`: the old `default` and `dark` themes are now `classic` and `classic-dark`.
+- `fontFamily` (13 defaults to Arimo), `curve: "basis"` (13 defaults to rounded corners), `maxEdges: 500` (13 defaults to 5,000).
+- `flowchart`/`state` `wrappingWidth: 200` and `minNodeWidth: 0`.
+- `output.cssVariables: false`, so the SVG carries literal colours for the sanitizer and the raster export.
+- `securityLevel: "strict"`, unchanged.
 
-### Evidence and required checks
-
-Identical input renders identical output under 11.17.2 and 12.0.0 with these pins: a real-Chromium matrix compared label text, label row counts, node widths, node fills, filters and SVG viewBoxes for representative flowchart, state, class and sequence diagrams — all equal, including single-line `Markdown source` and the 70px `x` node. `tests/e2e/golden-path.spec.ts` covers all four diagram types through the sanitizer in the production bundle, and both no-cutoff tests re-prove page breaking against the new engine. `tests/mermaid.test.ts` asserts the pinned init config so a later edit cannot silently drop a pin.
-
-Browser floor: mermaid 12 requires ES2024 / Safari 17.4+ / Node 22.12+. The application's supported Node range is `^24.15.0 || >=26`; production builds use Node 24. The retained Node 22 CI job is a legacy compatibility probe, not a supported installation target; see canonical specification section 2. The Safari floor is accepted as stated. AI-6 second-engine/manual-feel and AI-7 live/PWA checks remain open.
+`htmlLabels`, `look` and the dagre layout engine no longer exist. Labels are SVG text unless an HTML-labels plugin is registered (none is), and layout is Mermaid's `layered` engine, so edge routing and some placements differ from 12. A document's own `theme: default` or `theme: dark` front matter now selects 13's new theme of that name. `tests/mermaid.test.ts` asserts the whole init config; `tests/e2e/golden-path.spec.ts` covers flowchart, sequence, state and class diagrams through the sanitizer in the production bundle.
 
 ## PDF engine: @embedpdf/pdfium 2.15.1 (runtime) and pdfjs-dist 6.5.438 (tests only)
 

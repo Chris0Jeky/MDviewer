@@ -133,7 +133,7 @@ If MuPDF is adopted, that PR also:
   licence bundle.
 
 Independently of MuPDF, `THIRD_PARTY_NOTICES.md` now names the Unlicense component
-(`robust-predicates`, through Mermaid).
+(`markdown-it-anchor`).
 
 **Question for the owner (open):** Artifex's site says attribution "ideally should" appear in PDF
 metadata. MDviewer never writes anything into users' PDF metadata on that basis; if wanted, it would

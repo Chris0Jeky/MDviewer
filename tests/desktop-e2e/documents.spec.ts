@@ -110,10 +110,12 @@ test("is off until the reader turns it on, and turning it off asks first", async
 });
 
 test("follows the index: progress while it reads, then the new document", async ({ page }) => {
-  await open(page);
+  await open(page, { on: true, hits: Array.from({ length: 40 }, (_, n) => hit(`audit-${n}`, `Audit ${n}`, n + 1, { report: true })) });
   await page.evaluate(() => Object.assign(window.__fake.index, { indexing: true, done: 50, total: 1_200 }));
   await page.keyboard.press("Control+Shift+F");
   await expect(panel(page).getByRole("status")).toHaveText(/Reading 50 of 1.?200 changed files…/);
+  await expect(titles(page)).toHaveCount(40);
+  await expect(panel(page).getByRole("status")).toBeInViewport({ ratio: 1 }); // not below the long list
   await page.evaluate(added => {
     const index = window.__fake.index;
     index.hits.push(added);

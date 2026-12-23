@@ -37,7 +37,7 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 
 ### Rendering
 
-- Syntax highlighting (Shiki, six light/dark theme families), math (KaTeX), diagrams (Mermaid 12),
+- Syntax highlighting (Shiki, six light/dark theme families), math (KaTeX), diagrams (Mermaid 13),
   footnotes, an automatic or author-placed table of contents, task lists and `:::note`-style
   callouts.
 - GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) render as

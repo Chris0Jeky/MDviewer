@@ -141,35 +141,47 @@ describe("renderAllMermaid: initialization", () => {
   // below. Reset the module registry so this test owns a fresh, uninitialized
   // copy and the pin assertions always execute. (The vi.mock("mermaid") factory
   // survives resetModules; only the module cache is dropped.)
-  it("configures mermaid with the pinned v11 rendering flags", async () => {
+  // Mermaid 13 renamed the old "default" and "dark" themes to "classic" and "classic-dark".
+  it.each([
+    ["default", "classic"],
+    ["dark", "classic-dark"],
+    ["forest", "forest"],
+  ] as const)("pins security and appearance for the %s theme", async (theme, expected) => {
     vi.resetModules();
     const fresh = await import("../src/render/mermaid");
     const r = root('<pre><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>');
-    await fresh.renderAllMermaid(r, "forest");
+    await fresh.renderAllMermaid(r, theme);
 
     expect(initializeMock).toHaveBeenCalledTimes(1);
-    const cfg = initializeMock.mock.calls[0]?.[0] as Record<string, unknown> | undefined;
-    expect(cfg?.startOnLoad).toBe(false);
-    const flowchart = cfg?.flowchart as
-      | { useMaxWidth?: boolean; wrappingWidth?: number; minNodeWidth?: number }
-      | undefined;
-    expect(flowchart?.useMaxWidth).toBe(false);
-    expect(cfg?.htmlLabels).toBe(false);
-    // Mermaid 12's own defaults (ELK layout, neo look) change diagram geometry
-    // and appearance; the preserved v11 rendering stays pinned explicitly.
-    expect(cfg?.layout).toBe("dagre");
-    expect(cfg?.look).toBe("classic");
-    // ...including v11 text metrics (v12 wraps at 120px and floors nodes at
-    // 120px wide, which re-wraps labels and widens small nodes).
-    expect(flowchart?.wrappingWidth).toBe(200);
-    expect(flowchart?.minNodeWidth).toBe(0);
-    const state = cfg?.state as
-      | { wrappingWidth?: number; minNodeWidth?: number }
-      | undefined;
-    expect(state?.wrappingWidth).toBe(200);
-    expect(state?.minNodeWidth).toBe(0);
+    expect(initializeMock.mock.calls[0]?.[0]).toEqual({
+      startOnLoad: false,
+      theme: expected,
+      securityLevel: "strict",
+      fontFamily: '"trebuchet ms", verdana, arial, sans-serif',
+      curve: "basis",
+      maxEdges: 500,
+      output: { cssVariables: false },
+      flowchart: { useMaxWidth: false, wrappingWidth: 200, minNodeWidth: 0 },
+      state: { wrappingWidth: 200, minNodeWidth: 0 },
+    });
     // This run must also have produced a rendered figure.
     expect(r.querySelector(`figure.${CLASSES.mermaidFigure} svg`)).not.toBeNull();
+  });
+});
+
+describe("renderAllMermaid: already rendered", () => {
+  // Mermaid 13 puts class="mermaid" on its own SVG root, which the .mermaid selector matches.
+  it("leaves a rendered figure alone on a second pass", async () => {
+    renderMock.mockImplementation(async () => ({
+      svg: '<svg class="mermaid mermaid-flowchart"><text>A</text></svg>',
+    }));
+    const r = root('<pre><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>');
+    await renderAllMermaid(r);
+    const svg = r.querySelector("svg");
+
+    expect(await renderAllMermaid(r)).toEqual({ rendered: 0, failed: 0 });
+    expect(renderMock).toHaveBeenCalledTimes(1);
+    expect(r.querySelector("svg")).toBe(svg);
   });
 });
 
