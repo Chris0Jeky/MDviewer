@@ -173,6 +173,51 @@ describe("desktop document ownership", () => {
     expect(store.openDocs).toHaveLength(5);
   });
 
+  it("shows the tab a browser file is already bound to, by the token the host names, never by its name", () => {
+    const file = (name: string, token: string, bound?: string, text = `# ${name}`) => ({
+      name, text, bytes: text.length, token: token.repeat(32), path: name, dir: "", encoding: "utf-8" as const, eol: "lf" as const,
+      ...(bound ? { bound: bound.repeat(32) } : {}),
+    });
+    const docs = new DesktopDocuments();
+    const released: string[] = [];
+    const reopened: string[] = [];
+    docs.onRelease = token => released.push(token[0]!);
+    docs.onReopen = token => reopened.push(token[0]!);
+    expect(docs.addBatch([file("a.md", "1"), file("b.md", "2")], true)).toEqual([]);
+    docs.reader.documents[1]!.text = "unsaved";
+    docs.reader.documents[1]!.dirty = true;
+
+    // The host says this handle is the one bound to token 2: its tab shows, unsaved text kept, extra binding released.
+    expect(docs.addBatch([file("b.md", "3", "2")], true)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md"]);
+    expect(docs.reader.active).toMatchObject({ name: "b.md", text: "unsaved", dirty: true, binding: { token: "2".repeat(32) } });
+    expect([released, reopened]).toEqual([["3"], ["2"]]);
+
+    // The same name with no word from the host (a plain input, another file) is a new tab; so is a token nothing is bound to.
+    expect(docs.addBatch([file("a.md", "4"), file("a.md", "5", "9")], false)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md", "a.md", "a.md"]);
+
+    // One batch naming a file twice is one tab.
+    expect(docs.addBatch([file("c.md", "6"), file("c.md", "7", "6")], false)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md", "a.md", "a.md", "c.md"]);
+    expect(released).toEqual(["3", "7"]);
+
+    // While Save As is moving the tab, its old file opens in a tab of its own.
+    docs.leaving = "2".repeat(32);
+    expect(docs.addBatch([file("b.md", "8", "2")], true)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md", "a.md", "a.md", "c.md", "b.md"]);
+    docs.leaving = null;
+
+    // The same in the workspace.
+    const store = new DocStore();
+    const app = { store, restoreDocumentPosition: vi.fn() } as unknown as App;
+    docs.adoptReaderInto(app);
+    docs.releaseReader();
+    expect(docs.addBatch([file("c.md", "a", "6")], true)).toEqual([]);
+    expect(store.openDocs).toHaveLength(6);
+    expect(store.active!.name).toBe("c.md");
+  });
+
   it("ignores host fields without a token", () => {
     expect(bindingOf({ name: "a.md", text: "", bytes: 0, token: null, path: "C:\\a.md" })).toBeUndefined();
   });
