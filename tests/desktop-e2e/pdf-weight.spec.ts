@@ -141,17 +141,20 @@ test("text selected in a PDF is still selected after the PDF was hidden", async 
   await openPdfFile(page, "book.pdf", await longDocument(3, 2));
   const line = view(page).locator(".pdf-page").first().locator(".pdf-text span").first();
   await line.evaluate(node => window.getSelection()!.selectAllChildren(node));
-  await expect(canvases(page).first()).toBeVisible();
+  await expect(canvases(page).nth(1)).toBeVisible();
   const drawn = await canvases(page).count();
+  const selected = () => page.evaluate(() => window.getSelection()!.toString());
+  const text = await selected();
+  expect(text).toContain("Page 1 line 1");
   await page.clock.install();
-  await selectDocument(page, "notes.md");
+  // Arrow keys on the tab strip: a mouse click on a tab clears the selection by itself.
+  await tab(page, "book.pdf").press("ArrowLeft");
   await readyReader(page, "Notes");
-  const kept = await page.evaluate(() => window.getSelection()!.toString());
   await page.clock.runFor(11_000);
-  await expect(canvases(page)).toHaveCount(kept ? 1 : 0); // only the page holding a selection stays
-  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(kept);
-  await tab(page, "book.pdf").click();
+  await expect(canvases(page)).toHaveCount(1); // only the page holding the selection stays
+  await tab(page, "notes.md").press("ArrowRight");
   await expect(canvases(page)).toHaveCount(drawn);
+  expect(await selected()).toBe(text);
 });
 
 test("an insert that finishes behind another tab is kept, drawn and leaves that tab's outline alone", async ({ page }) => {

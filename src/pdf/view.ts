@@ -863,8 +863,9 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       suspended = true;
       // Pages holding the reader's text selection stay, so it is still there on return.
       const selection = window.getSelection();
-      const held = selection && !selection.isCollapsed && root.contains(selection.anchorNode) ? selection : null;
-      for (const i of [...live.keys()]) if (!held?.containsNode(pages[i]!, true)) release(i);
+      // A Range compares DOM positions; Selection.containsNode sees nothing in a hidden view.
+      const held = selection && !selection.isCollapsed && root.contains(selection.anchorNode) ? selection.getRangeAt(0) : null;
+      for (const i of [...live.keys()]) if (!held?.intersectsNode(pages[i]!)) release(i);
     },
     resume: () => {
       if (!suspended && !unplaced) return;
