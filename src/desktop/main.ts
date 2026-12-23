@@ -1274,6 +1274,7 @@ async function saveDocument(as: boolean): Promise<void> {
   }
   const captured = target.text; // Later edits, tab switches or a slow dialog never change these bytes.
   nativeSaveBusy = true;
+  docs.leaving = as ? target.binding?.token ?? null : null;
   syncDocuments();
   let result: SaveResult;
   try {
@@ -1285,6 +1286,7 @@ async function saveDocument(as: boolean): Promise<void> {
     return;
   } finally {
     nativeSaveBusy = false;
+    docs.leaving = null;
     syncDocuments();
   }
   switch (result.outcome) {

@@ -82,6 +82,8 @@ export class DesktopDocuments {
   onRelease: (token: string) => void = () => {};
   /** Called with the token of an open document whose file was opened again: its text may be behind the disk. */
   onReopen: (token: string) => void = () => {};
+  /** The document a pending Save As is about to give another file: opening its old file must not show it. */
+  leaving: string | null = null;
 
   /** The active document, captured for Save. */
   saveTarget(): SaveTarget | null {
@@ -304,7 +306,7 @@ export class DesktopDocuments {
       ? app.store.openDocs.map(doc => ({ id: doc.id, binding: this.baselines.get(doc.id)?.binding }))
       : this.reader.documents;
     const activeId = app ? app.store.activeId : this.reader.activeId;
-    const same = open.filter(doc => doc.binding?.path === file.path);
+    const same = open.filter(doc => doc.binding?.path === file.path && doc.binding?.token !== this.leaving);
     const found = same.find(doc => doc.id === activeId) ?? same[0];
     return found?.binding ? { id: found.id, token: found.binding.token } : null;
   }

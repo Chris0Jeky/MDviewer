@@ -124,3 +124,16 @@ test("on Windows, opening a file that is already open shows its tab, with its un
   // The binding the host made for the second open is given back.
   await expect.poll(() => page.evaluate(() => window.__fake.calls.filter(([cmd]) => cmd === "release_document").length)).toBe(1);
 });
+
+test("a click on a tab counts even when the page repaints while the button is down", async ({ page }) => {
+  await openFiles(page, [{ name: "plan.md", text: "# Plan\n" }, { name: "notes.md", text: "# Notes\n" }]);
+  await readyReader(page, "Plan");
+  await page.keyboard.press("Control+e");
+  await page.locator("#reader-edit #editor-input").fill("# Plan B\n");
+  await page.locator("#shell-tabs").getByText("notes.md", { exact: true }).hover();
+  await page.locator("#reader-edit #editor-input").fill("# Plan C\n");
+  await page.mouse.down();
+  await expect(page.locator("#reader-document h1")).toHaveText("Plan C"); // the live view caught up
+  await page.mouse.up();
+  await readyReader(page, "Notes");
+});
