@@ -91,7 +91,7 @@ and record its own commit/tree/checksums instead of carrying forward old evidenc
 ## Maintenance and intentionally deferred choices
 
 - **Dependency bridges:** remove the Shiki/jsdom byte-stream shim and scoped
-  minimatch/glob/KaTeX/lodash overrides only when upstream versions satisfy the
+  minimatch/glob/KaTeX overrides only when upstream versions satisfy the
   documented criteria and actual-consumer tests pass. See
   [DEVELOPMENT_DEPENDENCIES.md](DEVELOPMENT_DEPENDENCIES.md),
   [library notes](design/LIBRARY_NOTES.md) and canonical spec §2. A version bump alone
