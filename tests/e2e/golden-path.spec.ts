@@ -89,10 +89,8 @@ test.describe("golden path: open a document and see a paginated preview", () => 
     await expect(diagram.locator("foreignObject")).toHaveCount(0);
   });
 
-  // Mermaid 12 changed state-diagram defaults (ELK layout, 120px wrap/width
-  // floors) alongside the flowchart ones; class diagrams lost their dagre
-  // default renderer. Both must still render as sanitized SVG text with the
-  // preserved v11 geometry, not re-laid-out output.
+  // State and class diagrams have their own renderers and config sections; both must reach
+  // the page as sanitized SVG text.
   test("renders state and class diagrams as sanitized SVG text", async ({ page }) => {
     await page.goto("/");
     await loadMarkdownIntoApp(
