@@ -420,6 +420,10 @@ mode for an unrecognised string and runs the ratio through `clampSplitRatio`
 (`SPLIT_RATIO_MIN` 0.2 … `SPLIT_RATIO_MAX` 0.8; a non-number returns the default rather than
 coercing, because `Number(null) === 0` would silently collapse the pane).
 
+`layoutOpen` remembers whether the website's **Document layout** panel was left open. A window of
+760 px or less always starts with the panel closed and does not change the stored choice; the
+desktop workspace always starts with it closed.
+
 ## 10. Testing strategy
 
 - **Unit (Vitest + jsdom)**: pure functions and DOM-structure assertions — settings round-trip,
