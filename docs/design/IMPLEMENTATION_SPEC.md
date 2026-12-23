@@ -941,8 +941,10 @@ loadEngine(wasmBinary?: ArrayBuffer): Promise<WrappedPdfiumModule>;
 openPdf(bytes: Uint8Array, password?: string): Promise<PdfDocument>; // throws PdfOpenError{code}
 class PdfDocument { pageCount; pageSize(i); render(i, scale); textRuns(i); pageText(i); find(i, q);
   outline(); links(i); releasePage(i); close() }
-// src/pdf/index.ts (lazy chunk)
-mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>; // { pageCount, zoomBy, focusFind, showOutline, destroy }
+unloadEngine(): void; // drops the instance once no document is open or opening
+// src/pdf/index.ts (lazy chunk; re-exports unloadEngine)
+mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;
+// { pageCount, zoomBy, focusFind, showOutline, suspend, resume, destroy(keepDocument?) }
 ```
 
 Native open (P1b): `file_policy.rs` admits `.pdf` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES` 200 MB, `%PDF-`
@@ -965,10 +967,15 @@ with `createImageBitmap` first, because PDFium traps on some malformed images), 
 `save("incremental" | "full")`. `src/pdf/journal.ts`: `PdfEdit` (plain data), `Journal.record`
 (applies, then records; a failure records nothing), `undo`/`redo` (reopen the original bytes, replay),
 `removes` (a delete in the applied edits); caps 500 entries and 400 MB of inserted files. The view
-rebuilds after each edit (zoom, page, thumbnails and selection survive in a `Session`). Save a copy:
+rebuilds after each edit (zoom, page, thumbnails and selection survive in a `PdfSession`, one per tab;
+work that finishes late rebuilds through `session.refresh` and leaves a disposed session alone). Save a copy:
 unchanged → the original bytes; a removal → full rewrite; otherwise incremental (the original stays
 a byte prefix). The shell saves through the download destination (Windows dialog) or a download, opens
 Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them.
+
+Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
+`unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the
+PDF host) is `suspend()`ed and `resume()`d when shown.
 
 Coordinates are CSS pixels at zoom 1 in the displayed orientation. Bitmaps are capped at 16,384 px
 per side and 32 M pixels; at most 12 pages hold a bitmap. Links: `page` and http(s) `uri` act,

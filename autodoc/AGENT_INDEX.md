@@ -441,12 +441,15 @@ Tests: `tests/desktop-lazy-highlight.test.ts`, `tests/highlight-reader.test.ts`,
 
 Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md` §16.
 
-- `src/pdf/engine.ts`: the only PDFium caller (`openPdf`, `PdfDocument`, `PdfOpenError`, `heap`).
+- `src/pdf/engine.ts`: the only PDFium caller (`openPdf`, `PdfDocument`, `PdfOpenError`, `heap`, `unloadEngine`).
 - `src/pdf/view.ts` + `pdf.css`: the reading view (`mountPdf`); `src/pdf/index.ts` is the lazy entry.
 - `src/pdf/journal.ts` (P2): `PdfEdit`, `Journal`, `apply`, `describe`; page edits live on `PdfDocument`.
 - `src/desktop/pdfs.ts`: eager PDF tab store (`PdfTabs`, `isPdfFile`, `hasPdfSignature`, caps).
 - Shell wire-up in `src/desktop/main.ts`: `pdfShown`, `showPdf`, `closePdfView`, `openWebLink`, the
   PDF branches of `readFiles`, `activateDocument`, `closeDocumentById`, `resizeText`, `render`.
+  Weight (PDF_WORKBENCH.md): `suspendPdfLater` (10 s hidden) and the `unloadEngine` call on the last close;
+  `PdfView.suspend` / `resume` and `PdfSession.refresh` / `disposed` in `view.ts`; rows `pdfWeight` in
+  `scripts/desktop-smoke.ps1`.
 - Native (P1b): `src-tauri/src/commands/pdf.rs` (`read_pdf`, `release_pdf`, `PdfStore` /
   `PdfReservation`, `MAX_PDF_TABS`, the PDF token registry, two-slot `ReadSlots`),
   `file_policy.rs` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES`, `MAX_PDF_TABS`, `is_pdf_name`,
@@ -454,7 +457,8 @@ Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md`
   `commands/open.rs` (`kind: "pdf"`, no watcher), `main.rs` (`DesktopState::epoch`,
   `clear_documents_with`, `on_page_load` registry/watch clear). `Host.readPdf` / `Host.releasePdf`
   in `src/desktop/native.ts`, Tauri side in `src/desktop/hosts/tauri.ts`, `openNativePdfs` in `main.ts`.
-- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
+- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/pdf-unload.test.ts`, `tests/pdf-mount.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
+  `tests/desktop-e2e/pdf-weight.spec.ts`,
   `tests/desktop-e2e/pdf-native.spec.ts`, `tests/desktop-e2e/pdf-pages.spec.ts` (fake host: `pdfs` seed, `read_pdf`), Rust tests in `commands/pdf.rs`.
 
 ## Development dependency compatibility

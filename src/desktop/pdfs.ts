@@ -9,7 +9,11 @@ export const MAX_HELD_PDF_BYTES = 400_000_000;
 export const MAX_PDF_TABS = 16;
 
 /** `token` is the host's PDF capability for a natively opened file (released on close). */
-export interface PdfTab { id: string; name: string; bytes: Uint8Array; token?: string; dirty?: boolean }
+export interface PdfTab {
+  id: string; name: string; bytes: Uint8Array; token?: string; dirty?: boolean;
+  /** Made here and never a file (Extract): unsaved even with every edit undone. */
+  made?: boolean;
+}
 
 export function isPdfFile(name: string, mime = ""): boolean {
   return /\.pdf$/i.test(name) || mime === "application/pdf";
@@ -54,6 +58,7 @@ export class PdfTabs {
     const index = this.tabs.findIndex(tab => tab.id === id);
     if (index < 0) return;
     this.tabs.splice(index, 1);
+    if (this.lastAdded === id) this.lastAdded = null;
     if (this.activeId === id) this.activeId = this.tabs[Math.max(0, index - 1)]?.id ?? null;
   }
 }
