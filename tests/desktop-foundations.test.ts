@@ -150,6 +150,14 @@ describe("desktop document ownership", () => {
     expect(docs.addBatch([{ ...file("a.md", "7"), token: null }], true)).toEqual([]);
     expect(docs.reader.active!.name).toBe("a.md");
 
+    // While Save As is moving a.md to another file, opening a.md is a new tab: the old one will not be a.md.
+    docs.leaving = "1".repeat(32);
+    expect(docs.addBatch([file("a.md", "x")], true)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md", "c.md", "a.md"]);
+    expect(docs.reader.active!.binding!.token).toBe("x".repeat(32));
+    docs.leaving = null;
+    docs.closeReaderDocument(docs.reader.activeId!);
+
     // The same in the workspace.
     const store = new DocStore();
     const app = { store, restoreDocumentPosition: vi.fn() } as unknown as App;
