@@ -547,6 +547,11 @@
   display: none;
 }
 
+/* A warning (a skipped file) lies over the top of the pane: the title starts below it. */
+#app > #workspace > #canvas:has(> .canvas-notices > #warning-banner:not([hidden])) > #empty-state {
+  padding-top: 60px;
+}
+
 #app > #workspace > #canvas > #empty-state .empty-card {
   container-type: inline-size;
   width: min(696px, 100%);
@@ -641,8 +646,9 @@
   color: var(--fg-strong);
 }
 
-/* The example pages: every length is a share of the card (cqi), so the picture only scales. */
-.empty-proof {
+/* The example pages: every length is a share of the card (cqi), so the picture only scales.
+   Under #empty-state, so that no class in a document can meet these rules. */
+#empty-state .empty-proof {
   --u: 1cqi;
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -651,7 +657,7 @@
   user-select: none;
 }
 
-.proof-sheet {
+#empty-state .proof-sheet {
   position: relative;
   aspect-ratio: 210 / 297;
   padding: calc(4.2 * var(--u)) calc(4.4 * var(--u));
@@ -662,8 +668,8 @@
   font: calc(1.34 * var(--u)) / 1.6 "Source Serif 4", "Source Serif Pro", "Charter", "Georgia", "Times New Roman", serif;
 }
 
-.proof-sheet > p { margin: 0 0 calc(1.3 * var(--u)); }
-.proof-sheet > b {
+#empty-state .proof-sheet > p { margin: 0 0 calc(1.3 * var(--u)); }
+#empty-state .proof-sheet > b {
   display: block;
   margin-bottom: calc(1.1 * var(--u));
   padding-bottom: calc(0.7 * var(--u));
@@ -671,14 +677,14 @@
   font-size: calc(2.4 * var(--u));
   line-height: 1.25;
 }
-.proof-sheet > i {
+#empty-state .proof-sheet > i {
   display: block;
   margin: calc(1.5 * var(--u)) 0 calc(0.4 * var(--u));
   font-size: calc(1.75 * var(--u));
   font-style: normal;
   font-weight: 700;
 }
-.proof-sheet > u {
+#empty-state .proof-sheet > u {
   position: absolute;
   inset: auto 0 calc(2.2 * var(--u));
   text-align: center;
@@ -686,8 +692,8 @@
   color: #555b63;
 }
 /* What is left of page one: less than the code on page two is tall. */
-.proof-first { display: flex; flex-direction: column; }
-.proof-gap {
+#empty-state .proof-first { display: flex; flex-direction: column; }
+#empty-state .proof-gap {
   flex: 1;
   margin-bottom: calc(1.6 * var(--u));
   padding: calc(3 * var(--u)) 0;
@@ -697,7 +703,7 @@
   font: 600 calc(1.4 * var(--u)) / 1.4 var(--font-ui);
   color: #6b7280;
 }
-.proof-sheet > pre {
+#empty-state .proof-sheet > pre {
   margin: 0;
   padding: calc(1.2 * var(--u)) calc(1.3 * var(--u));
   background: #f6f8fa;
@@ -707,22 +713,22 @@
   font-variant-ligatures: none;
   color: #24292f;
 }
-.proof-sheet em { font-style: normal; color: #cf222e; }
-.proof-sheet strong { font-weight: 400; color: #8250df; }
-.proof-sheet q { quotes: none; color: #0a3069; }
-.proof-sheet s { text-decoration: none; color: #6e7781; }
+#empty-state .proof-sheet em { font-style: normal; color: #cf222e; }
+#empty-state .proof-sheet strong { font-weight: 400; color: #8250df; }
+#empty-state .proof-sheet q { quotes: none; color: #0a3069; }
+#empty-state .proof-sheet s { text-decoration: none; color: #6e7781; }
 
 /* Narrow panes: the break itself, the foot of one page above the head of the next. */
 @container (max-width: 460px) {
-  .empty-proof {
+  #empty-state .empty-proof {
     --u: 2cqi;
     grid-template-columns: 1fr;
     gap: 14px;
   }
-  .proof-sheet { aspect-ratio: auto; padding-bottom: calc(6 * var(--u)); }
-  .proof-gap { padding-block: calc(7 * var(--u)); }
-  .proof-first > :is(b, p:first-of-type) { display: none; }
-  .proof-first > i { margin-top: 0; }
+  #empty-state .proof-sheet { aspect-ratio: auto; padding-bottom: calc(6 * var(--u)); }
+  #empty-state .proof-gap { padding-block: calc(7 * var(--u)); }
+  #empty-state .proof-first > :is(b, p:first-of-type) { display: none; }
+  #empty-state .proof-first > i { margin-top: 0; }
 }
 
 /* -----------------------------------------------------------------------------

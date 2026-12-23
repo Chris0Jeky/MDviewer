@@ -44,12 +44,29 @@ for (const { width, height, stacked } of [{ width: 1280, height: 800, stacked: f
     const proof = page.locator("#empty-state .empty-proof");
     const [first, second] = [(await proof.locator(".proof-sheet").nth(0).boundingBox())!, (await proof.locator(".proof-sheet").nth(1).boundingBox())!];
     expect(second.y >= first.y + first.height).toBe(stacked);
-    const gap = (await proof.locator(".proof-gap").boundingBox())!;
+    const room = await proof.locator(".proof-first").evaluate((sheet) => {
+      const text = [...sheet.querySelectorAll("p")].at(-1)!.getBoundingClientRect();
+      return sheet.getBoundingClientRect().bottom - parseFloat(getComputedStyle(sheet).paddingBottom) - text.bottom;
+    });
     const code = proof.locator("pre");
-    expect(gap.height).toBeLessThan((await code.boundingBox())!.height);
+    expect(room).toBeGreaterThan(0);
+    expect(room).toBeLessThan((await code.boundingBox())!.height);
     expect(await code.evaluate(el => el.scrollWidth - el.clientWidth), "no line of the code is cut off").toBeLessThanOrEqual(0);
     // A picture: a screen reader gets the caption, not the sample text.
     await expect(proof).toHaveAttribute("aria-hidden", "true");
-    await expect(page.locator("#empty-state .empty-caption")).toHaveText(/moves to the next one whole/);
+    await expect(page.locator("#empty-state .empty-caption")).toHaveText(/never cut in two\. Here it moves to the next page whole/);
+  });
+}
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 320, height: 640 }]) {
+  test(`a skipped file's warning does not cover the welcome heading at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(page.locator("#empty-state")).toBeVisible();
+    await page.setInputFiles("#file-input", { name: "photo.png", mimeType: "image/png", buffer: Buffer.from("x") });
+    const warning = page.locator("#warning-banner");
+    await expect(warning).toBeVisible();
+    const box = (await warning.boundingBox())!;
+    expect((await page.locator("#empty-state .empty-title").boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
   });
 }
