@@ -699,66 +699,6 @@ fn a_folder_left_out_takes_no_place_among_the_best() {
     assert!(hits.iter().all(|path| path.starts_with(&kept[0])));
 }
 
-/// Run by hand on real folders; prints numbers only. `MDV_ROOTS` is a `;` list of folders,
-/// `MDV_DB` the index file, `MDV_ASK` an optional JSON array of `{q}`, `MDV_OUT` its answers.
-#[test]
-#[ignore = "measures the reader's own folders"]
-fn measure_real_folders() {
-    let var = |name: &str| std::env::var(name).ok();
-    let roots: Vec<PathBuf> = var("MDV_ROOTS")
-        .expect("MDV_ROOTS")
-        .split(';')
-        .map(PathBuf::from)
-        .collect();
-    let file = PathBuf::from(var("MDV_DB").expect("MDV_DB"));
-    let mut db = open(&file).unwrap();
-    let start = Instant::now();
-    let control = Control {
-        stop: &NO_STOP,
-        progress: &|done, total| {
-            if done % 2_000 == 0 {
-                eprintln!("{done}/{total} {:?}", start.elapsed());
-            }
-        },
-        pause: &|| {},
-    };
-    let changed = sync(&mut db, &roots, &control).unwrap();
-    eprintln!(
-        "sync: {changed} files, {} documents, {:?}",
-        count(&db).unwrap(),
-        start.elapsed()
-    );
-    let Some(ask) = var("MDV_ASK") else { return };
-    let ask: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(ask).unwrap()).unwrap();
-    let start = Instant::now();
-    let reader = open_reader(&file).unwrap();
-    eprintln!("open reader: {:?}", start.elapsed());
-    for round in ["cold", "warm"] {
-        let (mut times, mut answers) = (Vec::new(), Vec::new());
-        for question in &ask {
-            let start = Instant::now();
-            let query = Query::parse(question["q"].as_str().unwrap());
-            let hits = find(&reader, &query, 20, None).unwrap();
-            times.push(start.elapsed());
-            answers.push(hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>());
-        }
-        let first = times[0];
-        times.sort();
-        eprintln!(
-            "{round}: first {first:?}, median {:?}, 95% {:?}, slowest {:?}",
-            times[times.len() / 2],
-            times[times.len() * 95 / 100],
-            times[times.len() - 1]
-        );
-        if let Some(out) = var("MDV_OUT") {
-            fs::write(out, serde_json::to_vec(&answers).unwrap()).unwrap();
-        }
-    }
-    let start = Instant::now();
-    let list = newest(&reader, true, 200, None, |_| Some(true)).unwrap();
-    eprintln!("newest {} reports: {:?}", list.len(), start.elapsed());
-}
-
 /// Issue #414: the words of an edited or deleted document must not stay in `index.db` until some
 /// later merge. A walk tidies them at once; changes the OS reported are tidied when idle.
 #[test]

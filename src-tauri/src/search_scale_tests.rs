@@ -338,3 +338,114 @@ fn measure_giving_way() {
         start.elapsed()
     );
 }
+
+/// The reader's own folders, giving way when the PC is busy as the app does. Start it below normal
+/// priority: that is where the app's indexer runs. Only reads the folders, only writes `MDV_DB`,
+/// and prints counts, sizes and times, never a name or a word. `MDV_ROOTS` is a JSON file with the
+/// folders to read, `MDV_PINS` one with the pinned folders a search names (default: the same),
+/// `MDV_ASK` one with the questions to ask.
+#[test]
+#[ignore = "measures the reader's own folders"]
+fn measure_real_folders() {
+    let list = |name: &str| -> Option<Vec<String>> {
+        let file = std::env::var_os(name)?;
+        Some(serde_json::from_slice(&fs::read(file).unwrap()).unwrap())
+    };
+    let folders = |name| list(name).map(|all| all.iter().map(PathBuf::from).collect::<Vec<_>>());
+    let roots = folders("MDV_ROOTS").expect("MDV_ROOTS");
+    let pins = folders("MDV_PINS").unwrap_or_else(|| roots.clone());
+    let file = PathBuf::from(std::env::var_os("MDV_DB").expect("MDV_DB"));
+    remove(&file).unwrap();
+    let mut db = open(&file).unwrap();
+    let busy = crate::commands::search::Busy::default();
+    let start = Instant::now();
+    let slept = std::cell::Cell::new(std::time::Duration::ZERO);
+    let marks = RefCell::new(Vec::new());
+    let control = Control {
+        stop: &NO_STOP,
+        progress: &|done, total| {
+            if [0, 50, 1_000, 5_000, 10_000, 20_000].contains(&done) || done == total {
+                marks.borrow_mut().push((done, start.elapsed()));
+            }
+        },
+        pause: &|| {
+            let start = Instant::now();
+            busy.give_way(&NO_STOP);
+            slept.set(slept.get() + start.elapsed());
+        },
+    };
+    let read = sync(&mut db, &roots, &control).unwrap();
+    let all = start.elapsed();
+    let sum = "SELECT count(*), total(size), max(size) FROM files";
+    let (files, bytes, largest): (i64, f64, i64) = db
+        .query_row(sum, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap();
+    eprintln!(
+        "{} folders, {files} files of {read}, {:.1} MB, largest {:.1} MB, {} documents",
+        roots.len(),
+        bytes / 1e6,
+        largest as f64 / 1e6,
+        count(&db).unwrap()
+    );
+    eprintln!("files readable after {:?}", marks.borrow());
+    eprintln!("full index {all:?}, of it paused {:?}", slept.get());
+    let size = fs::metadata(&file).map_or(0, |m| m.len());
+    eprintln!(
+        "index {:.1} MB, peak working set {} MB",
+        size as f64 / 1e6,
+        peak_mb()
+    );
+    timed("walk again", || sync(&mut db, &roots, &control).unwrap());
+
+    // One word each, from the commonest in these documents to rare ones.
+    db.execute_batch("CREATE VIRTUAL TABLE temp.vocabulary USING fts5vocab(main, words, row)")
+        .unwrap();
+    let words: Vec<String> = db
+        .prepare(
+            "SELECT term FROM temp.vocabulary WHERE doc>1 AND length(term)>2 ORDER BY doc DESC",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_>>()
+        .unwrap();
+    let spread = |n: usize| ((n as f64 / 199.0 * (words.len() as f64).ln()).exp() as usize) - 1;
+    let words: Vec<String> = (0..200).map(|n| format!("{} ", words[spread(n)])).collect();
+    drop(db);
+    let reader = timed("open the index for reading", || open_reader(&file).unwrap());
+    let pins = Some(&pins[..]);
+    repeated("list: 100 newest", 9, || {
+        newest(&reader, false, 100, pins, |_| Some(true))
+            .unwrap()
+            .len()
+    });
+    let ask = |what: &str, questions: &[String]| {
+        let (mut found, mut shown) = (Vec::new(), Vec::new());
+        for question in questions {
+            let query = Query::parse(question);
+            let start = Instant::now();
+            let hits = find(&reader, &query, 30, pins).unwrap();
+            found.push(start.elapsed().as_secs_f64() * 1e3);
+            hits.iter().for_each(|hit| drop(snippet(&hit.path, &query)));
+            shown.push(start.elapsed().as_secs_f64() * 1e3);
+        }
+        for (part, mut times) in [("", found), (", with the matching lines", shown)] {
+            times.sort_by(f64::total_cmp);
+            let at = |share: usize| times[(times.len() - 1) * share / 100];
+            eprintln!(
+                "{what}{part}: {} asked, median {:.1} ms, 95% {:.1} ms, worst {:.1} ms",
+                times.len(),
+                at(50),
+                at(95),
+                at(100)
+            );
+        }
+    };
+    for round in ["first time", "again"] {
+        ask(&format!("one word, {round}"), &words);
+        if let Some(questions) = list("MDV_ASK") {
+            ask(&format!("whole questions, {round}"), &questions);
+        }
+    }
+    eprintln!("peak working set {} MB", peak_mb());
+}
