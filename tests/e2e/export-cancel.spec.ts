@@ -129,7 +129,7 @@ for (const at of ["renderer", "adapter"] as const) {
     const path = test.info().outputPath("after-cancel.pdf");
     await (await saved).saveAs(path);
     expect(readRasterPdf(await readFile(path)).length).toBeGreaterThan(3);
-    await expect(status(page)).toHaveText("PDF download requested.");
+    await expect(status(page)).toHaveText("PDF sent to your browser. Look in its downloads.");
     await expect(page.locator("iframe.html2canvas-container")).toHaveCount(0);
   });
 }

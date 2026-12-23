@@ -6,6 +6,9 @@
  */
 let opener: ((id: string) => Promise<boolean>) | null = null;
 
+/** Projects shown with their files; they stay so when the library re-reads. */
+export const expandedProjects = new Set<string>();
+
 export function setLibraryOpener(next: ((id: string) => Promise<boolean>) | null): void {
   opener = next;
 }

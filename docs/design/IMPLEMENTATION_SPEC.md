@@ -130,7 +130,7 @@ Canceling/Saved/Download requested/Canceled/Export canceled/Failed outcomes. The
 `#export-status-live` announces the first page and quarter milestones (at most five
 progress messages); the visible count updates for every completed capture. A native
 save is successful only after its destination settles; jsPDF browser handoff says
-“download requested,” which does not claim disk persistence. The visible failure
+“PDF sent to your browser. Look in its downloads.”, which does not claim disk persistence. The visible failure
 reason is text-only and capped at 180 characters; the existing fatal card keeps its
 full detail. Status updates do not change focus, source selection/scroll or page
 identity. The strip is excluded from print/capture, and selectors are scoped to the

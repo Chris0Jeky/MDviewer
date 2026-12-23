@@ -57,7 +57,7 @@ describe("PDF export status", () => {
     status.update({ phase: "saved" });
     expect(live.textContent).toBe("PDF saved.");
     status.update({ phase: "download-requested" });
-    expect(live.textContent).toBe("PDF download requested.");
+    expect(live.textContent).toBe("PDF sent to your browser. Look in its downloads.");
     status.update({ phase: "failed", message: "Stylesheet could not load. Try Print / Save as PDF." });
     expect(live.textContent).toContain("PDF export failed: Stylesheet could not load.");
     expect(document.querySelector("progress")!.hidden).toBe(true);

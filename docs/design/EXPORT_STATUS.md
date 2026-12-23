@@ -24,7 +24,7 @@ completed page and quarter milestones, at most five times per capture.
 | Saving | Capture finished and the configured native save destination is pending; “Saving PDF…” |
 | Downloading | Capture finished and jsPDF's browser handoff promise is pending; “Starting PDF download…” |
 | Saved | Native destination resolved successfully; “PDF saved.” |
-| Download requested | jsPDF completed the browser handoff; “PDF download requested.” |
+| Download requested | jsPDF completed the browser handoff; “PDF sent to your browser. Look in its downloads.” |
 | Cancel requested | The user asked to stop (#201); the lease is held until the renderer settles; “Canceling PDF export…” |
 | Export canceled | Stopped before any save was handed off; nothing saved; “PDF export canceled. Nothing was saved…” |
 | Canceled | Native destination rejected with `SaveCanceled`; document remains open |
@@ -120,7 +120,7 @@ tests do not claim those checks passed.
 Hosted Chromium at the first PR head passed 136 cases, including the seven new
 status scenarios, and found one stale offline-suite assertion still watching the
 old canvas live region and “downloaded” wording. That assertion now requires the
-new external live region and exact “PDF download requested.” outcome; its real
+new external live region and exact “PDF sent to your browser. Look in its downloads.” outcome; its real
 network cut, downloaded file and re-enabled controls remain required. Both Node
 lanes, desktop Chromium and the actual Windows native/save smoke passed that head.
 The corrected final head subsequently passed fresh full CI and review before

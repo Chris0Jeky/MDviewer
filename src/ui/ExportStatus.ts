@@ -55,7 +55,7 @@ export function mountExportStatus(
         saving: "Saving PDF…",
         downloading: "Starting PDF download…",
         saved: "PDF saved.",
-        "download-requested": "PDF download requested.",
+        "download-requested": "PDF sent to your browser. Look in its downloads.",
         canceled: "PDF save canceled. Your document is still open.",
         "cancel-requested": "Canceling PDF export…",
         "export-canceled": "PDF export canceled. Nothing was saved. Your document is still open.",

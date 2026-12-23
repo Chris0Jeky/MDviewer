@@ -34,6 +34,12 @@ const app = App.init(root);
 const detachDocumentShortcuts = mountDocumentShortcuts(root);
 import.meta.hot?.dispose(detachDocumentShortcuts);
 
+// This page is for writing: its preview shows print pages beside the source. Someone who only
+// came to read is better served by the reader, which nothing else here points to.
+document.querySelector(".empty-actions")?.insertAdjacentHTML("beforebegin",
+  // The reader opens folders only where the browser can hand one over.
+  `<p class="empty-reader">Only want to read${"showDirectoryPicker" in window ? ", or have a whole folder" : ""}? <a href="/desktop.html">Open the reader</a></p>`);
+
 // Copies of unsaved text in this browser (docs/design/WEB_RECOVERY.md); the embed has none.
 app.unsavedCopies = mountPageRecovery(app);
 
