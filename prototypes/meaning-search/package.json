@@ -1,0 +1,17 @@
+{
+  "name": "meaning-search-prototype",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Throw-away prototype: search a folder of Markdown files by meaning, on this device. Not part of MDviewer.",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node --test test/core.test.js",
+    "test:browser": "node test/browser.mjs"
+  },
+  "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
+    "onnxruntime-web": "1.31.1"
+  }
+}

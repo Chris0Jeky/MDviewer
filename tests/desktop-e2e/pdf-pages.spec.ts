@@ -104,6 +104,32 @@ test("with thumbnails open, repeating an action goes on from the page on screen"
   expect(await order(new Uint8Array(readFileSync((await (await download).path())!)))).toEqual([1, 2, 3, 4, 5, 8]);
 });
 
+test("zoomed out, page actions work on the page asked for until the reader scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await openPdfFile(page, "book.pdf", await longDocument(8, 2));
+  for (let n = 0; n < 8; n++) await view(page).getByRole("button", { name: "Zoom out" }).click();
+  const number = view(page).getByRole("spinbutton", { name: "Page number" });
+  const target = pagesBar(page).locator(".pdf-target");
+  await number.fill("3");
+  await number.press("Enter");
+  await expect(target).toHaveText("Page 3");
+  for (const left of [7, 6]) {
+    await pagesBar(page).getByRole("button", { name: /^Delete/ }).click();
+    await expect(view(page).locator(".pdf-page")).toHaveCount(left);
+    await expect(target).toHaveText("Page 3");
+  }
+  const download = page.waitForEvent("download");
+  await pagesBar(page).getByRole("button", { name: "Save a copy…" }).click();
+  expect(await order(new Uint8Array(readFileSync((await (await download).path())!)))).toEqual([1, 2, 5, 6, 7, 8]);
+
+  // The last page cannot reach the top of the pane; it still is the page asked for.
+  await number.fill("6");
+  await number.press("Enter");
+  await expect(target).toHaveText("Page 6");
+  await view(page).locator(".pdf-scroll").evaluate(node => { node.scrollTop = 0; });
+  await expect(target).not.toHaveText("Page 6");
+});
+
 test("Extract opens the selected pages as a new PDF tab; closing an edited PDF asks first", async ({ page }) => {
   await openPdfFile(page, "book.pdf", await longDocument(3, 1));
   await view(page).getByRole("button", { name: "Page thumbnails" }).click();
