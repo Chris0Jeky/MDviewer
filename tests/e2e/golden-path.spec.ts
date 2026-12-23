@@ -55,7 +55,9 @@ test.describe("golden path: open a document and see a paginated preview", () => 
     const diagram = host.locator("figure.mermaid-figure").first();
     await expect(diagram.locator("svg")).toBeVisible();
     await expect(diagram).toContainText("Markdown source");
-    await expect(diagram.locator("svg style")).toHaveCount(1);
+    // The theme's node colour survives the sanitizer as a literal attribute (no stylesheet,
+    // no CSS variable), so the preview and the raster export paint the same thing.
+    await expect(diagram.locator('svg [fill="#ececff" i]').first()).toBeVisible();
     // Callouts (sample.md has note/tip/warning/danger)
     await expect(host.locator(".callout").first()).toBeVisible();
     // TOC nav from [[toc]]
