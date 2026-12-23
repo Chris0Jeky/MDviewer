@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import { readFileSync } from "node:fs";
+import { oneCopy } from "./vite.one-copy.ts";
 
 const config = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")) as {
   app: { security: { csp: string; devCsp: string } };
@@ -18,7 +19,7 @@ export default defineConfig(({ mode }) => ({
     "import.meta.env.VITE_MDV_REGISTER_SW": JSON.stringify("0"),
   },
   publicDir: false,
-  plugins: [{
+  plugins: [oneCopy(), {
     name: "desktop-pwa-register-stub",
     resolveId(id) { return id === "virtual:pwa-register" ? "\0mdviewer-pwa-register-stub" : undefined; },
     load(id) { return id === "\0mdviewer-pwa-register-stub" ? "export function registerSW() { return () => Promise.resolve(false); }\n" : undefined; },

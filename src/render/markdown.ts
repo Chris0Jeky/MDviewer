@@ -224,7 +224,9 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     langPrefix: "language-",
   });
 
-  md.use(attrs, { leftDelimiter: "{", rightDelimiter: "}" })
+  // fenceAttrsOnPre would put a fence's own class before the highlighter's, and the parser keeps only
+  // the first: the block loses its look (tests/e2e/fence-attributes.spec.ts).
+  md.use(attrs, { leftDelimiter: "{", rightDelimiter: "}", fenceAttrsOnPre: false })
     .use(anchor, {
       slugify: SLUGIFY,
       permalink: anchor.permalink.headerLink({ safariReaderFix: true }),

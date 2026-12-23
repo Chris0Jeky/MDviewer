@@ -11,8 +11,7 @@
  * side plus light callout backgrounds are forced for the paginated content.
  */
 
-import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas-pro";
+import type Html2Canvas from "html2canvas-pro";
 import type { Settings } from "../app/settings";
 import { ATTRS, IDS, PAGEDJS } from "../app/dom";
 import { getDownloadDestination } from "./destination";
@@ -332,7 +331,7 @@ function unzoomFittedMath(sheet: HTMLElement): void {
   }
 }
 
-async function capturePage(page: HTMLElement, scale: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
+async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, scale: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
   signal.throwIfAborted();
   const container = page.ownerDocument.createElement("div");
   container.setAttribute("data-html2canvas-ignore", "true");
@@ -419,6 +418,16 @@ export async function exportPaginatedToPdf(
     throw new Error("No paginated pages to export. Render a document first.");
   }
 
+  // Never aborts: callers that pass no signal keep the previous, uncancellable behavior.
+  const signal = opts.signal ?? new AbortController().signal;
+  // About 1 MB that only this path needs, so it is fetched here and not with the page. Both are
+  // ready before the first capture, which must call the renderer and observe its clone in one task.
+  const [{ jsPDF }, { default: html2canvas }] = await abortable(
+    Promise.all([import("jspdf"), import("html2canvas-pro")]), signal).catch((error: unknown) => {
+      signal.throwIfAborted();
+      throw new Error("The PDF tools could not be loaded. Reload the page, or use Print / Save as PDF.", { cause: error });
+    });
+
   const pdf = new jsPDF({
     orientation: "portrait",
     unit: "mm",
@@ -434,12 +443,10 @@ export async function exportPaginatedToPdf(
       ? requestedScale
       : DEFAULT_SCALE;
 
-  // Never aborts: callers that pass no signal keep the previous, uncancellable behavior.
-  const signal = opts.signal ?? new AbortController().signal;
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     if (!page) continue;
-    const canvas = await capturePage(page, scale, signal);
+    const canvas = await capturePage(html2canvas, page, scale, signal);
     try {
       signal.throwIfAborted();
       if (i > 0) pdf.addPage(settings.paperSize, "portrait");

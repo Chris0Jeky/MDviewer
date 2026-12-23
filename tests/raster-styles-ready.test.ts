@@ -36,21 +36,25 @@ function queuedClone(configure?: (clone: StyledClone) => void) {
   let clone!: StyledClone;
   let enterCallback!: () => void;
   const beforeCallback = new Promise<void>(resolve => { enterCallback = resolve; });
+  // The export fetches its libraries first, so the capture starts a moment after the call.
+  let started!: () => void;
+  const mounted = new Promise<void>(resolve => { started = resolve; });
   capture.mockImplementationOnce(async (page, options) => {
-    const mounted = mountRasterClone(page, options);
-    mounted.copy.head.innerHTML = '<link rel="stylesheet" href="/assets/document.css">';
-    mounted.sheet.style.visibility = "hidden";
-    clone = { ...mounted, link: mounted.copy.querySelector<HTMLLinkElement>("link")! };
+    const raster = mountRasterClone(page, options);
+    raster.copy.head.innerHTML = '<link rel="stylesheet" href="/assets/document.css">';
+    raster.sheet.style.visibility = "hidden";
+    clone = { ...raster, link: raster.copy.querySelector<HTMLLinkElement>("link")! };
     // Chromium may retain this object on failure. Its presence and rule count
     // cannot replace the load/error outcome; empty successful CSS is valid.
     Object.defineProperty(clone.link, "sheet", { configurable: true, value: { cssRules: [] } });
     configure?.(clone);
+    started();
     await beforeCallback;
     await clone.options.onclone(clone.copy, clone.sheet);
     clone.frame.remove();
     return rasterCanvas;
   });
-  return { get clone() { return clone; }, enterCallback };
+  return { get clone() { return clone; }, enterCallback, mounted };
 }
 
 async function flushCallback() {
@@ -70,6 +74,7 @@ it.each(["empty", "inaccessible"])("rejects a pre-callback CSS error with a reta
       });
     });
     const failure = expect(exportPaginatedToPdf(host, DEFAULT_SETTINGS)).rejects.toThrow("stylesheet could not load");
+    await queued.mounted;
     const { link, sheet, frame, options } = queued.clone;
     expect((options.iframeContainer as HTMLElement).getAttribute("data-html2canvas-ignore")).toBe("true");
     link.dispatchEvent(new Event("error"));
@@ -88,6 +93,7 @@ it.each(["empty", "inaccessible"])("rejects a pre-callback CSS error with a reta
   }
   const retry = queuedClone();
   const pending = exportPaginatedToPdf(host, DEFAULT_SETTINGS);
+  await retry.mounted;
   retry.clone.link.dispatchEvent(new Event("load"));
   retry.enterCallback();
   await pending;
@@ -103,6 +109,7 @@ it.each(["load", "error"])("waits for a queued %s after onclone even when upstre
   const queued = queuedClone();
   let settled = false;
   const pending = exportPaginatedToPdf(host, DEFAULT_SETTINGS);
+  await queued.mounted;
   const result = pending.then(() => { settled = true; return null; }, error => { settled = true; return error as Error; });
   queued.enterCallback();
   await flushCallback();
@@ -133,6 +140,7 @@ it.each(["empty", "inaccessible"])("accepts successful %s CSS and waits for font
     });
   });
   const pending = exportPaginatedToPdf(host, DEFAULT_SETTINGS);
+  await queued.mounted;
   queued.clone.link.dispatchEvent(new Event("load"));
   queued.enterCallback();
   await flushCallback();
@@ -155,6 +163,7 @@ it("requires every active stylesheet while ignoring disabled, alternate and empt
     Object.defineProperty(copy.querySelector("#second"), "sheet", { value: { cssRules: [] } });
   });
   const pending = exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS);
+  await queued.mounted;
   queued.clone.link.dispatchEvent(new Event("load"));
   queued.enterCallback();
   await flushCallback();
@@ -168,6 +177,7 @@ it("rejects a stylesheet timeout at the existing mount deadline without starting
   vi.useFakeTimers();
   const queued = queuedClone(({ link }) => { Object.defineProperty(link, "sheet", { value: null }); });
   const failure = expect(exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS)).rejects.toThrow("stylesheet could not load");
+  await queued.mounted;
   await vi.advanceTimersByTimeAsync(10_000);
   queued.enterCallback();
   await failure;
@@ -182,6 +192,7 @@ it("starts the font deadline after CSS and reveal, then releases a timed-out cap
     Object.defineProperty(copy, "fonts", { value: { ready: new Promise<void>(() => {}) } });
   });
   const failure = expect(exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS)).rejects.toThrow("fonts did not finish loading");
+  await queued.mounted;
   // Upstream can enter onclone before its queued link event has dispatched.
   queued.enterCallback();
   await vi.advanceTimersByTimeAsync(4_000);
@@ -207,6 +218,7 @@ it("rejects a font load error even when fonts.ready has settled", async () => {
     } });
   });
   const failure = expect(exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS)).rejects.toThrow("fonts could not load");
+  await queued.mounted;
   queued.clone.link.dispatchEvent(new Event("load"));
   queued.enterCallback();
   await failure;
@@ -273,6 +285,7 @@ it("ends its own clone callback on cancel, so a late font set never reads the so
   });
   const outcome = expect(exportPaginatedToPdf(sourcePages(), DEFAULT_SETTINGS, { signal: controller.signal }))
     .rejects.toThrow("stopped by the user");
+  await vi.waitFor(() => expect(capture).toHaveBeenCalled());
   await flushCallback();
   expect(ended, "the callback is parked on the font set").toBe(false);
   controller.abort(new Error("stopped by the user"));
@@ -296,6 +309,7 @@ it("stops a stalled clone stylesheet wait on cancel, disposes its timers and lis
   const queued = queuedClone();
   const result = exportPaginatedToPdf(host, DEFAULT_SETTINGS, { signal: controller.signal });
   const outcome = expect(result).rejects.toThrow("stopped by the user");
+  await queued.mounted;
   const { link, frame } = queued.clone;
   const remove = vi.spyOn(link, "removeEventListener");
   queued.enterCallback();
