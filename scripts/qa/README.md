@@ -15,6 +15,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa/run-all.ps1 -Exe 
 | `edit-check.ps1` | Edit opens an editor holding the source; the file is unchanged |
 | `data-check.ps1` | Open one data file: expected texts visible, problems line, file unchanged |
 | `qa-account.ps1` | Dot-sourced first by every script that launches the app: refuses outside the QA account; holds the junction check and the close helper |
+| `sandbox/` | Upgrade, associations, keyboard, accessible names, uninstall and clean install, in Windows Sandbox only ([README](sandbox/README.md)) |
 | `test-qa-account.ps1` | Guard test (Windows Desktop workflow): a faked `USERPROFILE`, `USERNAME` or `LOCALAPPDATA` must not pass it, every launching script exits 5 on an account without the marker, and the junction check finds a junction on a path |
 
 Rules these scripts follow, and any new one must:

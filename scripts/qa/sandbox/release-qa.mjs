@@ -1,0 +1,205 @@
+// Release checks in Windows Sandbox: upgrade, associations, real key presses, screen-reader names, uninstall. Invented files only.
+import { chromium } from "@playwright/test";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
+import { join } from "node:path";
+if (userInfo().username !== "WDAGUtilityAccount") { console.error("Windows Sandbox only"); process.exit(5); }
+const out = "C:\\g\\out\\qa";
+mkdirSync(out, { recursive: true });
+const home = "C:\\Users\\WDAGUtilityAccount";
+const data = join(home, "AppData\\Local\\dev.chris0jeky.mdviewer");
+const installed = join(home, "AppData\\Local\\MDviewer");
+const docs = join(home, "Documents\\qa files");
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const ps = (...args) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\g\\helpers.ps1", ...args], { encoding: "utf8" }).trim();
+const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+const log = [];
+function row(what, ok, seen = "") { log.push({ what, ok, seen }); console.log(`${ok === null ? "INFO" : ok ? "PASS" : "FAIL"} ${what}: ${typeof seen === "string" ? seen : JSON.stringify(seen)}`); writeFileSync(join(out, "rows.json"), JSON.stringify(log, null, 1)); }
+async function until(what, read, timeout = 30_000, step = 100) {
+  const end = Date.now() + timeout; let last;
+  while (Date.now() < end) { try { const v = await read(); if (v) return v; } catch (error) { last = error; } await sleep(step); }
+  throw new Error(`Timed out: ${what} ${last ?? ""}`);
+}
+const PORT = 9333;
+execFileSync("reg.exe", ["add", "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", "mdviewer.exe", "/d", `--remote-debugging-port=${PORT}`, "/f"], { stdio: "ignore" });
+const pids = name => [...execFileSync("tasklist.exe", ["/FO", "CSV", "/NH", "/FI", `IMAGENAME eq ${name}`], { encoding: "utf8" }).matchAll(new RegExp(`^"${name}","(\\d+)"`, "gim"))].map(m => m[1]);
+async function attach() {
+  const browser = await until("port", () => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`), 200_000, 300);
+  const page = await until("page", () => browser.contexts()[0]?.pages().find(p => /desktop\.html|tauri\.localhost/.test(p.url())));
+  page.setDefaultTimeout(30_000);
+  await page.locator('html[data-shell="ready"]').waitFor({ state: "attached" });
+  await sleep(1500);
+  return { browser, page };
+}
+async function shut(app) {
+  await app.browser.close().catch(() => undefined);
+  for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/PID", pid], { stdio: "ignore" });
+  await until("app gone", () => !pids("mdviewer.exe").length, 30_000);
+  await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
+}
+const tabs = app => app.page.locator('#shell-tabs [role="tab"]').allTextContents();
+const exe = join(installed, "mdviewer.exe");
+const OLD = "C:\\g\\v020b\\src-tauri\\target\\release\\bundle\\nsis\\MDviewer_0.2.0_x64-setup.exe";
+const NEW = "C:\\g\\new\\src-tauri\\target\\release\\bundle\\nsis\\MDviewer_1.0.0_x64-setup.exe";
+const files = { "plan.md": "# Plan\r\n\r\n- [ ] first box\r\n- [ ] second box\r\n", "two words.markdown": "# Two words\n\nText.\n", "résumé 日本 notes.md": "# Unicode name\n\nText.\n", "settings.json": "{\"a\": 1, \"b\": [true, null]}\n", "table.csv": "name,count\nx,1\ny,2\n" };
+
+async function step(name, act) { try { await act(); } catch (error) { row(name, false, String(error).slice(0, 400)); try { ps("shot", join(out, `fail-${name.replace(/\W+/g, "-")}.png`)); } catch { /* no picture */ } for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/F", "/PID", pid], { stdio: "ignore" }); await sleep(4000); } }
+
+// ---- clean start ----
+rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+mkdirSync(docs, { recursive: true });
+for (const [name, text] of Object.entries(files)) writeFileSync(join(docs, name), text);
+const hashes = Object.fromEntries(Object.keys(files).map(name => [name, sha(join(docs, name))]));
+row("place", null, ps("env"));
+row("setup files", null, { old: sha(OLD), new: sha(NEW) });
+
+await step("upgrade from 0.2.0", async () => {
+  execFileSync(OLD, ["/S"]);
+  row("0.2.0 installs without questions", /"0\.2\.0"/.test(ps("apps")), ps("apps"));
+  spawn(exe, [join(docs, "plan.md"), join(docs, "résumé 日本 notes.md")], { stdio: "ignore", detached: true }).unref();
+  let app = await attach();
+  await until("two tabs", async () => (await tabs(app)).length === 2);
+  await shut(app);
+  const before = readFileSync(join(data, "library.json"), "utf8");
+  row("0.2.0 leaves a library with two recent files", JSON.parse(before).recent?.length === 2, { session: JSON.parse(before).session?.length });
+  execFileSync(NEW, ["/S"]);
+  row("1.0.0 installs over it; Windows lists one MDviewer, at 1.0.0", ps("apps").match(/DisplayVersion/g).length === 1 && /"1\.0\.0"/.test(ps("apps")), ps("apps"));
+  row("version of the installed file", /1\.0\.0/.test(ps("ver", exe)), ps("ver", exe));
+  row("SOURCE.txt names the source", /tree\/[0-9a-f]{40}/.test(readFileSync(join(installed, "SOURCE.txt"), "utf8")), readFileSync(join(installed, "SOURCE.txt"), "utf8").match(/tree\/[0-9a-f]{40}/)?.[0]);
+  row("installed files", null, readdirSync(installed).join(", "));
+  row("the upgrade does not touch the library", readFileSync(join(data, "library.json"), "utf8") === before);
+  spawn(exe, [], { stdio: "ignore", detached: true }).unref();
+  app = await attach();
+  await until("the session", async () => (await tabs(app)).length === 2);
+  row("1.0.0 reopens the 0.2.0 session", true, await tabs(app));
+  await app.page.screenshot({ path: join(out, "after-upgrade.png") });
+  await shut(app);
+});
+
+await step("associations", async () => {
+  for (const ext of [".md", ".markdown"]) { const a = ps("assoc", ext); row(`${ext} opens with MDviewer`, /mdviewer\.exe/i.test(a), a); }
+  row(`.json is left alone`, !/mdviewer/i.test(ps("assoc", ".json")), ps("assoc", ".json"));
+  row("Windows opens a file with a space in its name", true, ps("open", join(docs, "two words.markdown")));
+  const app = await attach();
+  await until("the file", async () => (await tabs(app)).some(t => t.includes("two words.markdown")));
+  row("double-click: two words.markdown", true, await app.page.locator("#reader-document h1").textContent());
+  ps("open", join(docs, "résumé 日本 notes.md"));
+  await until("the second file", async () => (await app.page.locator("#reader-document h1").textContent()) === "Unicode name");
+  row("double-click: résumé 日本 notes.md goes to the open window", pids("mdviewer.exe").length === 1, { processes: pids("mdviewer.exe").length, tabs: await tabs(app) });
+  const same = async () => (await tabs(app)).filter(t => t.includes("notes.md")).length;
+  row("a file that is already open keeps one tab", (await same()) === 1, await tabs(app));
+  ps("open", join(docs, "two words.markdown"));
+  await until("the first file again", async () => (await app.page.locator("#reader-document h1").textContent()) === "Two words");
+  writeFileSync(join(docs, "résumé 日本 notes.md"), "# Changed name\n\nText.\n");
+  ps("open", join(docs, "résumé 日本 notes.md"));
+  await until("the changed text", async () => (await app.page.locator("#reader-document h1").textContent()) === "Changed name");
+  row("opened again after a change on disk, it shows the new text in the same tab", (await same()) === 1, await tabs(app));
+  writeFileSync(join(docs, "résumé 日本 notes.md"), files["résumé 日本 notes.md"]);
+  await sleep(1500);
+  await shut(app);
+});
+
+await step("keyboard", async () => {
+  spawn(exe, [join(docs, "plan.md")], { stdio: "ignore", detached: true }).unref();
+  const app = await attach();
+  const { page } = app;
+  const editor = page.locator("#reader-edit #editor-input");
+  await until("plan", async () => (await tabs(app)).some(t => t.includes("plan.md")));
+  const active = () => page.evaluate(() => { const e = document.activeElement; return `${e?.tagName}#${e?.id} ${e?.getAttribute("aria-label") ?? ""}`; });
+  row("key presses reach the window", true, ps("keys", "^e"));
+  await until("editor", () => editor.isVisible());
+  row("Ctrl+E opens the source and puts the cursor in it", /editor-input/.test(await active()), await active());
+  ps("keys", "^{END}one two one{ENTER}");
+  const typed = await until("typed text", async () => { const v = await editor.inputValue(); return v.includes("one two one") && v; });
+  ps("keys", "^z"); await sleep(400);
+  row("Ctrl+Z takes typing back", (await editor.inputValue()) !== typed, JSON.stringify(await editor.inputValue()));
+  ps("keys", "^y^y^y"); await sleep(400);
+  row("Ctrl+Y brings it back", (await editor.inputValue()) === typed, JSON.stringify(await editor.inputValue()));
+  ps("keys", "^f"); await sleep(500);
+  ps("keys", "one"); await sleep(500);
+  row("Ctrl+F finds in the source", /of 2/.test(await page.locator(".editor-search-status").textContent()), await page.locator(".editor-search-status").textContent());
+  ps("keys", "{ENTER}"); await sleep(300);
+  row("Enter goes to the next match", null, await page.locator(".editor-search-status").textContent());
+  ps("keys", "{ESC}"); await sleep(400);
+  row("Escape closes Find and returns to the text", /editor-input/.test(await active()) && !(await page.locator(".editor-search-status").isVisible()), await active());
+  ps("keys", "^h"); await sleep(500);
+  row("Ctrl+H opens Replace", null, await active());
+  await page.screenshot({ path: join(out, "replace.png") });
+  ps("keys", "{ESC}"); await sleep(400);
+  ps("keys", "^s");
+  await until("saved", () => readFileSync(join(docs, "plan.md"), "utf8").includes("one two one"));
+  const saved = readFileSync(join(docs, "plan.md"), "utf8");
+  row("Ctrl+S writes the file and keeps its line endings", saved === files["plan.md"] + "one two one\r\n", JSON.stringify(saved));
+  const had = (await tabs(app)).length;
+  ps("keys", "^n");
+  await until("new", async () => (await tabs(app)).length === had + 1 && (await editor.inputValue()) === "");
+  row("Ctrl+N opens an empty document with the cursor in it", /editor-input/.test(await active()), await active());
+  ps("keys", "draft");
+  await until("draft", async () => (await editor.inputValue()) === "draft");
+  ps("keys", "%+p");
+  await until("previous", async () => !["draft", ""].includes(await editor.inputValue()));
+  ps("keys", "%+n");
+  await until("next", async () => (await editor.inputValue()) === "draft");
+  row("Alt+Shift+P and N switch documents and keep the draft", true);
+  ps("keys", "%+p"); await sleep(500);
+  ps("keys", "^e"); await sleep(800);
+  row("Ctrl+E closes the source again", !(await editor.isVisible()), await active());
+
+  // What a screen reader gets: names, roles and the order of Tab, from Windows itself.
+  for (const mode of ["reading", "editing"]) {
+    if (mode === "editing") { ps("keys", "^e"); await until("editor", () => editor.isVisible()); }
+    await sleep(1500);
+    const tree = ps("uia").split(/\r?\n/).map(line => line.split("\t"));
+    writeFileSync(join(out, `uia-${mode}.txt`), tree.map(l => l.join("\t")).join("\n"));
+    const unnamed = tree.filter(([type, name, focusable]) => focusable === "True" && !name && !/Pane|Window|Group|Custom/.test(type));
+    row(`${mode}: every control Windows can focus has a name`, tree.length > 30 && unnamed.length === 0, { elements: tree.length, focusable: tree.filter(l => l[2] === "True").length, unnamed: unnamed.slice(0, 6) });
+    if (mode === "reading") {
+      const order = [];
+      await page.locator("#reader-shell > footer").click();
+      for (let n = 0; n < 16; n++) { ps("keys", "{TAB}"); order.push(`${ps("focus").replace("\t", " ")} <${await active()}>`); }
+      writeFileSync(join(out, "tab-order-reading.txt"), order.join("\n"));
+      row("reading: Tab goes round every control and comes back", order.lastIndexOf(order[0]) > 5 && new Set(order).size === order.lastIndexOf(order[0]), order.join(" | "));
+    } else {
+      const before = await editor.inputValue();
+      ps("keys", "{TAB}"); await sleep(300);
+      row("editing: Tab types a tab in the source", (await editor.inputValue()).length === before.length + 1 && /editor-input/.test(await active()));
+      ps("keys", "+{TAB}"); await sleep(300);
+      row("editing: Shift+Tab leaves the source, so the keyboard is not trapped", !/editor-input/.test(await active()), `${ps("focus").replace("\t", " ")}`);
+    }
+    await page.screenshot({ path: join(out, `${mode}.png`) });
+  }
+  ps("shot", join(out, "window.png"));
+  await app.browser.close().catch(() => undefined);
+  for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/F", "/PID", pid], { stdio: "ignore" });
+  await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
+});
+
+await step("uninstall", async () => {
+  execFileSync(join(installed, "uninstall.exe"), ["/S"]);
+  await until("removed", () => !existsSync(exe), 60_000);
+  await sleep(3000);
+  row("uninstall removes the program", !existsSync(exe), existsSync(installed) ? readdirSync(installed).join(", ") : "folder gone");
+  row("Windows lists no MDviewer", !/MDviewer/.test(ps("apps")), ps("apps"));
+  for (const ext of [".md", ".markdown"]) { const a = ps("assoc", ext); row(`${ext} no longer opens with MDviewer`, !/mdviewer/i.test(a), a); }
+  const same = Object.keys(files).filter(name => name !== "plan.md" && sha(join(docs, name)) === hashes[name]);
+  row("documents are untouched", same.length === 4 && existsSync(join(docs, "plan.md")), readdirSync(docs).join(", "));
+  row("app data after a silent uninstall", null, existsSync(data) ? readdirSync(data).join(", ") : "gone");
+});
+
+await step("clean install", async () => {
+  rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  execFileSync(NEW, ["/S"]);
+  row("a clean install registers .md", /mdviewer\.exe/i.test(ps("assoc", ".md")), ps("assoc", ".md"));
+  spawn(exe, [join(docs, "settings.json"), join(docs, "table.csv")], { stdio: "ignore", detached: true }).unref();
+  const app = await attach();
+  await until("tabs", async () => (await tabs(app)).length === 2);
+  row("first start of a clean install opens data files", true, await tabs(app));
+  await app.page.screenshot({ path: join(out, "clean-install.png") });
+  await shut(app);
+  execFileSync(join(installed, "uninstall.exe"), ["/S"]);
+  await until("removed", () => !existsSync(exe), 60_000);
+});
+console.log("DONE", log.filter(r => r.ok === false).length, "failed");
+process.exit(log.some(r => r.ok === false) ? 1 : 0);
