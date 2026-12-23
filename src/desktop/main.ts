@@ -618,7 +618,7 @@ function showPdf(): void {
     saveCopy: savePdfCopy, openPdf: openPdfBytes,
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
-    onDirty: dirty => { tab.dirty = dirty; syncDocuments(); },
+    onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
     status: text => { if (pdfView?.id === tab.id && pdfShown()) status.textContent = text; },
   }));
   const current = { id: tab.id, view, abort };
@@ -651,7 +651,7 @@ function openPdfBytes(name: string, bytes: Uint8Array): void {
   const problem = pdfs.add(name, bytes);
   if (problem) { report(`${name}: ${problem}`); return; }
   pdfs.activeId = pdfs.lastAdded;
-  pdfs.active!.dirty = true;
+  pdfs.active!.dirty = pdfs.active!.made = true;
   ++generation;
   focusPdf();
   void render();

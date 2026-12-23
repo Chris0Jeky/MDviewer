@@ -1003,6 +1003,9 @@ try {
         [void](Wait-ForHeading ([System.IO.Path]::GetFileName($csvSaveAsPath)) 'pdf-closed.png')
         Add-PdfWeightRow 'pdf-closed'
     } catch { $weight.notMeasured = "pdf-closed: $($_.Exception.Message)" }
+    # Closing the last PDF drops the engine: the numbers may be missing, the app may not.
+    $app.Refresh()
+    if ($app.HasExited) { throw 'The application exited when its last PDF closed.' }
     if ($weight.notMeasured) { Write-Host "PDF weight not fully measured. $($weight.notMeasured)" }
     $metrics.pdfWeight = $weight
     $metrics.pdf = [ordered]@{ forwardedPdfPageRegionVerified = $true }

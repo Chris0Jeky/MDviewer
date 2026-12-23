@@ -164,6 +164,7 @@ test("an insert that finishes behind another tab is kept, drawn and leaves that 
   await view(page).getByRole("spinbutton", { name: "Page number" }).fill("3");
   await view(page).getByRole("spinbutton", { name: "Page number" }).press("Enter");
   await expect(view(page).getByRole("spinbutton", { name: "Page number" })).toHaveValue("3");
+  await view(page).getByRole("button", { name: "Page thumbnails" }).click(); // rebuilt with the hidden view
 
   await holdFileReads(page);
   await view(page).locator('input[type="file"][accept*="pdf"]').setInputFiles(extraPdf());

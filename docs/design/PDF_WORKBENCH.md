@@ -273,7 +273,9 @@ PDF memory is held only while it is in use.
   bytes and working set before any PDF (`pdf-before`), with one open (`pdf-open`) and after closing it
   (`pdf-closed`), each after 12 s. They are records, never a threshold, and `pdf-closed` can include
   memory the browser has not collected yet. The 10 s release has no native row; the desktop browser
-  tests cover it.
+  tests cover it. First run (2026-12-23, hosted runner, a one-page PDF): private bytes 222 MB before,
+  253 MB open, 250 MB 12 s after closing. So the engine costs about 30 MB, and Windows does not see it
+  come back within 12 s; the browser tests force a collection and find the instance gone.
 - **Not chosen:** running PDFium in a worker that is terminated on the last close. It needs
   `worker-src 'self'` and a wider CSP test; it is the fallback if the rows show the memory not coming back.
 

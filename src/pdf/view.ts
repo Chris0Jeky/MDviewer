@@ -626,7 +626,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       return item;
     }));
     showSelection();
-    syncPage();
+    if (!unplaced) syncPage(); // a hidden view has no positions to read the page from
   };
   const setThumbs = (open: boolean): void => {
     thumbs.hidden = !open;
@@ -849,9 +849,9 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   layout();
   for (const page of pages) observer.observe(page);
   if (!unplaced) showOutline(); // hidden: the panel belongs to what is on screen; the shell asks on return
+  if (current > 0) goTo(current); // before the thumbnails, which read the page back from the scroll position
   if (session.thumbs) setThumbs(true);
   showSelection();
-  if (current > 0) goTo(current);
   if (!session.journal.dirty) options.status(`${options.name} · page ${current + 1} of ${doc.pageCount} · PDF`);
 
   return {
