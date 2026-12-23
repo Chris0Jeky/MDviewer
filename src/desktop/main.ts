@@ -1985,6 +1985,7 @@ if (native.available) {
       catch (error) { report(errorText(error)); }
     } });
   docs.onRelease = token => { void native.releaseDocument(token).catch(() => undefined); };
+  docs.onReopen = token => { void followChange(token); };
   // A host without an export dialog (the browser) keeps exports as ordinary downloads.
   const exportTo = native.save?.bind(native);
   if (exportTo) setDownloadDestination(async (blob, filename) => {

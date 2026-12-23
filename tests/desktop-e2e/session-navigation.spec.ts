@@ -1,3 +1,4 @@
+import { installFakeHost } from "./fakeHost";
 import { test, expect, documentTabs, openFiles, readyReader, readyWorkspace, selectDocument, showOutline, openPdf } from "./helpers";
 import { placeSource } from "../helpers/sourcePosition";
 
@@ -108,3 +109,18 @@ for (const transition of ["document switch", "workspace round-trip"] as const) {
     }).toBe(saved);
   });
 }
+
+test("on Windows, opening a file that is already open shows its tab, with its unsaved text", async ({ page }) => {
+  await installFakeHost(page, { pending: [["plan.md", "# Plan\n"], ["notes.md", "# Notes\n"]] });
+  await page.goto("/desktop.html");
+  await readyReader(page, "Plan");
+  await page.keyboard.press("Control+e");
+  await page.locator("#reader-edit #editor-input").fill("# Plan B\n");
+  await selectDocument(page, "notes.md");
+  await readyReader(page, "Notes");
+  await page.evaluate(() => window.__fake.forward([["plan.md", "# Plan\n"]]));
+  await readyReader(page, "Plan B");
+  await expect(documentTabs(page)).toHaveText(["plan.md, unsaved changes", "notes.md"]);
+  // The binding the host made for the second open is given back.
+  await expect.poll(() => page.evaluate(() => window.__fake.calls.filter(([cmd]) => cmd === "release_document").length)).toBe(1);
+});
