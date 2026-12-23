@@ -21,7 +21,7 @@ editor loads only when you edit, and pagination only when you choose Export PDFâ
 
 **Next development:** [prioritized work and acceptance criteria](docs/FUTURE_WORK.md),
 tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [Save and Save As](docs/design/FILE_LIFECYCLE.md) are implemented. On Windows the app keeps
-[recovery copies of unsaved edits](docs/design/RECOVERY.md) (on by default; turn off under More); after a crash, a **Recovered work** panel offers them back. The web app still downloads an explicit Markdown copy.
+[recovery copies of unsaved edits](docs/design/RECOVERY.md) (on by default; turn off under More); after a crash, a **Recovered work** panel offers them back. The web app keeps the same [copies in the browser](docs/design/WEB_RECOVERY.md); its Save downloads a Markdown copy.
 
 - [What it is](#what-it-is)
 - [Why it exists](#why-it-exists)
