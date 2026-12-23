@@ -1245,10 +1245,30 @@ fn an_edit_past_the_indexed_part_changes_the_document() {
     assert_eq!(changed(&world), after);
 }
 
-/// The tables as version 2 or 3 left them.
+/// The tables as version 2 or 3 made them (#420, #428), with what is in them now.
 fn as_version(db: &Connection, version: i64) {
     db.execute_batch(
-        "ALTER TABLE docs DROP COLUMN read; ALTER TABLE files DROP COLUMN since; DROP TABLE gone;",
+        "CREATE TABLE d(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, title TEXT NOT NULL,
+                        changed INTEGER NOT NULL, report INTEGER NOT NULL,
+                        -- The `files.key` whose name and folder stand for the document.
+                        key TEXT NOT NULL);
+         INSERT INTO d SELECT id, hash, title, changed, report, key FROM docs;
+         DROP TABLE docs; ALTER TABLE d RENAME TO docs;
+         CREATE INDEX docs_changed ON docs(changed);
+         CREATE TABLE f(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
+                        size INTEGER NOT NULL, modified INTEGER NOT NULL,
+                        doc INTEGER NOT NULL, twin INTEGER NOT NULL,
+                        -- When this copy's text was written.
+                        version INTEGER NOT NULL);
+         INSERT INTO f SELECT id, key, path, size, modified, doc, twin, version FROM files;
+         DROP TABLE files; ALTER TABLE f RENAME TO files;
+         CREATE INDEX files_doc ON files(doc); CREATE INDEX files_twin ON files(twin);
+         CREATE TABLE s(baseline INTEGER NOT NULL, roots TEXT NOT NULL DEFAULT '',
+                        -- Words may still be in the file until it is merged.
+                        leftover INTEGER NOT NULL DEFAULT 0);
+         INSERT INTO s SELECT baseline, roots, leftover FROM state;
+         DROP TABLE state; ALTER TABLE s RENAME TO state;
+         DROP TABLE gone;",
     )
     .unwrap();
     db.pragma_update(None, "user_version", version).unwrap();
@@ -1278,6 +1298,9 @@ fn whoever_opens_an_index_of_the_version_before_first_brings_it_up_to_date() {
                 !is_tidy(db).unwrap(),
                 "an older file may hold removed paths"
             );
+            let hit = &newest(db, false, 5, None, |_| Some(true)).unwrap()[0];
+            assert_eq!(hit.since, hit.changed);
+            assert!(!hit.read);
         }
     }
 }

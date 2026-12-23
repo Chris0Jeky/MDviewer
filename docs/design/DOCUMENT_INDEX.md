@@ -45,7 +45,8 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    the reader pins is always read, whatever its name.
 5. **Text stays in the files.** `index.db` (SQLite FTS5, in the app's local data folder) holds
    exactly this: the paths, sizes and times of the files, each document's title, a SHA-256 hash of
-   each file's content, when a text that has since left its path was last opened there, the pinned
+   each file's content, whether a text that has since left a path was read there, the earliest time each
+   path can have held its text, when the last full walk began, the pinned
    folders, and a word index. The hash and times of a document whose last file went stay until the end of
    the next full walk, to recognise it under a new name. The word index holds every word of
    each document's file name, title, headings, last five folder names and text, in lower case and
@@ -151,8 +152,12 @@ changed file, because it writes a segment per commit.
   walk has read that copy again.
 - Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
   document changed; past that, only a change of the file's size does.
-- A rename or a move is recognised by the text. A document renamed and edited before MDviewer looks
-  again is marked **New**, and so is one that comes back under another name after the walk that
-  followed its going.
-- A path opened only before it got its present text says nothing about that text, so the document
-  is marked **Changed** when it moves on from there.
+- A rename or a move is recognised by the text, of files the index had seen. A document renamed before
+  MDviewer first indexed it, or renamed and edited before it looks again, is marked **New**. So are
+  one that comes back after a full walk has ended without it, and an empty file.
+- Opening a path counts for the text it held then, as far as that can be known. When it is not
+  certain, the document is marked **Changed** or **New**, although it may have been read. One case errs
+  the other way: a file moved over another one, keeping its own older date, counts as read if that
+  name was opened after the last full walk and before the move.
+- An index from before version 4 did not note when a path got its text. Files that were given a newer
+  date after they were read, with the same text, are marked **Changed** once after the update.

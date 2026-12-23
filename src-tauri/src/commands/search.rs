@@ -512,16 +512,27 @@ fn ask<T>(app: &AppHandle, act: impl Fn(&Connection) -> rusqlite::Result<T>) -> 
         let file = index_file(app)
             .filter(|file| file.is_file())
             .ok_or("The document list is turned off.")?;
-        *reader = Some(search::open_reader(&file).map_err(|_| FAILED.to_string())?);
+        *reader = Some(search::open_reader(&file).map_err(|error| told(&error))?);
     }
     let result = act(reader.as_ref().expect("opened above"));
     result.map_err(|error| {
-        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
-            return "The document list is busy. Try again in a moment.".to_string();
+        if !is_busy(&error) {
+            reader.take();
         }
-        reader.take();
-        FAILED.to_string()
+        told(&error)
     })
+}
+
+fn is_busy(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
+/// What the reader is told. A busy index needs no rebuild, which would forget what was read.
+fn told(error: &rusqlite::Error) -> String {
+    match is_busy(error) {
+        true => "The document list is busy. Try again in a moment.".into(),
+        false => FAILED.into(),
+    }
 }
 
 #[derive(Serialize)]
@@ -546,12 +557,13 @@ struct Reading {
 
 impl Reading {
     fn mark(&self, hit: &Hit) -> &'static str {
-        // Under this path, or before it was renamed or moved here.
-        match self.opened.get(&seen_key(&hit.path)).max(hit.read.as_ref()) {
+        match self.opened.get(&seen_key(&hit.path)) {
             _ if hit.changed <= self.baseline => "",
-            None => "new",
-            Some(opened) if hit.changed > *opened => "changed",
-            Some(_) => "",
+            // Before it was renamed or moved here.
+            _ if hit.read => "",
+            Some(opened) if hit.since <= *opened => "",
+            None if !hit.older_read => "new",
+            _ => "changed",
         }
     }
 }
@@ -701,7 +713,9 @@ mod tests {
             path: path.into(),
             title: String::new(),
             changed,
-            read: None,
+            since: changed,
+            read: false,
+            older_read: false,
         }
     }
 
@@ -804,6 +818,8 @@ mod tests {
         dir: tempfile::TempDir,
         db: Connection,
         opened: HashMap<String, u64>,
+        /// When the next walk happens, as the index notes it.
+        clock: u64,
     }
 
     impl Shelf {
@@ -813,7 +829,13 @@ mod tests {
             let db = search::open(&dir.path().join("index.db")).unwrap();
             search::set_baseline(&db, 1).unwrap();
             let opened = HashMap::new();
-            Self { dir, db, opened }
+            let clock = 0;
+            Self {
+                dir,
+                db,
+                opened,
+                clock,
+            }
         }
         fn path(&self, name: &str) -> PathBuf {
             let docs = self.dir.path().join("docs");
@@ -850,6 +872,10 @@ mod tests {
         }
         fn walk(&mut self) {
             self.walk_until(&AtomicBool::new(false), &|| {});
+            let clock = self.clock as i64 * 1_000;
+            self.db
+                .execute("UPDATE state SET walked=?", [clock])
+                .unwrap();
         }
         /// As the OS reports changes: these paths, in no order.
         fn touch(&mut self, names: &[&str]) {
@@ -1050,6 +1076,86 @@ mod tests {
         std::fs::rename(shelf.path("away"), shelf.path("usb")).unwrap();
         shelf.walk();
         shelf.expect(&[("usb/plan.md", "changed")]);
+    }
+
+    /// Which text an opening saw: the one its path held then, as far as that can be known.
+    #[test]
+    fn an_opening_counts_for_the_text_it_saw() {
+        // A branch switched there and back.
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# X", 50);
+        shelf.walk();
+        shelf.write("c/plan.md", "# Y", 200);
+        shelf.walk();
+        shelf.open("c/plan.md", 250);
+        shelf.expect(&[("c/plan.md", "")]);
+        shelf.write("c/plan.md", "# X", 300);
+        shelf.walk();
+        shelf.expect(&[("c/plan.md", "changed")]);
+
+        // An unread draft takes the name of a read plan, with a new date or with its own.
+        for date in [Some(200), None] {
+            let mut shelf = Shelf::new();
+            shelf.write("c/draft.md", "# Draft", 50);
+            shelf.write("c/plan.md", "# Plan", 50);
+            shelf.open("c/plan.md", 60);
+            shelf.clock = 70;
+            shelf.walk();
+            match date {
+                Some(at) => {
+                    shelf.remove("c/draft.md");
+                    shelf.write("c/plan.md", "# Draft", at);
+                }
+                None => shelf.rename("c/draft.md", "c/plan.md"),
+            }
+            shelf.walk();
+            shelf.expect(&[("c/plan.md", "changed")]);
+            shelf.rename("c/plan.md", "c/final.md");
+            shelf.walk();
+            shelf.expect(&[("c/final.md", "changed")]);
+        }
+
+        // The new text at the old name is opened before the index looks: the old one is not read.
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# V1", 50);
+        shelf.walk();
+        shelf.rename("c/plan.md", "c/plan-v1.md");
+        shelf.write("c/plan.md", "# V2", 200);
+        shelf.open("c/plan.md", 300);
+        shelf.walk();
+        shelf.expect(&[("c/plan-v1.md", "new"), ("c/plan.md", "")]);
+    }
+
+    /// A copy with an older date does not make an older opening count for the text.
+    #[test]
+    fn an_older_copy_does_not_make_a_text_read() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# X", 50);
+        shelf.open("c/plan.md", 100);
+        shelf.walk();
+        shelf.write("c/plan.md", "# Y", 200);
+        shelf.walk();
+        shelf.rename("c/plan.md", "c/plan-b.md");
+        shelf.walk();
+        shelf.expect(&[("c/plan-b.md", "changed")]);
+        shelf.write("c/a.md", "# Y", 50);
+        shelf.walk();
+        shelf.expect(&[("c/plan-b.md", "changed")]);
+    }
+
+    /// Every empty file has the same text: one that was opened says nothing about another.
+    #[test]
+    fn an_empty_file_is_no_document_to_recognise() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/blank.md", "", 50);
+        shelf.open("c/blank.md", 60);
+        shelf.walk();
+        shelf.remove("c/blank.md");
+        shelf.write("c/report.md", "", 70);
+        shelf.walk();
+        shelf.write("c/report.md", "# Report", 80);
+        shelf.walk();
+        shelf.expect(&[("c/report.md", "new")]);
     }
 
     /// What went is remembered until a later walk has ended, and no longer.
