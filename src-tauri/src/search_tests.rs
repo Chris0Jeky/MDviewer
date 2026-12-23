@@ -1245,6 +1245,43 @@ fn an_edit_past_the_indexed_part_changes_the_document() {
     assert_eq!(changed(&world), after);
 }
 
+/// The tables as version 2 or 3 left them.
+fn as_version(db: &Connection, version: i64) {
+    db.execute_batch(
+        "ALTER TABLE docs DROP COLUMN read; ALTER TABLE files DROP COLUMN since; DROP TABLE gone;",
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", version).unwrap();
+}
+
+/// The panel may ask before the indexer has opened an index of the version before.
+#[test]
+fn whoever_opens_an_index_of_the_version_before_first_brings_it_up_to_date() {
+    for panel_first in [true, false] {
+        let mut world = World::new();
+        let file = world.dir.path().join("index.db");
+        world.write("a.md", "# A", 1);
+        world.sync();
+        set_baseline(&world.db, 42).unwrap();
+        as_version(&world.db, READ_BY_PATH);
+        let (first, second) = match panel_first {
+            true => (open_reader(&file).unwrap(), open(&file).unwrap()),
+            false => (open(&file).unwrap(), open_reader(&file).unwrap()),
+        };
+        for db in [&first, &second] {
+            assert_eq!(
+                names(&newest(db, false, 5, None, |_| Some(true)).unwrap()),
+                ["a.md"]
+            );
+            assert_eq!(baseline(db).unwrap(), 42, "kept, not rebuilt");
+            assert!(
+                !is_tidy(db).unwrap(),
+                "an older file may hold removed paths"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_index_of_prefix_hashes_reads_its_long_files_again() {
     let mut world = World::new();
@@ -1258,11 +1295,8 @@ fn an_index_of_prefix_hashes_reads_its_long_files_again() {
         .db
         .execute("UPDATE docs SET hash=?", [&prefix[..]])
         .unwrap();
-    world
-        .db
-        .pragma_update(None, "user_version", PREFIX_HASHED)
-        .unwrap();
     let before = newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0].changed;
+    as_version(&world.db, PREFIX_HASHED);
     world.db = open(&world.dir.path().join("index.db")).unwrap();
     // An identical copy is the same document, and the text did not change.
     world.write("copy.md", &text, 6);
