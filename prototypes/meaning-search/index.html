@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search your notes by meaning (prototype)</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <p class="banner">Prototype for trying out an idea. It is not part of MDviewer.</p>
+  <main>
+    <header>
+      <h1>Search your notes by meaning</h1>
+      <p class="muted">Everything happens on this computer. Nothing is uploaded, there is no account and nothing is counted. What the page reads from your notes stays in its memory and is gone when you close it.</p>
+    </header>
+
+    <div id="setup">
+      <section class="card" aria-labelledby="model-heading">
+        <h2 id="model-heading">The model</h2>
+        <p>To search by meaning, the page needs a model: a file made by others that turns text into something it can compare. This one is <a id="model-page" target="_blank" rel="noopener noreferrer">bekko, version v1-a8m</a>, free to use (<span id="licence"></span> licence).</p>
+        <p id="model-where" class="muted"></p>
+        <div class="row">
+          <button type="button" id="get" class="primary"></button>
+          <button type="button" id="delete" hidden>Delete the model</button>
+        </div>
+        <progress id="get-progress" aria-label="Getting the model" hidden></progress>
+        <p id="model-status" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="notes-heading">
+        <h2 id="notes-heading">Your notes</h2>
+        <div class="row">
+          <label class="button primary" for="folder">Choose a folder</label>
+          <input type="file" id="folder" class="sr-only" webkitdirectory>
+          <button type="button" id="made-up">Try it with made-up notes</button>
+        </div>
+        <p class="muted">The page reads the .md and .markdown files, leaving out folders named node_modules, .git, dist or build and files over 2 MB. Your browser may call this an “upload” and ask you to confirm. Nothing is sent: the files are read here.</p>
+        <p id="notes-status" role="status"></p>
+      </section>
+    </div>
+
+    <section id="reading" class="card" aria-labelledby="reading-heading" hidden>
+      <h2 id="reading-heading">Reading your notes</h2>
+      <p id="counts"></p>
+      <progress id="read-progress" aria-label="Passages read" value="0"></progress>
+      <p id="timing"></p>
+      <div class="row" id="run-buttons">
+        <button type="button" id="pause">Pause</button>
+        <button type="button" id="stop">Stop</button>
+      </div>
+      <dl id="cost" hidden></dl>
+      <p id="read-status" role="status"></p>
+    </section>
+
+    <section id="search" aria-label="Search" hidden>
+      <label for="q" class="search-label">Search your notes</label>
+      <input type="search" id="q" autocomplete="off" spellcheck="false" maxlength="500">
+      <fieldset class="segmented">
+        <legend class="sr-only">Search by</legend>
+        <label><input type="radio" name="mode" value="both" checked><span>Both</span></label>
+        <label><input type="radio" name="mode" value="words"><span>Words</span></label>
+        <label><input type="radio" name="mode" value="meaning"><span>Meaning</span></label>
+      </fieldset>
+      <div id="examples" hidden>
+        <p class="muted">Questions to try:</p>
+        <ul id="chips"></ul>
+      </div>
+      <p id="search-note" class="muted" role="status"></p>
+      <ol id="results"></ol>
+    </section>
+  </main>
+
+  <dialog id="passage" aria-labelledby="passage-title">
+    <div class="passage-head">
+      <div>
+        <h2 id="passage-title"></h2>
+        <p id="passage-place" class="muted"></p>
+      </div>
+      <button type="button" id="close">Close</button>
+    </div>
+    <div id="passage-text" tabindex="0"></div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
