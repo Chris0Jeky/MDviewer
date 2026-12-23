@@ -226,4 +226,5 @@ changed file, because it writes a segment per commit.
   is renamed too before the panel looks again. The first text then counts as the one you read.
 - An index from before version 4 did not note when a path got its text. Files that were given a newer
   date after they were read, with the same text, are marked **Changed** once after the update. So is a
-  document that was edited and then read before the first look after it.
+  document that was edited and then read before the first look after it, and, from an index of version 2,
+  a file over 2 MB.
