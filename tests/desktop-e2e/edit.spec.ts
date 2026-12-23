@@ -203,6 +203,31 @@ test("Ctrl+S on an untitled note in the Windows app opens Save As and binds the 
   await expect(page.locator("#reader-status")).toContainText("C:/notes/plan.md");
 });
 
+test("a file opened while Save As moves its tab to another file gets a tab of its own", async ({ page }) => {
+  await installFakeHost(page, { pending: [["a.md", "# A\n"]], saveAs: { name: "moved.md", dir: "C:/notes" }, holdSaveAs: true });
+  await page.goto("/desktop.html");
+  await readyReader(page, "A");
+  await page.keyboard.press("Control+Shift+s");
+  await expect.poll(() => fakeCalls(page)).toContain("save_document_as");
+  await page.evaluate(() => window.__fake.forward([["a.md", "# A\n"]]));
+  await expect(documentTabs(page)).toHaveText(["a.md (1 of 2)", "a.md (2 of 2)"]);
+  await page.evaluate(() => window.__fake.closeDialog());
+  await expect(documentTabs(page)).toHaveText(["moved.md", "a.md"]);
+});
+
+test("after a canceled Save As, opening the file again shows its tab", async ({ page }) => {
+  await installFakeHost(page, { pending: [["a.md", "# A\n"], ["b.md", "# B\n"]] });
+  await page.goto("/desktop.html");
+  await expect(documentTabs(page)).toHaveText(["a.md", "b.md"]);
+  await selectDocument(page, "a.md");
+  await page.keyboard.press("Control+Shift+s");
+  await expect.poll(() => fakeCalls(page)).toContain("save_document_as");
+  await selectDocument(page, "b.md");
+  await page.evaluate(() => window.__fake.forward([["a.md", "# A\n"]]));
+  await expect(documentTabs(page).filter({ hasText: "a.md" })).toHaveAttribute("aria-selected", "true");
+  await expect(documentTabs(page)).toHaveText(["a.md", "b.md"]);
+});
+
 test("after a slow redraw the reader waits longer before the next one, per document", async ({ page }) => {
   await openFiles(page, [{ name: "slow.md", text: NOTES }, { name: "other.md", text: `# Other\n\n${"Second file.\n\n".repeat(200)}` }]);
   await readyReader(page, "Notes");

@@ -25,6 +25,8 @@ export interface FakeSeed {
   templates?: Record<string, [string, string]>;
   /** Where Save As "chooses" to write. */
   saveAs?: { name: string; dir: string };
+  /** Keep the Save As dialog open until `__fake.closeDialog()`. */
+  holdSaveAs?: boolean;
   /** Files passed at launch, [name, text]: the first `take_pending_files` returns them, bound. */
   pending?: Array<[string, string]>;
   /** PDFs by library id: [name, bytes as base64]. `library_open` returns them as `kind: "pdf"`. */
@@ -66,6 +68,8 @@ export interface FakeState {
   index: { on: boolean; indexing: boolean; done: number; total: number; version: number; failed: boolean; hits: FakeHit[] };
   /** Simulate a forwarded launch: queue files for take_pending_files and raise files-pending. */
   forward(files: Array<[string, string]>): void;
+  /** Let a Save As held by `holdSaveAs` answer. */
+  closeDialog(): void;
   recovery: FakeRecovery;
 }
 declare global { interface Window { __fake: FakeState } }
@@ -93,6 +97,7 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       calls: [], files: {}, savedExports: [], emit,
       index: { on: seed.documents?.on ?? false, indexing: false, done: 0, total: 0, version: 1, failed: false, hits: [...(seed.documents?.hits ?? [])] },
       forward: files => { pending.push(...files); emit("mdviewer:files-pending", null); },
+      closeDialog: () => undefined,
       recovery: { enabled: seed.recovery?.enabled ?? true, noticeSeen: seed.recovery?.noticeSeen ?? false, epoch: 1, published: null },
     };
     const staged = new Map<number, NonNullable<FakeRecovery["published"]>>();
@@ -244,7 +249,8 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
       search_mark_read: () => { for (const hit of fake.index.hits) state.seen.add(hit.id); },
       library_add_project: () => null,
       library_clear: () => { state.recent = []; state.pinned = []; state.projects = []; },
-      save_document_as: () => {
+      save_document_as: async () => {
+        if (seed.holdSaveAs) await new Promise<void>(resolve => { fake.closeDialog = resolve; });
         if (!seed.saveAs) return { outcome: "canceled" };
         const { name, dir } = seed.saveAs;
         return { outcome: "saved", token: "s".repeat(32), generation: ++saved, name, path: `${dir}/${name}`, dir, encoding: "utf-8", eol: "lf" };
