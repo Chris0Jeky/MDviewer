@@ -11,7 +11,8 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
   plans** (chosen by words in the file name or its folder: report, plan, audit, review and similar), **Unread**, **All**. A document
   written since the list was turned on is marked **New** until it is first opened, and any document is
   marked **Changed** when its text changed after it was last opened. The reader's own writes (Save,
-  Save As and the actionable controls) count as opening it, so they mark nothing. What was there
+  Save As and the actionable controls) count as opening it, so they mark nothing. A read document
+  that is renamed or moved outside MDviewer stays read (owner decision 2026-12-23). What was there
   before counts as read; **Mark all as read** moves that line to now.
 - With words in the box, the best matches and the line that matched.
 - It is **off until the reader turns it on**. Turning it off, or **Clear library**, deletes the
@@ -149,4 +150,8 @@ changed file, because it writes a segment per commit.
   walk has read the copy again.
 - Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
   document changed; past that, only a change of the file's size does.
-- A read document renamed or moved outside MDviewer is a new path, so it is marked **New**.
+- A rename or a move is recognised by the text: a file the index did not know, holding exactly the
+  text of a file that went at the same time, or the copy that stands for a document whose file went.
+  Its new path then gets the old one's time of last opening in `library.json`. A document that was also
+  edited in between is marked **New**, and so is one whose old name went in an earlier check than
+  its new one appeared in, such as a file moved out of the pinned folders and back later.

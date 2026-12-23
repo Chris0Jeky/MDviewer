@@ -124,6 +124,12 @@ impl Library {
         true
     }
 
+    fn carry_seen(&mut self, moved: &[library::Moved]) {
+        if self.store.carry_seen(moved) {
+            let _ = self.persist();
+        }
+    }
+
     /// Whether the recovery flags are known, after asking the file again when it could not be read.
     fn learn_flags(&mut self) -> bool {
         if !self.flags_known {
@@ -193,6 +199,12 @@ pub(crate) fn listed<'a>(app: &AppHandle, paths: impl Iterator<Item = &'a Path>)
     with_library(app, |library| {
         paths.map(|path| library.ids.id(path)).collect()
     })
+}
+
+/// A renamed or moved document that was read stays read. After Clear library nothing was read, so
+/// a late call brings nothing back.
+pub(crate) fn carry_seen(app: &AppHandle, moved: &[library::Moved]) {
+    with_library(app, |library| library.carry_seen(moved));
 }
 
 /// Record successful opens and saves as recent files. Runs off the open path:
@@ -841,7 +853,7 @@ mod tests {
         assert_eq!(library.reachable(&id), Some(note.clone()));
         let slot = crate::commands::search::SearchSlot::default();
         let roots = library.project_paths();
-        crate::commands::search::start(&slot, index.clone(), move || roots.clone());
+        crate::commands::search::start(&slot, index.clone(), move || roots.clone(), |_| {});
         library.clear().unwrap();
         crate::commands::search::stop_and_delete(&slot, &index).unwrap();
         assert!(library.opened().is_empty() && library.project_paths().is_empty());

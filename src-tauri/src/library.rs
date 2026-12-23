@@ -77,6 +77,13 @@ pub struct Stamped {
     pub at: u64,
 }
 
+/// Files that went, and the file that holds their text now: a rename, a move, or another copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub from: Vec<PathBuf>,
+    pub to: PathBuf,
+}
+
 /// The on-disk shape. Unknown fields are ignored; a bad file is set aside.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -205,6 +212,31 @@ impl Store {
             *at = entry.at.max(*at);
         }
         opened
+    }
+    /// What was read stays read under its new name: give each file the time its text was last
+    /// looked at under an old one, unless it was looked at later itself. `true` when any was.
+    pub fn carry_seen(&mut self, moved: &[Moved]) -> bool {
+        let opened = self.opened_map();
+        let mut carried: HashMap<String, Stamped> = HashMap::new();
+        for Moved { from, to } in moved.iter().filter(|moved| storable(&moved.to)) {
+            let key = seen_key(to);
+            let read = from.iter().filter_map(|path| opened.get(&seen_key(path)));
+            let known = opened
+                .get(&key)
+                .max(carried.get(&key).map(|entry| &entry.at));
+            if let Some(at) = read.max().filter(|at| Some(*at) > known).copied() {
+                let path = to.clone();
+                carried.insert(key, Stamped { path, at });
+            }
+        }
+        if carried.is_empty() {
+            return false;
+        }
+        self.seen
+            .retain(|entry| !carried.contains_key(&seen_key(&entry.path)));
+        self.seen.splice(0..0, carried.into_values());
+        self.seen.truncate(MAX_SEEN);
+        true
     }
     /// Forget every path; the reopen-on-launch and recovery preferences are kept.
     pub fn clear(&mut self) {
@@ -678,6 +710,37 @@ mod tests {
             .collect();
         store.mark_seen_many(&many, 10);
         assert_eq!(store.seen.len(), MAX_SEEN);
+    }
+
+    #[test]
+    fn what_was_read_stays_read_under_a_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let moved = |from: &[&str], to: &str| Moved {
+            from: from.iter().map(|name| abs(&dir, name)).collect(),
+            to: abs(&dir, to),
+        };
+        let mut store = Store::default();
+        store.mark_seen(&abs(&dir, "seen.md"), 5);
+        store.opened(&abs(&dir, "opened.md"), 7);
+        store.mark_seen(&abs(&dir, "later.md"), 9);
+        assert!(!store.carry_seen(&[moved(&["never.md"], "a.md")]));
+        assert!(!store.carry_seen(&[moved(&["seen.md"], "later.md")]));
+        assert!(store.carry_seen(&[
+            moved(&["Seen.md", "never.md"], "b.md"),
+            moved(&["seen.md", "opened.md"], "c.md"),
+        ]));
+        let map = store.opened_map();
+        let at = |name: &str| map.get(&seen_key(&abs(&dir, name))).copied();
+        assert_eq!(
+            (at("a.md"), at("b.md"), at("c.md")),
+            (None, Some(5), Some(7))
+        );
+        assert_eq!(at("later.md"), Some(9), "a later look of its own counts");
+        store.clear();
+        assert!(
+            !store.carry_seen(&[moved(&["seen.md"], "d.md")]),
+            "nothing after Clear"
+        );
     }
 
     #[test]

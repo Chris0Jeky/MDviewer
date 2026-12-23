@@ -17,8 +17,8 @@ use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::commands::library::{listed, with_library};
-use crate::library::{self, now_ms, seen_key};
+use crate::commands::library::{carry_seen, listed, with_library};
+use crate::library::{self, now_ms, seen_key, Moved};
 use crate::search::{self, Control, Hit, Query, Snippet};
 use crate::DesktopState;
 
@@ -95,8 +95,9 @@ pub(crate) fn start(
     slot: &SearchSlot,
     file: PathBuf,
     roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    moved: impl Fn(&[Moved]) + Send + 'static,
 ) {
-    start_on(slot, file, roots, std::thread::Builder::new());
+    start_on(slot, file, roots, moved, std::thread::Builder::new());
 }
 
 /// `start` on a given thread builder; a thread that cannot be made is reported as a failure, so
@@ -105,6 +106,7 @@ fn start_on(
     slot: &SearchSlot,
     file: PathBuf,
     roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    moved: impl Fn(&[Moved]) + Send + 'static,
     builder: std::thread::Builder,
 ) {
     let mut worker = lock(&slot.worker);
@@ -125,6 +127,7 @@ fn start_on(
             lower_priority();
             let work = Work {
                 roots: &roots,
+                moved: &moved,
                 sender,
                 receiver,
                 stop: &stop,
@@ -154,10 +157,13 @@ fn start_on(
 }
 
 fn start_for(app: &AppHandle, file: PathBuf) {
-    let handle = app.clone();
-    start(&app.state::<DesktopState>().search, file, move || {
-        roots(&handle)
-    });
+    let (reads, tells) = (app.clone(), app.clone());
+    start(
+        &app.state::<DesktopState>().search,
+        file,
+        move || roots(&reads),
+        move |moved| carry_seen(&tells, moved),
+    );
 }
 
 /// Blocks until the thread has finished the batch in hand.
@@ -188,10 +194,13 @@ pub(crate) fn discard(app: &AppHandle) -> Result<(), String> {
 /// is started for it, so an unpinned folder does not stay in the file.
 pub(crate) fn projects_changed(app: &AppHandle) {
     let Some(file) = index_file(app) else { return };
-    let handle = app.clone();
-    folders_changed(&app.state::<DesktopState>().search, file, move || {
-        roots(&handle)
-    });
+    let (reads, tells) = (app.clone(), app.clone());
+    folders_changed(
+        &app.state::<DesktopState>().search,
+        file,
+        move || roots(&reads),
+        move |moved| carry_seen(&tells, moved),
+    );
 }
 
 /// `projects_changed` for one slot: a running indexer walks again, an idle one is started.
@@ -199,6 +208,7 @@ fn folders_changed(
     slot: &SearchSlot,
     file: PathBuf,
     roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    moved: impl Fn(&[Moved]) + Send + 'static,
 ) {
     if let Some(worker) = lock(&slot.worker).as_ref() {
         if !worker.thread.is_finished() {
@@ -206,11 +216,13 @@ fn folders_changed(
             return;
         }
     }
-    start(slot, file, roots);
+    start(slot, file, roots, moved);
 }
 
 struct Work<'a> {
     roots: &'a dyn Fn() -> Vec<PathBuf>,
+    /// Hears which files hold the text of files that went, so what was read stays read.
+    moved: &'a dyn Fn(&[Moved]),
     sender: Sender<Message>,
     receiver: Receiver<Message>,
     stop: &'a AtomicBool,
@@ -239,7 +251,7 @@ impl Work<'_> {
         progress.indexing.store(true, Ordering::Release);
         progress.total.store(0, Ordering::Release);
         let busy = Busy::default();
-        let changed = search::sync(
+        let changed = search::sync_and_tell(
             db,
             roots,
             &Control {
@@ -253,6 +265,7 @@ impl Work<'_> {
                 },
                 pause: &|| busy.give_way(self.stop),
             },
+            self.moved,
         )?;
         if changed > 0 {
             progress.version.fetch_add(1, Ordering::AcqRel);
@@ -313,7 +326,7 @@ impl Work<'_> {
                 progress: &|_, _| {},
                 pause: &|| busy.give_way(self.stop),
             };
-            if search::touch(db, &paths, roots, &control)? > 0 {
+            if search::touch_and_tell(db, &paths, roots, &control, self.moved)? > 0 {
                 self.progress.version.fetch_add(1, Ordering::AcqRel);
             }
             if recheck {
@@ -749,6 +762,7 @@ mod tests {
             let thread = scope.spawn(move || {
                 Work {
                     roots: &|| roots.clone(),
+                    moved: &|_| {},
                     sender: sender_for_work,
                     receiver,
                     stop,
@@ -778,6 +792,104 @@ mod tests {
         assert!(!file.exists());
     }
 
+    /// Issue #414 (owner decision 2026-12-23): a read document renamed or moved outside MDviewer
+    /// stays read. One that was changed or never read keeps its mark too.
+    #[test]
+    fn a_read_document_renamed_outside_stays_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        for name in ["read", "changed", "new"] {
+            std::fs::write(docs.join(format!("{name}.md")), format!("# Text {name}")).unwrap();
+        }
+        let file = dir.path().join("index.db");
+        let store = Arc::new(Mutex::new(library::Store::default()));
+        let slot = SearchSlot::default();
+        drop(search::open(&file).unwrap());
+        let start = || {
+            let (docs, store) = (docs.clone(), store.clone());
+            super::start(
+                &slot,
+                file.clone(),
+                move || vec![docs.clone()],
+                move |moved| {
+                    lock(&store).carry_seen(moved);
+                },
+            );
+        };
+        let marks = || {
+            let db = search::open_reader(&file).unwrap();
+            let opened = lock(&store).opened_map();
+            let hits = choose(
+                &db,
+                "",
+                Filter::All,
+                9,
+                &opened,
+                std::slice::from_ref(&docs),
+            );
+            let mut marks: Vec<_> = hits
+                .unwrap()
+                .into_iter()
+                .map(|(hit, mark)| {
+                    let name = hit.path.strip_prefix(&docs).unwrap().to_path_buf();
+                    (name.to_string_lossy().replace('\\', "/"), mark)
+                })
+                .collect();
+            marks.sort();
+            marks
+        };
+        let wait = |expected: [(&str, &str); 3]| {
+            let end = Instant::now() + Duration::from_secs(30);
+            let is = |marks: &[(String, &str)]| {
+                marks
+                    .iter()
+                    .map(|(name, mark)| (name.as_str(), *mark))
+                    .eq(expected)
+            };
+            while !is(&marks()) {
+                assert!(Instant::now() < end, "{:?} is not {expected:?}", marks());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        start();
+        wait([("changed.md", ""), ("new.md", ""), ("read.md", "")]);
+        search::set_baseline(&search::open_reader(&file).unwrap(), 1).unwrap();
+        lock(&store).mark_seen(&docs.join("read.md"), now_ms());
+        lock(&store).mark_seen(&docs.join("changed.md"), 2);
+        wait([
+            ("changed.md", "changed"),
+            ("new.md", "new"),
+            ("read.md", ""),
+        ]);
+        // Noticed while the app runs.
+        for name in ["read", "changed", "new"] {
+            let to = docs.join(format!("{name}-2.md"));
+            std::fs::rename(docs.join(format!("{name}.md")), to).unwrap();
+        }
+        wait([
+            ("changed-2.md", "changed"),
+            ("new-2.md", "new"),
+            ("read-2.md", ""),
+        ]);
+        // And at the next start, after a move while it was closed.
+        let worker = lock(&slot.worker).take().unwrap();
+        worker.stop.store(true, Ordering::Release);
+        worker.sender.send(Message::Stop).unwrap();
+        worker.thread.join().unwrap();
+        std::fs::create_dir(docs.join("in")).unwrap();
+        for name in ["read-2.md", "changed-2.md", "new-2.md"] {
+            std::fs::rename(docs.join(name), docs.join("in").join(name)).unwrap();
+        }
+        start();
+        wait([
+            ("in/changed-2.md", "changed"),
+            ("in/new-2.md", "new"),
+            ("in/read-2.md", ""),
+        ]);
+        stop_and_delete(&slot, &file).unwrap();
+    }
+
     /// Turning the list off deletes the index, and a panel still asking does not bring it back.
     #[test]
     fn turned_off_means_gone_until_turned_on_again() {
@@ -789,7 +901,7 @@ mod tests {
         let slot = SearchSlot::default();
         let wake = || {
             let docs = docs.clone();
-            start(&slot, file.clone(), move || vec![docs.clone()]);
+            start(&slot, file.clone(), move || vec![docs.clone()], |_| {});
         };
         wake();
         assert!(lock(&slot.worker).is_none(), "never turned on");
@@ -911,13 +1023,13 @@ mod tests {
             let docs = docs.clone();
             move || vec![docs.clone()]
         };
-        folders_changed(&slot, file.clone(), roots.clone());
+        folders_changed(&slot, file.clone(), roots.clone(), |_| {});
         assert!(
             lock(&slot.worker).is_none(),
             "the index is off: nothing starts"
         );
         drop(search::open(&file).unwrap());
-        folders_changed(&slot, file.clone(), roots.clone());
+        folders_changed(&slot, file.clone(), roots.clone(), |_| {});
         let checked = lock(&slot.worker)
             .as_ref()
             .expect("started")
@@ -925,7 +1037,7 @@ mod tests {
             .clone();
         wait("the first walk", &|| lock(&checked).is_some());
         let first = lock(&checked).unwrap();
-        folders_changed(&slot, file.clone(), roots);
+        folders_changed(&slot, file.clone(), roots, |_| {});
         wait("the walk again", &|| {
             lock(&checked).is_some_and(|at| at > first)
         });
@@ -942,12 +1054,12 @@ mod tests {
         let slot = SearchSlot::default();
         // No stack of this size can be reserved, so the OS refuses the thread.
         let builder = std::thread::Builder::new().stack_size(usize::MAX / 2);
-        start_on(&slot, file.clone(), Vec::new, builder);
+        start_on(&slot, file.clone(), Vec::new, |_| {}, builder);
         assert!(lock(&slot.worker).is_none());
         assert!(!slot.progress.indexing.load(Ordering::Acquire));
         assert!(slot.progress.failed.load(Ordering::Acquire));
         // A later start that works clears the failure.
-        start(&slot, file.clone(), Vec::new);
+        start(&slot, file.clone(), Vec::new, |_| {});
         assert!(lock(&slot.worker).is_some());
         assert!(!slot.progress.failed.load(Ordering::Acquire));
         stop_and_delete(&slot, &file).unwrap();
@@ -989,7 +1101,7 @@ mod tests {
         let file = dir.path().join("index.db");
         drop(search::open(&file).unwrap());
         let slot = SearchSlot::default();
-        start(&slot, file.clone(), move || vec![docs.clone()]);
+        start(&slot, file.clone(), move || vec![docs.clone()], |_| {});
         let checked = lock(&slot.worker).as_ref().unwrap().checked.clone();
         wait("the first walk", &|| lock(&checked).is_some());
         let first = lock(&checked).unwrap();
@@ -1028,6 +1140,7 @@ mod tests {
             let thread = scope.spawn(move || {
                 Work {
                     roots: &|| roots.clone(),
+                    moved: &|_| {},
                     sender: sender_for_work,
                     receiver,
                     stop,
