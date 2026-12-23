@@ -30,7 +30,8 @@ must not load the editor, start a watcher, open a database or write document sta
 | Save after external content change, replacement, move or deletion | Do not recreate or overwrite automatically. Offer Save As or Cancel; retain the editor text. A separate explicit Reload flow may be added only with discard protection. |
 | Save As selects the document's existing destination | Apply the same original-binding conflict check as Save; a picker confirmation cannot bypass it. |
 | Save As selects an existing unrelated destination | Require native overwrite confirmation and the same tested compare/replace primitive; snapshot that target at selection. No unchecked final overwrite. |
-| Duplicate basenames or the same file opened twice | Keep distinct document identities and capability baselines. A successful save through one binding makes another stale; its later save must conflict rather than silently replace. |
+| Opening a file that is already open (Windows) | Show its tab, with any unsaved text, and check the disk as the watcher would. No second tab, no second binding. Two paths to one file (a link, another drive letter, other letter case) and PDFs still open twice; a browser file has no path, so the web app does too. |
+| Duplicate basenames, or one file bound twice (Save As over an open file) | Keep distinct document identities and capability baselines. A successful save through one binding makes another stale; its later save must conflict rather than silently replace. |
 
 Initial conflict UI deliberately has no **Overwrite anyway** action. Save As keeps
 work recoverable without making an unproven race bypass the default. A conflict

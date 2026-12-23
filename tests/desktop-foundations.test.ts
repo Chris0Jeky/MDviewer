@@ -122,6 +122,49 @@ describe("desktop document ownership", () => {
     expect(docs.reader.documents.map(doc => [doc.key, doc.dirty])).toEqual([[listed!.key, true]]);
   });
 
+  it("shows the tab of a file that is already open instead of adding a second one", () => {
+    const file = (name: string, token: string, text = `# ${name}`) => ({
+      name, text, bytes: text.length, token: token.repeat(32), path: `C:\\n\\${name}`, dir: "C:\\n", encoding: "utf-8" as const, eol: "lf" as const,
+    });
+    const docs = new DesktopDocuments();
+    const released: string[] = [];
+    const reopened: string[] = [];
+    docs.onRelease = token => released.push(token[0]!);
+    docs.onReopen = token => reopened.push(token[0]!);
+    expect(docs.addBatch([file("a.md", "1"), file("b.md", "2")], true)).toEqual([]);
+    docs.reader.documents[1]!.text = "unsaved";
+    docs.reader.documents[1]!.dirty = true;
+
+    expect(docs.addBatch([file("b.md", "3")], true)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md"]);
+    expect(docs.reader.active).toMatchObject({ name: "b.md", text: "unsaved", dirty: true, binding: { token: "2".repeat(32) } });
+    expect([released, reopened]).toEqual([["3"], ["2"]]);
+
+    // A late batch adds what is new and leaves the reader's tab alone; twice in one batch is once.
+    expect(docs.addBatch([file("a.md", "4"), file("c.md", "5"), file("c.md", "6")], false)).toEqual([]);
+    expect(docs.reader.documents.map(doc => doc.name)).toEqual(["a.md", "b.md", "c.md"]);
+    expect(docs.reader.active!.name).toBe("b.md");
+    expect(released).toEqual(["3", "4", "6"]);
+
+    // With no room for a binding the host sends no token; the open tab still shows.
+    expect(docs.addBatch([{ ...file("a.md", "7"), token: null }], true)).toEqual([]);
+    expect(docs.reader.active!.name).toBe("a.md");
+
+    // The same in the workspace.
+    const store = new DocStore();
+    const app = { store, restoreDocumentPosition: vi.fn() } as unknown as App;
+    docs.adoptReaderInto(app);
+    docs.releaseReader();
+    expect(docs.addBatch([file("c.md", "8")], true)).toEqual([]);
+    expect(store.openDocs).toHaveLength(3);
+    expect(store.active!.name).toBe("c.md");
+
+    // A browser file has no folder: the same name can be another file.
+    const web = { ...file("a.md", "9"), path: "a.md", dir: "" };
+    expect(docs.addBatch([web, { ...web, token: "0".repeat(32) }], true)).toEqual([]);
+    expect(store.openDocs).toHaveLength(5);
+  });
+
   it("ignores host fields without a token", () => {
     expect(bindingOf({ name: "a.md", text: "", bytes: 0, token: null, path: "C:\\a.md" })).toBeUndefined();
   });
