@@ -154,7 +154,7 @@ callback can touch a replacement host.
 | Waiting for the lease | The queued callback throws before preparation or any host access; ordinary renders run meanwhile. |
 | Render preparation | Not interruptible (it is the ordinary render of the requested input). The callback stops right after it. |
 | Frame mount, CSS, `srcdoc` navigation | Interrupted: the signal reaches `createOfflineCapture`, the adapter's stylesheet wait and the renderer (html2canvas-pro 2.6 `signal`: iframe load, stylesheet wait, image preload, paint checkpoints). |
-| Clone fonts | The adapter's font wait is interrupted. The renderer's own `documentClone.fonts.ready` await, and any synchronous layout or paint, are not (see the limitation below). |
+| Clone fonts | Interrupted: both the renderer's `documentClone.fonts.ready` wait (since html2canvas-pro 2.6.8) and the adapter's own. |
 | Between pages / assembly | The signal is checked before each page, before encoding it and before `pdf.output`; a finished page is dropped and its canvas zeroed. No partial PDF is ever assembled or saved. |
 | Native dialog / browser handoff | The last check is immediately before `onSaving`. After it Cancel is hidden: a native dialog uses its own Cancel (`SaveCanceled`), and a browser download prompt is not observable. |
 
@@ -172,12 +172,17 @@ covers the adapter's own waits (frame, CSS and fonts, 10 s each) plus the render
 margin. On expiry the export is aborted through the same path and ends as a failure whose message offers
 Print / Save as PDF. The watchdog stops at the save handoff.
 
-**Known upstream limitation.** A JavaScript timer cannot preempt a synchronous main-thread section, and
-html2canvas-pro 2.6 awaits `documentClone.fonts.ready` without a signal. A capture stalled there (reproduced
-in `tests/e2e/export-cancel.spec.ts` by parking the clone's font set) cannot be stopped: Cancel stays at
-`cancel-requested` with the lease held until the renderer yields. That is deliberate rather than hidden
-behind a relaxed deadline; Print remains the fallback. A hard bound would need renderer isolation (a worker or
-a separate document), which is not designed here.
+**The renderer does not wait for `onclone`.** From html2canvas-pro 2.6.8, its font, image and callback
+waits reject at the signal even while the work behind them is still pending. The export can then settle and
+hand on the lease, so every await in the adapter's `onclone` callback must end at the signal by itself: a
+callback left waiting would read the source sheet after the lease was gone
+(`tests/raster-styles-ready.test.ts`). `tests/e2e/export-cancel.spec.ts` parks the clone's font set at each
+wait and proves a cancel ends both without the stall being released.
+
+**Known limitation.** A JavaScript timer cannot preempt a synchronous main-thread section: a long layout or
+paint step finishes before a cancel is seen, and Cancel stays at `cancel-requested` with the lease held until
+it yields. Render preparation is not interruptible either. Print remains the fallback. A hard bound would need
+renderer isolation (a worker or a separate document), which is not designed here.
 
 ## Historical diagnosis and required acceptance
 

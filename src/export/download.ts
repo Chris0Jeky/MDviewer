@@ -351,8 +351,9 @@ async function capturePage(page: HTMLElement, scale: number, signal: AbortSignal
       useCORS: true,
       iframeContainer: rendererContainer,
       ignoreElements: offline?.ignoreElements,
-      // html2canvas-pro 2.6 stops its own iframe-load, stylesheet, image and paint steps at the next
-      // checkpoint. Its `fonts.ready` wait and synchronous layout/paint cannot be interrupted.
+      // html2canvas-pro stops at the signal: its iframe-load, stylesheet, font, image, callback and
+      // paint steps (2.6.8). Only synchronous layout/paint cannot be interrupted. It no longer waits
+      // for `onclone` to finish, so every await in that callback must itself end at the signal.
       signal,
       onclone: async (cloneDocument, sheet) => {
         signal.throwIfAborted();
