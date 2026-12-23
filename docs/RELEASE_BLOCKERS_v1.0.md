@@ -25,7 +25,7 @@ Nothing else found blocks it.
 | Upgrade over 0.2.0, file types, clean install, uninstall | 42 of 42 checks passed in [Windows Sandbox](qa/evidence/2026-12-23/release-rows.json): the library and the session survive the upgrade, Windows lists one MDviewer, documents survive the uninstall |
 | Keyboard in the real app | Same run, with real key presses: New, Edit, Find, Replace, Undo, Redo, Save, switching documents |
 | A file opened twice, PDFs included | Same run: one tab, and unsaved page changes stay |
-| Names and Tab order for a screen reader | Same run, read through Windows' own accessibility interface: every control that takes focus has a name. While reading, Tab reaches the panel, the tabs, Edit and More and comes round again; in the source it types a tab, and Shift+Tab leaves |
+| Names and Tab order for a screen reader | Same run, read through Windows' own accessibility interface: every control that takes focus has a name (WebView2's own frame around the page has none). While reading, Tab reaches the panel, the tabs, Edit and More and comes round again; in the source it types a tab, and Shift+Tab leaves |
 | Unsaved text after a crash, and what uninstalling does with it | Both run on the real app and installer in every Windows Desktop run: [`desktop-crash-recovery.mjs`](../scripts/desktop-crash-recovery.mjs) kills and restarts it, [`test-desktop-uninstall.ps1`](../scripts/test-desktop-uninstall.ps1) answers the uninstaller's question both ways |
 | Signing | Decided by the owner on 2026-12-20: 1.0 ships unsigned ([#169](https://github.com/Chris0Jeky/MDviewer/issues/169)) |
 | Automatic web deploys (AI-9) | Confirmed by the owner on 2026-12-20 |

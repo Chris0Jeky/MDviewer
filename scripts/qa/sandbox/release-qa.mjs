@@ -57,7 +57,6 @@ async function step(name, act) { try { await act(); } catch (error) { row(name, 
 rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 mkdirSync(docs, { recursive: true });
 for (const [name, text] of Object.entries(files)) writeFileSync(join(docs, name), text);
-const hashes = Object.fromEntries(Object.keys(files).map(name => [name, sha(join(docs, name))]));
 row("place", null, ps("env"));
 row("setup files", null, { old: sha(OLD), new: sha(NEW) });
 
@@ -73,13 +72,16 @@ await step("upgrade from 0.2.0", async () => {
   execFileSync(NEW, ["/S"]);
   row("1.0.0 installs over it; Windows lists one MDviewer, at 1.0.0", ps("apps").match(/DisplayVersion/g).length === 1 && /"1\.0\.0"/.test(ps("apps")), ps("apps"));
   row("version of the installed file", /1\.0\.0/.test(ps("ver", exe)), ps("ver", exe));
-  row("SOURCE.txt names the source", /tree\/[0-9a-f]{40}/.test(readFileSync(join(installed, "SOURCE.txt"), "utf8")), readFileSync(join(installed, "SOURCE.txt"), "utf8").match(/tree\/[0-9a-f]{40}/)?.[0]);
+  const source = path => readFileSync(path, "utf8").match(/tree\/[0-9a-f]{40}/)?.[0];
+  row("the installed SOURCE.txt names the same commit as the downloaded build", !!source(join(installed, "SOURCE.txt")) && source(join(installed, "SOURCE.txt")) === source("C:\\g\\new\\desktop-artifacts\\portable\\SOURCE.txt"), source(join(installed, "SOURCE.txt")));
   row("installed files", null, readdirSync(installed).join(", "));
   row("the upgrade does not touch the library", readFileSync(join(data, "library.json"), "utf8") === before);
   spawn(exe, [], { stdio: "ignore", detached: true }).unref();
   app = await attach();
   await until("the session", async () => (await tabs(app)).length === 2);
-  row("1.0.0 reopens the 0.2.0 session", true, await tabs(app));
+  const session = (await tabs(app)).map(t => t.trim()).sort();
+  await until("a page", () => app.page.locator("#reader-document h1").isVisible());
+  row("1.0.0 reopens the 0.2.0 session, both files, and shows one", session.join("|") === ["plan.md", "résumé 日本 notes.md"].sort().join("|") && ["Plan", "Unicode name"].includes(await app.page.locator("#reader-document h1").evaluate(e => e.firstChild?.textContent?.trim() ?? "")), { session, heading: await app.page.locator("#reader-document h1").textContent() });
   await app.page.screenshot({ path: join(out, "after-upgrade.png") });
   await shut(app);
 });
@@ -108,13 +110,13 @@ await step("associations", async () => {
   let body = "%PDF-1.4\n"; const at = objects.map((o, i) => { const start = body.length; body += `${i + 1} 0 obj${o}endobj\n`; return start; });
   writeFileSync(pdf, `${body}xref\n0 4\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size 4/Root 1 0 R>>\nstartxref\n${body.length}\n%%EOF\n`);
   const pdfTabs = async () => (await tabs(app)).filter(t => t.includes("one page.pdf")).length;
-  execFileSync(exe, [pdf]);
+  execFileSync(exe, [pdf], { timeout: 60_000 });
   await until("the PDF", () => app.page.locator("#reader-pdf .pdf-page").first().isVisible());
   await app.page.getByRole("toolbar", { name: "Pages" }).getByRole("button", { name: "Rotate right" }).click();
   await until("a changed PDF", async () => (await app.page.locator('#shell-tabs [role="tab"]').filter({ hasText: "one page.pdf" }).getAttribute("title"))?.includes("unsaved"));
   ps("open", join(docs, "two words.markdown"));
   await until("the Markdown", () => app.page.locator("#reader-document h1").isVisible());
-  execFileSync(exe, [pdf]);
+  execFileSync(exe, [pdf], { timeout: 60_000 });
   await until("the PDF again", () => app.page.locator("#reader-pdf .pdf-page").first().isVisible());
   await sleep(1500);
   const wide = await app.page.locator("#reader-pdf .pdf-page").first().evaluate(e => e.clientWidth > e.clientHeight);
@@ -131,7 +133,8 @@ await step("keyboard", async () => {
   const editor = page.locator("#reader-edit #editor-input");
   await until("plan", async () => (await tabs(app)).some(t => t.includes("plan.md")));
   const active = () => page.evaluate(() => { const e = document.activeElement; return `${e?.tagName}#${e?.id} ${e?.getAttribute("aria-label") ?? ""}`; });
-  row("key presses reach the window", true, ps("keys", "^e"));
+  const front = ps("keys", "^e");
+  row("key presses reach the window", /front=True/.test(front), front);
   await until("editor", () => editor.isVisible());
   row("Ctrl+E opens the source and puts the cursor in it", /editor-input/.test(await active()), await active());
   ps("keys", "^{END}one two one{ENTER}");
@@ -196,7 +199,7 @@ await step("keyboard", async () => {
     } else {
       const before = await editor.inputValue();
       ps("keys", "{TAB}"); await sleep(300);
-      row("editing: Tab types a tab in the source", (await editor.inputValue()).length === before.length + 1 && /editor-input/.test(await active()));
+      row("editing: Tab types a tab in the source", (await editor.inputValue()).split("\t").length === before.split("\t").length + 1 && (await editor.inputValue()).length === before.length + 1 && /editor-input/.test(await active()));
       ps("keys", "+{TAB}"); await sleep(300);
       row("editing: Shift+Tab leaves the source, so the keyboard is not trapped", !/editor-input/.test(await active()), `${ps("focus").replace("\t", " ")}`);
     }
@@ -207,14 +210,15 @@ await step("keyboard", async () => {
 });
 
 await step("uninstall", async () => {
+  const before = Object.fromEntries(readdirSync(docs).map(name => [name, sha(join(docs, name))]));
   execFileSync(join(installed, "uninstall.exe"), ["/S"]);
   await until("removed", () => !existsSync(exe), 60_000);
   await sleep(3000);
   row("uninstall removes the program", !existsSync(exe), existsSync(installed) ? readdirSync(installed).join(", ") : "folder gone");
   row("Windows lists no MDviewer", !/MDviewer/.test(ps("apps")), ps("apps"));
   for (const ext of [".md", ".markdown"]) { const a = ps("assoc", ext); row(`${ext} no longer opens with MDviewer`, !/mdviewer/i.test(a), a); }
-  const same = Object.keys(files).filter(name => name !== "plan.md" && sha(join(docs, name)) === hashes[name]);
-  row("documents are untouched", same.length === 4 && existsSync(join(docs, "plan.md")), readdirSync(docs).join(", "));
+  const after = Object.fromEntries(readdirSync(docs).map(name => [name, sha(join(docs, name))]));
+  row("every document has the same bytes as before", JSON.stringify(after) === JSON.stringify(before) && Object.keys(after).length === Object.keys(files).length + 1, Object.keys(after).join(", "));
   row("app data after a silent uninstall", null, existsSync(data) ? readdirSync(data).join(", ") : "gone");
 });
 
@@ -225,7 +229,8 @@ await step("clean install", async () => {
   spawn(exe, [join(docs, "settings.json"), join(docs, "table.csv")], { stdio: "ignore", detached: true }).unref();
   const app = await attach();
   await until("tabs", async () => (await tabs(app)).length === 2);
-  row("first start of a clean install opens data files", true, await tabs(app));
+  await until("a page", async () => /true|count/.test(await app.page.locator("#reader-document").textContent()));
+  row("first start of a clean install opens and shows data files", (await tabs(app)).map(t => t.trim()).sort().join("|") === "settings.json|table.csv", { tabs: await tabs(app), page: (await app.page.locator("#reader-document").textContent()).trim().slice(0, 80) });
   await app.page.screenshot({ path: join(out, "clean-install.png") });
   await shut(app);
   execFileSync(join(installed, "uninstall.exe"), ["/S"]);

@@ -18,7 +18,7 @@ code, tables or pictures in half when they fit on a page. Your documents stay on
 - **Tabs, a library and your last session.** Recent files, pinned files and project folders are one
   click away, and the files you had open come back. Opening a file twice shows its tab.
 - **One search for all your notes.** The Documents panel (`Ctrl+Shift+F`) lists the Markdown in your
-  project folders, newest first, and searches all of it. It is off until you turn it on.
+  project folders, newest first, and searches the first 2 MB of each file. It is off until you turn it on.
 - **More kinds of files.** JSON, YAML, TOML, CSV, logs, notebooks, source code and more open as
   readable pages.
 - **PDFs too.** Read and search them, move, turn, delete, add or take out pages, then save a copy.
@@ -37,7 +37,7 @@ The Windows app sends nothing. It keeps a list of file paths and times, the unsa
 above, and, if you turn the Documents panel on, a word index of those folders. The index holds no
 copy of a document, but much of the text could be pieced back together from it. Turning the panel or
 the copies off deletes them. Uninstalling leaves your documents alone and asks what to do with copies
-of unsaved text. The list of recent files stays unless you tick **Delete the application data**.
+of unsaved text if there are any. The list of recent files stays unless you tick **Delete the application data**.
 
 ## Good to know
 

@@ -35,7 +35,7 @@
   "seen": "1.0.0 / 1.0.0"
  },
  {
-  "what": "SOURCE.txt names the source",
+  "what": "the installed SOURCE.txt names the same commit as the downloaded build",
   "ok": true,
   "seen": "tree/1c555eedc84becb82831b55d273f38bbe8915842"
  },
@@ -50,12 +50,15 @@
   "seen": ""
  },
  {
-  "what": "1.0.0 reopens the 0.2.0 session",
+  "what": "1.0.0 reopens the 0.2.0 session, both files, and shows one",
   "ok": true,
-  "seen": [
-   "plan.md",
-   "résumé 日本 notes.md"
-  ]
+  "seen": {
+   "session": [
+    "plan.md",
+    "résumé 日本 notes.md"
+   ],
+   "heading": "Plan"
+  }
  },
  {
   "what": ".md opens with MDviewer",
@@ -223,10 +226,10 @@
     "Button Copy section as Markdown <BUTTON# Copy section as Markdown>",
     "Button Turn off <BUTTON# >",
     "Button OK <BUTTON# >",
+    "Document résumé 日本 notes.md — MDviewer <BODY# >",
     "Hyperlink Skip to document <A# >",
     "Button Library and outline <BUTTON#shell-panel-toggle Library and outline>",
-    "TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 >",
-    "Button Edit <BUTTON#reader-edit-toggle >"
+    "TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 >"
    ]
   }
  },
@@ -270,7 +273,7 @@
   "seen": "{\"openWith\":[null],\"app\":\"Pick an application\",\"command\":\"C:\\\\Windows\\\\system32\\\\OpenWith.exe \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Unknown\"}"
  },
  {
-  "what": "documents are untouched",
+  "what": "every document has the same bytes as before",
   "ok": true,
   "seen": "one page.pdf, plan.md, résumé 日本 notes.md, settings.json, table.csv, two words.markdown"
  },
@@ -285,11 +288,14 @@
   "seen": "{\"openWith\":[null],\"app\":\"MDviewer\",\"command\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\\mdviewer.exe\\\" \\\"%1\\\"\",\"default\":\"Markdown document\",\"progid\":\"Markdown document\"}"
  },
  {
-  "what": "first start of a clean install opens data files",
+  "what": "first start of a clean install opens and shows data files",
   "ok": true,
-  "seen": [
-   "settings.json",
-   "table.csv"
-  ]
+  "seen": {
+   "tabs": [
+    "settings.json",
+    "table.csv"
+   ],
+   "page": "settings.json\nJSON · 28 B · object with 2 keys\n\n\n\nKey\nValue\n\n\n\n\na\n1\n\n\nb\ntrue, nu"
+  }
  }
 ]
