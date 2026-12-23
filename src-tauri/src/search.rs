@@ -25,6 +25,8 @@ const SCHEMA: i64 = 3;
 /// Version 2 hashed only the first `MAX_TEXT` bytes, so its hashes of longer files differ from
 /// the hashes of the same text now: those files are read again at the next walk.
 const PREFIX_HASHED: i64 = 2;
+/// The time in `files.modified` of a file that must be read again: no file has it.
+const READ_AGAIN: i64 = -1;
 /// Only this much of a file is indexed. Longer Markdown is generated output.
 const MAX_TEXT: u64 = 2_000_000;
 /// The content hash covers this much of a file, so an edit past `MAX_TEXT` still marks the
@@ -75,11 +77,10 @@ pub fn open(file: &Path) -> Result<Connection> {
         Ok((db, SCHEMA)) => return Ok(db),
         Ok((mut db, PREFIX_HASHED)) => {
             let tx = write(&mut db)?;
-            // No file has this time, so the walk reads them again. Their documents keep the
-            // time their text changed, so what was read stays read.
+            // Their documents keep the time their text changed, so what was read stays read.
             tx.execute(
-                "UPDATE files SET modified=-1 WHERE size>=?",
-                [MAX_TEXT as i64],
+                "UPDATE files SET modified=? WHERE size>=?",
+                [READ_AGAIN, MAX_TEXT as i64],
             )?;
             tx.pragma_update(None, "user_version", SCHEMA)?;
             tx.commit()?;
@@ -887,28 +888,33 @@ pub fn tidy(db: &mut Connection, control: &Control) -> Result<bool> {
     if is_tidy(db)? {
         return Ok(false);
     }
-    merge(db, control)?;
+    let anew = done(merge(db, control))? && !control.stopped() && rewrite(db)?;
     // Until the log is written into the file and emptied, it still holds the removed words: a
     // search holding a snapshot leaves the index untidy, and the next tidy tries again (merging
-    // a merged index costs next to nothing).
-    if !control.stopped() && rewrite(db)? && checkpoint(db) {
-        db.execute("UPDATE state SET leftover=0", [])?;
+    // a merged index costs next to nothing). Also after a failure: on a full disk the log of the
+    // attempt would go on filling it.
+    if checkpoint(db) && anew {
+        done(db.execute("UPDATE state SET leftover=0", []))?;
         checkpoint(db);
     }
     Ok(true)
 }
 
-/// Write the whole file anew, so that only what is stored now is in it. `secure_delete` clears a
-/// row where it is deleted, but SQLite does not clear the copy that stays behind when it moves
-/// rows to another page to balance them (`rebuildPage`), and such a copy outlives its row (#414).
-/// `false` when it could not be done now, as with a busy index or a full disk: the file is as it
-/// was, and the next tidy tries again.
-fn rewrite(db: &Connection) -> Result<bool> {
-    match db.execute_batch("VACUUM") {
-        Ok(()) => Ok(true),
+/// `false` when a step of the clean-up could not be done now, as with a busy index or a full
+/// disk: the index is as it was and still untidy, and the next tidy tries again.
+fn done<T>(step: Result<T>) -> Result<bool> {
+    match step {
+        Ok(_) => Ok(true),
         Err(error) if is_damaged(&error) => Err(error),
         Err(_) => Ok(false),
     }
+}
+
+/// Write the whole file anew, so that only what is stored now is in it. `secure_delete` clears a
+/// row where it is deleted, but SQLite does not clear the copy that stays behind when it moves
+/// rows to another page to balance them (`rebuildPage`), and such a copy outlives its row (#414).
+fn rewrite(db: &Connection) -> Result<bool> {
+    done(db.execute_batch("VACUUM"))
 }
 
 /// No removed or rewritten words or paths wait in the file.
@@ -1180,17 +1186,25 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
     // A clock that runs ahead must not pin a document to the top of the list.
     let changed = file.modified.min(now_ms() as i64);
     let key = seen_key(&file.path);
-    let known: Option<(i64, bool)> = db
-        .prepare_cached("SELECT id, report FROM docs WHERE hash=?")?
-        .query_row([&page.hash[..]], |row| Ok((row.get(0)?, row.get(1)?)))
+    let before: Option<(i64, i64)> = db
+        .prepare_cached("SELECT doc, modified FROM files WHERE key=?")?
+        .query_row([&key], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let known: Option<(i64, bool, String)> = db
+        .prepare_cached("SELECT id, report, key FROM docs WHERE hash=?")?
+        .query_row([&page.hash[..]], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .optional()?;
     let doc = match known {
         // A copy, a fresh clone or a touched file is not a change of the document.
-        Some((doc, report)) => {
+        Some((doc, report, stands)) => {
             db.prepare_cached("UPDATE docs SET changed=min(changed, ?2) WHERE id=?1")?
                 .execute([doc, changed])?;
-            // Of several copies, one named or filed as a report stands for the document.
-            if !report && is_report(&file.path) {
+            // Of several copies, one named or filed as a report stands for the document. One that
+            // stands for it and could not be read then (`settle`) gives its words now.
+            let owed = stands == key && before.is_some_and(|(_, at)| at == READ_AGAIN);
+            if owed || (!report && is_report(&file.path)) {
                 untidy(db)?;
                 describe(db, doc, &file.path, Some(page))?;
             }
@@ -1206,10 +1220,6 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
             doc
         }
     };
-    let before: Option<i64> = db
-        .prepare_cached("SELECT doc FROM files WHERE key=?")?
-        .query_row([&key], |row| row.get(0))
-        .optional()?;
     db.prepare_cached(
         "INSERT INTO files(key,path,size,modified,doc,twin,version) VALUES(?,?,?,?,?,?,?)
          ON CONFLICT(key) DO UPDATE SET path=excluded.path, size=excluded.size,
@@ -1226,17 +1236,24 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
         file.version
     ])?;
     match before {
-        Some(before) if before != doc => settle(db, before),
+        Some((before, _)) if before != doc => settle(db, before),
         _ => Ok(()),
     }
 }
 
 /// Let the file at `path` stand for the document: its name and folder are listed and searched.
-/// Without a page (the file could not be read) the words stay as they were.
+/// Without a page (the file could not be read) it is listed without words, because those there are
+/// name the file that stood for it before, and the next walk that reaches the file reads it.
 fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Result<()> {
     db.prepare_cached("UPDATE docs SET key=?2, report=?3 WHERE id=?1")?
         .execute(params![doc, seen_key(path), is_report(path)])?;
-    let Some(page) = page else { return Ok(()) };
+    db.prepare_cached("DELETE FROM words WHERE rowid=?")?
+        .execute([doc])?;
+    let Some(page) = page else {
+        db.prepare_cached("UPDATE files SET modified=?2 WHERE key=?1")?
+            .execute(params![seen_key(path), READ_AGAIN])?;
+        return Ok(());
+    };
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let folder = path.parent().unwrap_or(Path::new(""));
     let folders: Vec<_> = folder
@@ -1244,8 +1261,6 @@ fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Resu
         .map(|part| part.as_os_str().to_string_lossy())
         .collect();
     let place = folders[folders.len().saturating_sub(5)..].join(" ");
-    db.prepare_cached("DELETE FROM words WHERE rowid=?")?
-        .execute([doc])?;
     db.prepare_cached("INSERT INTO words(rowid,name,title,heads,place,body) VALUES(?,?,?,?,?,?)")?
         .execute(params![doc, name, page.title, page.heads, place, page.body])?;
     Ok(())
@@ -1290,9 +1305,7 @@ fn settle(db: &Connection, doc: i64) -> Result<()> {
         .unwrap_or(first);
     // Edited since it was indexed: its own change is on the way.
     let page = read(path).filter(|page| page.hash[..] == hash[..]);
-    if page.is_some() {
-        untidy(db)?;
-    }
+    untidy(db)?;
     describe(db, doc, path, page.as_ref())
 }
 

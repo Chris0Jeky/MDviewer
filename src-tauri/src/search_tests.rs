@@ -1330,7 +1330,36 @@ fn a_removed_copy_leaves_the_index_to_be_tidied() {
     assert!(!is_tidy(&world.db).unwrap());
 }
 
-/// The index cannot be written anew while something else writes to it: that is not a failure, and
+/// A document whose file was removed while its other copy could not be read (a drive that is not
+/// plugged in) must not go on being found by the name and folder of the removed file.
+#[test]
+fn a_removed_name_does_not_stay_with_a_copy_that_cannot_be_read() {
+    let mut world = World::new();
+    let text = "# Same\n\ntulip";
+    let removed = world.write("here/quokka/numbat.md", text, 2);
+    world.write("drive/plain.md", text, 1);
+    let roots = [world.root().join("here"), world.root().join("drive")];
+    world.sync_roots(&roots);
+    assert_eq!(world.find("numbat "), ["numbat.md"]);
+    // Unplugged, as in the test of missing folders above.
+    let away = world.root().join("away");
+    fs::rename(&roots[1], &away).unwrap();
+    fs::remove_file(removed).unwrap();
+    world.sync_roots(&roots);
+    assert_eq!(world.newest(false), ["plain.md"]);
+    for word in ["numbat", "quokka"] {
+        assert!(world.find(&format!("{word} ")).is_empty(), "{word}");
+        assert!(!world.file_holds(word), "{word} is still in the file");
+    }
+    fs::rename(&away, &roots[1]).unwrap();
+    assert_eq!(world.sync_roots(&roots), 1, "read again");
+    for word in ["plain ", "tulip "] {
+        assert_eq!(world.find(word), ["plain.md"], "{word}");
+    }
+    assert_eq!(world.sync_roots(&roots), 0);
+}
+
+/// The index cannot be cleaned up while something else writes to it: that is not a failure, and
 /// the next tidy finishes.
 #[test]
 fn a_busy_index_is_tidied_later() {
@@ -1341,10 +1370,46 @@ fn a_busy_index_is_tidied_later() {
     untidy(&world.db).unwrap();
     let mut panel = open_reader(&world.dir.path().join("index.db")).unwrap();
     let tx = write(&mut panel).unwrap();
-    assert!(!rewrite(&world.db).unwrap());
+    assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
     assert!(!is_tidy(&world.db).unwrap());
     tx.commit().unwrap();
     assert!(tidy(&mut world.db, &free(&NO_STOP)).unwrap());
     assert!(is_tidy(&world.db).unwrap());
     assert_eq!(world.newest(false), ["one.md"]);
+}
+
+/// A rewrite that fails, as on a full disk, leaves the index untidy but its log emptied: the log
+/// would go on filling the disk.
+#[test]
+fn a_failed_rewrite_leaves_no_log_behind() {
+    let mut world = World::new();
+    world.write("one.md", "# Alpha\n\nkookaburra", 1);
+    world.sync();
+    let log = world.dir.path().join("index.db-wal");
+    let logged = || fs::metadata(&log).map_or(0, |log| log.len());
+    untidy(&world.db).unwrap();
+    assert!(logged() > 0);
+    // `VACUUM` attaches a temporary database, so it fails where none may be attached.
+    let attached = |most: i32| {
+        // SAFETY: the connection is open, and this only reads and sets a number in it.
+        unsafe {
+            rusqlite::ffi::sqlite3_limit(
+                world.db.handle(),
+                rusqlite::ffi::SQLITE_LIMIT_ATTACHED,
+                most,
+            )
+        }
+    };
+    let usual = attached(0);
+    assert!(!rewrite(&world.db).unwrap());
+    let (db, stop) = (&mut world.db, free(&NO_STOP));
+    assert!(tidy(db, &stop).unwrap());
+    assert!(!is_tidy(db).unwrap());
+    assert_eq!(logged(), 0);
+    // SAFETY: as above.
+    unsafe {
+        rusqlite::ffi::sqlite3_limit(db.handle(), rusqlite::ffi::SQLITE_LIMIT_ATTACHED, usual)
+    };
+    assert!(tidy(db, &stop).unwrap());
+    assert!(is_tidy(db).unwrap());
 }
