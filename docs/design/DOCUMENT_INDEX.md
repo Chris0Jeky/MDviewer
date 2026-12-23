@@ -22,9 +22,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
 1. **Nothing at launch.** The panel is a lazy chunk; the native side opens no file, starts no
    thread and checks no folder until the panel is first shown, or a project is pinned or unpinned, in
    a run.
-2. **Background work gives way.** One thread at the lowest priority; above 85% total CPU it waits
-   up to 1.5 s before each batch of 50 files. It is delayed, never stopped for good, so a PC that is
-   always busy still gets a complete index.
+2. **Background work gives way.** One thread at the lowest priority; above 85% total CPU it pauses
+   before each batch of 50 files for as long as it worked since the last pause, at most 1.5 s. So on
+   a PC that is always busy the index takes about twice as long, and is still complete.
 3. **Only changed files are read.** A file is read when its size or modification time differs from
    the index. Newest files are read first, so a first run is useful within seconds. After that, OS change
    notices keep the index current; the folders are walked again when a project is pinned or unpinned,
@@ -86,6 +86,48 @@ documents; CI runs it on a release build on a shared runner:
 `tests/desktop-e2e/documents.spec.ts` asserts that no search code is loaded and no search command
 is sent before the panel is shown. `measure_real_folders` (ignored) measures real folders by hand.
 
+## Large folders
+
+Measured on 2026-12-23 with invented files (`src-tauri/src/search_scale_tests.rs`, by hand): a few
+common words and many rare ones, a median of 4 KB and a mean of 9 KB a file, ten files to a folder,
+every fourth project a second clone. One desktop PC with an NVMe disk and a virus scanner, 50 to 100%
+busy with other work, so an idle PC is faster. This is the engine, not the window.
+
+| Files | 1,000 | 10,000 | 50,000 |
+|---|---|---|---|
+| First index, without pauses | 0.9 s | 17 s | 104 s |
+| The newest 1,000 can be found after | 0.8 s | 1.2 s | 1.9 s |
+| Check with nothing changed | 15 ms | 0.2 s | 0.8 s |
+| `index.db` | 7 MB | 53 MB | 248 MB |
+| Peak memory of the engine | 16 MB | 20 MB | 29 MB |
+| The newest 100 documents | under 1 ms | under 1 ms | under 1 ms |
+| Search, three words | 2 ms | 8 ms | 31 ms |
+| Search, one word that is in nearly every document | 2 ms | 20 ms | 80 ms |
+| Search, a question of ten common words | 7 ms | 64 ms | 279 ms |
+| Search while typing, two letters | 4 ms | 42 ms | 169 ms |
+| The matching line of 30 results | 27 ms | 21 ms | 15 ms |
+| One edited file | 6 ms | 27 ms | 5 ms |
+| 500 files edited at once | 1.8 s | 1.9 s | 1.5 s |
+| Merging the word index after one edit (idle, off the reader's path) | 0.1 s | 5 s | 7.5 s |
+
+What it showed, worst first:
+
+- **On a busy PC the pauses took far longer than the work.** Fixed. The indexer slept up to 1.5 s
+  before every 50 files, whatever they had taken. The whole first index with other work keeping the
+  processor busy, before and after: 1,000 files 32 s and 2.5 s; 10,000 files 394 s and 48 s. For
+  50,000 files it is now 241 s.
+- **Looking up the folder of every match cost more than ranking the matches.** Fixed: the best are
+  ranked first and only their folders are looked up. The slower way remains while a folder that was
+  just unpinned is still in the index. At 50,000 files a search for three words took 82 ms before and
+  31 ms after, one common word 163 ms and 80 ms.
+- **Common words stay the slowest search:** a word in nearly every document is ranked in every one
+  of them. At 50,000 files a long question of such words takes over a quarter of a second.
+- **One edit rewrites the whole word index** at the next idle moment, at most every ten minutes, so
+  that the old words leave the file. At 50,000 files that is about 250 MB written in 7.5 s, at the
+  lowest priority. Not changed: a longer wait would leave deleted words in the file for longer.
+
+One real git checkout of 10,000 files gave the same times, except 500 edited files (3 s).
+
 ## Why full text
 
 Measured on 2026-12-19 on about 26,500 real documents (250 MB), and for quality on a 6,600-document
@@ -111,6 +153,7 @@ changed file, because it writes a segment per commit.
 
 - `src-tauri/src/search.rs`: the engine (walk, sync, ranking, snippets). No Tauri.
 - `src-tauri/src/commands/search.rs`: the thread, the folder watcher, the five `search_*` commands.
+- `src-tauri/src/search_scale_tests.rs`: the measurement on large invented folders, run by hand.
 - `src/desktop/shell/documents-panel.ts`: the panel. `native.search` exists on the Tauri host only.
 
 ## Known limits
