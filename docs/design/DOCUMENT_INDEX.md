@@ -173,9 +173,10 @@ met different loads, so compare the size of the times, not the exact numbers.
 | Peak memory of the engine | 38 MB | 39 MB | 38 MB |
 | `index.db` | 81 MB | 81 MB | 81 MB |
 | Search, one word: median, worst of 200 | 6 to 14 ms, 167 ms | 6 ms, 29 ms | 3 ms, 24 ms |
-| Search, a whole question: median, worst of 65 | 46 to 80 ms, 2.5 s | 30 ms, 249 ms | 16 ms, 46 ms |
+| Search, a whole question: median, worst of 65 | 40 to 80 ms, 2.5 s | 27 to 30 ms, 249 ms | 16 ms, 46 ms |
+| The same, with the matching lines of every hit | 179 to 364 ms, 3.0 s | 84 to 104 ms, 342 ms | 61 to 63 ms, 210 ms |
 
-What the invented files had not shown: **walking the folders takes longer than reading the documents**, and
+What the invented files had not shown: **walking the folders alone can take minutes**, and
 nothing was listed until it ended. A first index now shows the newest 200 of what it meets in two seconds and
 goes on. The other times differ because of the load and because Windows still held the files in
 memory from the runs before, not because of that change.
@@ -194,7 +195,7 @@ questions and 13 paraphrases that avoid the document's own words.
 
 Meaning-based search did not put the right document first more often; merged with full text it
 finds more of them in the top 10. Paraphrases stay weak in every variant (3 to 4 of 13 first).
-That does not clearly beat full text, so it is not built. If it is added, it is a second, optional
+These smaller models did not clearly beat full text, so it was not built then. If it is added, it is a second, optional
 signal merged by rank, computed only while the PC is idle, with 8-bit 256-dimension vectors
 (26 of 32 in the top 10, the same as full size).
 
