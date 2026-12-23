@@ -6,7 +6,7 @@ export async function sha256(bytes) {
 }
 
 export async function checkFile(bytes, file) {
-  const wrong = (why) => new Error(`${file.path} is not the expected file (${why}), so it was not used.`);
+  const wrong = (why) => new Error(`${file.label ?? file.path} is not the expected file (${why}), so it was not used.`);
   if (bytes.byteLength !== file.size) throw wrong(`${bytes.byteLength} bytes instead of ${file.size}`);
   if ((await sha256(bytes)) !== file.sha256) throw wrong("its contents differ");
   return bytes;
@@ -22,7 +22,7 @@ export async function readExactly(response, file, onBytes) {
     if (done) break;
     if (at + value.length > file.size) {
       await reader.cancel();
-      throw new Error(`${file.path} is longer than expected, so it was not used.`);
+      throw new Error(`${file.label ?? file.path} is longer than expected, so it was not used.`);
     }
     out.set(value, at);
     at += value.length;

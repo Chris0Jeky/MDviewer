@@ -136,9 +136,10 @@ function useFiles(files, made) {
   $("cost").hidden = true;
   $("read-status").textContent = "";
   $("examples").hidden = !made;
+  $("examples").open = made;
+  document.body.classList.add("has-notes");
   $("q").value = "";
-  $("results").replaceChildren();
-  $("search-note").textContent = "";
+  clearResults();
   document.querySelector("main").append($("setup")); // search first from now on
   $("q").focus();
   showReading();
@@ -207,13 +208,17 @@ async function finish(s) {
   ];
   if (s.cut) rows.push(["Too long", `${count(s.cut, "passage")} went past what the model takes; meaning search does not see their ends`]);
   if (s.stopped) rows.push(["Left out", "meaning search covers only what was read; word search covers everything"]);
-  const cells = rows.flatMap(([term, value]) => [node("dt", "", term), node("dd", "", value)]);
-  $("cost").replaceChildren(...cells);
+  const values = rows.map(([, value]) => node("dd", "", value));
+  $("cost").replaceChildren(...rows.map(([term], i) => {
+    const pair = node("div");
+    pair.append(node("dt", "", term), values[i]);
+    return pair;
+  }));
   $("cost").hidden = false;
   $("read-status").textContent = s.stopped ? "Reading stopped." : "All your notes have been read.";
   search(true);
   const memory = await measureMemory();
-  if (notes === s) cells[7].textContent = memory;
+  if (notes === s) values[3].textContent = memory;
 }
 
 async function measureMemory() {
@@ -230,6 +235,13 @@ let turn = 0;
 let asked = { query: "", vector: null };
 const mode = () => document.querySelector('input[name="mode"]:checked').value;
 
+function clearResults() {
+  const list = $("results");
+  list.replaceChildren();
+  for (const name of ["query", "state", "signature"]) delete list.dataset[name];
+  $("search-note").textContent = "";
+}
+
 /** `again`: the same question, run again because more has been read. */
 async function search(again = false) {
   const s = notes;
@@ -238,8 +250,7 @@ async function search(again = false) {
   s.searched = performance.now();
   if (!query) {
     turn++;
-    $("results").replaceChildren();
-    $("search-note").textContent = "";
+    clearResults();
     return;
   }
   const mine = again ? turn : ++turn;
@@ -376,7 +387,8 @@ document.addEventListener("keydown", (event) => {
 });
 
 // ---- Controls. ----
-$("get").addEventListener("click", () => getModel(true));
+// Only the button that states the size may download; "Use the model kept here" never does.
+$("get").addEventListener("click", () => getModel(model === "absent"));
 $("delete").addEventListener("click", deleteModel);
 $("pause").addEventListener("click", () => {
   if (!notes) return;
@@ -394,6 +406,7 @@ $("stop").addEventListener("click", () => {
 
 let typing;
 $("q").addEventListener("input", () => {
+  $("examples").open = false;
   clearTimeout(typing);
   typing = setTimeout(search, 200);
 });
@@ -424,6 +437,7 @@ $("made-up").addEventListener("click", async () => {
     chip.type = "button";
     chip.addEventListener("click", () => {
       $("q").value = question;
+      $("examples").open = false;
       search();
     });
     const item = node("li");

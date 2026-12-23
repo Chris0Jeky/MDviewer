@@ -11,12 +11,14 @@ export const MODELS = {
     base: "https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m/resolve/c721113d59a1d91b447450324f51c4b3332c924a/",
     files: {
       model: {
+        label: "The model file",
         path: "onnx/model.onnx",
         localPath: "bekko/model.onnx",
         size: 130099079,
         sha256: "96d8cc6199e96357b21b2fb12f6d7ffd2d4abc7b182fe94b5468fbd6dc819af7",
       },
       tokenizer: {
+        label: "The word list",
         path: "tokenizer.json",
         localPath: "bekko/tokenizer.json",
         size: 34363442,

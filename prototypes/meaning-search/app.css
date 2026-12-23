@@ -33,12 +33,16 @@ button:disabled { opacity: .55; cursor: default; }
 :focus-visible, .row:has(#folder:focus-visible) label[for="folder"], .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 progress { display: block; width: 100%; height: 8px; margin-bottom: 8px; accent-color: var(--accent); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 8px 0 0; }
+dl { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0; font-size: 13px; }
+dl div { display: flex; gap: 6px; }
 dt { color: var(--muted); }
 dd { margin: 0; font-variant-numeric: tabular-nums; }
 
-/* The reading card shrinks once the reading is over. */
+/* The reading card shrinks once the reading is over, so results stay on screen. */
+#reading.over { padding: 10px 14px; }
 #reading.over progress, #reading.over #timing, #reading.over #run-buttons { display: none; }
+#reading.over h2, #reading.over #counts { display: inline; margin-right: 8px; font-size: 13px; }
+#reading.over #read-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 #search { margin-bottom: 16px; }
 .search-label { display: block; font-weight: 600; margin-bottom: 4px; }
@@ -48,6 +52,7 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .segmented input { position: absolute; opacity: 0; }
 .segmented span { display: block; min-width: 82px; padding: 4px 12px; border-radius: 8px; text-align: center; cursor: pointer; }
 .segmented input:checked + span { background: var(--accent); color: var(--on-accent); }
+summary { margin-bottom: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
 #chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
 #chips button { min-height: 30px; padding: 3px 10px; border-radius: 16px; font-size: 13px; text-align: left; }
 #results { margin: 0; padding: 0; list-style: none; }
@@ -72,6 +77,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 }
 @media (max-width: 899px) {
   #passage { width: 100%; border-left: 0; }
+  body.has-notes header p { display: none; }
+  body.has-notes h1 { font-size: 19px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
