@@ -72,7 +72,8 @@ settings, and **Clear library** empties it. Unless you turn off **Keep recovery 
 (never its path) in a `recovery` folder beside `library.json`, so you can get your edits back after a crash;
 turning it off deletes them, and the uninstaller asks whether to delete any that are left. Anyone or anything that can read this Windows account's files could read them. The web app keeps such copies too, in this
 browser's own storage: see [Unsaved text in your browser](#unsaved-text-in-your-browser). If you turn on the **Documents** list, the Windows app also keeps `index.db` there:
-the paths, sizes and times of the Markdown files in your pinned folders, their titles, a hash of each
+the paths, sizes and times of the Markdown files in your pinned folders, whether you
+read one that was renamed or changed since, their titles, a hash of each
 file's content, and a word index: each word of their names, titles, headings, folders and text with its
 position, from which much of the text could be pieced back together. It keeps no copy of the text. It is
 off by default; **Turn off** and **Clear library** delete it. The desktop web shell (Chromium) keeps the same library

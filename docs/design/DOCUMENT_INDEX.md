@@ -11,7 +11,8 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
   plans** (chosen by words in the file name or its folder: report, plan, audit, review and similar), **Unread**, **All**. A document
   written since the list was turned on is marked **New** until it is first opened, and any document is
   marked **Changed** when its text changed after it was last opened. The reader's own writes (Save,
-  Save As and the actionable controls) count as opening it, so they mark nothing. What was there
+  Save As and the actionable controls) count as opening it, so they mark nothing. A document that is
+  renamed or moved outside MDviewer keeps its mark: read stays read (owner decision 2026-12-23). What was there
   before counts as read; **Mark all as read** moves that line to now.
 - With words in the box, the best matches and the line that matched.
 - It is **off until the reader turns it on**. Turning it off, or **Clear library**, deletes the
@@ -44,7 +45,10 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    the reader pins is always read, whatever its name.
 5. **Text stays in the files.** `index.db` (SQLite FTS5, in the app's local data folder) holds
    exactly this: the paths, sizes and times of the files, each document's title, a SHA-256 hash of
-   each file's content, the pinned folders, and a word index. The word index holds every word of
+   each file's content, whether a text that has since left a path was read there, the earliest time each
+   path can have held its text, when the last full walk began, the pinned
+   folders, and a word index. The hash and times of a document whose last file went stay until the end of
+   the next full walk, to recognise it under a new name. The word index holds every word of
    each document's file name, title, headings, last five folder names and text, in lower case and
    with common endings cut, with the position of each word in its document. It keeps no copy of the
    text (the table is contentless, and snippets are read from the live file when a result is shown),
@@ -68,8 +72,9 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    Titles, names and snippets reach the page through `textContent`.
 7. **Derived and disposable.** When the indexer opens the file, it is deleted and rebuilt if SQLite
    reports it as damaged or not a database, or if it was written for another schema version. The
-   exception is the version before, whose hashes covered only a file's first 2 MB: its files of
-   2 MB or more are read again at the next walk, and what was read stays read. Damage
+   exceptions are the two versions before, which are brought up to date by whoever opens the file
+   first, the indexer or the panel, and what was read stays read. The older one's hashes covered only a
+   file's first 2 MB: its files of 2 MB or more are read again at the next walk. Damage
    found later, while listing or searching, is reported and not repaired; turning the list off and on
    rebuilds it. A rebuild counts everything as read. The indexer's writes take the write lock when
    they begin, so **Mark all as read** waits for a batch and never stops the indexer. A thread that
@@ -205,11 +210,21 @@ changed file, because it writes a segment per commit.
   invented files: 0.2 s of the 0.9 s clean-up for 10,000 files (50 MB index), and 1 s of 4.2 s for
   50,000 (240 MB). A slow disk takes longer; after five seconds **Mark all as read** gives up and
   says so.
-- An index written before this clean-up existed is written anew the next time an indexed document is
-  edited or removed, or a folder is unpinned, not when the app is updated.
 - When a document's file is removed while none of its other copies can be read (on a drive that is not
   plugged in, or locked), the document stays listed at one of them but is not found by search until a
   walk has read any copy of it, a new one included.
 - Only the first 2 MB of a file are indexed. An edit anywhere in its first 32 MB still marks the
   document changed; past that, only a change of the file's size does.
-- A read document renamed or moved outside MDviewer is a new path, so it is marked **New**.
+- A rename or a move is recognised by the text, of files the index had seen. A document renamed before
+  MDviewer first indexed it, or renamed and edited before it looks again, is marked **New**. So are
+  one that comes back after a full walk has ended without it, and an empty file.
+- Opening a path counts for the text it held then, as far as that can be known. When MDviewer knows it
+  is not certain, the document is marked **Changed** or **New**, although it may have been read.
+- A text that was never opened can show as read when its name held more than one text between two looks
+  at the folder, or when it was moved to a name that was opened before, keeping its older date. For
+  example: `report.md` is renamed, another program writes a new `report.md`, you open that one, and it
+  is renamed too before the panel looks again. The first text then counts as the one you read.
+- An index from before version 4 did not note when a path got its text. Files that were given a newer
+  date after they were read, with the same text, are marked **Changed** once after the update. So is a
+  document that was edited and then read before the first look after it, and, from an index of version 2,
+  a file over 2 MB.

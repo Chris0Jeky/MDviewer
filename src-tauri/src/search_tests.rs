@@ -1275,6 +1275,85 @@ fn an_edit_past_the_indexed_part_changes_the_document() {
     assert_eq!(changed(&world), after);
 }
 
+/// The tables as version 2 or 3 made them (#420, #428), with what is in them now.
+fn as_version(db: &Connection, version: i64) {
+    db.execute_batch(
+        "CREATE TABLE d(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, title TEXT NOT NULL,
+                        changed INTEGER NOT NULL, report INTEGER NOT NULL,
+                        -- The `files.key` whose name and folder stand for the document.
+                        key TEXT NOT NULL);
+         INSERT INTO d SELECT id, hash, title, changed, report, key FROM docs;
+         DROP TABLE docs; ALTER TABLE d RENAME TO docs;
+         CREATE INDEX docs_changed ON docs(changed);
+         CREATE TABLE f(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
+                        size INTEGER NOT NULL, modified INTEGER NOT NULL,
+                        doc INTEGER NOT NULL, twin INTEGER NOT NULL,
+                        -- When this copy's text was written.
+                        version INTEGER NOT NULL);
+         INSERT INTO f SELECT id, key, path, size, modified, doc, twin, version FROM files;
+         DROP TABLE files; ALTER TABLE f RENAME TO files;
+         CREATE INDEX files_doc ON files(doc); CREATE INDEX files_twin ON files(twin);
+         CREATE TABLE s(baseline INTEGER NOT NULL, roots TEXT NOT NULL DEFAULT '',
+                        -- Words may still be in the file until it is merged.
+                        leftover INTEGER NOT NULL DEFAULT 0);
+         INSERT INTO s SELECT baseline, roots, leftover FROM state;
+         DROP TABLE state; ALTER TABLE s RENAME TO state;
+         DROP TABLE gone;",
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", version).unwrap();
+}
+
+/// The panel may ask before the indexer has opened an index of the version before.
+#[test]
+fn whoever_opens_an_index_of_the_version_before_first_brings_it_up_to_date() {
+    let start = now_ms() as i64;
+    for panel_first in [true, false] {
+        let mut world = World::new();
+        let file = world.dir.path().join("index.db");
+        world.write("a.md", "# A", 1);
+        world.sync();
+        set_baseline(&world.db, 42).unwrap();
+        as_version(&world.db, READ_BY_PATH);
+        let (first, second) = match panel_first {
+            true => (open_reader(&file).unwrap(), open(&file).unwrap()),
+            false => (open(&file).unwrap(), open_reader(&file).unwrap()),
+        };
+        for db in [&first, &second] {
+            assert_eq!(
+                names(&newest(db, false, 5, None, |_| Some(true)).unwrap()),
+                ["a.md"]
+            );
+            assert_eq!(baseline(db).unwrap(), 42, "kept, not rebuilt");
+            assert!(
+                !is_tidy(db).unwrap(),
+                "an older file may hold removed paths"
+            );
+            let hit = &newest(db, false, 5, None, |_| Some(true)).unwrap()[0];
+            assert_eq!(hit.since, hit.changed);
+            assert!(!hit.read);
+            // No walk has noted yet what each path holds.
+            let walked: i64 = db
+                .query_row("SELECT walked FROM state", [], |row| row.get(0))
+                .unwrap();
+            assert!(walked <= -start);
+        }
+    }
+}
+
+/// A file dated next year was not given its text next year: it can be read now.
+#[test]
+fn a_file_dated_ahead_can_be_read_after_the_update() {
+    let mut world = World::new();
+    let ahead = now_ms() / 1_000 + 1_000_000;
+    world.write("ahead.md", "# Ahead", ahead);
+    world.sync();
+    as_version(&world.db, READ_BY_PATH);
+    world.db = open(&world.dir.path().join("index.db")).unwrap();
+    let hit = &newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0];
+    assert!(hit.since <= now_ms());
+}
+
 #[test]
 fn an_index_of_prefix_hashes_reads_its_long_files_again() {
     let mut world = World::new();
@@ -1288,11 +1367,8 @@ fn an_index_of_prefix_hashes_reads_its_long_files_again() {
         .db
         .execute("UPDATE docs SET hash=?", [&prefix[..]])
         .unwrap();
-    world
-        .db
-        .pragma_update(None, "user_version", PREFIX_HASHED)
-        .unwrap();
     let before = newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0].changed;
+    as_version(&world.db, PREFIX_HASHED);
     world.db = open(&world.dir.path().join("index.db")).unwrap();
     // An identical copy is the same document, and the text did not change.
     world.write("copy.md", &text, 6);

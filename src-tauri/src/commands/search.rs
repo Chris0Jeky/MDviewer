@@ -90,13 +90,18 @@ fn roots(app: &AppHandle) -> Vec<PathBuf> {
     with_library(app, |library| library.project_paths())
 }
 
+fn opened(app: &AppHandle) -> HashMap<String, u64> {
+    with_library(app, |library| library.opened())
+}
+
 /// Start the indexing thread unless it runs. Does nothing while the index is turned off.
 pub(crate) fn start(
     slot: &SearchSlot,
     file: PathBuf,
     roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    opened: impl Fn() -> HashMap<String, u64> + Send + 'static,
 ) {
-    start_on(slot, file, roots, std::thread::Builder::new());
+    start_on(slot, file, roots, opened, std::thread::Builder::new());
 }
 
 /// `start` on a given thread builder; a thread that cannot be made is reported as a failure, so
@@ -105,6 +110,7 @@ fn start_on(
     slot: &SearchSlot,
     file: PathBuf,
     roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    opened: impl Fn() -> HashMap<String, u64> + Send + 'static,
     builder: std::thread::Builder,
 ) {
     let mut worker = lock(&slot.worker);
@@ -125,6 +131,7 @@ fn start_on(
             lower_priority();
             let work = Work {
                 roots: &roots,
+                opened: &opened,
                 sender,
                 receiver,
                 stop: &stop,
@@ -154,10 +161,13 @@ fn start_on(
 }
 
 fn start_for(app: &AppHandle, file: PathBuf) {
-    let handle = app.clone();
-    start(&app.state::<DesktopState>().search, file, move || {
-        roots(&handle)
-    });
+    let (folders, reading) = (app.clone(), app.clone());
+    start(
+        &app.state::<DesktopState>().search,
+        file,
+        move || roots(&folders),
+        move || opened(&reading),
+    );
 }
 
 /// Blocks until the thread has finished the batch in hand.
@@ -188,10 +198,13 @@ pub(crate) fn discard(app: &AppHandle) -> Result<(), String> {
 /// is started for it, so an unpinned folder does not stay in the file.
 pub(crate) fn projects_changed(app: &AppHandle) {
     let Some(file) = index_file(app) else { return };
-    let handle = app.clone();
-    folders_changed(&app.state::<DesktopState>().search, file, move || {
-        roots(&handle)
-    });
+    let (folders, reading) = (app.clone(), app.clone());
+    folders_changed(
+        &app.state::<DesktopState>().search,
+        file,
+        move || roots(&folders),
+        move || opened(&reading),
+    );
 }
 
 /// `projects_changed` for one slot: a running indexer walks again, an idle one is started.
@@ -199,6 +212,7 @@ fn folders_changed(
     slot: &SearchSlot,
     file: PathBuf,
     roots: impl Fn() -> Vec<PathBuf> + Send + 'static,
+    opened: impl Fn() -> HashMap<String, u64> + Send + 'static,
 ) {
     if let Some(worker) = lock(&slot.worker).as_ref() {
         if !worker.thread.is_finished() {
@@ -206,11 +220,13 @@ fn folders_changed(
             return;
         }
     }
-    start(slot, file, roots);
+    start(slot, file, roots, opened);
 }
 
 struct Work<'a> {
     roots: &'a dyn Fn() -> Vec<PathBuf>,
+    /// When each path was last opened, so that a text that was read stays read when it moves.
+    opened: &'a dyn Fn() -> HashMap<String, u64>,
     sender: Sender<Message>,
     receiver: Receiver<Message>,
     stop: &'a AtomicBool,
@@ -239,7 +255,7 @@ impl Work<'_> {
         progress.indexing.store(true, Ordering::Release);
         progress.total.store(0, Ordering::Release);
         let busy = Busy::default();
-        let changed = search::sync(
+        let changed = search::sync_opened(
             db,
             roots,
             &Control {
@@ -253,6 +269,7 @@ impl Work<'_> {
                 },
                 pause: &|| busy.give_way(self.stop),
             },
+            self.opened,
         )?;
         if changed > 0 {
             progress.version.fetch_add(1, Ordering::AcqRel);
@@ -313,7 +330,7 @@ impl Work<'_> {
                 progress: &|_, _| {},
                 pause: &|| busy.give_way(self.stop),
             };
-            if search::touch(db, &paths, roots, &control)? > 0 {
+            if search::touch_opened(db, &paths, roots, &control, self.opened)? > 0 {
                 self.progress.version.fetch_add(1, Ordering::AcqRel);
             }
             if recheck {
@@ -509,16 +526,27 @@ fn ask<T>(app: &AppHandle, act: impl Fn(&Connection) -> rusqlite::Result<T>) -> 
         let file = index_file(app)
             .filter(|file| file.is_file())
             .ok_or("The document list is turned off.")?;
-        *reader = Some(search::open_reader(&file).map_err(|_| FAILED.to_string())?);
+        *reader = Some(search::open_reader(&file).map_err(|error| told(&error))?);
     }
     let result = act(reader.as_ref().expect("opened above"));
     result.map_err(|error| {
-        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
-            return "The document list is busy. Try again in a moment.".to_string();
+        if !is_busy(&error) {
+            reader.take();
         }
-        reader.take();
-        FAILED.to_string()
+        told(&error)
     })
+}
+
+fn is_busy(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
+/// What the reader is told. A busy index needs no rebuild, which would forget what was read.
+fn told(error: &rusqlite::Error) -> String {
+    match is_busy(error) {
+        true => "The document list is busy. Try again in a moment.".into(),
+        false => FAILED.into(),
+    }
 }
 
 #[derive(Serialize)]
@@ -545,9 +573,11 @@ impl Reading {
     fn mark(&self, hit: &Hit) -> &'static str {
         match self.opened.get(&seen_key(&hit.path)) {
             _ if hit.changed <= self.baseline => "",
-            None => "new",
-            Some(opened) if hit.changed > *opened => "changed",
-            Some(_) => "",
+            // Before it was renamed or moved here.
+            _ if hit.read => "",
+            Some(opened) if hit.since <= *opened => "",
+            None if !hit.older_read => "new",
+            _ => "changed",
         }
     }
 }
@@ -697,6 +727,9 @@ mod tests {
             path: path.into(),
             title: String::new(),
             changed,
+            since: changed,
+            read: false,
+            older_read: false,
         }
     }
 
@@ -791,6 +824,7 @@ mod tests {
             let thread = scope.spawn(move || {
                 Work {
                     roots: &|| roots.clone(),
+                    opened: &HashMap::new,
                     sender: sender_for_work,
                     receiver,
                     stop,
@@ -820,6 +854,515 @@ mod tests {
         assert!(!file.exists());
     }
 
+    /// Documents on disk, their index, and when each was opened, to follow the marks through
+    /// renames and moves. Times are in seconds.
+    struct Shelf {
+        dir: tempfile::TempDir,
+        db: Connection,
+        opened: HashMap<String, u64>,
+        /// When the next walk happens, as the index notes it.
+        clock: u64,
+    }
+
+    impl Shelf {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("docs")).unwrap();
+            let db = search::open(&dir.path().join("index.db")).unwrap();
+            search::set_baseline(&db, 1).unwrap();
+            let opened = HashMap::new();
+            let clock = 0;
+            Self {
+                dir,
+                db,
+                opened,
+                clock,
+            }
+        }
+        fn path(&self, name: &str) -> PathBuf {
+            let docs = self.dir.path().join("docs");
+            name.split('/').fold(docs, |path, part| path.join(part))
+        }
+        fn write(&self, name: &str, text: &str, at: u64) {
+            let path = self.path(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at))
+                .unwrap();
+        }
+        fn open(&mut self, name: &str, at: u64) {
+            self.opened.insert(seen_key(&self.path(name)), at * 1_000);
+        }
+        fn rename(&self, from: &str, to: &str) {
+            let to = self.path(to);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::rename(self.path(from), to).unwrap();
+        }
+        fn remove(&self, name: &str) {
+            std::fs::remove_file(self.path(name)).unwrap();
+        }
+        fn walk_until(&mut self, stop: &AtomicBool, pause: &dyn Fn()) {
+            let roots = [self.path("c"), self.path("usb")];
+            let control = Control {
+                stop,
+                progress: &|_, _| {},
+                pause,
+            };
+            let opened = self.opened.clone();
+            search::sync_opened(&mut self.db, &roots, &control, &|| opened.clone()).unwrap();
+        }
+        fn walk(&mut self) {
+            self.walk_until(&AtomicBool::new(false), &|| {});
+            let clock = self.clock as i64 * 1_000;
+            self.db
+                .execute("UPDATE state SET walked=?", [clock])
+                .unwrap();
+        }
+        /// As the OS reports changes: these paths, in no order.
+        fn touch(&mut self, names: &[&str]) {
+            let paths = names.iter().map(|name| self.path(name)).collect();
+            let roots = [self.path("c"), self.path("usb")];
+            let (stop, opened) = (AtomicBool::new(false), self.opened.clone());
+            search::touch_opened(&mut self.db, &paths, &roots, &control(&stop), &|| {
+                opened.clone()
+            })
+            .unwrap();
+        }
+        fn marks(&self) -> Vec<(String, &'static str)> {
+            let roots = [self.path("c"), self.path("usb")];
+            let hits = choose(&self.db, "", Filter::All, 1_000, &self.opened, &roots);
+            let docs = self.dir.path().join("docs");
+            let mut marks: Vec<_> = hits
+                .unwrap()
+                .into_iter()
+                .map(|(hit, mark)| {
+                    let name = hit.path.strip_prefix(&docs).unwrap().to_string_lossy();
+                    (name.replace(std::path::MAIN_SEPARATOR, "/"), mark)
+                })
+                .collect();
+            marks.sort();
+            marks
+        }
+        #[track_caller]
+        fn expect(&self, expected: &[(&str, &str)]) {
+            let marks = self.marks();
+            let marks: Vec<_> = marks.iter().map(|(name, mark)| (&**name, *mark)).collect();
+            assert_eq!(marks, expected);
+        }
+    }
+
+    /// Issue #414 (owner decision 2026-12-23): what was read stays read under another name.
+    #[test]
+    fn marks_follow_a_text_to_its_new_name() {
+        let mut shelf = Shelf::new();
+        for name in ["read", "changed", "new"] {
+            shelf.write(&format!("c/{name}.md"), &format!("# {name}"), 50);
+        }
+        shelf.open("c/read.md", 60);
+        shelf.open("c/changed.md", 40);
+        shelf.walk();
+        shelf.expect(&[
+            ("c/changed.md", "changed"),
+            ("c/new.md", "new"),
+            ("c/read.md", ""),
+        ]);
+        for name in ["read", "changed", "new"] {
+            shelf.rename(&format!("c/{name}.md"), &format!("c/in/{name}-2.md"));
+        }
+        shelf.walk();
+        let moved = [
+            ("c/in/changed-2.md", "changed"),
+            ("c/in/new-2.md", "new"),
+            ("c/in/read-2.md", ""),
+        ];
+        shelf.expect(&moved);
+        // Not only until the next walk, nor only once.
+        shelf.walk();
+        shelf.expect(&moved);
+        shelf.rename("c/in/read-2.md", "c/read-3.md");
+        shelf.touch(&["c/in/read-2.md", "c/read-3.md"]);
+        // An edit after the move is a change of a document that was read.
+        shelf.expect(&[moved[0], moved[1], ("c/read-3.md", "")]);
+        shelf.write("c/read-3.md", "# read, edited", 70);
+        shelf.walk();
+        shelf.expect(&[moved[0], moved[1], ("c/read-3.md", "changed")]);
+    }
+
+    /// With the time the index itself notes for a walk, not the shelf's: an unread text moved over
+    /// a read one, keeping its older date, is not taken for the text that was read there.
+    #[test]
+    fn a_look_before_the_last_walk_does_not_count_for_a_text_moved_there_since() {
+        let mut shelf = Shelf::new();
+        let now = crate::library::now_ms() / 1_000;
+        shelf.write("c/plan.md", "# Plan", now - 3_000);
+        shelf.write("c/draft.md", "# Draft", now - 2_500);
+        shelf.open("c/plan.md", now - 2_000);
+        let walk = |shelf: &mut Shelf| shelf.walk_until(&AtomicBool::new(false), &|| {});
+        walk(&mut shelf);
+        shelf.expect(&[("c/draft.md", "new"), ("c/plan.md", "")]);
+        shelf.remove("c/plan.md");
+        shelf.rename("c/draft.md", "c/plan.md");
+        walk(&mut shelf);
+        shelf.expect(&[("c/plan.md", "changed")]);
+    }
+
+    /// The first walk after an update from a version that noted no walk: what was opened before it
+    /// counts neither for the text an edit replaced nor for one moved over another.
+    #[test]
+    fn the_first_walk_after_the_update_takes_no_look_for_another_text() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/copy.md", "# Same", 50);
+        shelf.write("c/edited.md", "# Same", 50);
+        shelf.write("c/plan.md", "# Plan", 50);
+        shelf.write("c/draft.md", "# Draft", 55);
+        shelf.walk();
+        shelf
+            .db
+            .execute("UPDATE state SET walked=-900000", [])
+            .unwrap();
+        // Edited, and only then opened: the copy still holds the text nobody opened.
+        shelf.write("c/edited.md", "# Same, edited", 60);
+        shelf.open("c/edited.md", 70);
+        shelf.open("c/plan.md", 70);
+        shelf.remove("c/plan.md");
+        shelf.rename("c/draft.md", "c/plan.md");
+        shelf.walk();
+        let marks = shelf.marks();
+        assert_eq!(marks[0], ("c/copy.md".to_owned(), "new"));
+        assert!(marks.iter().all(|(_, mark)| !mark.is_empty()), "{marks:?}");
+    }
+
+    /// A move that also dates the file anew does not make the text newer.
+    #[test]
+    fn a_new_date_with_a_new_name_is_not_a_change() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/old.md", "# Before the list was turned on", 5);
+        shelf.write("c/read.md", "# Read", 50);
+        shelf.open("c/read.md", 60);
+        search::set_baseline(&shelf.db, 10_000).unwrap();
+        shelf.walk();
+        shelf.remove("c/old.md");
+        shelf.remove("c/read.md");
+        shelf.write("c/old-2.md", "# Before the list was turned on", 90);
+        shelf.write("c/read-2.md", "# Read", 90);
+        shelf.walk();
+        shelf.expect(&[("c/old-2.md", ""), ("c/read-2.md", "")]);
+    }
+
+    /// More files than one batch, in the order the OS reports them, into a folder of reports,
+    /// where the new copy stands for the document before the old one is gone.
+    #[test]
+    fn many_moved_at_once_stay_read() {
+        let mut shelf = Shelf::new();
+        let names: Vec<_> = (0..120).map(|n| format!("{n}.md")).collect();
+        for name in &names {
+            shelf.write(&format!("c/{name}"), &format!("# {name}"), 50);
+            shelf.open(&format!("c/{name}"), 60);
+        }
+        shelf.walk();
+        let mut paths = Vec::new();
+        for name in &names {
+            let (from, to) = (format!("c/{name}"), format!("c/reports/{name}"));
+            shelf.rename(&from, &to);
+            paths.extend([from, to]);
+        }
+        shelf.touch(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+        let marks = shelf.marks();
+        assert_eq!(marks.len(), 120);
+        assert!(marks.iter().all(|(_, mark)| mark.is_empty()), "{marks:?}");
+    }
+
+    /// Closing the app half-way through a renamed folder loses nothing.
+    #[test]
+    fn an_interrupted_walk_still_knows_what_was_read() {
+        let mut shelf = Shelf::new();
+        for n in 0..120 {
+            shelf.write(&format!("c/old/{n}.md"), &format!("# {n}"), 50);
+            shelf.open(&format!("c/old/{n}.md"), 60);
+        }
+        shelf.walk();
+        shelf.rename("c/old", "c/new");
+        let stop = AtomicBool::new(false);
+        shelf.walk_until(&stop, &|| stop.store(true, Ordering::Release));
+        assert!(shelf.marks().len() < 120, "stopped before the end");
+        shelf.walk();
+        let marks = shelf.marks();
+        assert_eq!(marks.len(), 120);
+        assert!(marks.iter().all(|(_, mark)| mark.is_empty()), "{marks:?}");
+    }
+
+    /// The old name is used again at once, or the new name was in use.
+    #[test]
+    fn a_name_used_again_does_not_hide_a_move() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# First", 50);
+        shelf.write("c/other.md", "# Another", 50);
+        shelf.open("c/plan.md", 60);
+        shelf.walk();
+        shelf.rename("c/plan.md", "c/plan-1.md");
+        shelf.write("c/plan.md", "# Second", 70);
+        shelf.touch(&["c/plan.md", "c/plan-1.md"]);
+        shelf.expect(&[
+            ("c/other.md", "new"),
+            ("c/plan-1.md", ""),
+            ("c/plan.md", "changed"),
+        ]);
+        shelf.remove("c/other.md");
+        shelf.rename("c/plan-1.md", "c/other.md");
+        shelf.walk();
+        shelf.expect(&[("c/other.md", ""), ("c/plan.md", "changed")]);
+    }
+
+    /// Any copy left counts as read, however many went with the one that was opened.
+    #[test]
+    fn the_last_copy_of_a_read_text_stays_read() {
+        let mut shelf = Shelf::new();
+        for (n, name) in ["a", "b", "z"].iter().enumerate() {
+            shelf.write(&format!("c/{name}.md"), "# Same", 50 + n as u64);
+        }
+        shelf.open("c/a.md", 60);
+        shelf.walk();
+        shelf.remove("c/a.md");
+        shelf.remove("c/b.md");
+        shelf.walk();
+        shelf.expect(&[("c/z.md", "")]);
+    }
+
+    /// Only the text that was read counts: not another one at a path opened before it came
+    /// there, and not what a copy out of reach was changed into meanwhile.
+    #[test]
+    fn a_text_that_was_not_read_is_never_shown_as_read() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/one.md", "# One", 50);
+        shelf.write("c/two.md", "# Two", 50);
+        shelf.open("c/one.md", 100);
+        shelf.walk();
+        shelf.write("c/one.md", "# Two", 200);
+        shelf.walk();
+        shelf.expect(&[("c/two.md", "new")]);
+        for name in ["one", "two"] {
+            shelf.rename(&format!("c/{name}.md"), &format!("c/in/{name}.md"));
+        }
+        shelf.walk();
+        let marks = shelf.marks();
+        assert_eq!(marks.len(), 1);
+        assert_ne!(marks[0].1, "");
+
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# Plan", 50);
+        shelf.write("usb/plan.md", "# Plan", 49);
+        shelf.open("c/plan.md", 100);
+        shelf.walk();
+        std::fs::rename(shelf.path("usb"), shelf.path("away")).unwrap();
+        shelf.remove("c/plan.md");
+        shelf.walk();
+        shelf.expect(&[("usb/plan.md", "")]);
+        shelf.write("away/plan.md", "# Another plan", 80);
+        std::fs::rename(shelf.path("away"), shelf.path("usb")).unwrap();
+        shelf.walk();
+        shelf.expect(&[("usb/plan.md", "changed")]);
+    }
+
+    /// Which text an opening saw: the one its path held then, as far as that can be known.
+    #[test]
+    fn an_opening_counts_for_the_text_it_saw() {
+        // A branch switched there and back.
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# X", 50);
+        shelf.walk();
+        shelf.write("c/plan.md", "# Y", 200);
+        shelf.walk();
+        shelf.open("c/plan.md", 250);
+        shelf.expect(&[("c/plan.md", "")]);
+        shelf.write("c/plan.md", "# X", 300);
+        shelf.walk();
+        shelf.expect(&[("c/plan.md", "changed")]);
+
+        // An unread draft takes the name of a read plan, with a new date or with its own.
+        for date in [Some(200), None] {
+            let mut shelf = Shelf::new();
+            shelf.write("c/draft.md", "# Draft", 50);
+            shelf.write("c/plan.md", "# Plan", 50);
+            shelf.open("c/plan.md", 60);
+            shelf.clock = 70;
+            shelf.walk();
+            match date {
+                Some(at) => {
+                    shelf.remove("c/draft.md");
+                    shelf.write("c/plan.md", "# Draft", at);
+                }
+                None => shelf.rename("c/draft.md", "c/plan.md"),
+            }
+            shelf.walk();
+            shelf.expect(&[("c/plan.md", "changed")]);
+            shelf.rename("c/plan.md", "c/final.md");
+            shelf.walk();
+            shelf.expect(&[("c/final.md", "changed")]);
+        }
+
+        // The new text at the old name is opened before the index looks: the old one is not read.
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# V1", 50);
+        shelf.walk();
+        shelf.rename("c/plan.md", "c/plan-v1.md");
+        shelf.write("c/plan.md", "# V2", 200);
+        shelf.open("c/plan.md", 300);
+        shelf.walk();
+        shelf.expect(&[("c/plan-v1.md", "new"), ("c/plan.md", "")]);
+    }
+
+    /// A copy with an older date does not make an older opening count for the text.
+    #[test]
+    fn an_older_copy_does_not_make_a_text_read() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/plan.md", "# X", 50);
+        shelf.open("c/plan.md", 100);
+        shelf.walk();
+        shelf.write("c/plan.md", "# Y", 200);
+        shelf.walk();
+        shelf.rename("c/plan.md", "c/plan-b.md");
+        shelf.walk();
+        shelf.expect(&[("c/plan-b.md", "changed")]);
+        shelf.write("c/a.md", "# Y", 50);
+        shelf.walk();
+        shelf.expect(&[("c/plan-b.md", "changed")]);
+    }
+
+    /// Every empty file has the same text: one that was opened says nothing about another.
+    #[test]
+    fn an_empty_file_is_no_document_to_recognise() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/blank.md", "", 50);
+        shelf.open("c/blank.md", 60);
+        shelf.walk();
+        shelf.remove("c/blank.md");
+        shelf.write("c/report.md", "", 70);
+        shelf.walk();
+        shelf.write("c/report.md", "# Report", 80);
+        shelf.walk();
+        shelf.expect(&[("c/report.md", "new")]);
+    }
+
+    /// What went is remembered until a later walk has ended, and no longer.
+    #[test]
+    fn a_text_gone_for_long_is_forgotten() {
+        let mut shelf = Shelf::new();
+        shelf.write("c/a.md", "# A", 50);
+        shelf.write("c/keep.md", "# Keep", 50);
+        shelf.open("c/a.md", 60);
+        shelf.walk();
+        let gone = |shelf: &Shelf| -> i64 {
+            let count = "SELECT count(*) FROM gone";
+            shelf.db.query_row(count, [], |row| row.get(0)).unwrap()
+        };
+        shelf.remove("c/a.md");
+        shelf.touch(&["c/a.md"]);
+        assert_eq!(gone(&shelf), 1);
+        std::thread::sleep(Duration::from_millis(5));
+        shelf.walk();
+        assert_eq!(gone(&shelf), 0);
+        shelf.write("c/b.md", "# A", 50);
+        shelf.walk();
+        shelf.expect(&[("c/b.md", "new"), ("c/keep.md", "new")]);
+    }
+
+    /// Issue #414 (owner decision 2026-12-23): a read document renamed or moved outside MDviewer
+    /// stays read. One that was changed or never read keeps its mark too.
+    #[test]
+    fn a_read_document_renamed_outside_stays_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        for name in ["read", "changed", "new"] {
+            std::fs::write(docs.join(format!("{name}.md")), format!("# Text {name}")).unwrap();
+        }
+        let file = dir.path().join("index.db");
+        let store = Arc::new(Mutex::new(library::Store::default()));
+        let slot = SearchSlot::default();
+        drop(search::open(&file).unwrap());
+        let start = || {
+            let (docs, store) = (docs.clone(), store.clone());
+            super::start(
+                &slot,
+                file.clone(),
+                move || vec![docs.clone()],
+                move || lock(&store).opened_map(),
+            );
+        };
+        let marks = || {
+            let db = search::open_reader(&file).unwrap();
+            let opened = lock(&store).opened_map();
+            let hits = choose(
+                &db,
+                "",
+                Filter::All,
+                9,
+                &opened,
+                std::slice::from_ref(&docs),
+            );
+            let mut marks: Vec<_> = hits
+                .unwrap()
+                .into_iter()
+                .map(|(hit, mark)| {
+                    let name = hit.path.strip_prefix(&docs).unwrap().to_path_buf();
+                    (name.to_string_lossy().replace('\\', "/"), mark)
+                })
+                .collect();
+            marks.sort();
+            marks
+        };
+        let wait = |expected: [(&str, &str); 3]| {
+            let end = Instant::now() + Duration::from_secs(30);
+            let is = |marks: &[(String, &str)]| {
+                marks
+                    .iter()
+                    .map(|(name, mark)| (name.as_str(), *mark))
+                    .eq(expected)
+            };
+            while !is(&marks()) {
+                assert!(Instant::now() < end, "{:?} is not {expected:?}", marks());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        start();
+        wait([("changed.md", ""), ("new.md", ""), ("read.md", "")]);
+        search::set_baseline(&search::open_reader(&file).unwrap(), 1).unwrap();
+        lock(&store).mark_seen(&docs.join("read.md"), now_ms());
+        lock(&store).mark_seen(&docs.join("changed.md"), 2);
+        wait([
+            ("changed.md", "changed"),
+            ("new.md", "new"),
+            ("read.md", ""),
+        ]);
+        // Noticed while the app runs.
+        for name in ["read", "changed", "new"] {
+            let to = docs.join(format!("{name}-2.md"));
+            std::fs::rename(docs.join(format!("{name}.md")), to).unwrap();
+        }
+        wait([
+            ("changed-2.md", "changed"),
+            ("new-2.md", "new"),
+            ("read-2.md", ""),
+        ]);
+        // And at the next start, after a move while it was closed.
+        let worker = lock(&slot.worker).take().unwrap();
+        worker.stop.store(true, Ordering::Release);
+        worker.sender.send(Message::Stop).unwrap();
+        worker.thread.join().unwrap();
+        std::fs::create_dir(docs.join("in")).unwrap();
+        for name in ["read-2.md", "changed-2.md", "new-2.md"] {
+            std::fs::rename(docs.join(name), docs.join("in").join(name)).unwrap();
+        }
+        start();
+        wait([
+            ("in/changed-2.md", "changed"),
+            ("in/new-2.md", "new"),
+            ("in/read-2.md", ""),
+        ]);
+        stop_and_delete(&slot, &file).unwrap();
+    }
+
     /// Turning the list off deletes the index, and a panel still asking does not bring it back.
     #[test]
     fn turned_off_means_gone_until_turned_on_again() {
@@ -831,7 +1374,12 @@ mod tests {
         let slot = SearchSlot::default();
         let wake = || {
             let docs = docs.clone();
-            start(&slot, file.clone(), move || vec![docs.clone()]);
+            start(
+                &slot,
+                file.clone(),
+                move || vec![docs.clone()],
+                HashMap::new,
+            );
         };
         wake();
         assert!(lock(&slot.worker).is_none(), "never turned on");
@@ -953,13 +1501,13 @@ mod tests {
             let docs = docs.clone();
             move || vec![docs.clone()]
         };
-        folders_changed(&slot, file.clone(), roots.clone());
+        folders_changed(&slot, file.clone(), roots.clone(), HashMap::new);
         assert!(
             lock(&slot.worker).is_none(),
             "the index is off: nothing starts"
         );
         drop(search::open(&file).unwrap());
-        folders_changed(&slot, file.clone(), roots.clone());
+        folders_changed(&slot, file.clone(), roots.clone(), HashMap::new);
         let checked = lock(&slot.worker)
             .as_ref()
             .expect("started")
@@ -967,7 +1515,7 @@ mod tests {
             .clone();
         wait("the first walk", &|| lock(&checked).is_some());
         let first = lock(&checked).unwrap();
-        folders_changed(&slot, file.clone(), roots);
+        folders_changed(&slot, file.clone(), roots, HashMap::new);
         wait("the walk again", &|| {
             lock(&checked).is_some_and(|at| at > first)
         });
@@ -984,12 +1532,12 @@ mod tests {
         let slot = SearchSlot::default();
         // No stack of this size can be reserved, so the OS refuses the thread.
         let builder = std::thread::Builder::new().stack_size(usize::MAX / 2);
-        start_on(&slot, file.clone(), Vec::new, builder);
+        start_on(&slot, file.clone(), Vec::new, HashMap::new, builder);
         assert!(lock(&slot.worker).is_none());
         assert!(!slot.progress.indexing.load(Ordering::Acquire));
         assert!(slot.progress.failed.load(Ordering::Acquire));
         // A later start that works clears the failure.
-        start(&slot, file.clone(), Vec::new);
+        start(&slot, file.clone(), Vec::new, HashMap::new);
         assert!(lock(&slot.worker).is_some());
         assert!(!slot.progress.failed.load(Ordering::Acquire));
         stop_and_delete(&slot, &file).unwrap();
@@ -1031,7 +1579,12 @@ mod tests {
         let file = dir.path().join("index.db");
         drop(search::open(&file).unwrap());
         let slot = SearchSlot::default();
-        start(&slot, file.clone(), move || vec![docs.clone()]);
+        start(
+            &slot,
+            file.clone(),
+            move || vec![docs.clone()],
+            HashMap::new,
+        );
         let checked = lock(&slot.worker).as_ref().unwrap().checked.clone();
         wait("the first walk", &|| lock(&checked).is_some());
         let first = lock(&checked).unwrap();
@@ -1070,6 +1623,7 @@ mod tests {
             let thread = scope.spawn(move || {
                 Work {
                     roots: &|| roots.clone(),
+                    opened: &HashMap::new,
                     sender: sender_for_work,
                     receiver,
                     stop,

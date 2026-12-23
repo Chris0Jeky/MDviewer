@@ -841,7 +841,8 @@ mod tests {
         assert_eq!(library.reachable(&id), Some(note.clone()));
         let slot = crate::commands::search::SearchSlot::default();
         let roots = library.project_paths();
-        crate::commands::search::start(&slot, index.clone(), move || roots.clone());
+        let opened = std::collections::HashMap::new;
+        crate::commands::search::start(&slot, index.clone(), move || roots.clone(), opened);
         library.clear().unwrap();
         crate::commands::search::stop_and_delete(&slot, &index).unwrap();
         assert!(library.opened().is_empty() && library.project_paths().is_empty());

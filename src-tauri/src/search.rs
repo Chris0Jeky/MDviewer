@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Result, Transaction, TransactionBehavior,
@@ -20,8 +20,10 @@ use sha2::{Digest, Sha256};
 use crate::library::{is_markdown, now_ms, seen_key};
 
 /// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
-/// An index of the version before is migrated instead (`open`), keeping what was read.
-const SCHEMA: i64 = 3;
+/// An index of the two versions before is migrated instead (`migrate`), keeping what was read.
+const SCHEMA: i64 = 4;
+/// Version 3 did not know which texts were read, only (in `library.json`) which paths.
+const READ_BY_PATH: i64 = 3;
 /// Version 2 hashed only the first `MAX_TEXT` bytes, so its hashes of longer files differ from
 /// the hashes of the same text now: those files are read again at the next walk.
 const PREFIX_HASHED: i64 = 2;
@@ -75,15 +77,8 @@ pub fn open(file: &Path) -> Result<Connection> {
     };
     let mut db = match connect() {
         Ok((db, SCHEMA)) => return Ok(db),
-        Ok((mut db, PREFIX_HASHED)) => {
-            let tx = write(&mut db)?;
-            // Their documents keep the time their text changed, so what was read stays read.
-            tx.execute(
-                "UPDATE files SET modified=? WHERE size>=?",
-                [READ_AGAIN, MAX_TEXT as i64],
-            )?;
-            tx.pragma_update(None, "user_version", SCHEMA)?;
-            tx.commit()?;
+        Ok((mut db, PREFIX_HASHED | READ_BY_PATH)) => {
+            migrate(&mut db)?;
             return Ok(db);
         }
         Ok((db, 0)) => db,
@@ -100,13 +95,19 @@ pub fn open(file: &Path) -> Result<Connection> {
         "CREATE TABLE docs(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, title TEXT NOT NULL,
                            changed INTEGER NOT NULL, report INTEGER NOT NULL,
                            -- The `files.key` whose name and folder stand for the document.
-                           key TEXT NOT NULL);
+                           key TEXT NOT NULL,
+                           -- What was read under a path that no longer holds this text
+                           -- (`leave`): 0 nothing, `OLDER_READ` or `THIS_READ`.
+                           read INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX docs_changed ON docs(changed);
          CREATE TABLE files(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL,
                             size INTEGER NOT NULL, modified INTEGER NOT NULL,
                             doc INTEGER NOT NULL, twin INTEGER NOT NULL,
                             -- When this copy's text was written (`version`), to choose among clones.
-                            version INTEGER NOT NULL);
+                            version INTEGER NOT NULL,
+                            -- The earliest this path can have held this text (`store`): opened
+                            -- before that, it was opened with another one.
+                            since INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX files_doc ON files(doc);
          CREATE INDEX files_twin ON files(twin);
          CREATE TABLE state(baseline INTEGER NOT NULL,
@@ -114,14 +115,58 @@ pub fn open(file: &Path) -> Result<Connection> {
                             roots TEXT NOT NULL DEFAULT '',
                             -- Words or paths of an unpinned folder, or of a removed or
                             -- rewritten document, may still be in the file until `tidy`.
-                            leftover INTEGER NOT NULL DEFAULT 0);
+                            leftover INTEGER NOT NULL DEFAULT 0,
+                            -- When the last walk that came to its end began. Below zero: no walk
+                            -- was noted before the update to this version, at minus this time.
+                            walked INTEGER NOT NULL DEFAULT 0);
          CREATE VIRTUAL TABLE words USING fts5(name, title, heads, place, body, content='',
              contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');",
     )?;
+    tx.execute_batch(GONE)?;
     tx.execute("INSERT INTO state(baseline) VALUES(?)", [now_ms() as i64])?;
     tx.pragma_update(None, "user_version", SCHEMA)?;
     tx.commit()?;
     Ok(db)
+}
+
+/// Documents whose last file went, until a later walk has ended: the same text under another name
+/// is the same document, renamed or moved (#414). Neither names nor words, only the hash and times.
+const GONE: &str = "CREATE TABLE gone(hash BLOB PRIMARY KEY, changed INTEGER NOT NULL,
+                                      read INTEGER NOT NULL, at INTEGER NOT NULL)";
+/// `docs.read`: only an older text was read at a path this text had. It is changed, not new.
+const OLDER_READ: i64 = 1;
+/// `docs.read`: this very text was read.
+const THIS_READ: i64 = 2;
+
+/// Bring an index of one of the two versions before up to this one. Whoever opens it first does,
+/// the indexer or the panel.
+fn migrate(db: &mut Connection) -> Result<()> {
+    let tx = write(db)?;
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version == PREFIX_HASHED {
+        // Their documents keep the time their text changed, so what was read stays read.
+        tx.execute(
+            "UPDATE files SET modified=? WHERE size>=?",
+            [READ_AGAIN, MAX_TEXT as i64],
+        )?;
+    }
+    if [PREFIX_HASHED, READ_BY_PATH].contains(&version) {
+        // Removed paths may be in the file since before `rewrite` existed. When a path got its text
+        // was not noted: at the latest of the times known, so an older look does not count for it.
+        // A file dated ahead got it by now.
+        tx.execute_batch(
+            "ALTER TABLE docs ADD COLUMN read INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE files ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+             UPDATE files SET since=max(modified, (SELECT changed FROM docs WHERE id=doc));
+             ALTER TABLE state ADD COLUMN walked INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        let now = now_ms() as i64;
+        tx.execute("UPDATE files SET since=min(since, ?)", [now])?;
+        tx.execute("UPDATE state SET leftover=1, walked=?", [-now])?;
+        tx.execute_batch(GONE)?;
+        tx.pragma_update(None, "user_version", SCHEMA)?;
+    }
+    tx.commit()
 }
 
 /// A write transaction that takes the write lock when it begins. A deferred one reads first and
@@ -141,11 +186,15 @@ pub fn is_damaged(error: &rusqlite::Error) -> bool {
 
 /// A second connection for questions, so a search never waits for the indexer.
 pub fn open_reader(file: &Path) -> Result<Connection> {
-    let db = Connection::open_with_flags(
+    let mut db = Connection::open_with_flags(
         file,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     db.busy_timeout(Duration::from_secs(5))?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if [PREFIX_HASHED, READ_BY_PATH].contains(&version) {
+        migrate(&mut db)?;
+    }
     db.execute_batch("PRAGMA cache_size=-8192;")?;
     Ok(db)
 }
@@ -764,10 +813,51 @@ struct Known {
     reached: bool,
 }
 
+/// When each path was last opened, by `seen_key`.
+struct Opened<'a> {
+    ask: &'a dyn Fn() -> HashMap<String, u64>,
+    known: HashMap<String, u64>,
+    asked: Option<Instant>,
+}
+
+impl<'a> Opened<'a> {
+    fn new(ask: &'a dyn Fn() -> HashMap<String, u64>) -> Self {
+        let (known, asked) = (HashMap::new(), None);
+        Self { ask, known, asked }
+    }
+    /// Ask again, at most once a second. Before a write begins, never during one: whoever answers
+    /// may be busy, and others wait for the write.
+    fn refresh(&mut self) {
+        if self
+            .asked
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(1))
+        {
+            self.known = (self.ask)();
+            self.asked = Some(Instant::now());
+        }
+    }
+    fn at(&self, key: &str) -> Option<i64> {
+        self.known.get(key).map(|at| *at as i64)
+    }
+}
+
+#[cfg(test)]
+pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result<usize> {
+    sync_opened(db, roots, control, &HashMap::new)
+}
+
 /// Bring the index up to date with the folders. Only files whose size or time changed are read,
 /// newest first, so the documents that matter most are searchable within seconds. Returns how
-/// many files changed.
-pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result<usize> {
+/// many files changed. `opened` says when each path was last opened, so that a text that was read
+/// counts as read wherever it is found next.
+pub fn sync_opened(
+    db: &mut Connection,
+    roots: &[PathBuf],
+    control: &Control,
+    opened: &dyn Fn() -> HashMap<String, u64>,
+) -> Result<usize> {
+    let started = now_ms() as i64;
+    let mut opened = Opened::new(opened);
     let mut known: HashMap<String, Known> = db
         .prepare("SELECT key, id, size, modified, twin FROM files")?
         .query_map([], |row| {
@@ -826,9 +916,10 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
         .collect();
     drop((known, added));
     for batch in gone.chunks(BATCH * 10) {
+        opened.refresh();
         let tx = write(db)?;
         for id in batch {
-            forget(&tx, *id)?;
+            forget(&tx, *id, &opened)?;
         }
         tx.commit()?;
         if control.stopped() {
@@ -851,14 +942,18 @@ pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result
             .iter()
             .filter_map(|f| Some((f, read(&f.path)?)))
             .collect();
+        opened.refresh();
         let tx = write(db)?;
         for (file, page) in &pages {
-            store(&tx, file, page)?;
+            store(&tx, file, page, &opened)?;
         }
         tx.commit()?;
         (control.progress)(((n + 1) * BATCH).min(total), total);
         (control.pause)();
     }
+    // What went before this walk and is nowhere now is not a rename any more.
+    db.execute("DELETE FROM gone WHERE at<?", [started])?;
+    db.execute("UPDATE state SET walked=?", [started])?;
     // Edited files rewrote words. A large first index is merged for speed.
     if total > 2_000 {
         db.execute("UPDATE state SET leftover=1", [])?;
@@ -945,14 +1040,26 @@ fn merge(db: &Connection, control: &Control) -> Result<()> {
     Ok(())
 }
 
-/// Apply changes the OS reported. Returns how many files changed. What they remove from the word
-/// index stays in the file until `tidy`.
+#[cfg(test)]
 pub fn touch(
     db: &mut Connection,
     paths: &HashSet<PathBuf>,
     roots: &[PathBuf],
     control: &Control,
 ) -> Result<usize> {
+    touch_opened(db, paths, roots, control, &HashMap::new)
+}
+
+/// Apply changes the OS reported. Returns how many files changed. What they remove from the word
+/// index stays in the file until `tidy`. `opened` as in `sync_opened`.
+pub fn touch_opened(
+    db: &mut Connection,
+    paths: &HashSet<PathBuf>,
+    roots: &[PathBuf],
+    control: &Control,
+    opened: &dyn Fn() -> HashMap<String, u64>,
+) -> Result<usize> {
+    let mut opened = Opened::new(opened);
     let paths: Vec<&PathBuf> = paths.iter().collect();
     let mut changed = 0;
     for batch in paths.chunks(BATCH) {
@@ -982,12 +1089,13 @@ pub fn touch(
             global_cache(),
             STAGED_BUDGET,
         );
+        opened.refresh();
         let tx = write(db)?;
         for id in &gone {
-            forget(&tx, *id)?;
+            forget(&tx, *id, &opened)?;
         }
         for (file, page) in &pages {
-            store(&tx, file, page)?;
+            store(&tx, file, page, &opened)?;
         }
         tx.commit()?;
         changed += pages.len() + gone.len();
@@ -1182,13 +1290,36 @@ fn twin(file: &Found) -> i64 {
     i64::from_le_bytes(digest[..8].try_into().expect("eight bytes"))
 }
 
-fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
+/// The text of `doc` leaves the path `key`, which held it from `since` on, and until `next` if
+/// another text came: note whether it was read there, so that it counts as read under any other
+/// path (#414). Only what is certain: of a look at `next` or later, which text it saw is not known.
+/// An empty file is no document to recognise.
+fn leave(
+    db: &Connection,
+    doc: i64,
+    key: &str,
+    since: i64,
+    next: Option<i64>,
+    opened: &Opened,
+) -> Result<()> {
+    let read = match opened.at(key) {
+        Some(at) if at < since => OLDER_READ,
+        Some(at) if next.is_none_or(|next| at < next) => THIS_READ,
+        _ => return Ok(()),
+    };
+    let empty: [u8; 32] = Sha256::digest(b"").into();
+    db.prepare_cached("UPDATE docs SET read=max(read, ?2) WHERE id=?1 AND hash<>?3")?
+        .execute(params![doc, read, &empty[..]])
+        .map(|_| ())
+}
+
+fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<()> {
     // A clock that runs ahead must not pin a document to the top of the list.
-    let changed = file.modified.min(now_ms() as i64);
+    let written = file.modified.min(now_ms() as i64);
     let key = seen_key(&file.path);
-    let before: Option<i64> = db
-        .prepare_cached("SELECT doc FROM files WHERE key=?")?
-        .query_row([&key], |row| row.get(0))
+    let before: Option<(i64, i64)> = db
+        .prepare_cached("SELECT doc, since FROM files WHERE key=?")?
+        .query_row([&key], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let known: Option<(i64, bool, String)> = db
         .prepare_cached("SELECT id, report, key FROM docs WHERE hash=?")?
@@ -1196,11 +1327,38 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .optional()?;
+    let known_id = known.as_ref().map(|(doc, ..)| *doc);
+    let replaced = before.filter(|(old, ..)| Some(*old) != known_id);
+    // The text of a file that went a moment ago: renamed or moved, not new and not newer.
+    let gone: Option<(i64, i64)> = db
+        .prepare_cached("DELETE FROM gone WHERE hash=? RETURNING changed, read")?
+        .query_row([&page.hash[..]], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    // A file that is moved keeps its date, so the date can be from before the text came here. At
+    // the last walk this path held another text, or this text was elsewhere. When that walk was not
+    // noted, the new text counts from the update on, and the old one only until the new one's date.
+    let (mut since, mut until) = (written, written);
+    if replaced.is_some() || gone.is_some() {
+        let walked: i64 = db
+            .prepare_cached("SELECT walked FROM state")?
+            .query_row([], |row| row.get(0))?;
+        since = since.max(walked.abs());
+        until = until.max(walked);
+    }
+    // An edit of a text that was read, here or before it came here, is a change, not new.
+    let mut read = 0;
+    if let Some((old, from)) = replaced {
+        leave(db, old, &key, from, Some(until), opened)?;
+        let old: i64 = db
+            .prepare_cached("SELECT read FROM docs WHERE id=?")?
+            .query_row([old], |row| row.get(0))?;
+        read = old.min(OLDER_READ);
+    }
     let doc = match known {
         // A copy, a fresh clone or a touched file is not a change of the document.
         Some((doc, report, stands)) => {
             db.prepare_cached("UPDATE docs SET changed=min(changed, ?2) WHERE id=?1")?
-                .execute([doc, changed])?;
+                .execute([doc, written])?;
             // Of several copies, one named or filed as a report stands for the document. If the one
             // that stands could not be read (`settle`), the first that can gives its words now.
             let owed = db
@@ -1215,20 +1373,26 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
             doc
         }
         None => {
+            let (changed, read) = match gone {
+                Some((changed, read)) => (changed.min(written), read),
+                None => (written, read),
+            };
             db.prepare_cached(
-                "INSERT INTO docs(hash,title,changed,report,key) VALUES(?,?,?,0,'')",
+                "INSERT INTO docs(hash,title,changed,report,key,read) VALUES(?,?,?,0,'',?)",
             )?
-            .execute(params![&page.hash[..], page.title, changed])?;
+            .execute(params![&page.hash[..], page.title, changed, read])?;
             let doc = db.last_insert_rowid();
             describe(db, doc, &file.path, Some(page))?;
             doc
         }
     };
     db.prepare_cached(
-        "INSERT INTO files(key,path,size,modified,doc,twin,version) VALUES(?,?,?,?,?,?,?)
+        "INSERT INTO files(key,path,size,modified,doc,twin,version,since)
+             VALUES(?,?,?,?,?,?,?,?)
          ON CONFLICT(key) DO UPDATE SET path=excluded.path, size=excluded.size,
              modified=excluded.modified, doc=excluded.doc, twin=excluded.twin,
-             version=excluded.version",
+             version=excluded.version,
+             since=CASE WHEN doc=excluded.doc THEN since ELSE excluded.since END",
     )?
     .execute(params![
         key,
@@ -1237,11 +1401,12 @@ fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
         file.modified,
         doc,
         twin(file),
-        file.version
+        file.version,
+        since
     ])?;
-    match before {
-        Some(before) if before != doc => settle(db, before),
-        _ => Ok(()),
+    match replaced {
+        Some((old, ..)) => settle(db, old),
+        None => Ok(()),
     }
 }
 
@@ -1270,12 +1435,13 @@ fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Resu
     Ok(())
 }
 
-fn forget(db: &Connection, file: i64) -> Result<()> {
+fn forget(db: &Connection, file: i64, opened: &Opened) -> Result<()> {
     // Its path can stay behind even when another copy keeps the document.
     untidy(db)?;
-    let doc: i64 = db
-        .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc")?
-        .query_row([file], |row| row.get(0))?;
+    let (doc, key, since): (i64, String, i64) = db
+        .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc, key, since")?
+        .query_row([file], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    leave(db, doc, &key, since, None, opened)?;
     settle(db, doc)
 }
 
@@ -1290,6 +1456,11 @@ fn settle(db: &Connection, doc: i64) -> Result<()> {
         .collect::<Result<_>>()?;
     if copies.is_empty() {
         untidy(db)?;
+        db.prepare_cached(
+            "INSERT OR REPLACE INTO gone(hash, changed, read, at)
+                 SELECT hash, changed, read, ?2 FROM docs WHERE id=?1",
+        )?
+        .execute([doc, now_ms() as i64])?;
         db.prepare_cached("DELETE FROM docs WHERE id=?")?
             .execute([doc])?;
         db.prepare_cached("DELETE FROM words WHERE rowid=?")?
@@ -1345,13 +1516,19 @@ pub struct Hit {
     pub title: String,
     /// When this text first appeared on this PC, not when a copy of it was made.
     pub changed: u64,
+    /// The earliest its path can have held this text: opened before that, it was another one.
+    pub since: u64,
+    /// This text was read under a path that no longer holds it.
+    pub read: bool,
+    /// Only an older text was.
+    pub older_read: bool,
 }
 
 /// Each document once, at the file that stands for it, among the files inside the pinned folders
 /// `:pins` names (all files when it is NULL). A file of which another clone has a newer version is
 /// outdated; a document with only outdated files is left out. Newer is by `version`, not by the
 /// document's `changed`: a fresh clone of older text has new files.
-const HIT: &str = "d.title, d.changed, f.path
+const HIT: &str = "d.title, d.changed, f.path, f.since, d.read
     FROM docs d JOIN files f ON f.id=(
         SELECT id FROM (
             SELECT m.id, m.key<>d.key AS other FROM files m
@@ -1399,6 +1576,9 @@ fn hit(row: &rusqlite::Row) -> Result<Hit> {
         title: row.get(0)?,
         changed: row.get::<_, i64>(1)?.max(0) as u64,
         path: row.get::<_, String>(2)?.into(),
+        since: row.get::<_, i64>(3)?.max(0) as u64,
+        read: row.get::<_, i64>(4)? == THIS_READ,
+        older_read: row.get::<_, i64>(4)? == OLDER_READ,
     })
 }
 
