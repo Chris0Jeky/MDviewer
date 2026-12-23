@@ -34,3 +34,22 @@ for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 600 }
     await expect(welcome).toBeHidden();
   });
 }
+
+// The two example pages claim that the code did not fit on the first: the room left there must be
+// smaller than the code. Side by side in a wide pane, one above the other in a narrow one.
+for (const { width, height, stacked } of [{ width: 1280, height: 800, stacked: false }, { width: 390, height: 844, stacked: true }, { width: 320, height: 640, stacked: true }]) {
+  test(`the example pages tell the truth at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const proof = page.locator("#empty-state .empty-proof");
+    const [first, second] = [(await proof.locator(".proof-sheet").nth(0).boundingBox())!, (await proof.locator(".proof-sheet").nth(1).boundingBox())!];
+    expect(second.y >= first.y + first.height).toBe(stacked);
+    const gap = (await proof.locator(".proof-gap").boundingBox())!;
+    const code = proof.locator("pre");
+    expect(gap.height).toBeLessThan((await code.boundingBox())!.height);
+    expect(await code.evaluate(el => el.scrollWidth - el.clientWidth), "no line of the code is cut off").toBeLessThanOrEqual(0);
+    // A picture: a screen reader gets the caption, not the sample text.
+    await expect(proof).toHaveAttribute("aria-hidden", "true");
+    await expect(page.locator("#empty-state .empty-caption")).toHaveText(/moves to the next one whole/);
+  });
+}

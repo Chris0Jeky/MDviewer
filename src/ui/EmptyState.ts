@@ -1,17 +1,18 @@
 /**
- * EmptyState — the full-window dropzone card shown before any document is open
- * (and again as the recovery state if all documents are closed). It offers a
- * file picker ("Choose file…") and a sample-document shortcut. The actual drag /
- * drop / file plumbing lives in the App + input layer; this card only renders
- * the affordances and invokes the supplied callbacks.
+ * EmptyState — what the preview shows before any document is open (and again as
+ * the recovery state if all documents are closed). It offers a file picker
+ * ("Choose file…") and a sample-document shortcut, over two small example pages
+ * that show what this app is for: a code block that does not fit moves to the
+ * next page whole. The actual drag / drop / file plumbing lives in the App +
+ * input layer; this only renders the affordances and invokes the callbacks.
  *
  * The wording follows the view mode (#421): with the source pane shown it invites
  * typing there; in Preview, where the source pane is hidden, it offers "Start
  * writing", which opens the editor and focuses it.
  *
  * The element names below are the ones preview.css actually styles
- * (`.empty-card` wrapping `.empty-icon` / `.empty-title` / `.empty-sub` /
- * `.empty-actions` / `.empty-hint`). They are not in dom.ts CLASSES, so the
+ * (`.empty-card` wrapping `.empty-title` / `.empty-sub` / `.empty-actions` /
+ * `.empty-hint` / `.empty-proof`). They are not in dom.ts CLASSES, so the
  * dom-contract drift guard does not cover them — keep the two files in step by
  * hand when either changes.
  */
@@ -28,13 +29,38 @@ export interface EmptyStateController {
 const COPY = {
   source: {
     title: "Drop a Markdown file, or start typing",
-    sub: "Write in the source pane and this preview repaginates as you type.",
+    sub: "Write in the source pane and the pages fill in as you type.",
   },
   preview: {
     title: "Drop a Markdown file, or start writing",
     sub: "Preview shows only the pages. Start writing to open the editor beside them.",
   },
 } as const;
+
+/**
+ * The two example pages: a picture made of text, so it stays sharp at any size and zoom. It is
+ * hidden from assistive technology (the caption above it says the same) and holds no heading
+ * elements. Sizes are in preview.css; the pages are white in every theme, like the preview's.
+ */
+const PROOF = `<div class="proof-sheet proof-first"><b>Watering the beds</b><p>The pump runs on a timer, and the timer trusts one sensor. When the soil is wet enough it does nothing, which is most mornings. In a dry week it runs twice, before sunrise and after sunset.</p><i>The rule</i><p>Each bed keeps its own limit. Tomatoes ask for more than basil, and the code reads that limit before it opens a valve.</p><span class="proof-gap">Too little room for the code here</span><u>1</u></div><div class="proof-sheet"><pre><em>def</em> <strong>water</strong>(bed, now):
+    <s># Dry beds first, wet ones not at all.</s>
+    <em>if</em> bed.moisture &gt;= bed.limit:
+        <em>return</em> <q>"wet enough"</q>
+    <em>if</em> now.hour <em>in</em> <strong>range</strong>(9, 19):
+        <em>return</em> <q>"too hot, wait for evening"</q>
+
+    minutes = (bed.limit - bed.moisture) * 4
+    <em>with</em> valve(bed.pipe) <em>as</em> pipe:
+        pipe.<strong>open_for</strong>(minutes)
+    bed.last_watered = now
+    <em>return</em> <q>f"{minutes} minutes"</q>
+
+
+<em>def</em> <strong>round_of</strong>(beds, now):
+    driest = <strong>sorted</strong>(beds, key=<em>lambda</em> b: b.moisture)
+    <em>for</em> bed <em>in</em> driest:
+        <strong>print</strong>(bed.name, <strong>water</strong>(bed, now))
+        <strong>sleep</strong>(PRESSURE_BACK)</pre><i>What it cost</i><p>Nine litres a day for four beds, against twenty by hand.</p><u>2</u></div>`;
 
 /**
  * Mount the empty-state card into `root`.
@@ -59,8 +85,6 @@ export function mountEmptyState(
       "aria-labelledby": headingId,
     },
   });
-
-  const icon = el("div", { class: "empty-icon", attrs: { "aria-hidden": "true" } }, "⬇");
 
   const heading = el(
     "h1",
@@ -113,10 +137,14 @@ export function mountEmptyState(
   const helper = el(
     "p",
     { class: "empty-hint" },
-    ".md and .markdown · Everything runs in your browser — nothing is uploaded.",
+    "Everything runs in your browser. Nothing is uploaded.",
   );
 
-  const inner = el("div", { class: "empty-card" }, icon, heading, subline, actions, helper);
+  const caption = el("p", { class: "empty-caption" }, "Code that does not fit on a page moves to the next one whole:");
+  const proof = el("div", { class: "empty-proof", attrs: { "aria-hidden": "true" } });
+  proof.innerHTML = PROOF;
+
+  const inner = el("div", { class: "empty-card" }, heading, subline, actions, helper, caption, proof);
   card.append(inner);
   root.append(card);
 
