@@ -41,6 +41,7 @@ export interface Settings {
   zoom: "fit" | 1 | 0.5; // preview canvas zoom (UI only, persisted for convenience)
   viewMode: ViewMode; // editor / split / preview (screen layout only)
   splitRatio: number; // editor pane fraction of the workspace in split mode
+  layoutOpen: boolean; // website toolbar: "Document layout" shown (a phone always starts with it closed)
   followSystemTheme: boolean; // desktop reader: follow Windows light/dark instead of screenTheme
 }
 
@@ -65,6 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   zoom: "fit",
   viewMode: "split",
   splitRatio: 0.42,
+  layoutOpen: true,
 };
 
 /** Margin preset → millimetres, consumed by the @page stylesheet builder. */
@@ -179,6 +181,7 @@ export function migrateSettings(raw: unknown): Settings {
       ? (r.viewMode as ViewMode)
       : DEFAULT_SETTINGS.viewMode,
     splitRatio: clampSplitRatio(r.splitRatio),
+    layoutOpen: typeof r.layoutOpen === "boolean" ? r.layoutOpen : DEFAULT_SETTINGS.layoutOpen,
   };
 }
 

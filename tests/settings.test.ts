@@ -120,6 +120,11 @@ describe("settings: migrateSettings", () => {
     }
   });
 
+  it("remembers a closed layout panel, and opens it for an older or damaged store", () => {
+    expect(migrateSettings({ layoutOpen: false }).layoutOpen).toBe(false);
+    for (const bad of [undefined, "no", 0, null] as unknown[]) expect(migrateSettings({ layoutOpen: bad }).layoutOpen).toBe(true);
+  });
+
   // BUG-9: titlePage drives a CSS branch in buildStylesheet, so it is validated rather
   // than spread — a truthy non-boolean must not reach the stylesheet builder.
   it("defaults titlePage to true for a store written before the setting existed", () => {

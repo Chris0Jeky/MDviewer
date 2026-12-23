@@ -470,7 +470,13 @@ export function mountToolbar(root: HTMLElement, app: App, canRestoreDocument?: R
     el("div", { class: CLASSES.toolbarSpacer, attrs: { "aria-hidden": "true" } }),
     viewGroup, themeGroup, exportGroup);
   const layoutDetails = el("details", { class: "workspace-formatting" });
-  layoutDetails.open = layoutInitiallyOpen ?? (typeof matchMedia !== "function" || !matchMedia("(max-width: 760px)").matches);
+  const onPhone = () => typeof matchMedia === "function" && matchMedia("(max-width: 760px)").matches;
+  layoutDetails.open = layoutInitiallyOpen ?? (!onPhone() && app.settings.layoutOpen);
+  // The website opens the panel as it was left; a phone and the desktop app always start with it closed.
+  layoutDetails.addEventListener("toggle", () => {
+    if (layoutInitiallyOpen !== undefined || onPhone() || layoutDetails.open === app.settings.layoutOpen) return;
+    app.updateSettings({ layoutOpen: layoutDetails.open });
+  });
   const layoutSummary = el("summary", {}, "Document layout",
     el("span", { class: "workspace-formatting-hint" }, "Typography, paper & page furniture"));
   const formattingRow = el("div", { class: "workspace-formatting-controls" },

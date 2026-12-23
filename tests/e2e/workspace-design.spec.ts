@@ -31,6 +31,30 @@ test("layout disclosure returns focus on Escape without discarding settings", as
   await expect(page.getByLabel("Running header text")).toHaveValue("Research notes");
 });
 
+test("a closed layout panel stays closed on the next visit, and a phone never opens it by itself", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const details = page.locator(".workspace-formatting");
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("mdviewer.settings.v1") ?? "{}").layoutOpen);
+  await expect(details).toHaveAttribute("open");
+  await details.locator("summary").click();
+  await expect.poll(stored).toBe(false);
+  await page.reload();
+  await expect(page.locator("#empty-state")).toBeVisible();
+  await expect(details).not.toHaveAttribute("open");
+  await details.locator("summary").click();
+  await expect.poll(stored).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator("#empty-state")).toBeVisible();
+  await expect(details).not.toHaveAttribute("open");
+  // Opening and closing it on a phone leaves the choice made on the wide window alone.
+  await details.locator("summary").click();
+  await details.locator("summary").click();
+  await expect(details).not.toHaveAttribute("open");
+  expect(await stored()).toBe(true);
+});
+
 test("half-size preview has no unscaled scroll tail and keeps sheet layout intact", async ({ page }) => {
   await page.goto("/");
   await loadMarkdownIntoApp(page, Array.from({ length: 25 }, (_, i) => `## Section ${i}\n\n${"A paragraph of research notes. ".repeat(30)}\n`).join("\n"));
