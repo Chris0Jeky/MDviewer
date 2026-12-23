@@ -36,7 +36,8 @@ the installer downloads it.
 The Windows app sends nothing. It keeps a list of file paths and times, the unsaved text described
 above, and, if you turn the Documents panel on, a word index of those folders. The index holds no
 copy of a document, but much of the text could be pieced back together from it. Turning the panel or
-the copies off deletes them. Uninstalling leaves your documents alone.
+the copies off deletes them. Uninstalling leaves your documents alone and asks what to do with copies
+of unsaved text. The list of recent files stays unless you tick **Delete the application data**.
 
 ## Good to know
 

@@ -55,7 +55,7 @@ Generated from the agent-hq decision inbox, the only source for these items. Ans
 ## Current State (snapshot)
 
 - **2026-12-23 (Windows 1.0 checked in Windows Sandbox)** — Upgrade from 0.2.0, file types, keyboard, names for a
-  screen reader, uninstall and clean install pass on the build of `9c7382a`. What still blocks 1.0, with proof:
+  screen reader, uninstall and clean install pass on the build of `1c555ee`. What still blocks 1.0, with proof:
   [RELEASE_BLOCKERS_v1.0.md](docs/RELEASE_BLOCKERS_v1.0.md). The Documents panel is measured at 1,000, 10,000 and 50,000
   files and its worst slowness fixed ([numbers](docs/design/DOCUMENT_INDEX.md)). Search by meaning exists as a prototype beside the app, not switched on
   ([#477](https://github.com/Chris0Jeky/MDviewer/pull/477)). **OPEN owner items: AI-14** and the two inbox questions
@@ -603,7 +603,7 @@ says when a delegated item closes.
   Explorer-association checks run only in Windows Sandbox, a virtual machine or a separate Windows
   account, never on the owner's account: the installer registers file associations and can replace
   the owner's installed copy and its app data. Where no such place is available they stay not run.
-  - **Status:** 2026-12-23, build `9c7382a`, Windows Sandbox: boxes A and B and the keyboard half of C pass, with one gap in A (SmartScreen: the Sandbox has no network). The Narrator half has names and Tab order only. Box D was compared in Chromium, not through the Windows print dialog. Rows and evidence: `docs/qa/ACCEPTANCE.md`.
+  - **Status:** 2026-12-23, build `1c555ee`, Windows Sandbox: box B and the keyboard half of C pass. Box A passes but for SmartScreen, which the Sandbox cannot show (no network), so it stays open. The Narrator half has names and Tab order only. Box D was compared in Chromium, not through the Windows print dialog. Rows and evidence: `docs/qa/ACCEPTANCE.md`.
   - **Not verifiable by an agent:** a physical printer; the quality of real speech output; first-run behaviour on the owner's own ordinary account (agents never install there; they use Sandbox, a VM or a separate account).
   - The #169 performance boxes were never owner steps: they are agent measurement work tracked in #169 and #202.
 

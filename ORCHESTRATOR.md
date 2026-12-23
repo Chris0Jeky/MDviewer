@@ -12,11 +12,11 @@
 > **2026-12-22:** the owner chose copies in the browser for the website (`mdviewer-web-recovery-20261222`, option b):
 > live since #467 (`e2bba7e`), on by default, 7 days ([contract](docs/design/WEB_RECOVERY.md)). Its QA charter is "#197 — Unsaved text in the browser".
 
-> **CURRENT CHECKPOINT - 2026-12-23 (1.0 checked, Documents panel measured).** **Main** `9c7382a` (merge of #482) plus
-> the pull request that adds this. **Merged today:** #470, #471, #474 to #482. **Measured:** the Documents panel at 1,000, 10,000 and
+> **CURRENT CHECKPOINT - 2026-12-23 (1.0 checked, Documents panel measured).** **Main** `1c555ee` (merge of #483) plus
+> the pull request that adds this. **Merged today:** #470, #471, #474 to #483. **Measured:** the Documents panel at 1,000, 10,000 and
 > 50,000 files ([DOCUMENT_INDEX.md](docs/design/DOCUMENT_INDEX.md)). **Prototype, not in the app:** search by meaning (#477,
 > `prototypes/`). **1.0:** [RELEASE_BLOCKERS_v1.0.md](docs/RELEASE_BLOCKERS_v1.0.md); the release is the owner's.
-> **Resume in this order.** (1) What is left of #414 (#472, #473). (2) #483: an open PDF or browser file opened again shows its tab.
+> **Resume in this order.** (1) What is left of #414 (#472, #473). (2) A PDF opened again in the browser still gets a second tab.
 > (3) The crash-recovery charter, once AI-14 is done. **Open owner items: AI-14 and the two inbox questions in `ACTION_ITEMS.md`.**
 
 > **PREVIOUS CHECKPOINT - 2026-12-19 (Documents panel merged).** Read from GitHub and git on 2026-12-19. **Main**

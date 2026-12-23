@@ -9,7 +9,7 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 ## [1.0.0] — unreleased
 
-Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `9c7382a`.
+Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `1c555ee`.
 Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
 
 ### Page-safe PDFs (the core)
@@ -95,8 +95,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 - **Unsaved text survives a crash**: copies of unsaved Markdown are kept on this PC and offered back at the
   next start. On by default; turning it off deletes them, and the uninstaller asks about leftover ones
   [#446, #453, #462].
-- Opening a file that is already open shows its tab, with the newest text when it has no unsaved edits
-  [#479, #482]. A click on a tab right after typing is no longer lost [#482].
+- Opening a file that is already open shows its tab, PDFs included, with the newest version when it has no
+  unsaved changes [#479, #482, #483]. In a Chromium browser text files do the same [#483]. A click on a tab right after typing is no longer lost [#482].
 - Reopen the last session's files on launch (paths only; can be turned off) [#241, #336].
 - Relative links between Markdown files, `@path` imports, local images next to a document, and
   Back/Forward (`Alt+Left/Right`) [#239, #283, #377].

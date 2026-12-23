@@ -18,7 +18,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa/run-all.ps1 -Exe 
 | `sandbox/` | Upgrade, associations, keyboard, accessible names, uninstall and clean install, in Windows Sandbox only ([README](sandbox/README.md)) |
 | `test-qa-account.ps1` | Guard test (Windows Desktop workflow): a faked `USERPROFILE`, `USERNAME` or `LOCALAPPDATA` must not pass it, every launching script exits 5 on an account without the marker, and the junction check finds a junction on a path |
 
-Rules these scripts follow, and any new one must:
+Rules these scripts follow, and any new one must (`sandbox/` runs in Windows Sandbox instead of the QA
+account: both its files refuse every account but the Sandbox's own, `WDAGUtilityAccount`):
 
 - The owner's state follows the one rule in
   [`docs/WINDOWS_DESKTOP.md`, "Protect the owner's state"](../../docs/WINDOWS_DESKTOP.md#protect-the-owners-state).

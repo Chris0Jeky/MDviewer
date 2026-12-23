@@ -9,7 +9,7 @@
   "ok": null,
   "seen": {
    "old": "46b7cad711c19956de8d105e8124a4af08ce0f8a30056c2cead7b1eac7ad5d99",
-   "new": "a0e4f8032b36b728c16c10af828d01c172e49f127114566429aee3031c4526e9"
+   "new": "bb9cea03e6698f09fe3189c9027a9835c126f5c18f175948b010af425b9b23cd"
   }
  },
  {
@@ -37,7 +37,7 @@
  {
   "what": "SOURCE.txt names the source",
   "ok": true,
-  "seen": "tree/9c7382af4eb195e6edab679e9d57c7e2a74bbe61"
+  "seen": "tree/1c555eedc84becb82831b55d273f38bbe8915842"
  },
  {
   "what": "installed files",
@@ -113,6 +113,19 @@
   ]
  },
  {
+  "what": "a PDF opened twice keeps one tab and its unsaved page turn",
+  "ok": true,
+  "seen": {
+   "tabs": [
+    "two words.markdown",
+    "plan.md",
+    "résumé 日本 notes.md",
+    "one page.pdf, unsaved changes"
+   ],
+   "wide": true
+  }
+ },
+ {
   "what": "key presses reach the window",
   "ok": true,
   "seen": "front=True"
@@ -139,7 +152,7 @@
  },
  {
   "what": "Enter goes to the next match",
-  "ok": null,
+  "ok": true,
   "seen": "2 of 2 matches"
  },
  {
@@ -148,9 +161,19 @@
   "seen": "TEXTAREA#editor-input Markdown source"
  },
  {
-  "what": "Ctrl+H opens Replace",
-  "ok": null,
+  "what": "Ctrl+H opens Replace with the cursor in it",
+  "ok": true,
   "seen": "INPUT# Replace with"
+ },
+ {
+  "what": "typing a replacement and Enter replaces one match",
+  "ok": true,
+  "seen": "\"# Plan\\n\\n- [ ] first box\\n- [ ] second box\\none two three\\n\""
+ },
+ {
+  "what": "Ctrl+Z takes the replacement back",
+  "ok": true,
+  "seen": "\"# Plan\\n\\n- [ ] first box\\n- [ ] second box\\none two one\\n\""
  },
  {
   "what": "Ctrl+S writes the file and keeps its line endings",
@@ -177,21 +200,42 @@
   "ok": true,
   "seen": {
    "elements": 37,
-   "focusable": 17,
+   "controls": 16,
    "unnamed": []
   }
  },
  {
-  "what": "reading: Tab goes round every control and comes back",
+  "what": "reading: Tab reaches the panel, the tabs, Edit and More, and comes back to where it began",
   "ok": true,
-  "seen": "Button Turn off <BUTTON# > | Button OK <BUTTON# > | Hyperlink Skip to document <A# > | Button Library and outline <BUTTON#shell-panel-toggle Library and outline> | TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 > | Button Edit <BUTTON#reader-edit-toggle > | Button More <BUTTON#shell-more More> | Hyperlink Unicode name <A# > | Button Copy link to section <BUTTON# Copy link to section> | Button Copy section as Markdown <BUTTON# Copy section as Markdown> | Button Turn off <BUTTON# > | Button OK <BUTTON# > | Hyperlink Skip to document <A# > | Button Library and outline <BUTTON#shell-panel-toggle Library and outline> | TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 > | Button Edit <BUTTON#reader-edit-toggle >"
+  "seen": {
+   "stops": 10,
+   "missed": [],
+   "order": [
+    "Button Turn off <BUTTON# >",
+    "Button OK <BUTTON# >",
+    "Hyperlink Skip to document <A# >",
+    "Button Library and outline <BUTTON#shell-panel-toggle Library and outline>",
+    "TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 >",
+    "Button Edit <BUTTON#reader-edit-toggle >",
+    "Button More <BUTTON#shell-more More>",
+    "Hyperlink Unicode name <A# >",
+    "Button Copy link to section <BUTTON# Copy link to section>",
+    "Button Copy section as Markdown <BUTTON# Copy section as Markdown>",
+    "Button Turn off <BUTTON# >",
+    "Button OK <BUTTON# >",
+    "Hyperlink Skip to document <A# >",
+    "Button Library and outline <BUTTON#shell-panel-toggle Library and outline>",
+    "TabItem résumé 日本 notes.md <DIV#shell-tab-reader-3 >",
+    "Button Edit <BUTTON#reader-edit-toggle >"
+   ]
+  }
  },
  {
   "what": "editing: every control Windows can focus has a name",
   "ok": true,
   "seen": {
    "elements": 44,
-   "focusable": 21,
+   "controls": 20,
    "unnamed": []
   }
  },
@@ -228,7 +272,7 @@
  {
   "what": "documents are untouched",
   "ok": true,
-  "seen": "plan.md, résumé 日本 notes.md, settings.json, table.csv, two words.markdown"
+  "seen": "one page.pdf, plan.md, résumé 日本 notes.md, settings.json, table.csv, two words.markdown"
  },
  {
   "what": "app data after a silent uninstall",

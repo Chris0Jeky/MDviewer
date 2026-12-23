@@ -1,5 +1,7 @@
 param([string]$Do,[string]$A,[string]$B)
 $ErrorActionPreference='Stop'
+# Presses keys and opens files in whatever MDviewer is running. This account cannot sign in outside Windows Sandbox.
+if([Environment]::UserName -ne 'WDAGUtilityAccount'){ 'WINDOWS_SANDBOX_ONLY'; exit 5 }
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing @'
 using System; using System.Runtime.InteropServices;
 public static class Sh {

@@ -39,6 +39,12 @@ async function shut(app) {
   await until("app gone", () => !pids("mdviewer.exe").length, 30_000);
   await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
 }
+/** End the app at once: unsaved changes would hold a polite close. */
+async function end(app) {
+  await app.browser.close().catch(() => undefined);
+  for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/F", "/PID", pid], { stdio: "ignore" });
+  await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
+}
 const tabs = app => app.page.locator('#shell-tabs [role="tab"]').allTextContents();
 const exe = join(installed, "mdviewer.exe");
 const OLD = "C:\\g\\v020b\\src-tauri\\target\\release\\bundle\\nsis\\MDviewer_0.2.0_x64-setup.exe";
@@ -96,9 +102,26 @@ await step("associations", async () => {
   ps("open", join(docs, "résumé 日本 notes.md"));
   await until("the changed text", async () => (await app.page.locator("#reader-document h1").textContent()) === "Changed name");
   row("opened again after a change on disk, it shows the new text in the same tab", (await same()) === 1, await tabs(app));
+  // A PDF opened twice from outside: one tab, and page changes that were not saved stay.
+  const pdf = join(docs, "one page.pdf");
+  const objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>"];
+  let body = "%PDF-1.4\n"; const at = objects.map((o, i) => { const start = body.length; body += `${i + 1} 0 obj${o}endobj\n`; return start; });
+  writeFileSync(pdf, `${body}xref\n0 4\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size 4/Root 1 0 R>>\nstartxref\n${body.length}\n%%EOF\n`);
+  const pdfTabs = async () => (await tabs(app)).filter(t => t.includes("one page.pdf")).length;
+  execFileSync(exe, [pdf]);
+  await until("the PDF", () => app.page.locator("#reader-pdf .pdf-page").first().isVisible());
+  await app.page.getByRole("toolbar", { name: "Pages" }).getByRole("button", { name: "Rotate right" }).click();
+  await until("a changed PDF", async () => (await app.page.locator('#shell-tabs [role="tab"]').filter({ hasText: "one page.pdf" }).getAttribute("title"))?.includes("unsaved"));
+  ps("open", join(docs, "two words.markdown"));
+  await until("the Markdown", () => app.page.locator("#reader-document h1").isVisible());
+  execFileSync(exe, [pdf]);
+  await until("the PDF again", () => app.page.locator("#reader-pdf .pdf-page").first().isVisible());
+  await sleep(1500);
+  const wide = await app.page.locator("#reader-pdf .pdf-page").first().evaluate(e => e.clientWidth > e.clientHeight);
+  row("a PDF opened twice keeps one tab and its unsaved page turn", (await pdfTabs()) === 1 && wide, { tabs: await tabs(app), wide });
   writeFileSync(join(docs, "résumé 日本 notes.md"), files["résumé 日本 notes.md"]);
   await sleep(1500);
-  await shut(app);
+  await end(app);
 });
 
 await step("keyboard", async () => {
@@ -114,20 +137,25 @@ await step("keyboard", async () => {
   ps("keys", "^{END}one two one{ENTER}");
   const typed = await until("typed text", async () => { const v = await editor.inputValue(); return v.includes("one two one") && v; });
   ps("keys", "^z"); await sleep(400);
-  row("Ctrl+Z takes typing back", (await editor.inputValue()) !== typed, JSON.stringify(await editor.inputValue()));
+  row("Ctrl+Z takes typing back", typed.startsWith(await editor.inputValue()) && (await editor.inputValue()).length < typed.length, JSON.stringify(await editor.inputValue()));
   ps("keys", "^y^y^y"); await sleep(400);
   row("Ctrl+Y brings it back", (await editor.inputValue()) === typed, JSON.stringify(await editor.inputValue()));
   ps("keys", "^f"); await sleep(500);
   ps("keys", "one"); await sleep(500);
   row("Ctrl+F finds in the source", /of 2/.test(await page.locator(".editor-search-status").textContent()), await page.locator(".editor-search-status").textContent());
   ps("keys", "{ENTER}"); await sleep(300);
-  row("Enter goes to the next match", null, await page.locator(".editor-search-status").textContent());
+  row("Enter goes to the next match", /^2 of 2/.test(await page.locator(".editor-search-status").textContent()), await page.locator(".editor-search-status").textContent());
   ps("keys", "{ESC}"); await sleep(400);
   row("Escape closes Find and returns to the text", /editor-input/.test(await active()) && !(await page.locator(".editor-search-status").isVisible()), await active());
   ps("keys", "^h"); await sleep(500);
-  row("Ctrl+H opens Replace", null, await active());
+  row("Ctrl+H opens Replace with the cursor in it", /Replace with/.test(await active()), await active());
+  ps("keys", "three{ENTER}"); await sleep(500);
+  const replaced = await editor.inputValue();
+  row("typing a replacement and Enter replaces one match", replaced.split("three").length === 2 && replaced.split("one").length === typed.split("one").length - 1, JSON.stringify(replaced));
   await page.screenshot({ path: join(out, "replace.png") });
   ps("keys", "{ESC}"); await sleep(400);
+  ps("keys", "^z"); await sleep(400);
+  row("Ctrl+Z takes the replacement back", (await editor.inputValue()) === typed, JSON.stringify(await editor.inputValue()));
   ps("keys", "^s");
   await until("saved", () => readFileSync(join(docs, "plan.md"), "utf8").includes("one two one"));
   const saved = readFileSync(join(docs, "plan.md"), "utf8");
@@ -153,14 +181,18 @@ await step("keyboard", async () => {
     await sleep(1500);
     const tree = ps("uia").split(/\r?\n/).map(line => line.split("\t"));
     writeFileSync(join(out, `uia-${mode}.txt`), tree.map(l => l.join("\t")).join("\n"));
-    const unnamed = tree.filter(([type, name, focusable]) => focusable === "True" && !name && !/Pane|Window|Group|Custom/.test(type));
-    row(`${mode}: every control Windows can focus has a name`, tree.length > 30 && unnamed.length === 0, { elements: tree.length, focusable: tree.filter(l => l[2] === "True").length, unnamed: unnamed.slice(0, 6) });
+    // An unnamed Pane is WebView2's own frame around the page, not a control.
+    const controls = tree.filter(([type, name, focusable]) => focusable === "True" && (name || type !== "Pane"));
+    const unnamed = controls.filter(([, name]) => !name);
+    row(`${mode}: every control Windows can focus has a name`, controls.length > 10 && unnamed.length === 0, { elements: tree.length, controls: controls.length, unnamed: unnamed.slice(0, 6) });
     if (mode === "reading") {
       const order = [];
       await page.locator("#reader-shell > footer").click();
       for (let n = 0; n < 16; n++) { ps("keys", "{TAB}"); order.push(`${ps("focus").replace("\t", " ")} <${await active()}>`); }
       writeFileSync(join(out, "tab-order-reading.txt"), order.join("\n"));
-      row("reading: Tab goes round every control and comes back", order.lastIndexOf(order[0]) > 5 && new Set(order).size === order.lastIndexOf(order[0]), order.join(" | "));
+      const round = order.indexOf(order[0], 1);
+      const missed = ["shell-panel-toggle", "reader-edit-toggle", "shell-more", "shell-tab-"].filter(id => !order.some(stop => stop.includes(`#${id}`)));
+      row("reading: Tab reaches the panel, the tabs, Edit and More, and comes back to where it began", round > 0 && missed.length === 0, { stops: round, missed, order });
     } else {
       const before = await editor.inputValue();
       ps("keys", "{TAB}"); await sleep(300);
@@ -171,9 +203,7 @@ await step("keyboard", async () => {
     await page.screenshot({ path: join(out, `${mode}.png`) });
   }
   ps("shot", join(out, "window.png"));
-  await app.browser.close().catch(() => undefined);
-  for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/F", "/PID", pid], { stdio: "ignore" });
-  await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
+  await end(app);
 });
 
 await step("uninstall", async () => {
