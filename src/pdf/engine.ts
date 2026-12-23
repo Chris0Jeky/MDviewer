@@ -71,13 +71,29 @@ export function heap(P: WrappedPdfiumModule): Uint8Array {
 export function loadEngine(wasmBinary?: ArrayBuffer): Promise<WrappedPdfiumModule> {
   engine ??= (async () => {
     const binary = wasmBinary ?? await fetchWasm();
-    const module = await init({ wasmBinary: binary });
+    const module = await startModule(binary);
     module.PDFiumExt_Init();
     return module;
   })();
   const loading = engine;
   loading.catch(() => { if (engine === loading) engine = null; });
   return loading;
+}
+
+/**
+ * The package is an Emscripten build with assertions: starting it defines debug getters on
+ * `globalThis`, and those of the first instance keep its whole memory reachable for the life of the
+ * page, so dropping the engine would free nothing. Remove what the start added. The package defines
+ * them synchronously inside `init` (before any await), so no other code's globals can be among them.
+ */
+function startModule(wasmBinary: ArrayBuffer): Promise<WrappedPdfiumModule> {
+  const before = new Set(Object.getOwnPropertyNames(globalThis));
+  const starting = init({ wasmBinary });
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    const added = before.has(name) ? undefined : Object.getOwnPropertyDescriptor(globalThis, name);
+    if (added?.get && !added.set) Reflect.deleteProperty(globalThis, name);
+  }
+  return starting;
 }
 
 async function fetchWasm(): Promise<ArrayBuffer> {
