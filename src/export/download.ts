@@ -423,7 +423,10 @@ export async function exportPaginatedToPdf(
   // About 1 MB that only this path needs, so it is fetched here and not with the page. Both are
   // ready before the first capture, which must call the renderer and observe its clone in one task.
   const [{ jsPDF }, { default: html2canvas }] = await abortable(
-    Promise.all([import("jspdf"), import("html2canvas-pro")]), signal);
+    Promise.all([import("jspdf"), import("html2canvas-pro")]), signal).catch((error: unknown) => {
+      signal.throwIfAborted();
+      throw new Error("The PDF tools could not be loaded. Reload the page, or use Print / Save as PDF.", { cause: error });
+    });
 
   const pdf = new jsPDF({
     orientation: "portrait",

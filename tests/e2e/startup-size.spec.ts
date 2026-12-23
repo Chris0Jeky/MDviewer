@@ -21,3 +21,14 @@ test("the page loads the PDF libraries only when a PDF is asked for", async ({ p
   expect((await download).suggestedFilename()).toBe("one.pdf");
   expect(await loaded()).toEqual({ jspdf: true, html2canvas: true });
 });
+
+test("a PDF library that cannot be fetched says what to do and leaves the app usable", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, "# One page\n\nText.\n", "one.md");
+  expect(await waitForPagination(page)).toBeGreaterThan(0);
+  await page.route(/jspdf/, (route) => route.abort());
+  const button = page.getByRole("button", { name: "Download PDF", exact: true });
+  await button.click();
+  await expect(page.locator("#error-card")).toContainText("The PDF tools could not be loaded. Reload the page, or use Print / Save as PDF.");
+  await expect(button).toBeEnabled();
+});
