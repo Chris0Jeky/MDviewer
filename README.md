@@ -292,7 +292,7 @@ Versions from [`package.json`](package.json) at this commit. CI (`.github/workfl
 | Language / build | TypeScript 6, Vite 8, ESLint 10, `engines.node` `^24.15.0 \|\| >=26` |
 | UI | Vanilla TypeScript. No React/Vue/Svelte. Toolbar, editor, splitter and canvas are small DOM builders. |
 | Markdown | markdown-it 15 + footnote, anchor, toc-done-right, container, attrs, task-lists. `html: true`, then DOMPurify. |
-| Highlight / math / diagrams | Shiki 4 (fine-grained core + Oniguruma WASM; extra grammars on demand), KaTeX 0.19, Mermaid 12 |
+| Highlight / math / diagrams | Shiki 4 (fine-grained core + Oniguruma WASM; extra grammars on demand), KaTeX 0.19, Mermaid 13 |
 | Pagination | Paged.js 0.4.3 — the only pagination engine |
 | Export | `window.print()`; html2canvas-pro + jsPDF 4 as fallback; Blob download for source `.md` |
 | Tests | Vitest 5 + jsdom; Playwright Chromium e2e, including the no-cutoff geometry check |

@@ -28,7 +28,10 @@ for (const outcome of ["completed", "failed"] as const) {
     let requested = false;
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
-    await page.route(url => /\/(?:mermaid\.core[^/]*|mermaid)\.js$/.test(url.pathname), async route => {
+    // Mermaid's entry is `mermaid.js` on the dev server and `dist-<hash>.js` (from its
+    // `dist/index.js`) in a production build. Registered after the first render, so any
+    // `dist-` chunk requested from here on belongs to that first Mermaid import.
+    await page.route(url => /\/(?:mermaid|dist-[\w-]+)\.js$/.test(url.pathname), async route => {
       requested = true;
       await held;
       if (outcome === "failed") await route.abort("failed");
