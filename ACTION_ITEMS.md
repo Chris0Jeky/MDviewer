@@ -28,32 +28,33 @@
 Generated from the agent-hq decision inbox, the only source for these items. Answer in the estate cockpit or in chat; agents regenerate the list with `py -3 scripts/decisions.py render --write <this file> --repo <id>` in agent-hq, never by hand.
 
 <!-- owner-inbox:begin (generated from agent-hq decisions; do not edit) -->
-- [ ] **mdviewer-meaning-search-20261219: Should MDviewer's next step be an optional search by meaning, using Google's EmbeddingGemma model on this PC?**
-  - (a) Try the new search first, then add it (recommended): You use the list and word search for a while. An agent measures the app on your real folders, then measures a lighter setup of the model and builds it as an optional extra, off by default.
-    + Speed on your real folders is checked before anything heavier is added; + You learn which searches the words alone miss; - Search by meaning comes later
-  - (b) Start it now: An agent starts on the optional extra in its next session, beginning with the lighter setup and Google's licence terms.
-    + Finds documents whose own words you don't remember, sooner; - The word search has not yet been measured in the app on your real folders
-  - (c) Stay with word search: No model is added. Agents work on looks, speed and the open follow-ups.
-    + Smallest and simplest app; - Questions that avoid the document's own words often miss
-  - Why: The model clearly finds more, but you asked for speed first, and the app has not been measured on your real folders yet.
-  - Why an agent may not decide: It sets what the product becomes next and how much of the PC it may use, which is your choice.
-  - Source: `decisions/mdviewer-meaning-search-20261219.json`
-- [ ] **mdviewer-release-v1-20261220: Build the MDviewer 1.0 Windows installer and publish v1.0**
-  - (a) Done (recommended): Closes once v1.0.0 is tagged and the GitHub release has the installer, the portable ZIP and the SHA-256 list.
-  - (b) Not now: Closes; v1.0 stays unreleased on main until you pick it up.
-  - Steps:
-    1. Open docs/RELEASE_CHECKLIST_v1.0.md in MDviewer on main and follow sections 1 to 4, running every launch and install under a separate Windows account.
-    2. Tag the merge commit and push the tag (section 5).
-    3. Create the GitHub release from docs/RELEASE_NOTES_v1.0.md without the draft banner, attaching the installer, the portable ZIP and the SHA-256 list.
-    4. Answer Done here.
-  - Verify: gh release view v1.0.0 -R Chris0Jeky/MDviewer lists the installer asset.
-  - Why: The release prep is merged and CI-proven on Windows; only the owner-only steps remain.
-  - Why an agent may not decide: A public release and tag are irreversible public effects; the owner publishes.
-  - Source: `decisions/mdviewer-release-v1-20261220.json`
+- [ ] **mdviewer-meaning-after-trial-20261223: Should MDviewer get search by meaning after 1.0?**
+  - (a) Yes, as an extra you turn on: After 1.0 an agent builds it with EmbeddingGemma beside word search: off by default, a separate download, offered only where a graphics card can do the work. It reads Google's licence terms first and stops if they do not fit.
+    + Finds documents whose own words you do not remember; - 334 MB download; - Your 33,300 files would take about 1 to 4 hours once on the graphics card
+  - (b) No, stay with word search: The trial page stays in the repository. No model is added.
+    + Small, simple app; - Questions that avoid the document's own words often miss
+  - (c) Ask again after I used 1.0 (recommended): Nothing is built. An agent asks again after you have used 1.0 for a while.
+  - Why: The gain is real, but your own use of word search will show whether you miss it.
+  - Why an agent may not decide: Product direction: it adds a large download and a third party's licence terms to the app.
+  - Source: `decisions/mdviewer-meaning-after-trial-20261223.json`
+- [ ] **mdviewer-release-after-speed-20261223: The speed on your own folders is measured. What should happen with MDviewer 1.0?**
+  - (a) New installer, you try it first (recommended): An agent builds a new 1.0 installer with the fix and repeats the checks in Windows Sandbox. You use it, then say whether to publish.
+    + You see it on your own folders before anyone else does; - Publishing waits for you once more
+  - (b) New installer, then publish it: An agent builds and checks the new installer and publishes v1.0.0 on GitHub, unsigned as you decided, once every check passes.
+    + 1.0 is out without another question; - Nobody has used it by hand on a normal Windows account; - A public release cannot be fully taken back
+  - (c) Not yet: 1.0 stays unreleased. Agents go on with other work.
+  - Why: You said you want to use it yourself first, and the installer you would have used has the slow first list.
+  - Why an agent may not decide: A public release and its tag cannot be fully taken back; the owner publishes.
+  - Source: `decisions/mdviewer-release-after-speed-20261223.json`
 <!-- owner-inbox:end -->
 
 ## Current State (snapshot)
 
+- **2026-12-23 (measured on the owner's own folders)** — Searching 33,300 Markdown files is fast (one word 6 to 14 ms). The first
+  list took 5 to 6 minutes in the checked 1.0 build; [#493](https://github.com/Chris0Jeky/MDviewer/pull/493) brings it to 2 s
+  and is not in that build. A second model for search by meaning was not better than the first
+  ([numbers](docs/design/DOCUMENT_INDEX.md)). **OPEN owner items: AI-14** and the two inbox questions above. Delegated, not accepted:
+  as below, plus AI-6 for the shorter bars ([#492](https://github.com/Chris0Jeky/MDviewer/pull/492)).
 - **2026-12-23 (Windows 1.0 checked in Windows Sandbox)** — Upgrade from 0.2.0, file types, keyboard, names for a
   screen reader, uninstall and clean install pass on the build of `1c555ee`. What still blocks 1.0, with proof:
   [RELEASE_BLOCKERS_v1.0.md](docs/RELEASE_BLOCKERS_v1.0.md). The Documents panel is measured at 1,000, 10,000 and 50,000

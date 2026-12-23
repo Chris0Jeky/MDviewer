@@ -13,8 +13,9 @@ SHA-256 of the installer `MDviewer_1.0.0_x64-setup.exe`:
 
 | What | Proof it is open | Who, and what closes it |
 | --- | --- | --- |
-| Nothing is published | `gh api repos/Chris0Jeky/MDviewer/tags` and `.../releases` both return an empty list | The owner: tag `v1.0.0`, then create the release with the installer, the portable ZIP and the hashes ([steps](RELEASE_CHECKLIST.md#5-release-owner-only); inbox item `mdviewer-release-v1-20261220`) |
+| Nothing is published | `gh api repos/Chris0Jeky/MDviewer/tags` and `.../releases` both return an empty list | The owner: tag `v1.0.0`, then create the release with the installer, the portable ZIP and the hashes ([steps](RELEASE_CHECKLIST.md#5-release-owner-only); inbox item `mdviewer-release-after-speed-20261223`) |
 | The final installer must be the one that was checked | Every merge to `main` makes a new build, and a check counts only for the commit it names ([`RELEASE.md`](RELEASE.md)) | Tag `1c555ee` and attach the files above. What was merged later is not in that build. For a later commit, or an installer built on another PC, an agent first runs the [Sandbox check](../scripts/qa/sandbox/README.md) on that build |
+| The first list takes minutes in the checked build | On the owner's 33,300 Markdown files the Documents panel stays empty for 312 to 356 s the first time ([numbers](design/DOCUMENT_INDEX.md)). Fixed in [#493](https://github.com/Chris0Jeky/MDviewer/pull/493), which is not in `1c555ee` | The owner chooses in the same inbox item. A build with the fix needs the Sandbox check first |
 
 Nothing else found blocks it.
 
