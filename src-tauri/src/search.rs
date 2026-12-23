@@ -17,7 +17,7 @@ use rusqlite::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::library::{is_markdown, now_ms, seen_key, Moved};
+use crate::library::{is_markdown, now_ms, seen_key};
 
 /// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
 /// An index of the version before is migrated instead (`open`), keeping what was read.
@@ -764,49 +764,10 @@ struct Known {
     reached: bool,
 }
 
-/// The files removed by one `sync` or `touch`, by the hash of their text, to tell a rename or a
-/// move from a new document: whoever keeps what was read is told where the text went.
-struct Moves<'a> {
-    gone: HashMap<Vec<u8>, Gone>,
-    found: Vec<Moved>,
-    tell: &'a dyn Fn(&[Moved]),
-}
-
-struct Gone {
-    paths: Vec<PathBuf>,
-    /// The document's `changed`: a new name does not make the text new.
-    changed: i64,
-}
-
-impl<'a> Moves<'a> {
-    fn new(tell: &'a dyn Fn(&[Moved])) -> Self {
-        let (gone, found) = (HashMap::new(), Vec::new());
-        Self { gone, found, tell }
-    }
-    /// After a commit: say where the texts of removed files went.
-    fn report(&mut self) {
-        if !self.found.is_empty() {
-            (self.tell)(&self.found);
-            self.found.clear();
-        }
-    }
-}
-
-#[cfg(test)]
-pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result<usize> {
-    sync_and_tell(db, roots, control, &|_| {})
-}
-
 /// Bring the index up to date with the folders. Only files whose size or time changed are read,
 /// newest first, so the documents that matter most are searchable within seconds. Returns how
-/// many files changed. `tell` hears which files hold the text of removed ones (`Moves`).
-pub fn sync_and_tell(
-    db: &mut Connection,
-    roots: &[PathBuf],
-    control: &Control,
-    tell: &dyn Fn(&[Moved]),
-) -> Result<usize> {
-    let mut moves = Moves::new(tell);
+/// many files changed.
+pub fn sync(db: &mut Connection, roots: &[PathBuf], control: &Control) -> Result<usize> {
     let mut known: HashMap<String, Known> = db
         .prepare("SELECT key, id, size, modified, twin FROM files")?
         .query_map([], |row| {
@@ -867,10 +828,9 @@ pub fn sync_and_tell(
     for batch in gone.chunks(BATCH * 10) {
         let tx = write(db)?;
         for id in batch {
-            forget(&tx, *id, &mut moves)?;
+            forget(&tx, *id)?;
         }
         tx.commit()?;
-        moves.report();
         if control.stopped() {
             return Ok(0);
         }
@@ -893,11 +853,9 @@ pub fn sync_and_tell(
             .collect();
         let tx = write(db)?;
         for (file, page) in &pages {
-            store(&tx, file, page, &mut moves)?;
+            store(&tx, file, page)?;
         }
         tx.commit()?;
-        // Before the panel is told to look again, so it never shows a moved document as new.
-        moves.report();
         (control.progress)(((n + 1) * BATCH).min(total), total);
         (control.pause)();
     }
@@ -987,26 +945,14 @@ fn merge(db: &Connection, control: &Control) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+/// Apply changes the OS reported. Returns how many files changed. What they remove from the word
+/// index stays in the file until `tidy`.
 pub fn touch(
     db: &mut Connection,
     paths: &HashSet<PathBuf>,
     roots: &[PathBuf],
     control: &Control,
 ) -> Result<usize> {
-    touch_and_tell(db, paths, roots, control, &|_| {})
-}
-
-/// Apply changes the OS reported. Returns how many files changed. What they remove from the word
-/// index stays in the file until `tidy`. `tell` as in `sync_and_tell`.
-pub fn touch_and_tell(
-    db: &mut Connection,
-    paths: &HashSet<PathBuf>,
-    roots: &[PathBuf],
-    control: &Control,
-    tell: &dyn Fn(&[Moved]),
-) -> Result<usize> {
-    let mut moves = Moves::new(tell);
     let paths: Vec<&PathBuf> = paths.iter().collect();
     let mut changed = 0;
     for batch in paths.chunks(BATCH) {
@@ -1038,13 +984,12 @@ pub fn touch_and_tell(
         );
         let tx = write(db)?;
         for id in &gone {
-            forget(&tx, *id, &mut moves)?;
+            forget(&tx, *id)?;
         }
         for (file, page) in &pages {
-            store(&tx, file, page, &mut moves)?;
+            store(&tx, file, page)?;
         }
         tx.commit()?;
-        moves.report();
         changed += pages.len() + gone.len();
         (control.pause)();
     }
@@ -1237,22 +1182,14 @@ fn twin(file: &Found) -> i64 {
     i64::from_le_bytes(digest[..8].try_into().expect("eight bytes"))
 }
 
-fn store(db: &Connection, file: &Found, page: &Page, moves: &mut Moves) -> Result<()> {
+fn store(db: &Connection, file: &Found, page: &Page) -> Result<()> {
     // A clock that runs ahead must not pin a document to the top of the list.
-    let mut changed = file.modified.min(now_ms() as i64);
+    let changed = file.modified.min(now_ms() as i64);
     let key = seen_key(&file.path);
     let before: Option<(i64, i64)> = db
         .prepare_cached("SELECT doc, modified FROM files WHERE key=?")?
         .query_row([&key], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
-    // A file the index did not know, with the text of one that went: the same document.
-    if let Some(gone) = moves.gone.get(&page.hash[..]).filter(|_| before.is_none()) {
-        changed = changed.min(gone.changed);
-        moves.found.push(Moved {
-            from: gone.paths.clone(),
-            to: file.path.clone(),
-        });
-    }
     let known: Option<(i64, bool, String)> = db
         .prepare_cached("SELECT id, report, key FROM docs WHERE hash=?")?
         .query_row([&page.hash[..]], |row| {
@@ -1299,7 +1236,7 @@ fn store(db: &Connection, file: &Found, page: &Page, moves: &mut Moves) -> Resul
         file.version
     ])?;
     match before {
-        Some((before, _)) if before != doc => settle(db, before).map(|_| ()),
+        Some((before, _)) if before != doc => settle(db, before),
         _ => Ok(()),
     }
 }
@@ -1329,29 +1266,18 @@ fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Resu
     Ok(())
 }
 
-fn forget(db: &Connection, file: i64, moves: &mut Moves) -> Result<()> {
+fn forget(db: &Connection, file: i64) -> Result<()> {
     // Its path can stay behind even when another copy keeps the document.
     untidy(db)?;
-    let (doc, path): (i64, String) = db
-        .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc, path")?
-        .query_row([file], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    let (hash, changed): (Vec<u8>, i64) = db
-        .prepare_cached("SELECT hash, changed FROM docs WHERE id=?")?
-        .query_row([doc], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    let path = PathBuf::from(path);
-    if let Some(to) = settle(db, doc)? {
-        let from = vec![path.clone()];
-        moves.found.push(Moved { from, to });
-    }
-    let paths = Vec::new();
-    let gone = moves.gone.entry(hash).or_insert(Gone { paths, changed });
-    gone.paths.push(path);
-    Ok(())
+    let doc: i64 = db
+        .prepare_cached("DELETE FROM files WHERE id=? RETURNING doc")?
+        .query_row([file], |row| row.get(0))?;
+    settle(db, doc)
 }
 
 /// A file no longer holds this document: drop it with its last file, or let another copy stand
-/// for it when the one that did is gone. Returns that copy, unless its text is another by now.
-fn settle(db: &Connection, doc: i64) -> Result<Option<PathBuf>> {
+/// for it when the one that did is gone.
+fn settle(db: &Connection, doc: i64) -> Result<()> {
     let copies: Vec<(String, PathBuf)> = db
         .prepare_cached("SELECT key, path FROM files WHERE doc=? ORDER BY id")?
         .query_map([doc], |row| {
@@ -1364,13 +1290,13 @@ fn settle(db: &Connection, doc: i64) -> Result<Option<PathBuf>> {
             .execute([doc])?;
         db.prepare_cached("DELETE FROM words WHERE rowid=?")?
             .execute([doc])?;
-        return Ok(None);
+        return Ok(());
     };
     let (hash, key): (Vec<u8>, String) = db
         .prepare_cached("SELECT hash, key FROM docs WHERE id=?")?
         .query_row([doc], |row| Ok((row.get(0)?, row.get(1)?)))?;
     if copies.iter().any(|(copy, _)| *copy == key) {
-        return Ok(None);
+        return Ok(());
     }
     let path = copies
         .iter()
@@ -1378,11 +1304,9 @@ fn settle(db: &Connection, doc: i64) -> Result<Option<PathBuf>> {
         .find(|path| is_report(path))
         .unwrap_or(first);
     // Edited since it was indexed: its own change is on the way.
-    let page = read(path);
-    let edited = page.as_ref().is_some_and(|page| page.hash[..] != hash[..]);
+    let page = read(path).filter(|page| page.hash[..] == hash[..]);
     untidy(db)?;
-    describe(db, doc, path, page.as_ref().filter(|_| !edited))?;
-    Ok((!edited).then(|| path.clone()))
+    describe(db, doc, path, page.as_ref())
 }
 
 /// What agents write for a person to read: reports, plans, reviews and the like, by the words in
