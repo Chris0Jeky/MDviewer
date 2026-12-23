@@ -32,3 +32,14 @@ test("the web build serves the shell on the browser host beside the existing app
   await expect(page.locator("#app")).toBeVisible();
   await expect(page.locator("#reader-shell")).toHaveCount(0);
 });
+
+test("the empty writing page points someone who only wants to read at the reader", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto("/");
+  const link = page.locator("#empty-state").getByRole("link", { name: "Open the reader" });
+  await expect(link).toBeInViewport({ ratio: 1 });
+  await link.click();
+  await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
+  await expect(page.getByRole("button", { name: "Open…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open a folder…" })).toBeVisible();
+});

@@ -65,6 +65,16 @@ test.describe("Chromium: a granted folder", () => {
     await expect(doc(page).locator("h1")).toHaveText("Index");
   });
 
+  test("the empty window opens a folder and shows its files", async ({ page }) => {
+    await project(page);
+    await page.evaluate(() => { window.__folder = "proj"; });
+    await page.getByRole("button", { name: "Open a folder…" }).click();
+    const panel = page.locator("#shell-panel");
+    await expect(panel).toBeVisible();
+    await panel.getByText("Plan.md", { exact: true }).click();
+    await readyReader(page, "Plan");
+  });
+
   test("the granted folder is a project: a bounded scan, and New from template reads its templates", async ({ page }) => {
     await project(page);
     await page.evaluate(() => { window.__folder = "proj"; });

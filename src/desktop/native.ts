@@ -234,3 +234,5 @@ export interface Host {
 export const native: Host = !tauriHost.available && import.meta.env.VITE_MDV_BROWSER_HOST === "1"
   ? (await import("./hosts/browser")).browserHost
   : tauriHost;
+/** The shell runs in a browser tab: words and commands about Windows do not belong there. */
+export const inBrowser = native !== tauriHost;

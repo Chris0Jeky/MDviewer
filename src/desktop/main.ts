@@ -9,12 +9,12 @@ import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import { COPIES_FAILED } from "../app/reloadGuard";
 import type { App } from "../app/App";
 import type { Doc } from "../app/state";
-import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
+import { inBrowser, native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
 import { decodeMarkdown, drainSerially, nextUntitledName } from "./session";
 import { DesktopDocuments, type SaveTarget } from "./documents";
 import { PdfTabs, isPdfFile, MAX_PDF_BYTES, MAX_PDF_TABS } from "./pdfs";
 import type { PdfSession, PdfView } from "../pdf";
-import { installShortcuts, registerCommand } from "./commands";
+import { installShortcuts, registerCommand, runCommand } from "./commands";
 import { registerPanel } from "./panels";
 import { mountTabs } from "./shell/tabs";
 import { mountMenu, type MenuEntry } from "./shell/menu";
@@ -1207,6 +1207,9 @@ function openSample(): void {
   void render(errors);
 }
 element("reader-sample").addEventListener("click", openSample);
+const openFolderEmpty = element<HTMLButtonElement>("reader-folder-empty");
+openFolderEmpty.hidden = !native.available;
+openFolderEmpty.addEventListener("click", () => { runCommand("library.addProject"); });
 function resizeText(delta: number): void {
   if (pdfShown()) { void pdfView?.view.then(view => view.zoomBy(delta), () => undefined); return; }
   textSize = Math.min(26, Math.max(13, textSize + delta));
@@ -1617,17 +1620,18 @@ async function printOrExport(): Promise<void> {
   }
   await app?.exportPrint();
 }
-registerCommand({ id: "export.pdf", title: "Print or export PDF…", keys: ["Mod+P"],
+registerCommand({ id: "export.pdf", title: "Print…", keys: ["Mod+P"],
   enabled: () => !changingMode && !nativeSaveBusy && !!(app ? app.store.active : docs.reader.active), run: printOrExport });
 
-for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", "Follow Windows theme"]] as const) {
+for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", inBrowser ? "Follow the system theme" : "Follow Windows theme"]] as const) {
   registerCommand({ id: `view.theme.${choice}`, title, run: () => setTheme(choice) });
 }
 const themeChecked = (choice: string) => (): boolean =>
   choice === "system" ? settings.followSystemTheme : !settings.followSystemTheme && settings.screenTheme === choice;
 
 let pinnedOnTop = false;
-if (native.available) {
+// A browser page has no window of its own to keep on top.
+if (native.available && !inBrowser) {
   registerCommand({ id: "view.pinOnTop", title: "Keep on top of other windows", run: async () => {
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -1968,6 +1972,7 @@ if (native.available) {
         if (await native.library.addProject()) {
           report("Project pinned to the library.");
           window.dispatchEvent(new Event("mdviewer:library-changed"));
+          if (!app) await openPanel("library"); // the folder's files are listed there
         }
       } catch (error) { report(errorText(error)); }
     } });

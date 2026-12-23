@@ -35,10 +35,10 @@
 
 /* ---- More menu ---- */
 .shell-menu { position: absolute; top: calc(var(--shell-bar) - 2px); right: 8px; z-index: 40; width: 280px; max-height: calc(100dvh - var(--shell-bar) - 16px); overflow: auto; padding: 6px; background: var(--reader-paper); color: var(--reader-fg); border: 1px solid var(--reader-line); border-radius: 8px; box-shadow: var(--reader-shadow); }
-.desktop-reader .shell-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
+.desktop-reader .shell-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 2px 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
 .desktop-reader .shell-menu-item:hover, .desktop-reader .shell-menu-item:focus-visible { background: var(--reader-hover); }
 .shell-menu-item:focus-visible { outline-offset: -2px; }
-.shell-menu-check { width: 14px; color: var(--reader-accent); }
+.shell-menu-check { flex: none; width: 14px; color: var(--reader-accent); }
 .shell-menu-title { flex: 1; }
 .shell-menu-keys { color: var(--reader-muted); font-size: 12px; }
 /* Faded text, not opacity, so a focus ring on a disabled item keeps its contrast. */
@@ -88,6 +88,7 @@
 .reader-empty { max-width: 480px; }
 .reader-empty h1 { font-size: 26px; letter-spacing: -.02em; margin: 0 0 8px; }
 .reader-empty-hint { font-size: 12px !important; margin-top: 24px; }
+@media (hover: none) and (pointer: coarse) { .reader-empty-hint { display: none; } } /* no keyboard */
 .reader-empty kbd { font: 11.5px/1.3 system-ui, "Segoe UI", sans-serif; padding: 1px 5px; border: 1px solid var(--reader-line); border-radius: 4px; background: var(--reader-bg); }
 .desktop-reader .reader-link { border-color: transparent; background: none; color: var(--reader-accent); }
 
