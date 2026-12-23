@@ -148,7 +148,7 @@ PDF progress stays visible at the bottom of the workspace, including Markdown-on
 and short Find layouts. It reports completed pages, then the pending native Save
 dialog, and distinguishes saved, canceled and failed outcomes. Failures include a
 short reason and permit retry; focus and source position stay where you left them.
-The browser build reports “download requested” after handing the file to the browser.
+The browser build reports “PDF sent to your browser. Look in its downloads.” after handing the file over.
 
 **Document layout** starts collapsed to leave more room for writing. Open it to
 adjust typography, paper, margins and page furniture; press Escape within the

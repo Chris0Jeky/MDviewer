@@ -1237,6 +1237,7 @@ openFolderEmpty.hidden = !native.available;
 openFolderEmpty.addEventListener("click", () => {
   void native.library.addProject().then(async id => {
     if (!id) return;
+    report(""); // a folder refused before this one
     expandedProjects.add(id); // the library lists its files
     window.dispatchEvent(new Event("mdviewer:library-changed"));
     await openPanel("library", true);
