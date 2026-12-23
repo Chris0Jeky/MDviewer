@@ -95,6 +95,53 @@
 @media (min-width: 1180px) and (max-width: 1239px) {
   body > #app .workspace-actions .toolbar-label { display: none; }
 }
+/* From a small laptop up, the open panel is one row: its name at the left, the controls beside it,
+   wrapping beside the name where they do not fit. The name is placed over the row's left padding, so
+   this does not depend on how a browser lays out the inside of <details>. A phone keeps the stacked
+   panel and its larger controls. */
+@media screen and (min-width: 761px) {
+  .workspace-formatting { --layout-label: 9.25rem; }
+  .workspace-formatting[open] { position: relative; }
+  .workspace-formatting[open] > summary {
+    position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+    width: var(--layout-label); padding: 6px 4px 6px 12px; white-space: nowrap;
+  }
+  .workspace-formatting[open] .workspace-formatting-hint { display: none; }
+  .workspace-formatting[open] > .workspace-formatting-controls {
+    /* 5.8px keeps the preview at the same fraction of a pixel as with the panel closed (#494). */
+    --ctl-h: 28px; gap: 4px 6px; padding: 5px 10px 5.8px var(--layout-label);
+  }
+  .workspace-formatting-controls .toolbar-group { row-gap: 4px; }
+  .workspace-formatting-controls .toolbar-field { gap: 4px; }
+  .workspace-formatting-controls .toolbar-label { letter-spacing: 0; margin-right: 0; }
+  .workspace-formatting-controls .toolbar-divider { margin: 0; min-height: 20px; }
+  .workspace-formatting-controls .seg-control { padding: 1px; }
+  .workspace-formatting-controls .seg-option { height: calc(var(--ctl-h) - 4px); padding: 0 7px; font-size: 12px; }
+  .workspace-formatting-controls .toggle-btn { padding: 0 7px; font-size: 12px; }
+  .workspace-formatting-controls .toolbar-group select {
+    min-width: 0; padding: 0 20px 0 7px; font-size: 12px;
+    background-position: calc(100% - 12px) center, calc(100% - 7px) center;
+  }
+  /* The running header takes whatever the row has left. */
+  .workspace-formatting-controls > [aria-label="Layout"],
+  .workspace-formatting-controls > [aria-label="Layout"] > .toolbar-field { flex: 1 1 auto; }
+  .workspace-formatting-controls .toolbar-group input[type="text"] {
+    flex: 1 1 6.5rem; width: 6.5rem; min-width: 6.5rem; max-width: 20rem; padding: 0 7px; font-size: 12px;
+  }
+  .workspace-session { position: relative; padding-block: 5px; }
+}
+/* One line for the session strip on a laptop: the shortcut legend stays readable by a screen
+   reader and moves into the session chip's tooltip (DocumentShortcuts.ts). Every button also
+   names its own shortcut. A wide window shows it on the same line. */
+@media screen and (min-width: 761px) and (max-width: 1499px) {
+  #app > #toolbar .workspace-shortcuts {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+}
+@media screen and (min-width: 1500px) {
+  #app > #toolbar .workspace-shortcuts { display: inline; margin-left: 12px; }
+}
 @media (max-width: 1100px) {
   .workspace-actions { gap: 10px; padding: 12px 16px; }
   .workspace-actions > .toolbar-spacer { display: none; }
