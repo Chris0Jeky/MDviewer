@@ -668,6 +668,22 @@ describe("browser host: PDFs (PDF_WORKBENCH.md, P1b)", () => {
     await expect(host.readPdf(doc.token!)).rejects.toThrow("revoked");
   });
 
+  it("gives every open of one PDF the same key, and another PDF of that name its own", async () => {
+    const report = new FakeHandle("report.pdf", pdf);
+    const [first, again, other] = [await open(report), await open(report), await open(new FakeHandle("report.pdf", pdf))];
+    expect(first.fileKey).toBeTruthy();
+    expect(again.fileKey).toBe(first.fileKey);
+    expect(again.token).not.toBe(first.token);
+    expect(other.fileKey).not.toBe(first.fileKey);
+    // The key outlives the token it was made with: the tab may hold a later one.
+    await host.releasePdf(first.token!);
+    expect((await open(report)).fileKey).toBe(first.fileKey);
+    // Two opens at once agree too.
+    const both = new FakeHandle("both.pdf", pdf);
+    const [one, two] = await Promise.all([open(both), open(both)]);
+    expect(one.fileKey).toBe(two.fileKey);
+  });
+
   it("refuses a file named .pdf that is not a PDF, and a PDF changed after it was opened", async () => {
     const fake = new FakeHandle("fake.pdf", utf8("# not a pdf"));
     const real = new FakeHandle("real.pdf", pdf);

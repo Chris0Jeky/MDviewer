@@ -10,6 +10,8 @@ export interface OpenBatch {
     eol?: "lf" | "crlf" | "cr" | "mixed" | "none";
     /** Browser host: the token of an open document bound to this very file; the shell shows that tab and releases this one. */
     bound?: string;
+    /** Browser host, PDFs only: a key every open PDF of this very file shares (a browser file has no path). Never shown or sent. */
+    fileKey?: string;
     /** `"pdf"`: `text` is empty, the token is a PDF token and the bytes come from `readPdf`. */
     kind?: "pdf";
   }>;
