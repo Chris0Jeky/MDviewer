@@ -1,0 +1,149 @@
+[
+ {
+  "what": "setup file",
+  "ok": null,
+  "seen": {
+   "sha256": "f2b78cf2c7fb641ce7f51e86e1d7b4516578e155b7a49265a42e8439047185e4",
+   "bytes": 7609438
+  }
+ },
+ {
+  "what": "installs on a clean account",
+  "ok": true,
+  "seen": "[{\"DisplayName\":\"MDviewer\",\"DisplayVersion\":\"1.0.0\",\"InstallLocation\":\"\\\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\MDviewer\\\"\",\"Publisher\":\"chris0jeky\"}]"
+ },
+ {
+  "what": "first start shows a window that is ready",
+  "ok": true,
+  "seen": {
+   "ms": 7078
+  }
+ },
+ {
+  "what": "first documents within 10 seconds of Turn on",
+  "ok": true,
+  "seen": {
+   "ms": 3487,
+   "rows": 100
+  }
+ },
+ {
+  "what": "search finds documents while the rest is being read",
+  "ok": true,
+  "seen": {
+   "ms": 188,
+   "rows": 30
+  }
+ },
+ {
+  "what": "every document is read",
+  "ok": null,
+  "seen": {
+   "ms": 106271,
+   "total": 50000
+  }
+ },
+ {
+  "what": "search, one rare word",
+  "ok": true,
+  "seen": {
+   "ms": 116,
+   "rows": 30
+  }
+ },
+ {
+  "what": "search, one common word",
+  "ok": true,
+  "seen": {
+   "ms": 226,
+   "rows": 30
+  }
+ },
+ {
+  "what": "search, three words",
+  "ok": true,
+  "seen": {
+   "ms": 200,
+   "rows": 30
+  }
+ },
+ {
+  "what": "search, a question of ten words",
+  "ok": true,
+  "seen": {
+   "ms": 360,
+   "rows": 30
+  }
+ },
+ {
+  "what": "search, while typing, two letters",
+  "ok": true,
+  "seen": {
+   "ms": 314,
+   "rows": 30
+  }
+ },
+ {
+  "what": "a result opens as a page",
+  "ok": true,
+  "seen": {
+   "name": "huhige-236.md"
+  }
+ },
+ {
+  "what": "an edit saved with Ctrl+S is in the file, and in one file only",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "what": "the edit can be found by search",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "what": "no error on the page",
+  "ok": true,
+  "seen": []
+ },
+ {
+  "what": "closes when asked",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "what": "started again, it shows the same document with the edit",
+  "ok": true,
+  "seen": {
+   "ms": 8288
+  }
+ },
+ {
+  "what": "the list is there at once in the second run",
+  "ok": true,
+  "seen": {
+   "ms": 157
+  }
+ },
+ {
+  "what": "no error on the page in the second run",
+  "ok": true,
+  "seen": []
+ },
+ {
+  "what": "uninstall removes the program",
+  "ok": true,
+  "seen": "[]"
+ },
+ {
+  "what": "left in the app data folder after a silent uninstall",
+  "ok": null,
+  "seen": "EBWebView, index.db, index.db-shm, index.db-wal, library.json, recovery"
+ },
+ {
+  "what": "every document is untouched by the uninstall",
+  "ok": true,
+  "seen": {
+   "files": 50201
+  }
+ }
+]
