@@ -47,7 +47,7 @@ writes copies of unsaved edits on Windows and in the browser, on by default, and
 
 ## Human Action Items
 
-`ACTION_ITEMS.md` is the running list of tasks only the user (Chris) can do — credentials,
+`ACTION_ITEMS.md` is the running list of tasks only the user can do — credentials,
 repository and environment settings, approvals, product, licence and signing decisions — plus a
 verified current-state snapshot. Mechanical acceptance checks (trying a build on files, browser and
 live-site passes, install, print, keyboard and Narrator) are **agent QA work** by owner decision

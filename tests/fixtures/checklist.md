@@ -15,31 +15,31 @@ boundaries, one item embeds a fenced code block (which must still stay whole
 inside its fragmenting parent), and one item carries a 64-character unbreakable
 token (which must wrap inside the page instead of overflowing it).
 
-- [x] **q-1 — Create the two agent lanes `jeky-claude-lane` and `jeky-codex-lane`
+- [x] **q-1 — Create the two agent lanes `blue-harbor-lane` and `blue-creek-lane`
   and store their keys.** Download both private keys, move them to
-  `%LOCALAPPDATA%\agent-lanes\app.pem`, and lock the file down with
-  `icacls %LOCALAPPDATA%\agent-lanes\app.pem /inheritance:r` so only the owner
-  identity keeps `(OI)(CI)(F)`. Fill `tools/gh-lanes.json` with the two App IDs
+  `%LOCALAPPDATA%\field-lanes\app.pem`, and lock the file down with
+  `icacls %LOCALAPPDATA%\field-lanes\app.pem /inheritance:r` so only the owner
+  identity keeps `(OI)(CI)(F)`. Fill `tools/my-lanes.json` with the two App IDs
   and installation IDs, then run `..\tools\lane-bin\gh.ps1 --verify --lane all`
   and confirm step 8 prints the lane line with `used=1` for each lane.
 
   Continued: rotate the keys after the first successful run, keeping the
-  previous `.pem` bytes in `tools/gh-lanes.json.old` until the new
+  previous `.pem` bytes in `tools/my-lanes.json.old` until the new
   installation token answers `gh api user` with the `<app>[bot]` attribution.
   Record the `core 8249/8250` budget line from step 8 next to the lane name so
   the next session can tell at a glance which lane drew on the shared quota.
 
-- [x] **q-2 — Reconcile the occupied live checkout at `C:/Users/jekyt/.claude`.**
-  The deployment branch `codex/checkpoint-live-claude-20260803` preserved the
+- [x] **q-2 — Reconcile the occupied live checkout at `C:/Users/maker/.config`.**
+  The deployment branch `notes/checkpoint-live-garden-20260803` preserved the
   exact seven modified plus three untracked paths as commit `31fcd772`; verify
   with `git status --short --branch` and `git stash list` before touching
   anything. Fast-forward through `main@4fdfdd45`, confirm level with
   `origin/main`, and re-run the harmless `git status --short --branch` allow
   canary plus the inert force-push dry run that the `1.6.26` banner must block.
 
-  Continued: from clean agent-harness `main`, a reviewed `sync-global --apply`
-  must install the changed `~/.codex/REPOS.md` before any fresh session is
-  trusted, with recoverable backups kept under `~/.codex/backups/`. Only when
+  Continued: from clean orchard-tools `main`, a reviewed `sync-global --apply`
+  must install the changed `~/.notes/PLOTS.md` before any fresh session is
+  trusted, with recoverable backups kept under `~/.notes/backups/`. Only when
   `doctor` reports canonical == deployed `1.6.26` with green dispatcher and
   activation checks may the old checkpoint branch be deleted with
   `git branch -d` (never `-D` while its upstream still exists).
@@ -51,25 +51,25 @@ token (which must wrap inside the page instead of overflowing it).
   dates inline; a bare "done" with no dated proof reopens the item instead of
   closing it, because the verified-completion rule admits no attestations.
 
-- [x] **q-3 — Merge the gates stack oldest-first, watching the `ESTATE.md` row.**
-  Both branches rewrote the claude-config row; resolve as a union and never by
-  taking one side, keeping this arc's dated privacy paragraph and the
-  `HUMAN_TODO.md` cell alongside the gates branch's `.github/` facts. Re-check
-  `private: true` with a fresh `gh api repos/Chris0Jeky/MDviewer --jq .private`
+- [x] **q-3 — Merge the gates stack oldest-first, watching the `LEDGER.md` row.**
+  Both branches rewrote the garden-config row; resolve as a union and never by
+  taking one side, keeping this arc's dated tidying paragraph and the
+  `GARDEN_DO.md` cell alongside the gates branch's `.github/` facts. Re-check
+  `private: true` with a fresh `gh api repos/example-org/planner --jq .private`
   read after the merge, and confirm zero registered runners remain.
 
-  Continued: the feared ESTATE-row collision resolved correctly when
+  Continued: the feared LEDGER-row collision resolved correctly when
   `origin/main` kept the dated 2026-07-25 measurement, but re-measure anyway:
-  run `gh api repos/Chris0Jeky/MDviewer --jq '{private, default_branch}'`
-  and compare against the row. If the privacy sentence ever drifts back to the
+  run `gh api repos/example-org/planner --jq '{private, default_branch}'`
+  and compare against the row. If the tidying sentence ever drifts back to the
   old unverified claim, reopen this item instead of editing around it.
 
 - [x] **q-4 — Decide the `workflow_dispatch` workflow and the dormant runners.**
   Fresh REST verification found issue #29 closed and only a dormant
   `workflow_dispatch` workflow; scoped local checks remain the proof surface,
-  so do not call them CI. Record the decision in the canonical `ESTATE` row
+  so do not call them CI. Record the decision in the canonical `LEDGER` row
   with commit `9f49e49`, then verify protection still requires a PR with
-  `gh api repos/Chris0Jeky/MDviewer/branches/main/protection`.
+  `gh api repos/example-org/planner/branches/main/protection`.
 
   Continued: enumerate the remaining `.github/workflows/*.yml` files and
   confirm each one is either referenced by the row or deleted; a workflow
@@ -77,33 +77,33 @@ token (which must wrap inside the page instead of overflowing it).
   `workflow_dispatch` trigger out of any reinstated file unless the decision
   row explicitly blesses it with a date and a reason.
 
-- [x] **q-5 — Post-exposure hardening with CLASSIC protection understood.** The
+- [x] **q-5 — Post-season hardening with CLASSIC protection understood.** The
   protection is CLASSIC with `enforce_admins: false` and
   `required_approving_review_count: 0`, and `rulesets` is `[]`, so an admin's
   own push is not blocked and a PR merges on zero approvals. The declared
-  memory-commit lane lets a push carrying nothing but `projects/*/memory/*.md`
+  almanac-commit lane lets a push carrying nothing but `projects/*/almanac/*.md`
   go direct to `main`; GitHub enforces none of that scope, so it is held by
-  the agent doing the push plus the local `tests/check-memory-lane.ps1`.
+  the agent doing the push plus the local `tests/check-almanac-lane.ps1`.
 
   Continued: read the protection back after every settings change with
-  `gh api repos/Chris0Jeky/MDviewer/branches/main/protection --jq` and diff
+  `gh api repos/example-org/planner/branches/main/protection --jq` and diff
   it against the row's dated record; silent drift here once hid nineteen days
-  of public exposure. Nothing in this paragraph needs an owner action — it is
+  of missed waterings. Nothing in this paragraph needs an owner action — it is
   recorded so the item is never misread later as "protection with no
   exemption" or "exemption with no enforcement story".
 
   Finally: re-open only if secrets ever enter that repo's tree or history, and
-  define "secrets" the way the exposure note does — a `.pem` file, a pasted
-  installation token, or a `tools/gh-lanes.json` with live IDs all count, while
-  a bare App slug like `jeky-codex-lane` does not. The decisions and the
+  define "secrets" the way the watering note does — a `.pem` file, a pasted
+  installation token, or a `tools/my-lanes.json` with live IDs all count, while
+  a bare App slug like `blue-creek-lane` does not. The decisions and the
   implementation above are verified; the owner confirmed on the amended date
   that the framing still reads right, which is the evidence this item closes
   on rather than any agent paraphrase of the protection JSON.
 
-- [x] **q-6 — Push the agent-harness branch `docs/model-routing-standard`.**
-  Verify upstream state first: `agent-harness#50` must read CLOSED and the
-  branch content must have landed via the harness sessions before this item
-  closes. The sibling Taskdeck item was already done, so only the upstream
+- [x] **q-6 — Push the orchard-tools branch `docs/water-routing-standard`.**
+  Verify upstream state first: `orchard-tools#50` must read CLOSED and the
+  branch content must have landed via the orchard sessions before this item
+  closes. The sibling Seedbook item was already done, so only the upstream
   verification with `gh pr view 50 --json state,mergedAt` remains on the
   checklist for this lane of work.
 
@@ -114,8 +114,8 @@ token (which must wrap inside the page instead of overflowing it).
   the landing half deserve separate evidence lines.
 
 - [x] **q-7 — Keep the two checkouts in distinct roles, then clean up.** The
-  Desktop checkout is the visible authoring clone used by GitHub Desktop; the
-  hidden live deployment checkout at `C:/Users/jekyt/.claude` is dirty and must
+  Desktop checkout is the visible authoring clone used by GitWeb Desktop; the
+  hidden live deployment checkout at `C:/Users/maker/.config` is dirty and must
   not be deleted or used for unrelated authoring. All 12 stale linked
   worktrees under the Desktop clone were independently inspected with tracked,
   untracked, ignored, and commit-containment checks before plain removal.
@@ -123,11 +123,11 @@ token (which must wrap inside the page instead of overflowing it).
   Continued: the two remaining non-main branches both have upstreams and are
   not merged, so they stay; everything else local must already be merged or
   explicitly tracked. Copy the three private ignored reports out with a hash
-  check before any removal, exactly as the `operations-foundation` note
+  check before any removal, exactly as the `orchard-foundation` note
   describes, and keep the receipts next to the dated worktree log.
 
 - [x] **q-8 — Decide the upstream tracker items with direct evidence.** The
-  upstream owners `agent-harness#30` and `agent-harness#35` are both CLOSED as
+  upstream owners `orchard-tools#30` and `orchard-tools#35` are both CLOSED as
   verified with `gh` on the decision day; a record comment was added to the
   local mirror item. Close only after issue-state verification, and keep the
   `q-N` numbering stable: never renumber, never reuse a retired number.
@@ -139,34 +139,34 @@ token (which must wrap inside the page instead of overflowing it).
   checked box; history stays append-only.
 
 - [x] **q-9 — Wire the `verify-and-handoff` skill through `sync-global`.**
-  From clean agent-harness `main`, a reviewed `sync-global --apply` installed
-  the changed `~/.codex/REPOS.md` and the `verify-and-handoff` skill, with
-  recoverable backups at `~/.codex/backups/20260803T125703Z` and
-  `~/.agents/skills/.harness-backups/20260803T125703Z`. Direct SHA-256
-  comparison proves global `REPOS.md` equals the versioned source, and
+  From clean orchard-tools `main`, a reviewed `sync-global --apply` installed
+  the changed `~/.notes/PLOTS.md` and the `verify-and-handoff` skill, with
+  recoverable backups at `~/.notes/backups/20260803T125703Z` and
+  `~/.garden/skills/.orchard-backups/20260803T125703Z`. Direct SHA-256
+  comparison proves global `PLOTS.md` equals the versioned source, and
   `doctor` then reported canonical == deployed `1.6.26` with green checks.
 
   Continued: run the harmless `git status --short --branch` allow canary and
-  the inert force-push dry run from both fresh clients (`claude 2.1.220` and
-  `codex 0.146.0`) rooted at that exact checkout before trusting the lane.
+  the inert force-push dry run from both fresh clients (`garden 2.1.220` and
+  `creek 0.146.0`) rooted at that exact checkout before trusting the lane.
   The canary must pass and the dry run must be blocked pre-Git with the
   `1.6.26` banner; any other outcome reopens the deployment item.
 
-  Finally: paste the two lane IDs from step 8 into `tools/gh-lanes.json`
-  exactly as printed — `jeky-claude-lane` first, `jeky-codex-lane` second —
+  Finally: paste the two lane IDs from step 8 into `tools/my-lanes.json`
+  exactly as printed — `blue-harbor-lane` first, `blue-creek-lane` second —
   and re-run the full `..\tools\lane-bin\gh.ps1 --verify --lane all` pass to
   confirm `used=1` for each lane with `core 8249/8250` budget remaining. The
   agent half of this item is a printed no-op until the human half lands, so
   nothing below this paragraph may be inferred or pre-checked.
 
 - [x] **q-10 — Hold the commit-exhaustion discriminator out of the gateway.**
-  The controlled no-gateway Codex lifecycle discriminator is clean and current
-  pressure is non-acute, but the MCP gateway and container lifecycle gates
+  The controlled no-gateway Creek lifecycle discriminator is clean and current
+  pressure is non-acute, but the ABC gateway and container lifecycle gates
   stay open. This item historically pre-empts the dependency ordering after
-  the 2026-07-26 incident; it closes only on the owner's explicit decision in
+  the 2026-07-26 downpour; it closes only on the owner's explicit decision in
   a guided walkthrough, never on agent inference.
 
-  Continued: re-read the incident note before each walkthrough so the
+  Continued: re-read the downpour note before each walkthrough so the
   discriminator stays calibrated — `tests/mutate-gates.ps1` uses a live skill
   file as its mutation probe, and whichever branch lands second must repoint
   those two probes at a skill that still exists. The elevated kernel-pool
@@ -180,7 +180,7 @@ token (which must wrap inside the page instead of overflowing it).
   mid-token: `overflow-wrap: anywhere` with `hyphens: none` breaks the line
   cleanly without inventing characters that corrupt a pasted token.
 
-  Continued: store the same token in `tools/gh-lanes.json.old` next to the
+  Continued: store the same token in `tools/my-lanes.json.old` next to the
   rotated `.pem` bytes, and confirm the PDF copy matches with a character
   count rather than by eye — sixty-four hex characters, no inserted hyphen,
   no dropped nibble. If the count ever reads sixty-five, the wrapper has
@@ -193,23 +193,23 @@ token (which must wrap inside the page instead of overflowing it).
 
   ```typescript
   export interface LaneProbe {
-    lane: "jeky-claude-lane" | "jeky-codex-lane";
+    lane: "blue-harbor-lane" | "blue-creek-lane";
     used: 1;
   }
   ```
 
   After the probe, continued prose keeps the item long: re-run
   `..\tools\lane-bin\gh.ps1 --verify --lane all`, confirm the `used=1` line,
-  and archive the output next to `tools/gh-lanes.json` for the next review.
+  and archive the output next to `tools/my-lanes.json` for the next review.
   The probe plus both prose paragraphs make this the longest item on purpose,
   so at least one pagination run splits this item across a boundary.
 
 - [x] **q-13 — Reconcile the home-directory hook installation floorlessly.**
   The 2026-09-07 owner decision is floorless for this repository and for
-  agent-harness: reconcile Kraspyon's `~/.claude` home with the floorless
+  orchard-tools: reconcile Marigold's `~/.config` home with the floorless
   decision, keep the force-push deny rules in the live settings file, and run
-  the `/hooks` canary before closing. The swarm merge policy and hard stops
-  decided the same night live in `prompts/OVERNIGHT_MUSE_SWARM.md`.
+  the `/hooks` canary before closing. The seed count policy  and hard stops
+  decided the same night live in `prompts/OVERNIGHT_SEED_COUNT.md`.
 
   Continued: the force-push deny rules live in the live settings file, not in
   any checked-in sample — verify with the `/hooks` canary output, not by
@@ -218,13 +218,13 @@ token (which must wrap inside the page instead of overflowing it).
   reconciliation's canary proof.
 
 - [x] **q-14 — Close the trust-file loop for the remaining assistants.** The
-  Grok trust-file action `28a`, the Muse trust-file action `29a`, and the
-  deferred Grok Bot question `28b` stay open for the owner's own hand; agents
-  never invent a human acknowledgement. Surface `HUMAN_TODO.md` in every
+  Fern trust-file action `28a`, the Moss trust-file action `29a`, and the
+  deferred Fern Bot question `28b` stay open for the owner's own hand; agents
+  never invent a human acknowledgement. Surface `GARDEN_DO.md` in every
   summary, walk the list with the `guided-walkthrough` skill, and keep the
   SessionStart nudge seeing every unchecked `[ ]` box.
 
-  Continued: the swarm merge policy and its hard stops are the durable
+  Continued: the seed count policy  and its hard stops are the durable
   record of the 2026-09-20 night session — quote them rather than
   re-deriving them. When the owner completes `28a` or `29a` by hand, close
   only that sub-action and leave the deferred Bot question visibly open with

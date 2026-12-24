@@ -237,7 +237,7 @@ GitHub budget allows three polling agents and each lane owns disjoint files.
 
 Rules for all lanes: estate laws govern (T2, merge free inside the gate, two review rounds at most,
 three-minute head age, merge commits through `estate_merge.py`, ready-for-review PRs, one worktree
-per slice under a short path such as `C:/Users/jekyt/source/mdv-<slice>`). The Web lane lands W0
+per slice under a short path such as `<worktrees>/mdv-<slice>`). The Web lane lands W0
 first and announces it; until then the other lanes touch `src/desktop/{main,native}.ts` only for
 wire-up lines. Merge `origin/main` into a slice branch before opening its PR. Sync the spec,
 `AGENT_INDEX.md` and the roadmap in the PR that changes their truth; keep `ORCHESTRATOR.md` entries
