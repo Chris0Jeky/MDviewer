@@ -12,12 +12,14 @@
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
  *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts).
+ *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
  *   onOverflow(..)          -> take that header off a page it leaves no room on.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
- *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
+ *   afterRendered(..)       -> count the pages added for notes, then resolve TOC leader page numbers.
  */
 
 import type { PageArea } from "./measure";
+import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
 import { PAGEDJS, CLASSES } from "../app/dom";
@@ -96,6 +98,11 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           indexSourceRefs(parsed);
         }
 
+        /** Paged.js's own handler has placed the notes carried over from the page before. */
+        beforePageLayout(page: { element: HTMLElement }, content: unknown): void {
+          capCarriedNotes(page.element, content !== undefined); // a page cloned for notes gets no content
+        }
+
         onPageLayout(): void {
           this.headers = [];
           this.pageStart = true;
@@ -103,9 +110,11 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
 
         /** Only a page's first node can continue a table; Paged.js has rebuilt its ancestors by now. */
         renderNode(rendered: Node, source: Node): void {
-          if (!this.pageStart) return;
-          this.pageStart = false;
-          this.headers = repeatTableHeaders(rendered, source);
+          if (this.pageStart) {
+            this.pageStart = false;
+            this.headers = repeatTableHeaders(rendered, source);
+          }
+          keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
         }
 
         onOverflow(
@@ -137,7 +146,8 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
         }
 
         /** Post-layout: fill TOC leader page numbers from the now-laid-out pages. */
-        afterRendered(): void {
+        afterRendered(_pages: unknown, chunker: ClonedPagesChunker): void {
+          countClonedPages(chunker);
           if (renderHost) fillTocPageNumbers(renderHost);
         }
       }
@@ -152,6 +162,27 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
     });
 
   await registrationPromise;
+}
+
+/** The part of Paged.js's chunker that `clonePage` leaves behind. */
+interface ClonedPagesChunker {
+  total: number;
+  pages: Array<{ element: HTMLElement; index(position: number): void }>;
+  pagesArea: HTMLElement;
+}
+
+/**
+ * Paged.js 0.4.3 adds a page for notes that outlast the text (`clonePage`) without counting it:
+ * the footer read "3 / 2", and such pages shared one page number. Count and number them (#494).
+ */
+export function countClonedPages(chunker: ClonedPagesChunker): void {
+  chunker.total = chunker.pages.length;
+  chunker.pagesArea.style.setProperty("--pagedjs-page-count", String(chunker.total));
+  chunker.pages.forEach((page, position) => {
+    page.index(position);
+    // A page cloned from the first one kept its class, and with it the title page's blank footer.
+    if (position > 0) page.element.classList.remove("pagedjs_first_page");
+  });
 }
 
 /**
