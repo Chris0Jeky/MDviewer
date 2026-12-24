@@ -92,7 +92,8 @@ Atomic blocks get `break-inside: avoid` (+ legacy `page-break-inside: avoid`):
 `pre, .shiki, figure.code-figure, figure, img, svg, table, tr, td, th, .callout,
 .callout-*, .katex-display, figure.mermaid-figure, blockquote, li`. Headings get
 `break-after: avoid` (keep-with-next). Paragraphs/pre get `orphans: 3; widows: 3`.
-`thead { display: table-header-group }` was meant to repeat headers if a table must split. It does not, because Paged.js splits the table itself (#498).
+`thead { display: table-header-group }` was meant to repeat headers if a table must split. It does not, because Paged.js splits the table itself;
+`src/paginate/repeatHeader.ts` copies the header into each continued part instead (#498).
 `box-decoration-break: clone` keeps a forced-split block's frame continuous.
 `pre code { white-space: pre-wrap }` prevents horizontal clipping.
 
