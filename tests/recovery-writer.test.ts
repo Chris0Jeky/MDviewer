@@ -248,6 +248,17 @@ describe("recovery writer (R3)", () => {
     expect(t.conditions.some(condition => condition.kind === "paused")).toBe(false);
   });
 
+  it("lets the host finish that deletion when the app closes before its next copy", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.host.status.enabled = false;
+    const status = vi.spyOn(t.host.api, "status");
+    t.open.docs = [];
+    await t.writer.finalize();
+    expect(status).toHaveBeenCalledOnce();
+  });
+
   it("goes on when another Windows session turned recovery off and on again", async () => {
     // Refused while that deletion is unfinished; asking for the status finishes it.
     const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);

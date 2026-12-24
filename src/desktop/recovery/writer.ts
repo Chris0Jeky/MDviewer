@@ -631,6 +631,8 @@ export class RecoveryWriter {
   private async overtaken(ticket: RecoveryTicket, open: boolean): Promise<void> {
     if (open) this.policy.complete(ticket, "failed"); else this.policy.notPublished(ticket);
     this.policy.resume();
+    // Closing: nothing here needs the answer, but asking makes the Windows host finish the deletion.
+    if (ticket.final && !this.host.onChange) await this.host.status().catch(() => null);
     await this.refresh();
   }
 

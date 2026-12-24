@@ -216,6 +216,7 @@ copies on and then off.
 - Two Windows sessions of the same account share the folder. The recovery flags are read from `library.json`
   before each copy is written and before each library write, so turning recovery off in one holds in the other.
   While the other holds the folder, Turn off reports that the copies could not be deleted. The other deletes them
-  and shows recovery as off when it would next write a copy; otherwise the next start deletes them.
+  when it would next write a copy, which also shows recovery as off there, or when it closes; if it is ended
+  before that, the next start deletes them. While `library.json` cannot be read, the flags last read count.
   Two writes at the very same moment can still cross: the file has no lock between sessions.
 - Power loss was not tested: ending a process does not lose data Windows has already accepted.
