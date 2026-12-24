@@ -19,6 +19,8 @@ On the website now; in the Windows app with the next release.
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
+- On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
+  of being undone by that session's next change to the library [#506].
 
 ## [1.0.0] — 2026-12-24
 
