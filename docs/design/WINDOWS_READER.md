@@ -1,5 +1,7 @@
 # Windows reader experiment
 
+> The design of the first version, kept as a record. What the app does today: [`WINDOWS_DESKTOP.md`](../WINDOWS_DESKTOP.md).
+
 ## Goal
 
 Open a Markdown file from Explorer as a readable document, with little setup and

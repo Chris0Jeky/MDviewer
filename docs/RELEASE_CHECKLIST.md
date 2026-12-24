@@ -14,6 +14,8 @@ list.
       [`RELEASE.md`](RELEASE.md) steps 1 to 4 was green **on its final head**.
 - [ ] `main` after the merge is green in **CI** and **Windows Desktop**. Note the merge commit SHA;
       every step below uses it.
+- [ ] In `CHANGELOG.md` the release date stands instead of `unreleased`, and the notes have no draft banner. The tag
+      is the commit the installer was built from, so neither can be corrected in it later.
 - [ ] Every launch, install, upgrade and uninstall in sections 2 to 4 follows
       [`WINDOWS_DESKTOP.md`, "Protect the owner's state"](WINDOWS_DESKTOP.md#protect-the-owners-state).
 - [ ] Toolchain: Node 24 (`engines` in `package.json`), Rust from `src-tauri/rust-toolchain.toml` (with
@@ -84,11 +86,13 @@ else { 'NOT_QA_ACCOUNT: stop; this is not the QA account' }
 
 ## 5. Release (owner only)
 
+For v1.0.0 an agent does this one time, on the owner's answer of 24 December 2026 ([`RELEASE.md`](RELEASE.md)).
+
 - [ ] Tag the merge commit `vX.Y.Z` and push the tag.
-- [ ] Create the GitHub release from `docs/RELEASE_NOTES_vX.Y.md` (remove the draft banner). Attach the
+- [ ] Create the GitHub release from `docs/RELEASE_NOTES_vX.Y.md` with the installer's SHA-256 filled in. Attach the
       installer and the SHA-256 list, and the portable ZIP only if that exact ZIP was unpacked, run and
       hashed. Attach only files that passed the [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte.
 - [ ] Web: the merge to `main` starts the live deploy (`deploy.yml` runs on every push to `main`). Approve it if `production` still has a required reviewer, confirm the run is green and
       uploaded (not skipped as superseded), then smoke the live URL (`docs/DEPLOYMENT.md`).
-- [ ] After release: in `CHANGELOG.md`, change `[X.Y.Z] — unreleased` to the release date; update the
+- [ ] After release: update the
       `ACTION_ITEMS.md` snapshot and `ORCHESTRATOR.md`.

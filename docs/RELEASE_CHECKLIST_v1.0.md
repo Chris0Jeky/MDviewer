@@ -80,6 +80,8 @@ Run from the repository root unless a step says `src-tauri`.
 
 ## 5. Release (owner only)
 
+For v1.0.0 an agent does this one time, on the owner's answer of 24 December 2026 ([`RELEASE.md`](RELEASE.md)).
+
 - [ ] Tag the merge commit `v1.0.0` and push the tag.
 - [ ] Create the GitHub release from `docs/RELEASE_NOTES_v1.0.md` (remove the draft banner). Attach
       the installer and the SHA-256 list, and the portable ZIP only if that exact ZIP was unpacked, run and

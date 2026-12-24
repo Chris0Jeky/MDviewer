@@ -1,8 +1,9 @@
 # What blocks MDviewer 1.0
 
 The owner decided on 24 December 2026: make a new installer with the fast first list, check it, then publish it as
-v1.0.0, unsigned. An agent does this for 1.0.0 only ([`RELEASE.md`](RELEASE.md)). Until the table below is closed,
-nothing is published.
+v1.0.0, unsigned. An agent does this for 1.0.0 only ([`RELEASE.md`](RELEASE.md)). If the
+[release page](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) exists, everything under "Blocks the release"
+is closed. Before it exists, the last two rows there must be closed first.
 
 The last build checked in full before that decision, on 2026-12-23, is the one GitHub made from
 [`1c555ee`](https://github.com/Chris0Jeky/MDviewer/commit/1c555eedc84becb82831b55d273f38bbe8915842):

@@ -5,9 +5,21 @@ proof goes stale. The step-by-step build list is the maintained template
 [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). Every push to `main` starts a deploy of the web app
 (owner decision 2026-12-20), subject to the `production` reviewer while one is set and to the
 freshness check that uploads only `main`'s head (`docs/DEPLOYMENT.md`). No agent tags, publishes a GitHub
-release or dispatches a deploy by hand. One exception, for version 1.0.0 only: on 24 December 2026 the owner chose
-"New installer, then publish" (inbox item `mdviewer-release-after-speed-20261223`), so an agent tags and publishes
-v1.0.0 once every check on that exact installer has passed. Later versions need their own answer.
+release or dispatches a deploy by hand. There is one exception.
+
+**v1.0.0, one time.** On 24 December 2026 the owner chose "New installer, then publish" (inbox item
+`mdviewer-release-after-speed-20261223`). An agent may create the tag `v1.0.0` and its GitHub release one single time,
+after all of these hold for one installer, named by its SHA-256:
+
+1. **CI**, **Windows Desktop** and **Deploy** are green on the commit it was built from. The tag is that commit.
+2. In Windows Sandbox every pass/fail row of [`release-qa.mjs`](../scripts/qa/sandbox/README.md) passes with it, and so does a
+   walk on a large invented library: first start, first documents within seconds, search, open, edit, save,
+   close, start again, uninstall with every document unchanged.
+3. The notes, the installer and the repository were searched for private data.
+
+What could not be checked is only what [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md) lists as "not a reason to
+wait". One failed or missing check means: repair, build again, start again. The permission ends when 1.0.0 is
+published. It covers no other version, no replaced file and no second try after a publication.
 
 This workflow was written from the 1.0 preparation
 ([#416](https://github.com/Chris0Jeky/MDviewer/pull/416)). What went wrong there, and the fix here:
@@ -30,7 +42,7 @@ This workflow was written from the 1.0 preparation
 | 5. Merge | The owner | All of the above on the final head, aged at least three minutes (`AGENTS.md`) |
 | 6. Build and check | The owner's Windows PC, sections 1 to 3 of the checklist; the native smoke (a launch) in the separate QA account | The local build of the merge commit, its hashes and `SOURCE.txt` |
 | 7. Install-type QA | Agent QA in the separate Windows QA account (or Sandbox or a VM), section 4 | Results under its charter in [`qa/ACCEPTANCE.md`](qa/ACCEPTANCE.md), within the owner-state rule |
-| 8. Tag, release, deploy | The owner only, section 5 | The tag on the merge commit; the merge to `main` deploys the web app automatically (`DEPLOYMENT.md`) |
+| 8. Tag, release, deploy | The owner only, section 5 (v1.0.0: an agent, one time, see above) | The tag on the merge commit; the merge to `main` deploys the web app automatically (`DEPLOYMENT.md`) |
 
 ### 1. Prepare (release worker)
 

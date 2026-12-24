@@ -7,7 +7,7 @@ agent-tooling changes are summarised at the end, not listed one by one.
 The web app and the Windows app share one version from 1.0.0 on. Before that, the web app's
 `package.json` said 0.1.0 and the Windows app's manifests said 0.2.0; no version was tagged.
 
-## [1.0.0] — unreleased
+## [1.0.0] — 2026-12-24
 
 Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `e78f5a6`.
 Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
@@ -109,7 +109,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   Edited and deleted documents leave the index promptly, the newest copy of a document in several
   clones is the one listed, the list rechecks while it stays open, and an unpinned folder drops
   out at once [#420]. The first index of a large folder no longer crawls on a busy PC, and its progress
-  stays in view [#471, #476]. The first documents show within seconds, also in very large folders [#493].
+  stays in view [#471, #476]. In a large library the first documents show
+  before the rest is read: after 3.6 seconds instead of minutes with 25,739 real files [#493].
 - **Read PDFs** in their own tab: pages drawn on demand, text selection, Find, outline,
   thumbnails, zoom and password prompts. PDF scripts and launch actions never run [#322, #344, #392].
 - **PDF pages**: reorder, rotate, delete, duplicate, insert blank pages, images or pages from other
