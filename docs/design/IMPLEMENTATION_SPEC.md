@@ -557,8 +557,9 @@ natively (`native.recovery.stage`), checked with `policy.complete`, then publish
 awaits `finalize()` (bounded with the session flush), whose final generation keeps only undecided
 entries. The setting is on by default (`library.json` `recovery_off` unset); the More menu item
 `#reader-recovery` and the palette command `recovery.toggle` switch it, and off deletes the folder
-and verifies it (`commands/recovery.rs`). The flags are read from `library.json` before every use and
-write, so another Windows session's older copy of them cannot undo it (`adopt_flags`). A one-time, non-modal `.recovery-notice` (Turn off / OK)
+and verifies it (`commands/recovery.rs`). The flags are read from `library.json` before each copy and each
+library write (`adopt_flags`), so another Windows session's older copy of them does not undo it; a stage refused
+as `off` asks for the status again. A one-time, non-modal `.recovery-notice` (Turn off / OK)
 appears on the first unsaved edit while the notice is unanswered. Paused and failed-deletion
 states are reported, and `recovery.retry` resumes after a failed write.
 

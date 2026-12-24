@@ -213,8 +213,9 @@ copies on and then off.
 - Discard takes effect with the next copy, about a second later: a crash before that offers the text once more.
 - While `library.json` cannot be read, recovery is paused with a notice: it may have been turned off there.
 - A program that blocks the deletion of a discarded copy delays it until the next copy, exit or start.
-- Two Windows sessions of the same account share the folder. Each reads the recovery flags from `library.json`
-  before it uses or writes them, so turning recovery off in one holds in the other, which stops keeping copies
-  too. While the other session holds the folder, its copies stay until it closes; the next start deletes them.
+- Two Windows sessions of the same account share the folder. The recovery flags are read from `library.json`
+  before each copy is written and before each library write, so turning recovery off in one holds in the other.
+  While the other holds the folder, Turn off reports that the copies could not be deleted. The other deletes them
+  and shows recovery as off when it would next write a copy; otherwise the next start deletes them.
   Two writes at the very same moment can still cross: the file has no lock between sessions.
 - Power loss was not tested: ending a process does not lose data Windows has already accepted.

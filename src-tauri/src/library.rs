@@ -206,6 +206,19 @@ impl Store {
         }
         opened
     }
+    /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
+    pub fn recovery_flags(&self) -> (bool, bool, bool) {
+        (
+            self.recovery_off,
+            self.recovery_notice_seen,
+            self.recovery_deleting,
+        )
+    }
+    pub fn set_recovery_flags(&mut self, (off, notice_seen, deleting): (bool, bool, bool)) {
+        self.recovery_off = off;
+        self.recovery_notice_seen = notice_seen;
+        self.recovery_deleting = deleting;
+    }
     /// Forget every path; the reopen-on-launch and recovery preferences are kept.
     pub fn clear(&mut self) {
         *self = Store {
@@ -306,15 +319,17 @@ pub fn load(path: &Path) -> (Store, bool) {
     }
 }
 
-/// The recovery flags as the file holds them now: off, notice answered, deletion in progress.
-/// `None` when there is no file, or it cannot be read; unlike [`load`] this never moves it aside.
-pub fn stored_recovery_flags(path: &Path) -> Option<(bool, bool, bool)> {
-    let store: Store = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    (store.version <= STORE_VERSION).then_some((
-        store.recovery_off,
-        store.recovery_notice_seen,
-        store.recovery_deleting,
-    ))
+/// The recovery flags as the file holds them now; `None` when it is missing, damaged or from a newer
+/// version. An error when it cannot be read right now. Unlike [`load`] this never moves it aside.
+pub fn stored_recovery_flags(path: &Path) -> std::io::Result<Option<(bool, bool, bool)>> {
+    let bytes = match fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        bytes => bytes?,
+    };
+    Ok(serde_json::from_slice::<Store>(&bytes)
+        .ok()
+        .filter(|store| store.version <= STORE_VERSION)
+        .map(|store| store.recovery_flags()))
 }
 
 /// Remove set-aside and leftover temporary library files (they hold paths).
