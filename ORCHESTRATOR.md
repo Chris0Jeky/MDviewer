@@ -14,7 +14,7 @@
 
 > **CURRENT CHECKPOINT - 2026-12-24 (1.0 is public).** [v1.0.0](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) is tagged at `f32cedf` ([record](docs/RELEASE_BLOCKERS_v1.0.md)).
 > **Resume in this order.** (1) Search by meaning as an extra, off by default (owner, 24 December), starting with Google's licence terms.
-> (2) #498: a long table does not repeat its header. (3) #494. (4) The rest of the list below. A new release needs a new
+> (2) #494. (Done after 1.0.0: #498, a long table repeats its header, #502.) (3) #500, once its walk has run in Windows Sandbox. (4) The rest of the list below. A new release needs a new
 > answer of the owner. **Open owner item: AI-14.**
 
 > **PREVIOUS CHECKPOINT - 2026-12-23 (measured on the owner's folders).** **Main** `0ddd837` (merge of #492) plus the pull

@@ -7,6 +7,14 @@ agent-tooling changes are summarised at the end, not listed one by one.
 The web app and the Windows app share one version from 1.0.0 on. Before that, the web app's
 `package.json` said 0.1.0 and the Windows app's manifests said 0.2.0; no version was tagged.
 
+## [Unreleased]
+
+On the website now; in the Windows app with the next release.
+
+- A table longer than a page repeats its header on the pages it continues on, in the preview and both
+  exports. It is left off where it would take more than a quarter of the page or push out the next row.
+  A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
+
 ## [1.0.0] — 2026-12-24
 
 [Released](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) on 24 December 2026. Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `e78f5a6`.

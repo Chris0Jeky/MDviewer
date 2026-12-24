@@ -38,7 +38,7 @@ in the installer, so no new build was made.
 | A real printer, and the Windows print dialog on this build | Print and Download PDF of one page with code, equations, a diagram, a table and footnotes were compared in Chromium and match. No agent here has a printer |
 | WebView2 fetched on a PC that lacks it | The Sandbox has WebView2 and no network, so the download was not tried. Windows 11 comes with WebView2 |
 | A page filled by footnotes is refused at some window positions ([#494](https://github.com/Chris0Jeky/MDviewer/issues/494)) | Seen only with a paragraph that cites 80 notes; none of 120 renders of invented essays was refused. The app then shows an error and no pages, so nothing cut is exported |
-| A table longer than a page shows its header only on the first page ([#498](https://github.com/Chris0Jeky/MDviewer/issues/498)) | No row is lost, and the release notes say it |
+| A table longer than a page shows its header only on the first page ([#498](https://github.com/Chris0Jeky/MDviewer/issues/498)) | No row is lost, and the release notes say it. Fixed on `main` after 1.0.0 ([#502](https://github.com/Chris0Jeky/MDviewer/pull/502)) |
 | How Narrator sounds | Only names, roles and order were checked, not speech |
 | One moderate Dependabot alert (`glib`) | Linux only: `cargo tree --target x86_64-pc-windows-msvc -i glib` prints nothing |
 | AI-14, the separate Windows test account | Windows Sandbox covers the install checks. The account is still wanted for longer sessions, such as the crash-recovery charter |
