@@ -12,14 +12,14 @@
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
  *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts).
- *   renderNode(..)          -> also keep a line whole whose notes fill the page (notedLine.ts).
+ *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
  *   onOverflow(..)          -> take that header off a page it leaves no room on.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
  */
 
 import type { PageArea } from "./measure";
-import { keepNotedLineWhole } from "./notedLine";
+import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
 import { PAGEDJS, CLASSES } from "../app/dom";
@@ -96,6 +96,11 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           // Last: every afterParsed that can replace source nodes has run (Paged.js's
           // own handlers registered first and only set attributes).
           indexSourceRefs(parsed);
+        }
+
+        /** Paged.js's own handler has placed the notes carried over from the page before. */
+        beforePageLayout(page: { element: HTMLElement }, content: unknown): void {
+          capCarriedNotes(page.element, content !== undefined); // a page cloned for notes gets no content
         }
 
         onPageLayout(): void {
