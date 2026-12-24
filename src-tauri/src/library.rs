@@ -306,6 +306,17 @@ pub fn load(path: &Path) -> (Store, bool) {
     }
 }
 
+/// The recovery flags as the file holds them now: off, notice answered, deletion in progress.
+/// `None` when there is no file, or it cannot be read; unlike [`load`] this never moves it aside.
+pub fn stored_recovery_flags(path: &Path) -> Option<(bool, bool, bool)> {
+    let store: Store = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (store.version <= STORE_VERSION).then_some((
+        store.recovery_off,
+        store.recovery_notice_seen,
+        store.recovery_deleting,
+    ))
+}
+
 /// Remove set-aside and leftover temporary library files (they hold paths).
 pub fn remove_leftovers(path: &Path) {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {

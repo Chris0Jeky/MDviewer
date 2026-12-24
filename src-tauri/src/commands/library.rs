@@ -21,6 +21,8 @@ pub(crate) struct Library {
     writable: bool,
     /// Whether the recovery flags are the user's own, not defaults for an unreadable store.
     flags_known: bool,
+    /// The recovery flags changed here and did not reach the file: they are newer than its own.
+    flags_unsaved: bool,
     store: Store,
     ids: Ids,
 }
@@ -33,6 +35,7 @@ impl Library {
             file,
             writable,
             flags_known: writable,
+            flags_unsaved: false,
             store,
             ids: Ids::default(),
         }
@@ -69,20 +72,60 @@ impl Library {
         };
         (entry || inside().is_some()).then(|| path.to_path_buf())
     }
-    fn persist(&self) -> bool {
-        match &self.file {
-            // A failed write keeps the in-memory library; the next change retries.
-            Some(file) if self.writable => library::save(file, &self.store).is_ok(),
-            _ => false,
+    /// Store the library. The recovery flags are taken from the file first: another Windows session
+    /// of this account may have turned recovery off since this one started, and an unrelated change
+    /// here must not turn it on again.
+    fn persist(&mut self) -> bool {
+        if !self.writable {
+            return false;
         }
+        self.adopt_flags();
+        self.write()
+    }
+
+    /// Write everything as this session holds it.
+    fn write(&mut self) -> bool {
+        let Some(file) = &self.file else {
+            return false;
+        };
+        // A failed write keeps the in-memory library; the next change retries.
+        let written = library::save(file, &self.store).is_ok();
+        if written {
+            self.flags_unsaved = false;
+        }
+        written
+    }
+
+    /// Take the recovery flags as the file holds them, unless a change of them here is still unsaved.
+    fn adopt_flags(&mut self) {
+        let stored = self
+            .file
+            .as_deref()
+            .and_then(library::stored_recovery_flags);
+        if let Some((off, notice_seen, deleting)) = stored.filter(|_| !self.flags_unsaved) {
+            self.store.recovery_off = off;
+            self.store.recovery_notice_seen = notice_seen;
+            self.store.recovery_deleting = deleting;
+        }
+    }
+
+    /// The recovery notice was answered; the other flags stay as they are, here or in the file.
+    fn answer_notice(&mut self) -> bool {
+        let known = self.learn_flags();
+        if known {
+            self.adopt_flags();
+        }
+        self.store.recovery_notice_seen = true;
+        known && self.persist_flags()
     }
 
     /// Store the recovery flags. A library that could not be read at the start is not written over:
     /// its file, once readable, keeps everything else as it is. Otherwise a finished deletion would
     /// still be marked as unfinished, and the next start would delete newer copies.
-    fn persist_flags(&self) -> bool {
+    fn persist_flags(&mut self) -> bool {
+        self.flags_unsaved = true; // until written: these are the user's latest word
         if self.writable {
-            return self.persist();
+            return self.write();
         }
         let Some(file) = &self.file else {
             return false;
@@ -91,7 +134,9 @@ impl Library {
         found.recovery_off = self.store.recovery_off;
         found.recovery_notice_seen = self.store.recovery_notice_seen;
         found.recovery_deleting = self.store.recovery_deleting;
-        readable && library::save(file, &found).is_ok()
+        let written = readable && library::save(file, &found).is_ok();
+        self.flags_unsaved = !written;
+        written
     }
 
     /// Apply a change the user asked for. `Err` when it holds only for this run: a read-only
@@ -695,11 +740,7 @@ pub(crate) fn recovery_flags(app: &AppHandle) -> (bool, bool, bool) {
 
 /// Record that the recovery notice was answered, leaving the other flags as they are.
 pub(crate) fn set_recovery_notice_seen(app: &AppHandle) -> bool {
-    with_library(app, |library| {
-        let known = library.learn_flags();
-        library.store.recovery_notice_seen = true;
-        known && library.persist_flags()
-    })
+    with_library(app, Library::answer_notice)
 }
 
 /// Store the crash-recovery flags; `false` when `library.json` could not be written.
@@ -798,6 +839,68 @@ mod tests {
         let (kept, _) = library::load(&file);
         assert!(kept.recovery_off && kept.recovery_deleting);
         assert!(Library::load(Some(dir.path().join("none.json"))).flags_known);
+    }
+
+    /// Two Windows sessions of one account share `library.json`, each with its own copy in memory.
+    #[test]
+    fn a_turn_off_in_another_session_survives_this_sessions_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("library.json");
+        library::save(&file, &Store::default()).unwrap();
+        let mut here = Library::load(Some(file.clone()));
+        let mut there = Library::load(Some(file.clone()));
+        there.store.recovery_off = true;
+        there.store.recovery_deleting = true;
+        assert!(there.persist_flags());
+
+        let note = dir.path().join("a.md");
+        assert_eq!(
+            here.change(1, |store, at| store.pin_file(&note, at)),
+            Ok(true)
+        );
+        let (stored, _) = library::load(&file);
+        assert!(stored.recovery_off && stored.recovery_deleting);
+        assert_eq!(
+            stored.pinned_files.len(),
+            1,
+            "and the change itself is stored"
+        );
+        // This session knows it now, so it stops keeping copies too.
+        assert!(here.store.recovery_off && here.store.recovery_deleting);
+
+        // Nor does answering the notice in a session that has not written since.
+        let mut late = Library::load(Some(file.clone()));
+        late.store.recovery_off = false;
+        late.store.recovery_deleting = false;
+        assert!(late.answer_notice());
+        let (stored, _) = library::load(&file);
+        assert!(stored.recovery_off && stored.recovery_deleting && stored.recovery_notice_seen);
+    }
+
+    #[test]
+    fn a_turn_off_here_that_could_not_be_saved_is_not_undone_by_the_older_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("library.json");
+        library::save(&file, &Store::default()).unwrap();
+        let mut library = Library::load(Some(file.clone()));
+        // A folder in its place cannot be replaced, so this write fails.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        library.store.recovery_off = true;
+        assert!(!library.persist_flags());
+        // The file is back as it was: recovery on. The user's Turn off is newer.
+        std::fs::remove_dir(&file).unwrap();
+        library::save(&file, &Store::default()).unwrap();
+        let note = dir.path().join("a.md");
+        assert_eq!(
+            library.change(1, |store, at| store.pin_file(&note, at)),
+            Ok(true)
+        );
+        assert!(library::load(&file).0.recovery_off);
+        assert!(
+            !library.flags_unsaved,
+            "saved now, so the file counts again"
+        );
     }
 
     #[test]
