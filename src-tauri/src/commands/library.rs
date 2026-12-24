@@ -109,6 +109,17 @@ impl Library {
         }
     }
 
+    /// The recovery flags: off, notice answered, deletion in progress. Read from the file each time.
+    /// An old "deletion in progress" would delete copies made since the other session finished it.
+    fn recovery_flags(&mut self) -> (bool, bool, bool) {
+        self.adopt_flags();
+        (
+            self.store.recovery_off,
+            self.store.recovery_notice_seen,
+            self.store.recovery_deleting,
+        )
+    }
+
     /// The recovery notice was answered; the other flags stay as they are, here or in the file.
     fn answer_notice(&mut self) -> bool {
         let known = self.learn_flags();
@@ -728,14 +739,7 @@ pub(crate) fn recovery_flags_known(app: &AppHandle) -> bool {
 
 /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
 pub(crate) fn recovery_flags(app: &AppHandle) -> (bool, bool, bool) {
-    with_library(app, |library| {
-        let store = &library.store;
-        (
-            store.recovery_off,
-            store.recovery_notice_seen,
-            store.recovery_deleting,
-        )
-    })
+    with_library(app, Library::recovery_flags)
 }
 
 /// Record that the recovery notice was answered, leaving the other flags as they are.
@@ -865,16 +869,22 @@ mod tests {
             1,
             "and the change itself is stored"
         );
-        // This session knows it now, so it stops keeping copies too.
-        assert!(here.store.recovery_off && here.store.recovery_deleting);
+        // The other session finishes the deletion, and later turns recovery on again: nothing here may
+        // still take the deletion for unfinished, or it would delete the new copies.
+        assert_eq!(here.recovery_flags(), (true, false, true));
+        there.store.recovery_deleting = false;
+        assert!(there.persist_flags());
+        assert_eq!(here.recovery_flags(), (true, false, false));
+        there.store.recovery_off = false;
+        assert!(there.persist_flags());
+        assert_eq!(here.recovery_flags(), (false, false, false));
 
-        // Nor does answering the notice in a session that has not written since.
-        let mut late = Library::load(Some(file.clone()));
-        late.store.recovery_off = false;
-        late.store.recovery_deleting = false;
-        assert!(late.answer_notice());
+        // Nor does answering the notice in a session that still holds the older flags.
+        there.store.recovery_off = true;
+        assert!(there.persist_flags());
+        assert!(!here.store.recovery_off && here.answer_notice());
         let (stored, _) = library::load(&file);
-        assert!(stored.recovery_off && stored.recovery_deleting && stored.recovery_notice_seen);
+        assert!(stored.recovery_off && stored.recovery_notice_seen);
     }
 
     #[test]
