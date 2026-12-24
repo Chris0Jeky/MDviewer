@@ -26,6 +26,7 @@ first documents within 10 seconds, search, open, edit, save, close, start again,
 
 ```bat
 copy /y C:\g\large-library.mjs C:\mdv\tools\
+cd /d C:\mdv\tools
 node.exe large-library.mjs C:\g\new\src-tauri\target\release\bundle\nsis\MDviewer_1.0.0_x64-setup.exe C:\made\files-50000 C:\g\out\walk
 ```
 

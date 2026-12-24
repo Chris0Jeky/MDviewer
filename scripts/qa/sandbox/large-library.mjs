@@ -43,7 +43,15 @@ async function close(app) {
 }
 const status = page => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("search_status", { wake: false }));
 function digest(dir) { const h = createHash("sha256"); let n = 0; const go = d => { for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) { const p = join(d, e.name); if (e.isDirectory()) go(p); else { h.update(p); h.update(readFileSync(p)); n++; } } }; go(dir); return { files: n, sha: h.digest("hex") }; }
+// Size and time of every file, to see exactly which ones changed.
+function stamps(dir) { const all = new Map(); const go = d => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) go(p); else { const s = statSync(p); all.set(p, `${s.size} ${s.mtimeMs}`); } } }; go(dir); return all; }
 const rows = page => page.locator(".shell-docs-open").count();
+// The files of the shown results that hold none of the words asked for (in their text, name or folder).
+async function wrong(page, text) {
+  const asked = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = await page.locator(".shell-docs-open").evaluateAll(all => all.map(one => one.title));
+  return shown.filter(path => { const held = `${path} ${readFileSync(path, "utf8")}`.toLowerCase(); return !asked.some(word => held.includes(word)); }).length;
+}
 async function find(page, text) { await page.locator(".shell-docs-box").fill(""); await sleep(400); const at = Date.now(); await page.locator(".shell-docs-box").fill(text); await until("a result", () => page.locator(".shell-docs-line").first().isVisible(), 20_000, 10); return { ms: Date.now() - at, rows: await rows(page) }; }
 
 let fatal = false;
@@ -76,14 +84,16 @@ try {
   await page.locator(".shell-docs-box").fill("");
   await until("everything read", async () => { const s = await status(page); return !s.indexing && s.version > 0; }, 1_800_000, 500);
   const s = await status(page);
-  row("every document is read", null, { ms: Date.now() - at, total: s.total });
-  for (const [what, text] of Object.entries(words)) { const hit = await find(page, text.trim()); row(`search, ${what}`, hit.rows > 0 && hit.ms < 2000, hit); }
+  const readIn = Date.now() - at, untouched = stamps(library), documents = [...untouched.keys()].filter(path => /\.(md|markdown)$/i.test(path)).length;
+  row("every document is read", !s.failed && s.done === documents && s.total === documents, { ms: readIn, done: s.done, total: s.total, files: documents });
+  for (const [what, text] of Object.entries(words)) { const hit = await find(page, text.trim()); const off = await wrong(page, text); row(`search, ${what}: every result holds a word asked for`, hit.rows > 0 && off === 0 && hit.ms < 2000, { ...hit, wrong: off }); }
+  await page.locator(".shell-docs-box").fill("zzqqxxnothing"); await until("no result", async () => (await rows(page)) === 0);
+  row("a word no document has finds nothing", true);
   await find(page, words["three words"].trim());
   await page.screenshot({ path: join(out, "3-search.png") });
   await page.locator(".shell-docs-open").first().click();
   await until("a tab", async () => (await page.locator('#shell-tabs [role="tab"]').count()) === 1);
   await page.locator("#reader-document h1, #reader-document p").first().waitFor();
-  const title = await page.locator('#shell-tabs [role="tab"]').first().getAttribute("title");
   const name = (await page.locator('#shell-tabs [role="tab"]').first().textContent()).trim();
   row("a result opens as a page", true, { name });
   await page.keyboard.press("Control+E");
@@ -91,9 +101,10 @@ try {
   await editor.focus(); await page.keyboard.press("Control+End"); await page.keyboard.type("\n\nxylophonic marmalade\n");
   await until("the page follows", async () => /xylophonic marmalade/.test(await page.locator("#reader-document").textContent()));
   await page.keyboard.press("Control+S");
-  const hits = []; const look = d => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) look(p); else if (e.name === name && /xylophonic marmalade/.test(readFileSync(p, "utf8"))) hits.push(p); } };
-  await until("the file on disk", () => { hits.length = 0; look(library); return hits.length === 1; }, 60_000, 1000);
-  row("an edit saved with Ctrl+S is in the file, and in one file only", hits.length === 1);
+  const changed = () => { const now = stamps(library); return { files: now.size, paths: [...now].filter(([path, stamp]) => untouched.get(path) !== stamp).map(([path]) => path) }; };
+  await until("the file on disk", () => changed().paths.some(path => /xylophonic marmalade/.test(readFileSync(path, "utf8"))), 60_000, 1000);
+  const seen = changed();
+  row("an edit saved with Ctrl+S is in the opened file, and no other file changed", seen.paths.length === 1 && seen.paths[0].endsWith(`\\${name}`) && seen.files === untouched.size, { changed: seen.paths.length, files: seen.files });
   await until("the edit is searchable", async () => (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("search_documents", { text: "xylophonic", filter: "all", limit: 5 }))).length === 1, 120_000, 500);
   row("the edit can be found by search", true);
   row("no error on the page", app.errors.length === 0, app.errors.slice(0, 3));
