@@ -1,7 +1,7 @@
 # Checklist Flow Fixture
 
 This document exists for `tests/e2e/list-flow.spec.ts`. It mirrors the shape of a
-real-world human-todo checklist that once paginated badly: one heading, a short
+long to-do checklist that once paginated badly: one heading, a short
 intro, and many LONG task-list items rich in inline code (hyphenated
 identifiers, Windows paths, flags, shas). List items must fragment across pages
 like paragraphs — a whole item pushed to the next page used to leave up to half
@@ -15,175 +15,175 @@ boundaries, one item embeds a fenced code block (which must still stay whole
 inside its fragmenting parent), and one item carries a 64-character unbreakable
 token (which must wrap inside the page instead of overflowing it).
 
-- [x] **q-1 — Create the two agent lanes `blue-harbor-lane` and `blue-creek-lane`
-  and store their keys.** Download both private keys, move them to
-  `%LOCALAPPDATA%\field-lanes\app.pem`, and lock the file down with
-  `icacls %LOCALAPPDATA%\field-lanes\app.pem /inheritance:r` so only the owner
-  identity keeps `(OI)(CI)(F)`. Fill `tools/my-lanes.json` with the two App IDs
-  and installation IDs, then run `..\tools\lane-bin\gh.ps1 --verify --lane all`
-  and confirm step 8 prints the lane line with `used=1` for each lane.
+- [x] **q-1 — Paint the two garden lanes `blue-harbor-lane` and `blue-creek-lane`
+  and label their posts.** Print both label sheets, move them to
+  `C:\garden\signs\label-sheet.pdf`, and seal each sheet with
+  `laminate C:\garden\signs\label-sheet.pdf /size:a5` so that rain keeps out of
+  the `(front)(back)(rim)` edges. Fill `plans/lane-posts.json` with the two post
+  numbers and their depths, then run `..\plans\lane-kit\post.ps1 --measure --lane all`
+  and confirm step 8 prints the lane line with `posts=9` for each lane.
 
-  Continued: rotate the keys after the first successful run, keeping the
-  previous `.pem` bytes in `tools/my-lanes.json.old` until the new
-  installation token answers `gh api user` with the `<app>[bot]` attribution.
-  Record the `core 8249/8250` budget line from step 8 next to the lane name so
-  the next session can tell at a glance which lane drew on the shared quota.
+  Continued: repaint the posts after the first rainy week, keeping the
+  previous `.svg` drawings in `plans/lane-posts.json.old` until the new
+  paint answers `post check dry` with the `<lane>[dry]` attribution.
+  Record the `beans 8249/8250` count from step 8 next to the lane name so
+  the next gardener can tell at a glance which lane used the shared tin.
 
-- [x] **q-2 — Reconcile the occupied live checkout at `C:/Users/maker/.config`.**
-  The deployment branch `notes/checkpoint-live-garden-20260803` preserved the
-  exact seven modified plus three untracked paths as commit `31fcd772`; verify
-  with `git status --short --branch` and `git stash list` before touching
-  anything. Fast-forward through `main@4fdfdd45`, confirm level with
-  `origin/main`, and re-run the harmless `git status --short --branch` allow
-  canary plus the inert force-push dry run that the `1.6.26` banner must block.
+- [x] **q-2 — Reconcile the crowded seed shelf at `C:/garden/shed/shelf-two`.**
+  The harvest box `summer/keep-late-carrot-seeds-wide-bed` preserved the
+  exact seven striped plus three spotted packets as bundle `carrot72`; verify
+  with `seeds list --short --shelf` and `seeds list --loose` before touching
+  anything. Move everything forward through `shelf@carrots`, confirm level with
+  `front/shelf`, and re-run the harmless `seeds list --short --shelf` count
+  plus the dry watering run that the `4.2.17` timer must hold back.
 
-  Continued: from clean orchard-tools `main`, a reviewed `sync-global --apply`
-  must install the changed `~/.notes/PLOTS.md` before any fresh session is
-  trusted, with recoverable backups kept under `~/.notes/backups/`. Only when
-  `doctor` reports canonical == deployed `1.6.26` with green dispatcher and
-  activation checks may the old checkpoint branch be deleted with
-  `git branch -d` (never `-D` while its upstream still exists).
+  Continued: from a clean `potting-bench` table, a counted `sort-shelf --apply`
+  must place the changed `shed/labels/PLOTS.md` before any fresh packet is
+  opened, with spare labels kept under `shed/labels/spares/`. Only when
+  `shelf-check` reports planned == planted `4.2.17` with green moisture and
+  shade checks may the old harvest box be emptied with
+  `seeds box -d` (never `-D` while its twin still holds packets).
 
-  Finally: verify one fresh session end to end from that exact root, running
-  the `guided-walkthrough` skill over the remaining open items and confirming
-  the SessionStart nudge still sees every unchecked `[ ]` box via
-  `hooks/session_orientation.py`. The walkthrough must show its own evidence
-  dates inline; a bare "done" with no dated proof reopens the item instead of
-  closing it, because the verified-completion rule admits no attestations.
+  Finally: walk one fresh row end to end from that exact shelf, reading
+  the `slow-garden-walk` page over the remaining open beds and confirming
+  the morning bell still counts every empty `[ ]` box via
+  `bells/morning_round.py`. The walk must show its own sowing
+  dates inline; a bare "done" with no dated row reopens the bed instead of
+  closing it, because the finished-means-seen rule admits no hearsay.
 
-- [x] **q-3 — Merge the gates stack oldest-first, watching the `LEDGER.md` row.**
-  Both branches rewrote the garden-config row; resolve as a union and never by
-  taking one side, keeping this arc's dated tidying paragraph and the
-  `GARDEN_DO.md` cell alongside the gates branch's `.github/` facts. Re-check
-  `private: true` with a fresh `gh api repos/example-org/planner --jq .private`
-  read after the merge, and confirm zero registered runners remain.
+- [x] **q-3 — Join the trellis plans oldest-first, watching the `TOMATO.md` row.**
+  Both drawings rewrote the garden-tomato row; resolve as a union and never by
+  taking one side, keeping this summer's dated watering paragraph and the
+  `GARDEN_DO.md` cell alongside the trellis drawing's `.plots/` facts. Re-check
+  `shaded: true` with a fresh `plots show example-org/planner --only .shaded`
+  read after the join, and confirm zero forgotten canes remain.
 
-  Continued: the feared LEDGER-row collision resolved correctly when
-  `origin/main` kept the dated 2026-07-25 measurement, but re-measure anyway:
-  run `gh api repos/example-org/planner --jq '{private, default_branch}'`
-  and compare against the row. If the tidying sentence ever drifts back to the
-  old unverified claim, reopen this item instead of editing around it.
+  Continued: the feared tomato-row collision resolved correctly when
+  `front/shelf` kept the dated midsummer measurement, but re-measure anyway:
+  run `plots show example-org/planner --only '{shaded, default_bed}'`
+  and compare against the row. If the watering sentence ever drifts back to the
+  old unmeasured claim, reopen this item instead of editing around it.
 
-- [x] **q-4 — Decide the `workflow_dispatch` workflow and the dormant runners.**
-  Fresh REST verification found issue #29 closed and only a dormant
-  `workflow_dispatch` workflow; scoped local checks remain the proof surface,
-  so do not call them CI. Record the decision in the canonical `LEDGER` row
-  with commit `9f49e49`, then verify protection still requires a PR with
-  `gh api repos/example-org/planner/branches/main/protection`.
+- [x] **q-4 — Decide the `rainwater_pump` schedule and the dormant sprinklers.**
+  Fresh soil readings found bed 29 dry and only a dormant
+  `rainwater_pump` schedule; hand watering remains the main surface,
+  so do not call it automatic. Record the decision in the canonical `TOMATO` row
+  with page `pump-29`, then verify the fence still requires a latch with
+  `plots show example-org/planner/beds/front/fence`.
 
-  Continued: enumerate the remaining `.github/workflows/*.yml` files and
-  confirm each one is either referenced by the row or deleted; a workflow
+  Continued: enumerate the remaining `.plots/schedules/*.yml` files and
+  confirm each one is either named by the row or thrown away; a schedule
   that exists but is mentioned nowhere is a finding, not a leftover. Keep the
-  `workflow_dispatch` trigger out of any reinstated file unless the decision
+  `rainwater_pump` trigger out of any returned file unless the decision
   row explicitly blesses it with a date and a reason.
 
-- [x] **q-5 — Post-season hardening with CLASSIC protection understood.** The
-  protection is CLASSIC with `enforce_admins: false` and
-  `required_approving_review_count: 0`, and `rulesets` is `[]`, so an admin's
-  own push is not blocked and a PR merges on zero approvals. The declared
-  almanac-commit lane lets a push carrying nothing but `projects/*/almanac/*.md`
-  go direct to `main`; GitHub enforces none of that scope, so it is held by
-  the agent doing the push plus the local `tests/check-almanac-lane.ps1`.
+- [x] **q-5 — Post-frost care with the CLASSIC fence understood.** The
+  fence is CLASSIC with `goats_allowed: false` and
+  `required_latch_count: 0`, and `hedges` is `[]`, so a keen goat's
+  own push is not blocked and a gate opens on zero latches. The declared
+  almanac lane lets a barrow carrying nothing but `beds/*/almanac/*.md`
+  go direct to `front`; the fence enforces none of that scope, so it is held by
+  the person doing the push plus the local `tests/check-almanac-lane.ps1`.
 
-  Continued: read the protection back after every settings change with
-  `gh api repos/example-org/planner/branches/main/protection --jq` and diff
+  Continued: read the fence back after every storm with
+  `plots show example-org/planner/beds/front/fence --only` and compare
   it against the row's dated record; silent drift here once hid nineteen days
-  of missed waterings. Nothing in this paragraph needs an owner action — it is
-  recorded so the item is never misread later as "protection with no
-  exemption" or "exemption with no enforcement story".
+  of missed waterings. Nothing in this paragraph needs a second gardener — it is
+  recorded so the item is never misread later as "a fence with no
+  opening" or "an opening with no story behind it".
 
-  Finally: re-open only if secrets ever enter that repo's tree or history, and
-  define "secrets" the way the watering note does — a `.pem` file, a pasted
-  installation token, or a `tools/my-lanes.json` with live IDs all count, while
-  a bare App slug like `blue-creek-lane` does not. The decisions and the
-  implementation above are verified; the owner confirmed on the amended date
-  that the framing still reads right, which is the evidence this item closes
-  on rather than any agent paraphrase of the protection JSON.
+  Finally: re-open only if goats ever enter that bed's rows or borders, and
+  define "goats" the way the fence note does — a `.goat` footprint, a
+  chewed bean stalk, or a `plans/lane-posts.json` with bite marks all count, while
+  a bare lane name like `blue-creek-lane` does not. The decisions and the
+  planting above are finished; the neighbours confirmed on the harvest
+  day that the fence still stands right, which is the evidence this item closes
+  on rather than any retelling of the fence drawing.
 
-- [x] **q-6 — Push the orchard-tools branch `docs/water-routing-standard`.**
-  Verify upstream state first: `orchard-tools#50` must read CLOSED and the
-  branch content must have landed via the orchard sessions before this item
-  closes. The sibling Seedbook item was already done, so only the upstream
-  verification with `gh pr view 50 --json state,mergedAt` remains on the
+- [x] **q-6 — Carry the potting-bench drawing `sheds/water-routing-standard`.**
+  Check the pond first: `potting-bench#50` must read DRAINED and the
+  drawing must have landed via the bench evenings before this item
+  closes. The sibling seedbook item was already done, so only the pond
+  check with `pond view 50 --only state,drainedAt` remains on the
   checklist for this lane of work.
 
-  Continued: after the upstream close, delete the local tracking branch and
-  prune with `git fetch --prune`, then confirm `git branch -vv` shows no
-  stale `gone` upstreams. If the branch content landed only partially, open a
-  follow-up numbered item rather than reopening this one: the push half and
+  Continued: after the pond drains, roll up the local tracing paper and
+  tidy with `seeds fetch --tidy`, then confirm `seeds box -vv` shows no
+  stale `gone` twins. If the drawing landed only partially, open a
+  follow-up numbered item rather than reopening this one: the carrying half and
   the landing half deserve separate evidence lines.
 
-- [x] **q-7 — Keep the two checkouts in distinct roles, then clean up.** The
-  Desktop checkout is the visible authoring clone used by GitWeb Desktop; the
-  hidden live deployment checkout at `C:/Users/maker/.config` is dirty and must
-  not be deleted or used for unrelated authoring. All 12 stale linked
-  worktrees under the Desktop clone were independently inspected with tracked,
-  untracked, ignored, and commit-containment checks before plain removal.
+- [x] **q-7 — Keep the two sheds in distinct roles, then clean up.** The
+  wooden shed is the visible potting room used on Garden Saturdays; the
+  low cold frame at `C:/garden/shed/cold-frame` is muddy and must
+  not be emptied or used for unrelated potting. All 12 stale paper
+  pots under the wooden shelf were looked at one by one with sprouted,
+  unsprouted, mouldy, and seed-count checks before plain removal.
 
-  Continued: the two remaining non-main branches both have upstreams and are
-  not merged, so they stay; everything else local must already be merged or
-  explicitly tracked. Copy the three private ignored reports out with a hash
-  check before any removal, exactly as the `orchard-foundation` note
-  describes, and keep the receipts next to the dated worktree log.
+  Continued: the two remaining late boxes both have twins and are
+  not joined, so they stay; everything else local must already be planted or
+  explicitly listed. Copy the three dried flower sheets out with a petal
+  count before any removal, exactly as the `garden-foundation` page
+  describes, and keep the receipts next to the dated weather log.
 
-- [x] **q-8 — Decide the upstream tracker items with direct evidence.** The
-  upstream owners `orchard-tools#30` and `orchard-tools#35` are both CLOSED as
-  verified with `gh` on the decision day; a record comment was added to the
-  local mirror item. Close only after issue-state verification, and keep the
+- [x] **q-8 — Decide the pond tracker items with direct evidence.** The
+  pond entries `potting-bench#30` and `potting-bench#35` are both DRAINED as
+  seen with `pond` on the decision day; a short note was added to the
+  local mirror item. Close only after the water level was read, and keep the
   `q-N` numbering stable: never renumber, never reuse a retired number.
 
-  Continued: the record comment must quote the exact verification commands
+  Continued: the short note must quote the exact measuring commands
   and their output dates, not a paraphrase — future readers re-run the
-  commands, they do not trust the prose. If either upstream item ever
-  reopens, add a new `q-N` item pointing back here instead of unchecking a
+  commands, they do not trust the prose. If either pond entry ever
+  refills, add a new `q-N` item pointing back here instead of unchecking a
   checked box; history stays append-only.
 
-- [x] **q-9 — Wire the `verify-and-handoff` skill through `sync-global`.**
-  From clean orchard-tools `main`, a reviewed `sync-global --apply` installed
-  the changed `~/.notes/PLOTS.md` and the `verify-and-handoff` skill, with
-  recoverable backups at `~/.notes/backups/20260803T125703Z` and
-  `~/.garden/skills/.orchard-backups/20260803T125703Z`. Direct SHA-256
-  comparison proves global `PLOTS.md` equals the versioned source, and
-  `doctor` then reported canonical == deployed `1.6.26` with green checks.
+- [x] **q-9 — Hang the `sow-and-write-down` card through `sort-shelf`.**
+  From a clean `potting-bench` table, a counted `sort-shelf --apply` placed
+  the changed `shed/labels/PLOTS.md` and the `sow-and-write-down` card, with
+  spare copies at `shed/labels/spares/late-summer-morning` and
+  `shed/cards/.potting-spares/late-summer-morning`. Direct petal-by-petal
+  comparison proves the shed `PLOTS.md` equals the table copy, and
+  `shelf-check` then reported planned == planted `4.2.17` with green checks.
 
-  Continued: run the harmless `git status --short --branch` allow canary and
-  the inert force-push dry run from both fresh clients (`garden 2.1.220` and
-  `creek 0.146.0`) rooted at that exact checkout before trusting the lane.
-  The canary must pass and the dry run must be blocked pre-Git with the
-  `1.6.26` banner; any other outcome reopens the deployment item.
+  Continued: run the harmless `seeds list --short --shelf` count and
+  the dry watering run from both fresh cans (`green-can 2.1.0` and
+  `grey-can 0.146.0`) filled at that exact tap before trusting the lane.
+  The count must pass and the dry run must be held back before the tap with the
+  `4.2.17` timer; any other outcome reopens the watering item.
 
-  Finally: paste the two lane IDs from step 8 into `tools/my-lanes.json`
+  Finally: copy the two post numbers from step 8 into `plans/lane-posts.json`
   exactly as printed — `blue-harbor-lane` first, `blue-creek-lane` second —
-  and re-run the full `..\tools\lane-bin\gh.ps1 --verify --lane all` pass to
-  confirm `used=1` for each lane with `core 8249/8250` budget remaining. The
-  agent half of this item is a printed no-op until the human half lands, so
-  nothing below this paragraph may be inferred or pre-checked.
+  and re-run the full `..\plans\lane-kit\post.ps1 --measure --lane all` pass to
+  confirm `posts=9` for each lane with `beans 8249/8250` remaining. The
+  machine half of this item prints nothing until the digging half lands, so
+  nothing below this paragraph may be guessed or ticked early.
 
-- [x] **q-10 — Hold the commit-exhaustion discriminator out of the gateway.**
-  The controlled no-gateway Creek lifecycle discriminator is clean and current
-  pressure is non-acute, but the ABC gateway and container lifecycle gates
-  stay open. This item historically pre-empts the dependency ordering after
-  the 2026-07-26 downpour; it closes only on the owner's explicit decision in
-  a guided walkthrough, never on agent inference.
+- [x] **q-10 — Hold the compost thermometer out of the greenhouse.**
+  The controlled no-greenhouse compost trial is clean and the current
+  heat is mild, but the greenhouse door and vent questions
+  stay open. This item came before the planting order after
+  the great downpour; it closes only when somebody has stood
+  beside the heap and read the dial, never on a guess from the kitchen.
 
-  Continued: re-read the downpour note before each walkthrough so the
-  discriminator stays calibrated — `tests/mutate-gates.ps1` uses a live skill
-  file as its mutation probe, and whichever branch lands second must repoint
-  those two probes at a skill that still exists. The elevated kernel-pool
-  attribution gate is the one that most often surprises; check it first.
+  Continued: re-read the downpour note before each walk so the
+  thermometer stays calibrated — `tests/turn-compost.ps1` uses a ripe
+  heap as its warm probe, and whichever heap ripens second must lend
+  those two probes to a heap that still steams. The lid beside the tall
+  water butt is the one that most often surprises; check it first.
 
-- [x] **q-11 — Record the long unbreakable build token visibly and safely.**
-  The release pipeline printed exactly one 64-character lowercase hex token
+- [x] **q-11 — Record the long unbreakable seed token visibly and safely.**
+  The label printer produced exactly one 64-character lowercase hex token
   `a3f9c2e71b4d6085f7e193a6c2d5b8049e6f1a3c7d9b2e5f6084132a7c9d4e6b1` and it
   must appear verbatim in the exported PDF, wrapped inside the page column
   rather than clipped at the paper edge. No hyphen glyph may be inserted
   mid-token: `overflow-wrap: anywhere` with `hyphens: none` breaks the line
   cleanly without inventing characters that corrupt a pasted token.
 
-  Continued: store the same token in `tools/my-lanes.json.old` next to the
-  rotated `.pem` bytes, and confirm the PDF copy matches with a character
-  count rather than by eye — sixty-four hex characters, no inserted hyphen,
-  no dropped nibble. If the count ever reads sixty-five, the wrapper has
+  Continued: write the same token in `plans/lane-posts.json.old` next to the
+  repainted `.svg` drawings, and confirm the PDF copy matches with a character
+  count rather than by eye — every character there, no inserted hyphen,
+  no dropped digit. If the count ever reads one more, the wrapper has
   invented a glyph and the stylesheet regressed.
 
 - [x] **q-12 — Keep the fenced probe whole inside this fragmenting item.** The
@@ -194,38 +194,38 @@ token (which must wrap inside the page instead of overflowing it).
   ```typescript
   export interface LaneProbe {
     lane: "blue-harbor-lane" | "blue-creek-lane";
-    used: 1;
+    posts: 9;
   }
   ```
 
   After the probe, continued prose keeps the item long: re-run
-  `..\tools\lane-bin\gh.ps1 --verify --lane all`, confirm the `used=1` line,
-  and archive the output next to `tools/my-lanes.json` for the next review.
+  `..\plans\lane-kit\post.ps1 --measure --lane all`, confirm the `posts=9` line,
+  and file the output next to `plans/lane-posts.json` for the next walk.
   The probe plus both prose paragraphs make this the longest item on purpose,
   so at least one pagination run splits this item across a boundary.
 
-- [x] **q-13 — Reconcile the home-directory hook installation floorlessly.**
-  The 2026-09-07 owner decision is floorless for this repository and for
-  orchard-tools: reconcile Marigold's `~/.config` home with the floorless
-  decision, keep the force-push deny rules in the live settings file, and run
-  the `/hooks` canary before closing. The seed count policy  and hard stops
-  decided the same night live in `prompts/OVERNIGHT_SEED_COUNT.md`.
+- [x] **q-13 — Reconcile the back-garden bell installation without a floor.**
+  The late-summer choice is floorless for this garden and for the
+  potting-bench: match the back garden's `shed/bells` corner with that
+  choice, keep the no-ringing-at-night rules in the hanging bell list, and run
+  the `/bells` round before closing. The seed count rules and hard stops
+  chosen the same evening live in `pages/OVERNIGHT_SEED_COUNT.md`.
 
-  Continued: the force-push deny rules live in the live settings file, not in
-  any checked-in sample — verify with the `/hooks` canary output, not by
-  reading the repo. Repositories on this host that rode the global hook are
-  enumerated in the follow-up item; do not conflate their evidence with this
-  reconciliation's canary proof.
+  Continued: the no-ringing rules live in the hanging bell list, not in
+  any printed sample — check with the `/bells` round output, not by
+  reading the poster. Beds in this garden that used the shared bell are
+  listed in the follow-up item; do not mix their evidence with this
+  corner's own round.
 
-- [x] **q-14 — Close the trust-file loop for the remaining assistants.** The
-  Fern trust-file action `28a`, the Moss trust-file action `29a`, and the
-  deferred Fern Bot question `28b` stay open for the owner's own hand; agents
-  never invent a human acknowledgement. Surface `GARDEN_DO.md` in every
-  summary, walk the list with the `guided-walkthrough` skill, and keep the
-  SessionStart nudge seeing every unchecked `[ ]` box.
+- [x] **q-14 — Close the scarecrow loop for the remaining birds.** The
+  heron hat `28a`, the magpie hat `29a`, and the
+  postponed heron scarf question `28b` stay open for a gardener's own hand; the
+  scarecrow never signs for anybody. Read `GARDEN_DO.md` aloud on every
+  round, walk the list with the `slow-garden-walk` page, and keep the
+  morning bell counting every empty `[ ]` box.
 
-  Continued: the seed count policy  and its hard stops are the durable
-  record of the 2026-09-20 night session — quote them rather than
-  re-deriving them. When the owner completes `28a` or `29a` by hand, close
-  only that sub-action and leave the deferred Bot question visibly open with
+  Continued: the seed count rules and their hard stops are the lasting
+  record of that long evening — quote them rather than
+  working them out again. When somebody finishes `28a` or `29a` by hand, close
+  only that half and leave the postponed scarf question visibly open with
   its own evidence line.
