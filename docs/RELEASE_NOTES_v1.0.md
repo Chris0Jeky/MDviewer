@@ -1,48 +1,84 @@
 # MDviewer 1.0 for Windows
 
-> **Draft, not published.** No tag or GitHub release exists for 1.0. What still blocks it:
-> [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md). Remove this box when publishing.
+> **Draft, not published yet.** What is still open: [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md).
 
-MDviewer opens Markdown as a clean page, lets you edit it, and turns it into a PDF that does not cut
-code, tables or pictures in half when they fit on a page. Your documents stay on your PC.
+MDviewer opens Markdown files, the plain text files that end in `.md`, as clean, readable pages. You can
+edit them beside the page and turn them into a PDF. It is free, it works without the internet, and your
+documents stay on your PC.
 
-## What it does
+## What it does well
 
-- **Save writes your file.** `Ctrl+S` saves into the file you opened, `Ctrl+Shift+S` into a new one.
-  If another program changed the file in the meantime, nothing is overwritten and your text stays
-  open.
-- **Edit beside the page.** `Ctrl+E` shows the source next to the document.
-- **Unsaved text survives a crash (new in 1.0).** MDviewer keeps copies of unsaved Markdown on this PC and offers
-  them back at the next start. This is on by default; turn it off under **More**. It is a safety
-  net, so keep saving. Changes to a PDF are not covered.
-- **Tabs, a library and your last session.** Recent files, pinned files and project folders are one
-  click away, and the files you had open come back. Opening a file twice shows its tab.
-- **One search for all your notes.** The Documents panel (`Ctrl+Shift+F`) lists the Markdown in your
-  project folders, newest first, and searches the first 2 MB of each file. It is off until you turn it on.
-- **More kinds of files.** JSON, YAML, TOML, CSV, logs, notebooks, source code and more open as
-  readable pages.
-- **PDFs too.** Read and search them, move, turn, delete, add or take out pages, then save a copy.
-- **Boxes you can tick.** A click on a task box is written to the file, and you can undo it.
+- **PDFs that do not cut things in half.** A code block, picture, table or note box that fits on a page
+  stays whole. One that is taller than a page is shrunk a little or split cleanly.
+- **Reading.** Code in colour, equations, diagrams, footnotes, a list of headings, and light, dark and
+  sepia colours.
+- **Editing.** `Ctrl+E` shows the text beside the page. `Ctrl+S` saves into the file you opened. If another
+  program changed that file in the meantime, nothing is overwritten and your text stays open.
+- **Finding a note.** Pin the folders you keep notes in, and the Documents panel (`Ctrl+Shift+F`) lists
+  every Markdown file in them, newest first, and searches their words. It is off until you turn it on.
+- **Surviving a crash.** Copies of unsaved Markdown are kept on this PC and offered back at the next start.
+  They are a safety net, so keep saving. Changes to a PDF are not covered.
+- **Other files.** JSON, YAML, CSV, logs, notebooks and source code open as readable pages. PDFs can be
+  read and searched, and you can move, turn, delete or add pages and save a copy.
+
+## What it does not do
+
+- It does not update itself. For a new version you download the new installer.
+- It has no account, no sync and no sharing.
+- It does not open Word files, and it cannot change the text inside a PDF.
+- You edit the Markdown text itself, not the finished page.
+- Search looks for words, in the first 2 MB of each file. It does not know that two different words mean
+  the same thing.
+- **Download PDF** saves each page as a picture, so its text cannot be selected. **Print / Save as PDF**
+  gives a PDF with selectable text.
+- There is no app for Mac, Linux or phones. The [web version](https://mdviewer-c9r.pages.dev/) runs in a
+  browser and does part of this. The website sends a few usage counts, never your documents.
 
 ## Install
 
-Run `MDviewer_1.0.0_x64-setup.exe` (8 MB). It installs for your account only and goes over an older
-version. **Windows may warn about an unknown publisher**, because 1.0 is not signed: choose
-**More info**, then **Run anyway**. The app does not update itself. If Microsoft WebView2 is missing,
-the installer downloads it.
+You need a 64-bit PC with Windows. It was checked on Windows 11 only.
+
+1. Download `MDviewer_1.0.0_x64-setup.exe` below (8 MB).
+2. Check the file, as described in the next section.
+3. Run it. **Windows will probably warn you** that the publisher is unknown, because the installer is not
+   signed. Choose **More info**, then **Run anyway**.
+
+It installs for your Windows account only and replaces an older version. MDviewer is shown through
+Microsoft WebView2, which comes with Windows 11. If it is missing, the installer downloads it from Microsoft.
+
+## Check that you have the right file
+
+A signature would tell you that nobody changed the installer. Because there is none, compare its
+fingerprint, the SHA-256. Open PowerShell and run:
+
+```powershell
+Get-FileHash "$HOME\Downloads\MDviewer_1.0.0_x64-setup.exe"
+```
+
+The long value must be the same as this one. Capital letters do not matter. If it differs, delete the file.
+
+```text
+SHA256-OF-THE-INSTALLER
+```
 
 ## Your data
 
-The Windows app sends nothing. It keeps a list of file paths and times, the unsaved text described
-above, and, if you turn the Documents panel on, a word index of those folders. The index holds no
-copy of a document, but much of the text could be pieced back together from it. Turning the panel or
-the copies off deletes them. Uninstalling leaves your documents alone and asks what to do with copies
-of unsaved text if there are any. The list of recent files stays unless you tick **Delete the application data**.
+MDviewer sends nothing. WebView2 is part of Windows and follows your Windows privacy settings.
 
-## Good to know
+On this PC the app keeps your settings, a list of the files you opened, copies of unsaved text, and, if you
+turn on the Documents panel, an index of the words in your folders. That index holds no copy of a document,
+but much of the text could be pieced back together from it. Anyone who can read the files of your Windows account can
+read the copies and the index. **Turn off** in the Documents panel deletes the index; **Keep recovery copies of
+unsaved edits** under **More** deletes the copies when you switch it off. Uninstalling leaves your documents
+alone. It asks what to do with copies of unsaved text, and the list of recent files stays unless you tick
+**Delete the application data**.
 
-- **Download PDF** makes a picture of each page, so its text cannot be selected. For selectable text
-  use **Print / Save as PDF**.
-- PDF editing is about whole pages, not the text on them.
+## Known faults
 
-All changes: [`CHANGELOG.md`](../CHANGELOG.md). Licence: GPL-3.0-only.
+- A page filled almost completely by footnotes can be refused. The app then says so and makes no PDF
+  ([#494](https://github.com/Chris0Jeky/MDviewer/issues/494)).
+- How it sounds with a screen reader, and printing on a real printer, were not tried.
+
+Something wrong? [Tell us](https://github.com/Chris0Jeky/MDviewer/issues). All changes:
+[`CHANGELOG.md`](https://github.com/Chris0Jeky/MDviewer/blob/v1.0.0/CHANGELOG.md). Licence: GPL-3.0-only; the source
+code of this version is attached below.

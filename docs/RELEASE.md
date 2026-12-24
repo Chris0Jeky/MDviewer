@@ -5,7 +5,9 @@ proof goes stale. The step-by-step build list is the maintained template
 [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). Every push to `main` starts a deploy of the web app
 (owner decision 2026-12-20), subject to the `production` reviewer while one is set and to the
 freshness check that uploads only `main`'s head (`docs/DEPLOYMENT.md`). No agent tags, publishes a GitHub
-release or dispatches a deploy by hand.
+release or dispatches a deploy by hand. One exception, for version 1.0.0 only: on 24 December 2026 the owner chose
+"New installer, then publish" (inbox item `mdviewer-release-after-speed-20261223`), so an agent tags and publishes
+v1.0.0 once every check on that exact installer has passed. Later versions need their own answer.
 
 This workflow was written from the 1.0 preparation
 ([#416](https://github.com/Chris0Jeky/MDviewer/pull/416)). What went wrong there, and the fix here:

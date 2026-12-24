@@ -9,7 +9,7 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 ## [1.0.0] — unreleased
 
-Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `1c555ee`.
+Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `e78f5a6`.
 Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
 
 ### Page-safe PDFs (the core)
@@ -109,7 +109,7 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   Edited and deleted documents leave the index promptly, the newest copy of a document in several
   clones is the one listed, the list rechecks while it stays open, and an unpinned folder drops
   out at once [#420]. The first index of a large folder no longer crawls on a busy PC, and its progress
-  stays in view [#471, #476].
+  stays in view [#471, #476]. The first documents show within seconds, also in very large folders [#493].
 - **Read PDFs** in their own tab: pages drawn on demand, text selection, Find, outline,
   thumbnails, zoom and password prompts. PDF scripts and launch actions never run [#322, #344, #392].
 - **PDF pages**: reorder, rotate, delete, duplicate, insert blank pages, images or pages from other
@@ -118,7 +118,7 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 - Start-up paints in the theme colour, the native window follows the screen theme, and switching
   back to a tab takes about 50 ms [#294, #297, #391].
 - Writing space is larger by default, and editor controls appear only once the workspace is ready
-  [#187, #192]. PDF progress and save outcomes stay visible in every layout [#180, #210].
+  [#187, #192]; the bars above the page take less height [#492]. PDF progress and save outcomes stay visible in every layout [#180, #210].
 - Reader write-backs keep the view still; Undo is on `Ctrl+Z`, and focus returns when its notice
   closes [#345, #388].
 
