@@ -524,6 +524,9 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // Patching keeps the loaded images (readerImages); a full render releases them.
       if (patching) outline.replaceChildren();
       else releaseImages();
+      // From here the page shows this text, not the last completed render's. Until this render
+      // completes too, nothing may keep the page under the older text (keepRendered).
+      renderedState = null;
       // Through the patcher even on a full render (into the emptied reader), so every block gets
       // its reuse key and the first keystroke in Edit replaces only the block it changed.
       patchDocument(content, from);
