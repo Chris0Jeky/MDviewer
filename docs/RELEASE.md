@@ -17,8 +17,8 @@ after all of these hold for one installer, named by its SHA-256:
    save, close, start again, and an uninstall that leaves every document as it was just before it.
 3. The notes, the installer and the files of the repository were searched for private data and hold none.
 
-What could not be checked is only what [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md) lists as "not a reason to
-wait". One failed or missing check means: repair, build again, start again. The permission ends when 1.0.0 is
+What could not be checked is only what [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md) lists under "Still open
+after the release". One failed or missing check means: repair, build again, start again. The permission ends when 1.0.0 is
 published. It covers no other version, no replaced file and no second try after a publication.
 **Used and over:** published on 24 December 2026 ([record](RELEASE_BLOCKERS_v1.0.md)).
 
