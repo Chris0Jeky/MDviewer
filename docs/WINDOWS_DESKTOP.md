@@ -1,6 +1,6 @@
 # MDviewer for Windows
 
-The experimental Windows app opens Markdown directly in a continuous reading view. JSON,
+The Windows app opens Markdown directly in a continuous reading view. JSON,
 JSON Lines, YAML, TOML, CSV/TSV, plain text, HTML, source code, diffs, XML, `.srt`/`.vtt`
 subtitles, `.ipynb` notebooks and `.env`/`.ini`/`.properties`/`.conf` config files open as a readable view of their data; Edit shows their raw text and Save writes it
 unchanged ([Readable data](design/READABLE_DATA.md)).
@@ -14,7 +14,9 @@ The [qualified editor follow-up](design/2026-11-05-editor-followup-checkpoint.md
 [Windows acceptance issue #169](https://github.com/Chris0Jeky/MDviewer/issues/169) identify
 the exact installer, portable executable, source revision and checksums to exercise.
 
-Open the [Windows Desktop workflow](https://github.com/Chris0Jeky/MDviewer/actions/workflows/desktop.yml)
+The released version is on the [release page](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0), with its SHA-256 and what it does not do.
+
+For a newer, unreleased build open the [Windows Desktop workflow](https://github.com/Chris0Jeky/MDviewer/actions/workflows/desktop.yml)
 and select a successful run for the commit you want to try. Download the
 `mdviewer-windows-x64` artifact and extract it. GitHub may require you to sign in to
 download Actions artifacts.
@@ -27,9 +29,9 @@ download Actions artifacts.
   notice files. Run the executable or pass it a Markdown filename. The portable
   app needs WebView2 already installed.
 
-These CI builds are unsigned previews. Windows may display an unknown-publisher
-prompt. There is no automatic updater; use a newer successful workflow artifact to
-update. Download/build size is not a promise about memory use.
+The release and these CI builds are unsigned. Windows may display an unknown-publisher
+prompt. There is no automatic updater; install a newer release or build
+over the old one to update. Download/build size is not a promise about memory use.
 
 ## Read and edit
 

@@ -12,7 +12,12 @@
 > **2026-12-22:** the owner chose copies in the browser for the website (`mdviewer-web-recovery-20261222`, option b):
 > live since #467 (`e2bba7e`), on by default, 7 days ([contract](docs/design/WEB_RECOVERY.md)). Its QA charter is "#197 — Unsaved text in the browser".
 
-> **CURRENT CHECKPOINT - 2026-12-23 (measured on the owner's folders).** **Main** `0ddd837` (merge of #492) plus the pull
+> **CURRENT CHECKPOINT - 2026-12-24 (1.0 is public).** [v1.0.0](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) is tagged at `f32cedf` ([record](docs/RELEASE_BLOCKERS_v1.0.md)).
+> **Resume in this order.** (1) Search by meaning as an extra, off by default (owner, 24 December), starting with Google's licence terms.
+> (2) #498: a long table does not repeat its header. (3) #494. (4) The rest of the list below. A new release needs a new
+> answer of the owner. **Open owner item: AI-14.**
+
+> **PREVIOUS CHECKPOINT - 2026-12-23 (measured on the owner's folders).** **Main** `0ddd837` (merge of #492) plus the pull
 > request that adds this. **Merged since the checkpoint below:** #493, the first list within seconds on large folders, and #492, the
 > bars above the page take 152 px instead of 244 at 1280x800; both live. **Measured:** the owner's 33,300 files and a second model
 > for search by meaning ([DOCUMENT_INDEX.md](docs/design/DOCUMENT_INDEX.md)). The checked 1.0 build `1c555ee` has neither change.

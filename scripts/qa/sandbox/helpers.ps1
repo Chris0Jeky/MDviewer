@@ -24,5 +24,6 @@ switch($Do){
  'uia'   { Add-Type -A UIAutomationClient,UIAutomationTypes; $p=Get-Process mdviewer | ? MainWindowHandle -ne 0 | select -First 1; $root=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $all=$root.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition); foreach($e in $all){ $c=$e.Current; "{0}`t{1}`t{2}`t{3}" -f $c.ControlType.ProgrammaticName.Replace('ControlType.',''),$c.Name,$c.IsKeyboardFocusable,$c.LocalizedControlType } }
  'focus' { Add-Type -A UIAutomationClient,UIAutomationTypes; $c=[Windows.Automation.AutomationElement]::FocusedElement.Current; "{0}`t{1}" -f $c.ControlType.ProgrammaticName.Replace('ControlType.',''),$c.Name }
  'env'   { $k='HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'; @{windows=(Get-CimInstance Win32_OperatingSystem).Caption+' '+(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild+'.'+(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR; webview2=(Get-ItemProperty $k).pv; printers=@(Get-Printer|% Name)}|ConvertTo-Json -Compress }
+ 'webviews' { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ? CommandLine -like '*dev.chris0jeky.mdviewer*').Count }
  'ver'   { $v=(Get-Item $A).VersionInfo; "$($v.FileVersion) / $($v.ProductVersion)" }
 }
