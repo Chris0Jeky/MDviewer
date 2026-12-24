@@ -119,6 +119,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
 
         /** Stamp a stable 1-based page number on each laid-out page. */
         afterPageLayout(pageElement: unknown): void {
+          this.headers = []; // settled: a later resize of any page must not touch them
           const el = pageElement as HTMLElement | null | undefined;
           if (!el || typeof el.setAttribute !== "function") return;
           pageCounter += 1;

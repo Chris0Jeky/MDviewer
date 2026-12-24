@@ -73,6 +73,26 @@ describe("repeatTableHeaders (#498)", () => {
     expect(headers(page)).toHaveLength(1);
   });
 
+  it("adds nothing when the page begins in a caption, before the header", () => {
+    const source = html(
+      '<table data-ref="t"><caption data-ref="cap">A long caption</caption><thead><tr><th>Head</th></tr></thead><tbody></tbody></table>',
+    );
+    const page = html('<table data-ref="t" data-split-from="t"><caption data-ref="cap" data-split-from="cap">caption</caption></table>');
+    expect(repeatTableHeaders(page.querySelector("caption")!.firstChild!, source.querySelector("caption")!.firstChild!)).toEqual([]);
+    expect(headers(page)).toEqual([]);
+  });
+
+  it("keeps the ids inside a drawing, which its own styles address", () => {
+    const source = html(
+      '<table data-ref="t"><thead><tr><th id="h">Head<svg id="mmd-1" data-ref="s"><style>#mmd-1 path{fill:red}</style><path id="p"/></svg></th></tr></thead>' +
+        '<tbody><tr data-ref="r2"><td>two</td></tr></tbody></table>',
+    );
+    const page = html(CONTINUED);
+    const [copy] = repeatTableHeaders(page.querySelector("tr")!, source.querySelector('[data-ref="r2"]')!);
+    expect(Array.from(copy!.querySelectorAll("[id]"), (el) => el.id)).toEqual(["mmd-1", "p"]);
+    expect(copy!.querySelector("[data-ref]")).toBeNull();
+  });
+
   it("adds nothing for a table without a header, or with an empty one", () => {
     for (const thead of ["", "<thead><tr><th></th></tr></thead>"]) {
       const source = html(`<table data-ref="t">${thead}<tbody><tr data-ref="r2"><td>two</td></tr></tbody></table>`);
@@ -139,6 +159,18 @@ describe("dropCrowdingHeaders (#498)", () => {
     const { page, copies } = laidOut(251);
     expect(dropCrowdingHeaders(copies, undefined, page, PAGE, { findOverflow: () => undefined })).toBeNull();
     expect(headers(page)).toEqual([]);
+  });
+
+  it("leaves the header alone when Paged.js re-checks a page after layout", () => {
+    // page.js checkOverflowAfterResize passes the page's start token where the bounds belong.
+    const token = { node: null, offset: 0 } as unknown as DOMRect;
+    const { page, copies } = laidOut(40);
+    const layout = { findOverflow: vi.fn() };
+    expect(dropCrowdingHeaders(copies, undefined, page, token, layout)).toBeUndefined();
+    // Another page grew than the one that holds the header.
+    expect(dropCrowdingHeaders(copies, from(page.querySelector("#r1")!), html(""), PAGE, layout)).toBeUndefined();
+    expect(headers(page)).toHaveLength(1);
+    expect(layout.findOverflow).not.toHaveBeenCalled();
   });
 
   it("does nothing on a page without a repeated header", () => {

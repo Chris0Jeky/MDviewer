@@ -42,12 +42,19 @@ export function repeatTableHeaders(rendered: Node, source: Node): HTMLElement[] 
     if (!table.hasAttribute("data-split-from") || ownHeader(table)) continue;
     const original = originals[index];
     const header = original && ownHeader(original);
-    if (!header || header.contains(source) || !header.textContent?.trim()) continue;
+    if (!header || !header.textContent?.trim()) continue;
+    // A page that begins in the header itself, or in a caption before it, still gets the original.
+    const position = header.compareDocumentPosition(source);
+    if (!(position & Node.DOCUMENT_POSITION_FOLLOWING) || position & Node.DOCUMENT_POSITION_CONTAINED_BY) continue;
     const copy = header.cloneNode(true) as HTMLElement;
     // A note belongs to the page that cites it first; its number stays in the copy as a link.
     copy.querySelectorAll("[data-note]").forEach((note) => note.remove());
     for (const el of [copy, ...copy.querySelectorAll("*")]) {
-      for (const name of el.getAttributeNames()) if (IDENTITY_ATTR.test(name)) el.removeAttribute(name);
+      // A drawing's own style rules, markers and gradients address its ids, so those stay.
+      const drawn = el.closest("svg") !== null;
+      for (const name of el.getAttributeNames()) {
+        if (IDENTITY_ATTR.test(name) && !(drawn && name === "id")) el.removeAttribute(name);
+      }
     }
     copy.setAttribute(REPEATED_HEADER_ATTR, "");
     table.prepend(copy);
@@ -68,7 +75,9 @@ export function dropCrowdingHeaders(
   bounds: DOMRect,
   layout: OverflowFinder,
 ): Range | null | undefined {
-  if (headers.length === 0) return undefined;
+  // After layout, Paged.js also checks a page whose content grew (an opened <details>), and
+  // passes a break token where the bounds belong. Neither is about the page being laid out.
+  if (headers.length === 0 || !(bounds.height > 0) || !headers.every((header) => rendered.contains(header))) return undefined;
   const height = headers.reduce((sum, header) => sum + header.getBoundingClientRect().height, 0);
   if (height <= bounds.height * MAX_PAGE_SHARE && !(overflow && nothingBefore(overflow, headers[0]!))) return undefined;
   for (const header of headers.splice(0)) header.remove();

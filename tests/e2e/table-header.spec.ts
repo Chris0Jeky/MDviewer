@@ -119,6 +119,7 @@ test.describe("a split table repeats its header (#498)", () => {
     const row = lines * size.line + size.frame;
     expect(row + size.header, "the row and the header together do not fit a page").toBeGreaterThan(size.page);
 
+    await page.goto("/"); // a fresh page, or the first document's pages are read before the second replaces them
     const pages = await paginateTable(page, htmlTable("Name", [tallRow("first", 3), tallRow("tall", lines), tallRow("last", 3)]));
     expect(pages.flatMap((one) => one.rows)).toEqual(["first", "tall", "last"]);
     const tall = pages.find((one) => one.rows.includes("tall"))!;
