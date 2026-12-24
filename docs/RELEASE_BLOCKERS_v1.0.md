@@ -1,6 +1,11 @@
 # What blocks MDviewer 1.0
 
-Checked 2026-12-23. The build checked is the one GitHub made from
+The owner decided on 24 December 2026: make a new installer with the fast first list, check it, then publish it as
+v1.0.0, unsigned. An agent does this for 1.0.0 only ([`RELEASE.md`](RELEASE.md)). If the
+[release page](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) exists, everything under "Blocks the release"
+is closed. Before it exists, the last two rows there must be closed first.
+
+The last build checked in full before that decision, on 2026-12-23, is the one GitHub made from
 [`1c555ee`](https://github.com/Chris0Jeky/MDviewer/commit/1c555eedc84becb82831b55d273f38bbe8915842):
 [Windows Desktop run 51307814395](https://github.com/Chris0Jeky/MDviewer/actions/runs/51307814395), download
 `mdviewer-windows-x64`, kept until 22 January 2027.
@@ -13,9 +18,9 @@ SHA-256 of the installer `MDviewer_1.0.0_x64-setup.exe`:
 
 | What | Proof it is open | Who, and what closes it |
 | --- | --- | --- |
-| Nothing is published | `gh api repos/Chris0Jeky/MDviewer/tags` and `.../releases` both return an empty list | The owner: tag `v1.0.0`, then create the release with the checked installer, the portable ZIP if it was checked too, and the hashes ([steps](RELEASE_CHECKLIST.md#5-release-owner-only); inbox item `mdviewer-release-after-speed-20261223`) |
-| The final installer must be the one that was checked | Every merge to `main` makes a new build, and a check counts only for the commit it names ([`RELEASE.md`](RELEASE.md)) | Publish only files that passed the [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte: their SHA-256 matches the one in the check's record, and the tag is the commit they were built from. Any other build, also a second one of the same commit, is checked first. The installer above passed, but has the slow first list below. The portable folder of the download was never run: check it and record its SHA-256 first, or publish without the ZIP |
-| The first list takes minutes in the checked build | On the owner's 33,300 Markdown files the search engine has no document to list for the first 312 to 356 s ([numbers](design/DOCUMENT_INDEX.md), measured without the window). Fixed in [#493](https://github.com/Chris0Jeky/MDviewer/pull/493), which is not in `1c555ee` | The owner chooses in the same inbox item. A build with the fix needs the Sandbox check first |
+| Nothing is published | `gh api repos/Chris0Jeky/MDviewer/tags` and `.../releases` both return an empty list | An agent, on the owner's answer of 24 December: tag `v1.0.0`, then create the release with the checked installer and its hash, without the portable ZIP ([steps](RELEASE_CHECKLIST.md#5-release-owner-only); inbox item `mdviewer-release-after-speed-20261223`) |
+| The final installer must be the one that was checked | Every merge to `main` makes a new build, and a check counts only for the commit it names ([`RELEASE.md`](RELEASE.md)) | Publish only files that passed the [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte: their SHA-256 matches the one in the check's record, and the tag is the commit they were built from. Any other build, also a second one of the same commit, is checked first. The installer above passed, but has the slow first list below, so it is not the one to publish |
+| The first list takes minutes in the checked build | On the owner's 33,300 Markdown files the search engine has no document to list for the first 312 to 356 s ([numbers](design/DOCUMENT_INDEX.md), measured without the window). Fixed in [#493](https://github.com/Chris0Jeky/MDviewer/pull/493), which is not in `1c555ee` | Decided: a new build with the fix. It needs the whole Sandbox check first |
 
 Nothing else found blocks it.
 

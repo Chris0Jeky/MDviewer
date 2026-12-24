@@ -7,16 +7,16 @@ agent-tooling changes are summarised at the end, not listed one by one.
 The web app and the Windows app share one version from 1.0.0 on. Before that, the web app's
 `package.json` said 0.1.0 and the Windows app's manifests said 0.2.0; no version was tagged.
 
-## [1.0.0] — unreleased
+## [1.0.0] — 2026-12-24
 
-Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `1c555ee`.
+Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `e78f5a6`.
 Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
 
 ### Page-safe PDFs (the core)
 
 - Markdown becomes a paginated A4 or US Letter preview. Code blocks, figures, tables and callouts
-  stay on one page when they fit. A block taller than a page degrades on purpose: tables repeat
-  their header, then a slight shrink-to-fit (at most 1.15× a page), then a clean split.
+  stay on one page when they fit. A block taller than a page degrades on purpose: a slight
+  shrink-to-fit (at most 1.15× a page), then a clean split. A split table does not repeat its header yet [#498].
 - Two exports from the same pages: **Print / Save as PDF** (vector, selectable text) and
   **Download PDF** (raster fallback). The PDF is always dark-on-white, whatever the screen theme.
 - Long list items and checklists break like paragraphs instead of leaving half-empty pages; inline
@@ -109,7 +109,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
   Edited and deleted documents leave the index promptly, the newest copy of a document in several
   clones is the one listed, the list rechecks while it stays open, and an unpinned folder drops
   out at once [#420]. The first index of a large folder no longer crawls on a busy PC, and its progress
-  stays in view [#471, #476].
+  stays in view [#471, #476]. In a large library the first documents show
+  before the rest is read: after 3.6 seconds instead of minutes with 25,739 real files [#493].
 - **Read PDFs** in their own tab: pages drawn on demand, text selection, Find, outline,
   thumbnails, zoom and password prompts. PDF scripts and launch actions never run [#322, #344, #392].
 - **PDF pages**: reorder, rotate, delete, duplicate, insert blank pages, images or pages from other
@@ -118,7 +119,7 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 - Start-up paints in the theme colour, the native window follows the screen theme, and switching
   back to a tab takes about 50 ms [#294, #297, #391].
 - Writing space is larger by default, and editor controls appear only once the workspace is ready
-  [#187, #192]. PDF progress and save outcomes stay visible in every layout [#180, #210].
+  [#187, #192]; the bars above the page take less height [#492]. PDF progress and save outcomes stay visible in every layout [#180, #210].
 - Reader write-backs keep the view still; Undo is on `Ctrl+Z`, and focus returns when its notice
   closes [#345, #388].
 

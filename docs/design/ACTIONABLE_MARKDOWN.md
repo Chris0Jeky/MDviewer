@@ -4,7 +4,7 @@ Status: **specification drafted 2026-11-11. A1 to A4 are merged; A5 (the embedda
 element, #300) is implemented and in review.** Added to the
 companion push by the owner on 11 November 2026 (asked "Add actionable Markdown (clickable
 checkboxes, marks, fields, chips) to this push?", answered "Yes, add it"). MDviewer owns this
-contract. It answers the Lumenfold coordinator's v0 proposal (owner request, 11 November 2026) and
+contract. It answers a sibling project's v0 proposal (owner request, 11 November 2026) and
 supersedes it. Tools that generate documents build to this file and to the fixtures it names.
 
 ## The idea

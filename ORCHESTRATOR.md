@@ -521,7 +521,7 @@
 > production identity and AI-6/7/8/9 acceptance gates remain as recorded below.
 
 > **LOCAL CHECKPOINT — 2026-10-15 (issue #131, uncommitted):**
-> Worktree `C:/Users/jekyt/source/mdv-131`, branch `fix/late-file-read-focus-131`,
+> Worktree `mdv-131`, branch `fix/late-file-read-focus-131`,
 > base HEAD `2822ad0428135ce23c049b5b569ff5f50f399bd2`. No commit, push or deployment.
 > File/paste requests now carry a monotonic focus generation; newer requests,
 > active-document changes and edits invalidate older selection rights. Stale reads
@@ -1001,7 +1001,7 @@ one of those issues or its existing AI gate.
 - **C13 (2026-07-24) — POLICY PROMOTION:** Added the standing small-commit, autonomous draft-PR,
   aged-review, exact-head-CI, zero-comment-debt, merge-commit-only policy to repo `AGENTS.md`, the
   live global Codex mirror, and the live Claude canonical file. Canonical config publication is draft
-  `claude-config` PR #5. MDviewer `main` is currently unprotected, so mechanical enforcement remains
+  a pull request in the owner's configuration repository. MDviewer `main` is currently unprotected, so mechanical enforcement remains
   human-owned AI-5 rather than an implied repository-settings mutation.
 - **C14 (2026-07-24) — SOLO-OWNER PROTECTION + PDF REVIEW:** Applied relaxed `main` protection:
   PR required, required conversation resolution, exact Node 20/22 and production Chromium checks,

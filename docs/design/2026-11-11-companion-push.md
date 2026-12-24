@@ -247,7 +247,7 @@ Until S0 merges, the Experience lane touches `src/desktop/main.ts` only for wire
 
 Rules for both lanes: estate laws govern (T2, merge free inside the gate, two review rounds at
 most, three-minute head age, merge commits through `estate_merge.py`, ready-for-review PRs, one
-worktree per slice under a short path such as `C:/Users/jekyt/source/mdv-<slice>`). Sync the spec,
+worktree per slice under a short path such as `<worktrees>/mdv-<slice>`). Sync the spec,
 `AGENT_INDEX.md` and the roadmap in the PR that changes their truth; keep `ORCHESTRATOR.md` entries
 to ten lines. Never deploy (AI-9), never self-clear an `ACTION_ITEMS.md` item. Give Playwright a
 distinct `E2E_PORT` and `DESKTOP_E2E_PORT` per worktree. After each merge, send the coordinator
@@ -263,7 +263,7 @@ five lines: what merged, proof, what is not verified, next slice, any decision n
 | 4 | "Act on every finding regardless of tier" | `CLAUDE.md:107-118`, `AGENTS.md:105` | Adopt estate law 2: fix confirmed CRITICAL and HIGH, track the rest, two rounds. Default taken because the owner asked for the sync | Owner default |
 | 5 | "No Codex review requests (self/Grok only)" | `ORCHESTRATOR.md:421,619,941` | Strike; reviews follow law 2g | Safe sync |
 | 6 | `tier.json` notes describe a browser app only | `.agent-harness/tier.json:16` | Mention the Tauri desktop app; bump `last_reviewed` | Safe sync |
-| 7 | ESTATE row is one stale line under the T1 table | `~/.claude/ESTATE.md:76` | File an issue in claude-config; not this repository | Other repository |
+| 7 | A registry row is one stale line under the T1 table | outside this repository | File an issue there; not this repository | Other repository |
 | 8 | No model-routing pointer | `AGENTS.md` | One line pointing at the estate `model-effort-routing` skill | Safe sync |
 | 9 | Allow rules use `ls*` forms | `settings.json:10-42` | Rewrite to `Bash(ls:*)` style | Safe sync |
 | 10 | Docs claim a `PreToolUse` guard that has not been wired since `0dbd8a2` | `CLAUDE.md:63`, `GIT_WORKFLOW.md:5,11`, `TOOLING_PARITY.md:32`, `mdv-claude-tooling/SKILL.md:25` | Reword to the truth: the script exists and is not wired; the rules are agent-held. Default taken because the estate declared this machine floorless | Owner default |

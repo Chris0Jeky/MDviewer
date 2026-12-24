@@ -30,7 +30,7 @@ The root cause is that most converters render HTML and let the browser (or a hea
 
 **Normal-size code blocks, figures, tables and callouts stay whole when they fit on a page.** Page-safe output remains a defining quality of the editor.
 
-Atomic blocks are kept whole. When a block is genuinely taller than a single page (where keeping it whole is physically impossible), MDviewer degrades gracefully rather than chopping it: table headers repeat on each continued page, block frames stay visually continuous, oversized code/diagrams shrink slightly to fit, and only as a true last resort does a block flow across pages — and even then it reads cleanly. This tiered strategy is specified in detail in the implementation spec and is verified by an end-to-end test that asserts no atomic block's rectangle ever straddles a page boundary.
+Atomic blocks are kept whole. When a block is genuinely taller than a single page (where keeping it whole is physically impossible), MDviewer degrades gracefully rather than chopping it: table headers repeat on each continued page (not built yet, [#498](https://github.com/Chris0Jeky/MDviewer/issues/498)), block frames stay visually continuous, oversized code/diagrams shrink slightly to fit, and only as a true last resort does a block flow across pages — and even then it reads cleanly. This tiered strategy is specified in detail in the implementation spec and is verified by an end-to-end test that asserts no atomic block's rectangle ever straddles a page boundary.
 
 ## Who it is for
 

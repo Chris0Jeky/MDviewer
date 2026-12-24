@@ -1,5 +1,7 @@
 # Windows reader experiment
 
+> The design of the first version, kept as a record. What the app does today: [`WINDOWS_DESKTOP.md`](../WINDOWS_DESKTOP.md).
+
 ## Goal
 
 Open a Markdown file from Explorer as a readable document, with little setup and
@@ -79,7 +81,7 @@ ordinary and large documents, before and after entering the PDF workspace.
 
 Local/remote linked images remain blocked by the existing sanitizer; embedded raster
 images work. There is no watcher, autosave, recents list or shell preview extension.
-File associations, both native export dialogs and startup/memory on Chris's Windows
+File associations, both native export dialogs and startup/memory on the owner's Windows
 machine require acceptance. [Issue #169](https://github.com/Chris0Jeky/MDviewer/issues/169)
 tracks the installation, accessibility, printing, performance and distribution evidence.
 Existing AI-6/7/8/9 remain open and separate.

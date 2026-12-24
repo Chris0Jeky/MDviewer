@@ -181,6 +181,10 @@ nothing was listed until it ended. A first index now shows the newest 200 of wha
 goes on. The other times differ because of the load and because Windows still held the files in
 memory from the runs before, not because of that change.
 
+**Real folders in the whole app.** Measured on 2026-12-23 with the installer built from `e78f5a6`, in Windows Sandbox, on a
+copy of 25,739 real files: the first documents were listed 3.6 s after **Turn on**, and all could be found after 6 minutes.
+Each of 42 searches in between had hits. The longest pause between two drawn frames was 0.34 s.
+
 ## Why full text
 
 Measured on 2026-12-19 on about 26,500 real documents (250 MB), and for quality on a 6,600-document

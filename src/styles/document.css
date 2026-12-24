@@ -320,7 +320,7 @@
   white-space: break-spaces;
   /* Identifiers, paths and flags must wrap WITHOUT hyphenation: the inherited
    * `.doc { hyphens: auto }` otherwise inserts hyphen glyphs mid-token
-   * ("jeky-claude-" / "lane"), which reads as part of the code and can corrupt
+   * ("blue-harbor-" / "lane"), which reads as part of the code and can corrupt
    * a copied command. `overflow-wrap: anywhere` still lets unbreakable tokens
    * wrap (and keeps their min-content width small so narrow cells don't blow
    * out); `box-decoration-break: clone` keeps the chip frame continuous on each
