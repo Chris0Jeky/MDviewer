@@ -856,7 +856,8 @@ function buildOutline(): void {
  * S9: the last fully rendered Markdown document's DOM, kept when another document is shown, so
  * switching back is a swap instead of a full render. Reused only for the same document, name,
  * exact text and settings. Not kept for data documents (their view depends on a budget) or for
- * documents with local images (their blob URLs are released on every full render).
+ * documents with local images (their blob URLs are released on every full render). Nor with code
+ * that never got its colours: another document's late upgrade could fill those blocks (render.ts).
  * ponytail: one entry; a small LRU if switching among three or more large documents matters.
  */
 type RenderedState = { id: string; name: string; text: string; settings: string; warnings: string[] };
@@ -868,7 +869,7 @@ function keepRendered(): void {
   kept = null;
   renderedState = null;
   if (!state || state.id !== renderedReaderId || content.getAttribute("aria-busy") !== "false" || dataLabelOf(state.name)
-    || content.querySelector("img[data-local-src]") || !docs.reader.documents.some(doc => doc.id === state.id)) return;
+    || content.querySelector("img[data-local-src], pre.reader-pending") || !docs.reader.documents.some(doc => doc.id === state.id)) return;
   kept = { ...state, nodes: [...content.childNodes] };
 }
 function reuseRendered(entry: RenderedState & { nodes: Node[] }, doc: { id: string; name: string; text: string }): boolean {

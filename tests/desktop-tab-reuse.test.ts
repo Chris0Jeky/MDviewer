@@ -95,6 +95,25 @@ describe("tab switch reuse", () => {
     await vi.waitFor(() => expect(boundary.render.mock.calls.length).toBeGreaterThan(renders)); // rendered again
   });
 
+  it("does not keep a page whose code never got its colours", async () => {
+    boundary.render.mockImplementation(async (text: string) => {
+      const rendered = document.createElement("div");
+      rendered.innerHTML = `<pre class="reader-pending">${text}</pre>`;
+      return { document: rendered, warnings: ["Code highlighting is unavailable."] };
+    });
+    boundary.open.mockResolvedValueOnce({ documents: [{ name: "a.md", text: "# A", bytes: 3 }, { name: "b.md", text: "# B", bytes: 3 }], errors: [], canceled: false });
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(tabTexts()).toHaveLength(2));
+    tab("a.md").click();
+    await vi.waitFor(() => { expect(shown()).toBe("# A"); expect(ready()).toBe(true); });
+    tab("b.md").click();
+    await vi.waitFor(() => { expect(shown()).toBe("# B"); expect(ready()).toBe(true); });
+    const renders = boundary.render.mock.calls.length;
+    tab("a.md").click();
+    await vi.waitFor(() => { expect(shown()).toBe("# A"); expect(ready()).toBe(true); });
+    expect(boundary.render).toHaveBeenCalledTimes(renders + 1);
+  });
+
   it("does not keep a page that shows an edit undone while it was still being highlighted", async () => {
     boundary.open.mockResolvedValueOnce({ documents: [{ name: "a.md", text: "# A", bytes: 3 }, { name: "b.md", text: "# B", bytes: 3 }], errors: [], canceled: false });
     document.getElementById("reader-open")!.click();

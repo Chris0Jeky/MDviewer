@@ -894,9 +894,11 @@ the web build. Tests: `tests/template.test.ts`,
 Reader performance (S9). Switching to another document keeps the DOM of the one being left
 (`keepRendered`, one entry, recorded from the text and settings the render actually used); switching
 back to it swaps those nodes in (`reuseRendered`) when its id, name, text and settings still match,
-with the same busy-then-ready signal and `mdv:reader-text` mark as a render. Re-rendering the shown
-document never reuses; data documents (budgeted views) and documents with local images (blob URLs
-are released on every full render) are not kept. `upgradeCode` sanitizes every upgraded code block
+with the same busy-then-ready signal and `mdv:reader-text` mark as a render. The record is cleared as
+soon as a render paints new text and set again when it completes, so a page left between the two is
+not kept. Re-rendering the shown document never reuses; data documents (budgeted views), documents
+with local images (blob URLs are released on every full render) and pages with code still waiting for
+its colours are not kept. `upgradeCode` sanitizes every upgraded code block
 in one DOMPurify pass (each block in its own indexed wrapper; one that does not survive intact is
 sanitized alone). `content-visibility` was measured and rejected: estimated block heights break
 near-end position restore. Test: `tests/desktop-tab-reuse.test.ts`.
