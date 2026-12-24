@@ -7,7 +7,8 @@ internet, and your documents stay on your PC.
 ## What it does well
 
 - **PDFs with things in one piece.** A code block, picture, table or note box that fits on a page is never cut
-  by a page break. Longer ones run on to the next page, and tables repeat their header there.
+  by a page break. A picture that is too tall is made smaller. Longer code, tables and note boxes continue on
+  the next page.
 - **Reading.** Code in colour, equations, diagrams, footnotes, a list of headings, and light, dark and
   sepia colours.
 - **Editing.** `Ctrl+E` shows the text beside the page. `Ctrl+S` saves into the file you opened. If another
@@ -67,7 +68,8 @@ signature would.
 
 ## Your data
 
-The Windows app sends no documents, no usage data and no error reports.
+MDviewer for Windows sends no documents, no usage data and no error reports. Its window is drawn by Microsoft
+WebView2. That is a Microsoft program, and what it reports to Microsoft follows your Windows privacy settings.
 
 On this PC it keeps your settings, a list of the files you opened, copies of unsaved text, and, if you turn on
 the Documents panel, an index of the words in your folders. The index holds no copy of a document, but much of
@@ -81,6 +83,8 @@ all of this.
 
 ## Known faults
 
+- A table that runs over several pages shows its column names only on the first one
+  ([#498](https://github.com/Chris0Jeky/MDviewer/issues/498)).
 - A page filled almost completely by footnotes can be refused. The app then says so and makes no PDF
   ([#494](https://github.com/Chris0Jeky/MDviewer/issues/494)).
 - How it sounds with a screen reader, and printing on a real printer, were not tried.

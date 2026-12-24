@@ -13,9 +13,9 @@ after all of these hold for one installer, named by its SHA-256:
 
 1. **CI**, **Windows Desktop** and **Deploy** are green on the commit it was built from. The tag is that commit.
 2. In Windows Sandbox every pass/fail row of [`release-qa.mjs`](../scripts/qa/sandbox/README.md) passes with it, and so does a
-   walk on a large invented library: first start, first documents within seconds, search, open, edit, save,
-   close, start again, uninstall with every document unchanged.
-3. The notes, the installer and the repository were searched for private data.
+   walk on an invented library of 50,000 files: first start, first documents within 10 seconds, search, open, edit,
+   save, close, start again, and an uninstall that leaves every document as it was just before it.
+3. The notes, the installer and the files of the repository were searched for private data and hold none.
 
 What could not be checked is only what [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md) lists as "not a reason to
 wait". One failed or missing check means: repair, build again, start again. The permission ends when 1.0.0 is

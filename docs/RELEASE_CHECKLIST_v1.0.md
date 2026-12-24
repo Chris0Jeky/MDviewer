@@ -83,11 +83,11 @@ Run from the repository root unless a step says `src-tauri`.
 For v1.0.0 an agent does this one time, on the owner's answer of 24 December 2026 ([`RELEASE.md`](RELEASE.md)).
 
 - [ ] Tag the merge commit `v1.0.0` and push the tag.
-- [ ] Create the GitHub release from `docs/RELEASE_NOTES_v1.0.md` (remove the draft banner). Attach
+- [ ] Create the GitHub release from `docs/RELEASE_NOTES_v1.0.md` with the installer's SHA-256 filled in. Attach
       the installer and the SHA-256 list, and the portable ZIP only if that exact ZIP was unpacked, run and
       hashed. Attach only files that passed the [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte.
 - [ ] Web: every merge to `main` deploys the web app (owner decision 2026-12-20). Confirm that its Deploy run went green.
-- [ ] After release: in `CHANGELOG.md`, change `[1.0.0] — unreleased` to the release date; update
+- [ ] After release: update
       the `ACTION_ITEMS.md` snapshot and `ORCHESTRATOR.md`.
 
 ## What was checked on Linux (this PR)

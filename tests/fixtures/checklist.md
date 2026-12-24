@@ -174,7 +174,7 @@ token (which must wrap inside the page instead of overflowing it).
 
 - [x] **q-11 — Record the long unbreakable seed token visibly and safely.**
   The label printer produced exactly one 64-character lowercase hex token
-  `a3f9c2e71b4d6085f7e193a6c2d5b8049e6f1a3c7d9b2e5f6084132a7c9d4e6b1` and it
+  `a3f9c2e71b4d6085f7e193a6c2d5b8049e6f1a3c7d9b2e5f6084132a7c9d4e6b` and it
   must appear verbatim in the exported PDF, wrapped inside the page column
   rather than clipped at the paper edge. No hyphen glyph may be inserted
   mid-token: `overflow-wrap: anywhere` with `hyphens: none` breaks the line

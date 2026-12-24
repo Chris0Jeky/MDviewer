@@ -15,8 +15,8 @@ Covers everything since the first commit (2026-06-25). Release notes: [`docs/REL
 ### Page-safe PDFs (the core)
 
 - Markdown becomes a paginated A4 or US Letter preview. Code blocks, figures, tables and callouts
-  stay on one page when they fit. A block taller than a page degrades on purpose: tables repeat
-  their header, then a slight shrink-to-fit (at most 1.15× a page), then a clean split.
+  stay on one page when they fit. A block taller than a page degrades on purpose: a slight
+  shrink-to-fit (at most 1.15× a page), then a clean split. A split table does not repeat its header yet [#498].
 - Two exports from the same pages: **Print / Save as PDF** (vector, selectable text) and
   **Download PDF** (raster fallback). The PDF is always dark-on-white, whatever the screen theme.
 - Long list items and checklists break like paragraphs instead of leaving half-empty pages; inline
