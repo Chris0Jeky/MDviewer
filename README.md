@@ -19,9 +19,11 @@ Explorer file opening, multiple documents and screen themes are built in. The so
 editor loads only when you edit, and pagination only when you choose Export PDF… or print.
 [Download/build instructions, shortcuts and current limits](docs/WINDOWS_DESKTOP.md).
 
-**Next development:** [prioritized work and acceptance criteria](docs/FUTURE_WORK.md),
-tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [Save and Save As](docs/design/FILE_LIFECYCLE.md) are implemented. On Windows the app keeps
+**Saving and recovery:** on Windows, [Save and Save As](docs/design/FILE_LIFECYCLE.md) write to your own file, and the app keeps
 [recovery copies of unsaved edits](docs/design/RECOVERY.md) (on by default; turn off under More); after a crash, a **Recovered work** panel offers them back. The web app keeps the same [copies in the browser](docs/design/WEB_RECOVERY.md); its Save downloads a Markdown copy.
+
+**Next development:** [prioritized work and acceptance criteria](docs/FUTURE_WORK.md),
+tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195).
 
 - [What it is](#what-it-is)
 - [Why it exists](#why-it-exists)
@@ -38,6 +40,8 @@ tracked in [#195](https://github.com/Chris0Jeky/MDviewer/issues/195). Windows [S
 - [Links](#links)
 
 ![MDviewer rendering its bundled sample as a seven-page, print-ready document.](docs/assets/mdviewer-preview.png)
+
+*Screenshot from July 2026, preview only. The source pane, the current toolbar and the [copies of unsaved text](#unsaved-text-in-your-browser) came later.*
 
 ## What it is
 
@@ -105,7 +109,7 @@ lose it. The next time you open MDviewer it lists the copies under **Recovered w
   everything else works.
 
 **What is sent.** The live site (https://mdviewer-c9r.pages.dev only; local runs, previews and
-self-hosted copies send nothing) loads the Pulseboard SDK 3.3.1 from its own origin
+self-hosted copies send nothing) loads the Pulseboard SDK 3.3.2 from its own origin
 (`/pulseboard.js`) and sends data only to `https://pulseboard-observatory.commit-atlas.workers.dev`,
 the owner's first-party collector. A one-line **Beta** bar at the top of the page explains it and
 offers **Choose** and **OK**. There are three categories:
@@ -150,7 +154,7 @@ Only what the code actually does:
 - **All your documents in one list on Windows.** The **Documents** panel (`Ctrl+Shift+F`) lists the Markdown of every pinned project folder newest first, marks what is new or changed since you last read it, and searches all of it from one box. You turn it on; the index is built on your PC in the background and nothing is sent anywhere. See [`docs/design/DOCUMENT_INDEX.md`](docs/design/DOCUMENT_INDEX.md).
 - **Library and session on the web shell (Chromium).** The companion shell at `desktop.html` keeps Recent, Pinned, Projects and seen marks in an IndexedDB handle store across reloads and reopens bound files after a reload when the browser still grants read permission; startup restore only checks permission and never prompts. Browsers without the File System Access API (Firefox, Safari) do not offer the Library tab and keep no Library database.
 - **No-slice pagination.** Code blocks, figures, tables and callouts stay on one page when they fit. Oversize blocks shrink slightly (≤ 1.15×) or split cleanly. A table that runs over several pages repeats its header on the following ones. List items fragment like paragraphs so a long checklist does not leave half-blank sheets.
-- **Read PDFs (Windows app; the web gets it with the companion shell).** Open a PDF (Open…, the Library, Open with, or drop it on the window) to read it in its own tab: pages drawn on demand, selectable and copyable text, Find (`Ctrl+F`), bookmarks in the outline panel, page thumbnails, zoom, page jumps, and a password prompt for protected files (the password stays in memory). Links to web pages open through the same confirm path as Markdown links; other PDF actions are never run. **Pages:** drag thumbnails to reorder, rotate, delete, duplicate, insert blank pages, images (PNG,
+- **Read PDFs (Windows app, and the web reader at `/desktop.html`).** Open a PDF (Open…, the Library, Open with, or drop it on the window) to read it in its own tab: pages drawn on demand, selectable and copyable text, Find (`Ctrl+F`), bookmarks in the outline panel, page thumbnails, zoom, page jumps, and a password prompt for protected files (the password stays in memory). Links to web pages open through the same confirm path as Markdown links; other PDF actions are never run. **Pages:** drag thumbnails to reorder, rotate, delete, duplicate, insert blank pages, images (PNG,
 JPEG) or pages from other PDFs, extract pages to a new PDF, undo and redo, and **Save a copy**. Pages
 are copied, never re-rendered; a copy after a delete is rewritten in full so the deleted pages are
 gone from the file. More editing comes in slices ([PDF workbench](docs/design/PDF_WORKBENCH.md)).
@@ -171,7 +175,7 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Page furniture.** A4 or US Letter; narrow / normal / wide margins (12.7 / 20 / 30 mm); body font serif / sans / slab; 10–13 pt; optional running header, page numbers, title-page (blank header and folio on page 1), and code line numbers.
 - **Screen chrome only:** light / dark / sepia. Does not recolour the page sheets or the PDF.
 - **Preview zoom** — Fit / 100% / 50%. Paint-only (`transform: scale`); it never changes page breaks. A pinned page chip tracks which sheet you are on.
-- **Ingestion.** Drag-and-drop, paste, file picker, or **Open Markdown** (`Ctrl/Cmd+O`). Non-Markdown files are skipped with a banner; reads that fail are reported as unreadable, not as the wrong type. Soft confirm at 250 kB; hard refuse at 25 MB.
+- **Ingestion.** Drag-and-drop, paste, file picker, or **Open Markdown** (`Ctrl/Cmd+O`). Markdown and the [readable data](docs/design/READABLE_DATA.md) types open; other files are skipped with a banner; reads that fail are reported as unreadable, not as the wrong type. Soft confirm at 250 kB; hard refuse at 25 MB.
 - **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact text to a file, and ends the browser's copy of it. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
 - **Close recovery.** Undo the latest close in this tab. Reload or closing the tab clears it. No history store.
 - **Unsaved text survives a reload or a crash.** Kept in this browser and offered back for 7 days after you close MDviewer; one click turns it off and deletes it ([details](#unsaved-text-in-your-browser)).
@@ -218,8 +222,13 @@ src/
   render/          markdown-it + Shiki + KaTeX + Mermaid + sanitize + source builder
   paginate/        Paged.js engine, @page CSS, measure, shrink-to-fit, footnote hrefs
   export/          print (vector), download (raster), Markdown source save
+  data/            readable views of JSON, YAML, CSV, code, notebooks and other files
+  desktop/         reader shell for the Windows app and /desktop.html on the web
+  pdf/             PDF reading and page editing (PDFium)
+  embed/           the <mdviewer-reader> element
   styles/          app / workspace / editor / preview / document / print / shiki / PWA
   types/           local ambient shims
+src-tauri/         Windows host (Tauri, Rust) and installer
 tests/             Vitest unit + Playwright Chromium e2e (incl. no-cutoff)
 docs/              vision, architecture, roadmap, design contract
 ```
@@ -241,7 +250,7 @@ npm start        # build, then serve dist/ on 127.0.0.1:4173 and open it
 
 The app opens in **Split**: source on the left, paginated preview on the right. Type, or drop a `.md` / `.markdown` file. **View** switches Markdown / Split / Preview. **Document layout** holds typography, paper and page furniture. **Print / Save as PDF** is the quality path — in the browser dialog, set the destination to **Save as PDF**.
 
-For public hosting, Tailscale, and tunnels, see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). A git push does not deploy; production is a reviewed promotion of a tested `dist/`.
+For public hosting, Tailscale, and tunnels, see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Every push to `main` builds the app, tests that build in Chromium and deploys it.
 
 Useful checks (CI runs these on Node 24, plus the legacy Node 22 probe and Chromium against the production bundle):
 
@@ -309,7 +318,7 @@ From [`docs/Project_Roadmap.md`](docs/Project_Roadmap.md) and the open GitHub is
 | P0 Scaffolding | Done | Repo, Vite/Vitest/Playwright, pinned design specs |
 | P1 Core pipeline | Done | Render → paginate → both export paths; no-slice e2e; Gate 3 (manual Chrome PDF inspection) accepted |
 | P2 Desktop authoring and UX | In progress | New, Format, guarded undo, Find/Replace, session positions/navigation, visible PDF progress, second-engine/accessibility regression coverage and Windows Save/Save As are shipped. Crash recovery on Windows keeps copies of unsaved edits and offers them back after a crash; see [Future work](docs/FUTURE_WORK.md) and the [QA charters](docs/qa/ACCEPTANCE.md) for remaining work. |
-| P3 Hardening and distribution | In progress | Windows reader/installer preview, sanitization, offline PDF qualification and performance tooling are shipped. [#169](https://github.com/Chris0Jeky/MDviewer/issues/169) retains native acceptance; [#201](https://github.com/Chris0Jeky/MDviewer/issues/201)/[#202](https://github.com/Chris0Jeky/MDviewer/issues/202) track cancellation and measured responsiveness. Live/PWA acceptance is agent QA work ([acceptance](docs/qa/ACCEPTANCE.md)); merges to `main` deploy the web app automatically ([deployment](docs/DEPLOYMENT.md)). |
+| P3 Hardening and distribution | In progress | Windows 1.0 (unsigned installer), sanitization, offline PDF qualification and performance tooling are shipped. [#169](https://github.com/Chris0Jeky/MDviewer/issues/169) retains native acceptance; PDF cancellation ([#201](https://github.com/Chris0Jeky/MDviewer/issues/201)) is implemented; [#202](https://github.com/Chris0Jeky/MDviewer/issues/202) tracks measured responsiveness. Live/PWA acceptance is agent QA work ([acceptance](docs/qa/ACCEPTANCE.md)); merges to `main` deploy the web app automatically ([deployment](docs/DEPLOYMENT.md)). |
 | P4 Stretch | Deferred | Extra paper sizes/orientations; custom user themes |
 
 **Windows direction:** a simple, efficient desktop Markdown reader/editor with dependable local files and page-safe PDFs. The [future-work map](docs/FUTURE_WORK.md) separates delivered writing improvements, reviewed storage designs and remaining implementation gates. Native acceptance and measured memory work remain in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169); the live [issue list](https://github.com/Chris0Jeky/MDviewer/issues) owns execution status.

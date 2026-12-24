@@ -7,7 +7,7 @@ conversion backend, database, or document API. The production origin also loads 
 every other origin, including previews, Tailscale and local serves (README "Privacy and usage data").
 
 Preparing a versioned release (version bump, changelog, Windows installer, tag) is a separate workflow:
-[`RELEASE.md`](RELEASE.md). Merging a release PR does not deploy.
+[`RELEASE.md`](RELEASE.md). Merging a release PR to `main` deploys the web app, like any other merge.
 
 ## Recommended paths
 
