@@ -1,30 +1,21 @@
-# What blocks MDviewer 1.0
+# What blocked MDviewer 1.0
 
-The owner decided on 24 December 2026: make a new installer with the fast first list, check it, then publish it as
-v1.0.0, unsigned. An agent does this for 1.0.0 only ([`RELEASE.md`](RELEASE.md)). If the
-[release page](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) exists, everything under "Blocks the release"
-is closed. Before it exists, the last two rows there must be closed first.
+**Nothing any more: v1.0.0 was published on 24 December 2026.** [Release page](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0). The owner had chosen "New
+installer, then publish" that day ([`RELEASE.md`](RELEASE.md)).
 
-The last build checked in full before that decision, on 2026-12-23, is the one GitHub made from
-[`1c555ee`](https://github.com/Chris0Jeky/MDviewer/commit/1c555eedc84becb82831b55d273f38bbe8915842):
-[Windows Desktop run 51307814395](https://github.com/Chris0Jeky/MDviewer/actions/runs/51307814395), download
-`mdviewer-windows-x64`, kept until 22 January 2027.
+| | |
+| --- | --- |
+| File | `MDviewer_1.0.0_x64-setup.exe`, 7,609,438 bytes, unsigned |
+| SHA-256 | `f2b78cf2c7fb641ce7f51e86e1d7b4516578e155b7a49265a42e8439047185e4` |
+| Built from | [`f32cedf`](https://github.com/Chris0Jeky/MDviewer/commit/f32cedf21dad748045051416d8973a4872f631c1), the tag `v1.0.0`, by [Windows Desktop run 51490660087](https://github.com/Chris0Jeky/MDviewer/actions/runs/51490660087) |
+| Release check in Windows Sandbox | [42 of 42](qa/evidence/2026-12-24/release-rows.json): upgrade from 0.2.0, file types, keyboard, names for a screen reader, uninstall, clean install |
+| First hour with 50,000 invented files | [19 of 19](qa/evidence/2026-12-24/large-library-rows.json): first documents after 2.9 s |
+| The file downloaded from the public page | Same bytes; [19 of 19](qa/evidence/2026-12-24/public-file-rows.json) |
 
-SHA-256 of the installer `MDviewer_1.0.0_x64-setup.exe`:
-`bb9cea03e6698f09fe3189c9027a9835c126f5c18f175948b010af425b9b23cd`. Of `mdviewer.exe`:
-`44aeedcf086eea3821b63ac479191593fee7141dc2d80a05e93bdd2c8da675ea`.
+The first Sandbox run had 7 failed rows and does not count. The check waited for every WebView2 process to end, and Windows'
+own Search was running one. It now counts MDviewer's processes only, and the whole run was repeated in a fresh Sandbox.
 
-## Blocks the release
-
-| What | Proof it is open | Who, and what closes it |
-| --- | --- | --- |
-| Nothing is published | `gh api repos/Chris0Jeky/MDviewer/tags` and `.../releases` both return an empty list | An agent, on the owner's answer of 24 December: tag `v1.0.0`, then create the release with the checked installer and its hash, without the portable ZIP ([steps](RELEASE_CHECKLIST.md#5-release-owner-only); inbox item `mdviewer-release-after-speed-20261223`) |
-| The final installer must be the one that was checked | Every merge to `main` makes a new build, and a check counts only for the commit it names ([`RELEASE.md`](RELEASE.md)) | Publish only files that passed the [Sandbox check](../scripts/qa/sandbox/README.md), byte for byte: their SHA-256 matches the one in the check's record, and the tag is the commit they were built from. Any other build, also a second one of the same commit, is checked first. The installer above passed, but has the slow first list below, so it is not the one to publish |
-| The first list takes minutes in the checked build | On the owner's 33,300 Markdown files the search engine has no document to list for the first 312 to 356 s ([numbers](design/DOCUMENT_INDEX.md), measured without the window). Fixed in [#493](https://github.com/Chris0Jeky/MDviewer/pull/493), which is not in `1c555ee` | Decided: a new build with the fix. It needs the whole Sandbox check first |
-
-Nothing else found blocks it.
-
-## Closed since the 20 December checklist
+## Closed between the 20 December checklist and the release
 
 | What | Proof |
 | --- | --- |
@@ -38,7 +29,7 @@ Nothing else found blocks it.
 | High Dependabot alert (`es-toolkit`) | Gone with Mermaid 13 ([#474](https://github.com/Chris0Jeky/MDviewer/pull/474)) |
 | Printed code was black, and a click on a tab could be lost | Fixed in [#482](https://github.com/Chris0Jeky/MDviewer/pull/482) and [#481](https://github.com/Chris0Jeky/MDviewer/pull/481); a browser test compares paper with preview |
 
-## Open, and not a reason to wait
+## Still open after the release
 
 | What | Why it can wait |
 | --- | --- |

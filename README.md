@@ -11,7 +11,7 @@ A local Markdown reader and editor with a paginated PDF preview. Code blocks, fi
 
 **Live app:** https://mdviewer-c9r.pages.dev/
 
-**Windows desktop preview:** read local files in a continuous view, write in **Edit**
+**MDviewer 1.0 for Windows:** [download the installer](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) (unsigned, x64, checked on Windows 11). Read local files in a continuous view, write in **Edit**
 (`Ctrl+E`: the source beside the live document, with Find/Replace and Format), start a
 blank note with **New**, or choose **Export PDF…** (More, `Ctrl+Shift+E`) for the paginated preview and export.
 Session positions and keyboard document navigation help you move among open notes.

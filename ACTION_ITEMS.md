@@ -33,10 +33,10 @@ No open owner decisions in the agent-hq inbox for this repository.
 
 ## Current State (snapshot)
 
-- **2026-12-24 (1.0: the owner decided)** — "New installer, then publish", and search by meaning "Yes, as an extra" after it.
-  An agent builds from `main`, repeats every check in Windows Sandbox and publishes v1.0.0, unsigned, one time
-  ([rule](docs/RELEASE.md)). Published if the [release page](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) exists.
-  **OPEN owner item: AI-14.** Delegated, not accepted: as below.
+- **2026-12-24 (1.0 is public)** — [v1.0.0](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0), unsigned, built from `f32cedf`, checked and then checked again as
+  downloaded ([record](docs/RELEASE_BLOCKERS_v1.0.md)). Known faults: [#498](https://github.com/Chris0Jeky/MDviewer/issues/498)
+  (long tables show their header once) and [#494](https://github.com/Chris0Jeky/MDviewer/issues/494). The owner also chose search by meaning as an extra
+  after 1.0. **OPEN owner item: AI-14.** Delegated, not accepted: as below.
 - **2026-12-23 (measured on the owner's own folders)** — Searching 33,300 Markdown files is fast (one word: medians of 3 to 14 ms, worst 167 ms, before its matching lines are read; engine only, not the window). The first
   list took 5 to 6 minutes with the engine of the checked 1.0 build; [#493](https://github.com/Chris0Jeky/MDviewer/pull/493) brings it to 2 s
   and is not in that build. For search by meaning EmbeddingGemma found more than words (36 of 65 first, against 26); a larger model was not better

@@ -9,7 +9,7 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 ## [1.0.0] — 2026-12-24
 
-Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `e78f5a6`.
+[Released](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) on 24 December 2026. Prepared 2026-12-20 from `main` at `7978607` and brought up to date with `main` at `e78f5a6`.
 Covers everything since the first commit (2026-06-25). Release notes: [`docs/RELEASE_NOTES_v1.0.md`](docs/RELEASE_NOTES_v1.0.md).
 
 ### Page-safe PDFs (the core)

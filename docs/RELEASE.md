@@ -20,6 +20,7 @@ after all of these hold for one installer, named by its SHA-256:
 What could not be checked is only what [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md) lists as "not a reason to
 wait". One failed or missing check means: repair, build again, start again. The permission ends when 1.0.0 is
 published. It covers no other version, no replaced file and no second try after a publication.
+**Used and over:** published on 24 December 2026 ([record](RELEASE_BLOCKERS_v1.0.md)).
 
 This workflow was written from the 1.0 preparation
 ([#416](https://github.com/Chris0Jeky/MDviewer/pull/416)). What went wrong there, and the fix here:
