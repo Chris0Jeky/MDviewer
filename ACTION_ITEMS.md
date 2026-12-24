@@ -35,7 +35,7 @@ No open owner decisions in the agent-hq inbox for this repository.
 
 - **2026-12-24 (1.0 is public)** — [v1.0.0](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0), unsigned, built from `f32cedf`, checked and then checked again as
   downloaded ([record](docs/RELEASE_BLOCKERS_v1.0.md)). Known faults: [#498](https://github.com/Chris0Jeky/MDviewer/issues/498)
-  (long tables show their header once) and [#494](https://github.com/Chris0Jeky/MDviewer/issues/494). The owner also chose search by meaning as an extra
+  (long tables show their header once; fixed on `main` after 1.0.0) and [#494](https://github.com/Chris0Jeky/MDviewer/issues/494). The owner also chose search by meaning as an extra
   after 1.0. **OPEN owner item: AI-14.** Delegated, not accepted: as below.
 - **2026-12-23 (measured on the owner's own folders)** — Searching 33,300 Markdown files is fast (one word: medians of 3 to 14 ms, worst 167 ms, before its matching lines are read; engine only, not the window). The first
   list took 5 to 6 minutes with the engine of the checked 1.0 build; [#493](https://github.com/Chris0Jeky/MDviewer/pull/493) brings it to 2 s
