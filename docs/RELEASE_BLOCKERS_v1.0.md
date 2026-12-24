@@ -13,7 +13,8 @@ installer, then publish" that day ([`RELEASE.md`](RELEASE.md)).
 | The file downloaded from the public page | Same bytes; [19 of 19](qa/evidence/2026-12-24/public-file-rows.json) |
 
 The first Sandbox run had 7 failed rows and does not count. The check waited for every WebView2 process to end, and Windows'
-own Search was running one. It now counts MDviewer's processes only, and the whole run was repeated in a fresh Sandbox.
+own Search was running one. It now counts MDviewer's processes only, and the whole run was repeated in a fresh Sandbox. The fault was in the check and not
+in the installer, so no new build was made.
 
 ## Closed between the 20 December checklist and the release
 

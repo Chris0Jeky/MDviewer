@@ -1,6 +1,6 @@
 # MDviewer for Windows
 
-The experimental Windows app opens Markdown directly in a continuous reading view. JSON,
+The Windows app opens Markdown directly in a continuous reading view. JSON,
 JSON Lines, YAML, TOML, CSV/TSV, plain text, HTML, source code, diffs, XML, `.srt`/`.vtt`
 subtitles, `.ipynb` notebooks and `.env`/`.ini`/`.properties`/`.conf` config files open as a readable view of their data; Edit shows their raw text and Save writes it
 unchanged ([Readable data](design/READABLE_DATA.md)).

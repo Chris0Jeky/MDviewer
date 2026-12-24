@@ -26,10 +26,11 @@ first documents within 10 seconds, search, open, edit, save, close, start again,
 
 ```bat
 copy /y C:\g\large-library.mjs C:\mdv\tools\
+cd /d C:\mdv\tools
 node.exe large-library.mjs C:\g\new\src-tauri\target\release\bundle\nsis\MDviewer_1.0.0_x64-setup.exe C:\made\files-50000 C:\g\out\walk
 ```
 
-`measure_a_large_folder` in `src-tauri/src/search_scale_tests.rs` makes the library (`MDV_FILES=50000`). Pack it as a tar file and
+`measure_a_large_folder` in `src-tauri/src/search_scale_tests.rs` makes the library (`MDV_FILES=50000`, in the folder named by `MDV_SCALE_DIR`). Pack it as a tar file and
 unpack it inside the Sandbox, because a shared folder is slow and the walk changes one file.
 
 Two traps. Without a network the installer cannot fetch WebView2: if the Sandbox image has its files but not
