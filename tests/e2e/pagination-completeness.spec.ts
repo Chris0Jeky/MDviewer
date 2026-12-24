@@ -591,10 +591,12 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
         const stack = document.querySelector("#paged-output .pagedjs_pages")!;
         return {
           numbers: Array.from(stack.querySelectorAll<HTMLElement>(".pagedjs_page"), (sheet) => Number(sheet.dataset.pageNumber)),
+          first: stack.querySelectorAll(".pagedjs_first_page").length,
           total: Number(getComputedStyle(stack).getPropertyValue("--pagedjs-page-count")),
         };
       });
       expect(pages.total, "the fixture's notes fill more than two pages").toBeGreaterThan(3);
+      expect(pages.first, "only page 1 leaves its footer out as a title page").toBe(1);
       expect(pages.numbers, "every page has its own number, up to the total").toEqual(Array.from({ length: pages.total }, (_, i) => i + 1));
     });
   }

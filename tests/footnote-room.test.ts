@@ -111,15 +111,17 @@ describe("capCarriedNotes", () => {
 
 describe("countClonedPages", () => {
   it("counts and numbers the pages Paged.js added for notes", () => {
-    const numbers = [1, 2, 3, 3]; // two pages cloned in a row: neither was counted
+    const numbers = [1, 2, 2]; // two pages cloned in a row from the first: neither was counted
+    const sheets = numbers.map(() => Object.assign(document.createElement("div"), { className: "pagedjs_first_page" }));
     const chunker = {
-      total: 2,
-      pages: numbers.map((_, at) => ({ index: (position: number) => { numbers[at] = position + 1; } })),
+      total: 1,
+      pages: numbers.map((_, at) => ({ element: sheets[at]!, index: (position: number) => { numbers[at] = position + 1; } })),
       pagesArea: document.createElement("div"),
     };
     countClonedPages(chunker);
-    expect(chunker.total).toBe(4);
-    expect(numbers).toEqual([1, 2, 3, 4]);
-    expect(chunker.pagesArea.style.getPropertyValue("--pagedjs-page-count")).toBe("4");
+    expect(chunker.total).toBe(3);
+    expect(numbers).toEqual([1, 2, 3]);
+    expect(chunker.pagesArea.style.getPropertyValue("--pagedjs-page-count")).toBe("3");
+    expect(sheets.map((sheet) => sheet.className), "only page 1 is the title page").toEqual(["pagedjs_first_page", "", ""]);
   });
 });

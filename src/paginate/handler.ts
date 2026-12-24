@@ -167,7 +167,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
 /** The part of Paged.js's chunker that `clonePage` leaves behind. */
 interface ClonedPagesChunker {
   total: number;
-  pages: Array<{ index(position: number): void }>;
+  pages: Array<{ element: HTMLElement; index(position: number): void }>;
   pagesArea: HTMLElement;
 }
 
@@ -178,7 +178,11 @@ interface ClonedPagesChunker {
 export function countClonedPages(chunker: ClonedPagesChunker): void {
   chunker.total = chunker.pages.length;
   chunker.pagesArea.style.setProperty("--pagedjs-page-count", String(chunker.total));
-  chunker.pages.forEach((page, position) => page.index(position));
+  chunker.pages.forEach((page, position) => {
+    page.index(position);
+    // A page cloned from the first one kept its class, and with it the title page's blank footer.
+    if (position > 0) page.element.classList.remove("pagedjs_first_page");
+  });
 }
 
 /**
