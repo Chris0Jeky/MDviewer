@@ -12,12 +12,14 @@
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
  *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts).
+ *   renderNode(..)          -> also keep a line whole whose notes fill the page (notedLine.ts).
  *   onOverflow(..)          -> take that header off a page it leaves no room on.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
  */
 
 import type { PageArea } from "./measure";
+import { keepNotedLineWhole } from "./notedLine";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
 import { PAGEDJS, CLASSES } from "../app/dom";
@@ -103,9 +105,11 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
 
         /** Only a page's first node can continue a table; Paged.js has rebuilt its ancestors by now. */
         renderNode(rendered: Node, source: Node): void {
-          if (!this.pageStart) return;
-          this.pageStart = false;
-          this.headers = repeatTableHeaders(rendered, source);
+          if (this.pageStart) {
+            this.pageStart = false;
+            this.headers = repeatTableHeaders(rendered, source);
+          }
+          keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
         }
 
         onOverflow(
