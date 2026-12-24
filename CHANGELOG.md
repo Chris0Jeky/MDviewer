@@ -14,6 +14,8 @@ On the website now; in the Windows app with the next release.
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
+- A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
+  and footnotes longer than a page continue on the next one instead of being cut off [#503].
 
 ## [1.0.0] — 2026-12-24
 
