@@ -21,6 +21,17 @@ cd /d C:\mdv\tools
 node.exe release-qa.mjs > C:\g\out\qa.log 2>&1
 ```
 
+`large-library.mjs` is the second half: a first hour with an installer on 50,000 invented files (install, first start,
+first documents within 10 seconds, search, open, edit, save, close, start again, uninstall). It needs a fresh Sandbox:
+
+```bat
+copy /y C:\g\large-library.mjs C:\mdv\tools\
+node.exe large-library.mjs C:\g\new\src-tauri\target\release\bundle\nsis\MDviewer_1.0.0_x64-setup.exe C:\made\files-50000 C:\g\out\walk
+```
+
+`measure_a_large_folder` in `src-tauri/src/search_scale_tests.rs` makes the library (`MDV_FILES=50000`). Pack it as a tar file and
+unpack it inside the Sandbox, because a shared folder is slow and the walk changes one file.
+
 Two traps. Without a network the installer cannot fetch WebView2: if the Sandbox image has its files but not
 its registration, add the version under `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
 (`pv`). SmartScreen cannot answer without a network either, so its warning is not checked here.

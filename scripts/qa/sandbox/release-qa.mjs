@@ -33,17 +33,18 @@ async function attach() {
   await sleep(1500);
   return { browser, page };
 }
+// Windows' own Search may run WebView2 too, so only MDviewer's processes count.
 async function shut(app) {
   await app.browser.close().catch(() => undefined);
   for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/PID", pid], { stdio: "ignore" });
   await until("app gone", () => !pids("mdviewer.exe").length, 30_000);
-  await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
+  await until("webview gone", () => ps("webviews") === "0", 60_000);
 }
 /** End the app at once: unsaved changes would hold a polite close. */
 async function end(app) {
   await app.browser.close().catch(() => undefined);
   for (const pid of pids("mdviewer.exe")) execFileSync("taskkill.exe", ["/F", "/PID", pid], { stdio: "ignore" });
-  await until("webview gone", () => !pids("msedgewebview2.exe").length, 60_000);
+  await until("webview gone", () => ps("webviews") === "0", 60_000);
 }
 const tabs = app => app.page.locator('#shell-tabs [role="tab"]').allTextContents();
 const exe = join(installed, "mdviewer.exe");
