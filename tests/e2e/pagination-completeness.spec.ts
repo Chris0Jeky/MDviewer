@@ -571,6 +571,7 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
       const markdown = [
         "# Notes", "",
         `The closing paragraph cites every note.${Array.from({ length: 33 }, (_, i) => `[^n${i + 1}]`).join("")}`, "",
+        ...(after ? ["## A heading under the notes", ""] : []), // it needs its first line beside it
         ...Array.from({ length: after }, (_, i) => `Paragraph ${i + 1} follows the notes.\n`),
         ...Array.from({ length: 33 }, (_, i) => `[^n${i + 1}]: ${Array.from({ length: 8 }, (_, part) => sentence(i + 1, part + 1)).join(" ")}`),
         "",
@@ -586,6 +587,15 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
       expect(lost).toEqual([]);
       expect(await cutNotes(page), "notes cut off at the foot of a page").toEqual([]);
       expect((await layoutDefects(page)).outside).toEqual([]);
+      const pages = await page.evaluate(() => {
+        const stack = document.querySelector("#paged-output .pagedjs_pages")!;
+        return {
+          numbers: Array.from(stack.querySelectorAll<HTMLElement>(".pagedjs_page"), (sheet) => Number(sheet.dataset.pageNumber)),
+          total: Number(getComputedStyle(stack).getPropertyValue("--pagedjs-page-count")),
+        };
+      });
+      expect(pages.total, "the fixture's notes fill more than two pages").toBeGreaterThan(3);
+      expect(pages.numbers, "every page has its own number, up to the total").toEqual(Array.from({ length: pages.total }, (_, i) => i + 1));
     });
   }
 

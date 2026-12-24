@@ -16,8 +16,8 @@
 
 const FOOTNOTES_HEIGHT_VAR = "--pagedjs-footnotes-height";
 
-/** Room for text under carried-over notes: two lines of the largest type and spacing, or a heading. */
-const TEXT_ROOM_PX = 64;
+/** Share of a page kept for text under carried-over notes: a heading with its first lines fits. */
+const TEXT_SHARE = 0.25;
 
 /**
  * After Paged.js has placed the notes of `rendered`, give back to the text what the line that
@@ -54,7 +54,7 @@ export function capCarriedNotes(page: HTMLElement, textFollows: boolean): void {
   if (!area) return;
   const height = notesHeight(area);
   if (!(height > 0)) return;
-  const room = area.getBoundingClientRect().height - (textFollows ? TEXT_ROOM_PX : 0);
+  const room = area.getBoundingClientRect().height * (textFollows ? 1 - TEXT_SHARE : 1);
   if (room > 0 && height > room) setNotesHeight(area, room);
 }
 

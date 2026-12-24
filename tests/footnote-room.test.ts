@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { capCarriedNotes, keepNotedLineWhole } from "../src/paginate/footnoteRoom";
+import { countClonedPages } from "../src/paginate/handler";
 
 // jsdom has no layout: the boxes below stand for the page of #494, where the text kept 17.3 px
 // for a line of 26.4 px. The laid-out document is in tests/e2e/pagination-completeness.spec.ts.
@@ -94,7 +95,7 @@ describe("capCarriedNotes", () => {
   it("leaves room for text when text is still to come", () => {
     const { page, area } = carried(960);
     capCarriedNotes(page, true);
-    expect(notes(area)).toBe("908px");
+    expect(notes(area)).toBe("729px");
   });
 
   it("leaves notes that fit alone, and a page without any", () => {
@@ -105,5 +106,20 @@ describe("capCarriedNotes", () => {
     fitting.area.style.removeProperty("--pagedjs-footnotes-height");
     capCarriedNotes(fitting.page, true);
     expect(notes(fitting.area)).toBe("");
+  });
+});
+
+describe("countClonedPages", () => {
+  it("counts and numbers the pages Paged.js added for notes", () => {
+    const numbers = [1, 2, 3, 3]; // two pages cloned in a row: neither was counted
+    const chunker = {
+      total: 2,
+      pages: numbers.map((_, at) => ({ index: (position: number) => { numbers[at] = position + 1; } })),
+      pagesArea: document.createElement("div"),
+    };
+    countClonedPages(chunker);
+    expect(chunker.total).toBe(4);
+    expect(numbers).toEqual([1, 2, 3, 4]);
+    expect(chunker.pagesArea.style.getPropertyValue("--pagedjs-page-count")).toBe("4");
   });
 });

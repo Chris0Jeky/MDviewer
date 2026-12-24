@@ -15,7 +15,7 @@
  *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
  *   onOverflow(..)          -> take that header off a page it leaves no room on.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
- *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
+ *   afterRendered(..)       -> count the pages added for notes, then resolve TOC leader page numbers.
  */
 
 import type { PageArea } from "./measure";
@@ -146,7 +146,8 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
         }
 
         /** Post-layout: fill TOC leader page numbers from the now-laid-out pages. */
-        afterRendered(): void {
+        afterRendered(_pages: unknown, chunker: ClonedPagesChunker): void {
+          countClonedPages(chunker);
           if (renderHost) fillTocPageNumbers(renderHost);
         }
       }
@@ -161,6 +162,23 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
     });
 
   await registrationPromise;
+}
+
+/** The part of Paged.js's chunker that `clonePage` leaves behind. */
+interface ClonedPagesChunker {
+  total: number;
+  pages: Array<{ index(position: number): void }>;
+  pagesArea: HTMLElement;
+}
+
+/**
+ * Paged.js 0.4.3 adds a page for notes that outlast the text (`clonePage`) without counting it:
+ * the footer read "3 / 2", and such pages shared one page number. Count and number them (#494).
+ */
+export function countClonedPages(chunker: ClonedPagesChunker): void {
+  chunker.total = chunker.pages.length;
+  chunker.pagesArea.style.setProperty("--pagedjs-page-count", String(chunker.total));
+  chunker.pages.forEach((page, position) => page.index(position));
 }
 
 /**
