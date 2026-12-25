@@ -22,38 +22,54 @@ export function parseCsv(text: string, delimiter = ",", keep = Infinity): CsvRes
     else column++;
     return c;
   }
+  function atSeparator(): boolean {
+    const c = text[at];
+    return c === delimiter || c === "\r" || c === "\n";
+  }
   while (at < text.length) {
-    const row: Cell[] = [];
+    // Once the display budget is spent, count and validate in place. A single
+    // off-screen record can itself be huge; do not build its strings or cell objects.
+    const row: Cell[] | undefined = seen <= keep ? [] : undefined;
+    let width = 0;
     while (true) {
-      const pos = { line, column };
+      const fieldLine = line, fieldColumn = column;
       let value = "";
       if (text[at] === '"') {
         next();
-        let closed = false;
+        const start = at;
+        let closed = false, escaped = false;
         while (at < text.length) {
-          const c = next();
-          if (c !== '"') value += c;
-          else if (text[at] === '"') { next(); value += '"'; }
+          if (next() !== '"') continue;
+          if (text[at] === '"') { next(); escaped = true; }
           else { closed = true; break; }
         }
-        if (!closed) problems.push({ ...pos, message: "Unterminated quoted field" });
-        if (at < text.length && ![delimiter, "\r", "\n"].includes(text[at]!)) {
+        if (row) {
+          value = text.slice(start, closed ? at - 1 : at);
+          if (escaped) value = value.replace(/""/g, '"');
+        }
+        if (!closed) problems.push({ line: fieldLine, column: fieldColumn, message: "Unterminated quoted field" });
+        if (at < text.length && !atSeparator()) {
           problems.push({ line, column, message: "Unexpected text after a quoted field" });
-          while (at < text.length && ![delimiter, "\r", "\n"].includes(text[at]!)) value += next();
+          const suffix = at;
+          while (at < text.length && !atSeparator()) next();
+          if (row) value += text.slice(suffix, at);
         }
       } else {
+        const start = at;
         let quoted = false; // one problem per field, however many stray quotes it holds
-        while (at < text.length && ![delimiter, "\r", "\n"].includes(text[at]!)) {
+        while (at < text.length && !atSeparator()) {
           if (text[at] === '"' && !quoted) { quoted = true; problems.push({ line, column, message: "Quote in an unquoted field" }); }
-          value += next();
+          next();
         }
+        if (row) value = text.slice(start, at);
       }
-      row.push({ ...pos, kind: "string", value });
+      width++;
+      row?.push({ line: fieldLine, column: fieldColumn, kind: "string", value });
       if (text[at] !== delimiter) break;
       next();
     }
-    if (seen <= keep) rows.push(row); // the header is seen 0
-    if (seen++ > 0) widest = Math.max(widest, row.length);
+    if (row) rows.push(row); // the header is seen 0
+    if (seen++ > 0) widest = Math.max(widest, width);
     if (text[at] === "\r") { next(); if (text[at] === "\n") next(); }
     else if (text[at] === "\n") next();
   }
