@@ -16,6 +16,7 @@ const MIME_TYPES = new Map([
   [".svg", "image/svg+xml"],
   [".ttf", "font/ttf"],
   [".txt", "text/plain; charset=utf-8"],
+  [".wasm", "application/wasm"],
   [".webmanifest", "application/manifest+json"],
   [".woff", "font/woff"],
   [".woff2", "font/woff2"],
@@ -83,11 +84,12 @@ function resolveRequestPath(root, rawUrl) {
   return candidate === root || candidate.startsWith(rootPrefix) ? candidate : null;
 }
 
-async function existingFile(path) {
+async function fileMetadata(path) {
   try {
-    return (await stat(path)).isFile();
+    const metadata = await stat(path);
+    return metadata.isFile() ? metadata : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -107,7 +109,8 @@ export function createStaticServer({ root }) {
     }
 
     let filePath = requested;
-    if (!(await existingFile(filePath))) {
+    let metadata = await fileMetadata(filePath);
+    if (!metadata) {
       // Vite is a single-page app. Only extensionless routes fall back to index;
       // missing assets must stay 404 so deployment mistakes remain visible.
       if (extname(filePath)) {
@@ -115,14 +118,13 @@ export function createStaticServer({ root }) {
         return;
       }
       filePath = join(resolvedRoot, "index.html");
+      metadata = await fileMetadata(filePath);
+      if (!metadata) {
+        send(res, 404, "Production build not found. Run npm run build first.\n");
+        return;
+      }
     }
 
-    if (!(await existingFile(filePath))) {
-      send(res, 404, "Production build not found. Run npm run build first.\n");
-      return;
-    }
-
-    const metadata = await stat(filePath);
     const extension = extname(filePath).toLowerCase();
     const immutable = filePath.includes(`${sep}assets${sep}`) && /-[\w-]{8,}\./.test(filePath);
     res.writeHead(200, {

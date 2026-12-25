@@ -3,6 +3,14 @@
 MDviewer lanes often run Playwright in several worktrees at once. A full suite spawns many
 headless browser processes, and parallel worktrees can exhaust host RAM (#362).
 
+## Testing the local production server
+
+Playwright preview is not the server used by `npm start`. After `npm run build`, run
+`node --test scripts/serve.test.mjs scripts/serve-dist.test.mjs` for its HTTP contract
+and a real GET/HEAD of the built PDFium engine. The test compiles the served WebAssembly
+response; it does not time PDF rendering or replace the browser/Windows PDF tests. The
+existing Node 24 verification job runs these checks against the build it already produced.
+
 ## Shared host lock
 
 The Playwright npm scripts (`npm run test:e2e`, `test:authoring`, `desktop:test`, `webhost:test`,
