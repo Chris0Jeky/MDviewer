@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { MM, IN, SHRINK_LIMIT, measurePageArea } from "../src/paginate/measure";
 import { DEFAULT_SETTINGS, MARGIN_MM, type Settings } from "../src/app/settings";

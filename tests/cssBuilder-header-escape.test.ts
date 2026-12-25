@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { buildStylesheet } from "../src/paginate/cssBuilder";
 import { DEFAULT_SETTINGS } from "../src/app/settings";

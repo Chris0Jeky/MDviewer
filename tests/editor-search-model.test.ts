@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { findMatches, MAX_SEARCH_MATCHES, nextMatch, replaceMatches, replacementByteLength } from "../src/ui/EditorSearchModel";
 
