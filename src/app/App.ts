@@ -158,6 +158,8 @@ export class App {
   private renderToken = 0;
   /** True once at least one successful pagination has painted (so errors keep last good). */
   private hasGoodRender = false;
+  /** Why the latest render failed, until one succeeds: an export that cannot render says so. */
+  private renderFailure: string | null = null;
   /** Metadata for the actual laid-out pages, never the mutable current editor. */
   private renderedSnapshot: { id: string; text: string; name: string; settings: Settings } | null = null;
   /** Owner of complete visible pages, retained while new preparation is pending/failed.
@@ -500,7 +502,7 @@ export class App {
     try {
       await this.scheduler.withRenderLock(async () => {
         await this.prepareExport(input);
-        if (!this.renderedSnapshot) throw new Error("No paginated document to export.");
+        if (!this.renderedSnapshot) throw this.nothingToExport();
         // A dialog request, never a claim that a PDF was saved.
         pulsePrintRequested();
         await exportViaPrint(this.canvas.host);
@@ -538,7 +540,7 @@ export class App {
         await this.prepareExport(input);
         signal.throwIfAborted();
         const snapshot = this.renderedSnapshot;
-        if (!snapshot) throw new Error("No paginated document to export.");
+        if (!snapshot) throw this.nothingToExport();
         this.canvas.setBusy(true, "Preparing PDF…");
         let pages = 0;
         try {
@@ -605,6 +607,13 @@ export class App {
   }
 
   /** Called only inside the render-host lease; never schedules or flushes itself. */
+  /** An export found no finished render: keep the render's own reason, which the export banner replaces. */
+  private nothingToExport(): Error {
+    return new Error(this.renderFailure
+      ? `The document could not be rendered: ${this.renderFailure}`
+      : "No paginated document to export.");
+  }
+
   private async prepareExport(input: RenderInput): Promise<void> {
     const completed = this.renderedSnapshot;
     const matches = completed && input.doc &&
@@ -741,6 +750,7 @@ export class App {
 
       // Success: swap to loaded pane, report page count + warnings.
       this.hasGoodRender = true;
+      this.renderFailure = null;
       this.renderedSnapshot = { id: doc.id, text: doc.text, name, settings };
       this.visiblePreviewId = doc.id;
       this.showPane("loaded");
@@ -778,7 +788,8 @@ export class App {
         this.canvas.setPageCount(0);
       }
       // Keep the last good render on screen; surface a fatal banner over it.
-      this.banner.fatal(`Render failed: ${errorMessage(err)}`);
+      this.renderFailure = errorMessage(err);
+      this.banner.fatal(`Render failed: ${this.renderFailure}`);
       if (!this.hasGoodRender) this.showPane("error");
     } finally {
       if (!stale() && !handedOver) this.canvas.setPaginating(false);
