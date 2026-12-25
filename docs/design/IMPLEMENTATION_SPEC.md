@@ -972,6 +972,9 @@ digest-checked against the open: `changed` when the file differs) and calls `Hos
 (`release_pdf`) when the tab closes. `commitBatch` splits `kind: "pdf"` documents off to
 `openNativePdfs`; only the newest open takes the view.
 
+When the thumbnail strip opens, its current reader page has `aria-current="page"`. Navigation moves
+that marker; `aria-pressed` independently identifies the pages chosen for edits.
+
 Pages (P2): `PdfDocument` gains `movePages`, `rotatePage`, `deletePages`, `duplicatePages`,
 `insertPdf`, `insertBlank`, `insertImage` (PNG/JPEG signature checked here; the view decodes the image
 with `createImageBitmap` first, because PDFium traps on some malformed images), `extract` and

@@ -521,10 +521,13 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   function syncPage(): void {
     const page = currentPage();
     if (page === current && pageInput.value === String(page + 1)) return;
+    if (page !== current) {
+      thumbs.children[current]?.removeAttribute("aria-current");
+      thumbs.children[page]?.setAttribute("aria-current", "page");
+    }
     current = page;
     if (document.activeElement !== pageInput) pageInput.value = String(page + 1);
     options.status(`${options.name} · page ${page + 1} of ${doc.pageCount} · PDF`);
-    for (const thumb of thumbs.children) thumb.toggleAttribute("aria-current", (thumb as HTMLElement).dataset.page === String(page));
     if (!session.selected.size) target.textContent = `Page ${page + 1}`;
   }
   scroller.addEventListener("scroll", syncPage, { passive: true });
@@ -629,6 +632,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
         const to = Math.min(doc.pageCount - moving.length, Math.max(0, i - before));
         void edit({ op: "move", pages: moving, to }, to);
       });
+      if (i === current) item.setAttribute("aria-current", "page");
       thumbObserver.observe(item);
       return item;
     }));
