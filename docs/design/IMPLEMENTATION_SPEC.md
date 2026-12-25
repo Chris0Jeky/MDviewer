@@ -958,6 +958,9 @@ mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;
 // { pageCount, zoomBy, focusFind, showOutline, suspend, resume, destroy(keepDocument?) }
 ```
 
+Find searches this open PDF only: editing the input invalidates the previous results immediately,
+and Enter, Shift+Enter or a match arrow navigates only complete results for the displayed query.
+
 Native open (P1b): `file_policy.rs` admits `.pdf` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES` 200 MB, `%PDF-`
 signature checked within the first 1 KiB — the first 1,028 bytes are read for the five-byte marker —
 before the full read/hash) outside the 25 MB text budget;

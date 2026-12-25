@@ -445,6 +445,9 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   let hits: Array<{ page: number; rects: Rect[] }> = [];
   let hitIndex = -1;
   let findGeneration = 0;
+  let findTimer = 0;
+  // While this query is waiting or scanning, navigation chooses its first or last match.
+  let pendingDirection: 1 | -1 | null = null;
   const hitLayer = (i: number): HTMLElement => {
     const layer = el("div", "pdf-hits");
     hits.forEach((hit, n) => {
@@ -460,21 +463,22 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const repaintHits = (): void => {
     for (const i of live.keys()) pages[i]!.querySelector(".pdf-hits")?.replaceWith(hitLayer(i));
   };
-  const runFind = async (query: string): Promise<void> => {
-    const generation = ++findGeneration;
-    hits = [];
-    hitIndex = -1;
-    repaintHits();
-    if (!query.trim()) { findCount.textContent = ""; return; }
-    findCount.textContent = "Searching…";
+  const runFind = async (query: string, generation: number): Promise<void> => {
+    const results: typeof hits = [];
     for (let i = 0; i < doc.pageCount; i++) {
       if (generation !== findGeneration) return;
-      for (const rects of doc.find(i, query)) hits.push({ page: i, rects });
+      for (const rects of doc.find(i, query)) results.push({ page: i, rects });
       // Yield every few pages so typing and scrolling stay responsive on long files.
       if (i % 20 === 19) await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (generation !== findGeneration) return;
-    if (hits.length) stepHit(1); else { findCount.textContent = "No matches"; repaintHits(); }
+    hits = results; // publish only the complete result for the current input
+    const direction = pendingDirection ?? 1;
+    pendingDirection = null;
+    if (hits.length) {
+      hitIndex = direction === 1 ? -1 : 0;
+      stepHit(direction);
+    } else findCount.textContent = "No matches";
   };
   const stepHit = (delta: number): void => {
     if (!hits.length) return;
@@ -485,17 +489,35 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     goTo(hit.page, rect ? rect.y * zoom - scroller.clientHeight / 3 : 0);
     repaintHits();
   };
-  let findTimer = 0;
-  find.addEventListener("input", () => {
+  const queueFind = (query: string): void => {
+    const generation = ++findGeneration; // invalidate on input, not at the end of the debounce
     window.clearTimeout(findTimer);
-    findTimer = window.setTimeout(() => { void runFind(find.value); }, 200);
-  });
+    findTimer = 0;
+    if (hits.length) { hits = []; repaintHits(); }
+    hitIndex = -1;
+    pendingDirection = query.trim() ? 1 : null;
+    findCount.textContent = pendingDirection ? "Searching…" : "";
+    if (pendingDirection) findTimer = window.setTimeout(() => {
+      findTimer = 0;
+      void runFind(query, generation);
+    }, 200);
+  };
+  const navigateMatch = (direction: 1 | -1): void => {
+    if (pendingDirection === null) { stepHit(direction); return; }
+    pendingDirection = direction;
+    if (findTimer) { // submit now; if already running, let the one scan finish
+      window.clearTimeout(findTimer);
+      findTimer = 0;
+      void runFind(find.value, findGeneration);
+    }
+  };
+  find.addEventListener("input", () => queueFind(find.value));
   find.addEventListener("keydown", event => {
-    if (event.key === "Enter") { event.preventDefault(); stepHit(event.shiftKey ? -1 : 1); }
-    if (event.key === "Escape") { find.value = ""; void runFind(""); scroller.focus(); }
+    if (event.key === "Enter") { event.preventDefault(); navigateMatch(event.shiftKey ? -1 : 1); }
+    if (event.key === "Escape") { find.value = ""; queueFind(""); scroller.focus(); }
   });
-  findNext.addEventListener("click", () => stepHit(1));
-  findPrev.addEventListener("click", () => stepHit(-1));
+  findNext.addEventListener("click", () => navigateMatch(1));
+  findPrev.addEventListener("click", () => navigateMatch(-1));
 
   // Navigation
   const offsetOf = (i: number): number => pages[i]!.offsetTop - column.offsetTop;
