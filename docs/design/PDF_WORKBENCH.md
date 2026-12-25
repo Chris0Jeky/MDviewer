@@ -266,7 +266,9 @@ PDF memory is held only while it is in use.
   view releases every drawn page and its engine page handles, and draws them again on return. The
   document, edits, undo history, zoom, scroll position and find results stay. Pages holding a text
   selection stay drawn (a mouse click on a tab clears the selection by itself; the arrow keys on the
-  tab strip keep it), and so do thumbnails (at most 120 px a side). Live redraws of the other document
+  tab strip keep it). The thumbnail strip keeps a button for every page, but only draws thumbnails
+  (at most 120 px a side) in view or within 200 px of it. Scrolling away frees those bitmaps;
+  returning redraws them without moving the buttons or changing selection. Live redraws of the other document
   do not restart the 10 s. Switching between two PDFs releases the hidden one at once, because only one
   view is mounted.
 - **Measurement.** The native smoke records `pdfWeight` in `metrics.json`: the process tree's private
