@@ -40,6 +40,7 @@ import { measurePageArea } from "../paginate/measure";
 import { exportViaPrint } from "../export/print";
 import { exportPaginatedToPdf } from "../export/download";
 import { ExportCanceled, SaveCanceled } from "../export/destination";
+import { pdfFilename } from "../export/markdown";
 import { mountToolbar } from "../ui/Toolbar";
 import type { RestoreAdmission } from "../ui/DocumentRecovery";
 import { mountCanvas } from "../ui/Canvas";
@@ -60,7 +61,7 @@ import { loadSettings, migrateSettings, saveSettings } from "./settings";
 import type { Settings } from "./settings";
 import { syncThemeColor } from "./themeColor";
 import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
-import { dataDocumentKind, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
+import { prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
 import { installInputHandlers, SIZE_HARD_BYTES, SIZE_SOFT_BYTES } from "./input";
 import { installReloadGuard, storeBeforeReload, type ReloadGuard } from "./reloadGuard";
 import type { PageRecovery } from "./recovery";
@@ -538,15 +539,12 @@ export class App {
         signal.throwIfAborted();
         const snapshot = this.renderedSnapshot;
         if (!snapshot) throw new Error("No paginated document to export.");
-        const base = (dataDocumentKind(snapshot.name) || /\.(md|markdown)$/i.test(snapshot.name)
-          ? snapshot.name.replace(/\.[^.]+$/, "")
-          : snapshot.name) || "document";
         this.canvas.setBusy(true, "Preparing PDF…");
         let pages = 0;
         try {
           watch();
           const result = await exportPaginatedToPdf(this.canvas.host, snapshot.settings, {
-            fileName: `${base}.pdf`,
+            fileName: pdfFilename(snapshot.name),
             signal,
             // Feedback from an operation that has been told to stop is obsolete.
             onProgress: (done, total) => {
