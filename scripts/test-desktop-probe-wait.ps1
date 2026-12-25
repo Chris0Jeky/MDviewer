@@ -26,6 +26,10 @@ foreach ($elapsed in @(1000, 2000, 7999)) {
     Assert-Decision 'phase repeats do not reset readiness' @{ ElapsedMs = $elapsed; RuntimeReadyAtMs = 0 } 'wait'
 }
 Assert-Decision 'phase repeats cannot keep a stuck operation alive' @{ ElapsedMs = 8000; RuntimeReadyAtMs = 0 } 'worker-operation-timeout'
+# A read-only heading probe passes a longer worker budget for the cold accessibility tree.
+Assert-Decision 'a heading probe survives a slow first accessibility contact' @{ ElapsedMs = 20000; RuntimeReadyAtMs = 2000; WorkerOperationTimeoutMs = 30000 } 'wait'
+Assert-Decision 'a heading probe is still bounded by its own budget' @{ ElapsedMs = 32000; RuntimeReadyAtMs = 2000; WorkerOperationTimeoutMs = 30000 } 'worker-operation-timeout'
+Assert-Decision 'the operation ceiling still clamps a heading probe' @{ ElapsedMs = 20000; RuntimeReadyAtMs = 2000; WorkerOperationTimeoutMs = 30000; OperationRemainingMs = 0 } 'operation-timeout'
 Assert-Decision 'operation ceiling clamps bootstrap' @{ ElapsedMs = 12000; OperationRemainingMs = 0 } 'operation-timeout'
 Assert-Decision 'overall ceiling clamps bootstrap' @{ ElapsedMs = 12000; OverallRemainingMs = 0 } 'overall-timeout'
 Assert-Decision 'overall ceiling clamps ready operation' @{ ElapsedMs = 12000; RuntimeReadyAtMs = 11000; OverallRemainingMs = 0 } 'overall-timeout'
