@@ -442,6 +442,7 @@ interface OpenItem {
   count: number;    // numbered items directly inside it
   shift?: number;   // columns its lines gain when it only now becomes an item
   spaced?: boolean; // some line in it was moved, so tabs move too
+  tabbed?: boolean; // some line in it stayed at its tab
 }
 
 /** Where an item's content starts: after its marker and up to four spaces. */
@@ -493,7 +494,7 @@ function nestedIndent(indent: string, parent: OpenItem | undefined, marker: bool
   const column = columns(indent);
   if (!parent.listed) return indent + " ".repeat(parent.shift ??= Math.max(0, moved - column));
   if (!parent.spaced && indent.slice(0, inside).includes("\t") && column >= moved &&
-    !(marker && column - moved > 3)) return indent;
+    !(marker && column - moved > 3)) { parent.tabbed = true; return indent; }
   parent.spaced = true;
   // Replace only what reaches the content: a tab after it can be code (Go, a Makefile).
   let at = 0;
@@ -506,7 +507,8 @@ function nestedIndent(indent: string, parent: OpenItem | undefined, marker: bool
 
 /** The same for a line of nothing but space inside code: the space right of the item's content is code too. */
 function blankIndent(indent: string, parent: OpenItem | undefined): string {
-  if (!parent || !indent) return indent;
+  // Where the fence stayed at its tab, the lines of its code stay too.
+  if (!parent || !indent || (parent.tabbed && !parent.spaced)) return indent;
   const column = columns(indent);
   if (!parent.listed || column > parent.inside) return nestedIndent(indent, parent, false);
   return column > parent.moved ? " ".repeat(parent.moved) : indent;
