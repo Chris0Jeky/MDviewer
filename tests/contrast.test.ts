@@ -63,11 +63,11 @@ const INSIDE = `Plain **bold** and [a link](https://example.com) with \`code\` a
 
 ## A heading
 
-###### A small heading
+###### A small <mark>heading</mark>
 
 > A quote with [a link](https://example.com)
 
-Press <kbd>Ctrl</kbd>, <mark>marked</mark>, $x^2$ and a mistake: $\\notacommand{y}$, $\\sqrt{$
+Press <kbd>Ctrl</kbd>, <mark>marked</mark>, <mark style="background: #fff3a3">marked in its own colour</mark>, $x^2$ and a mistake: $\\notacommand{y}$, $\\sqrt{$
 
 - [x] done
 - [ ] open
