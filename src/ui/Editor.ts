@@ -28,6 +28,7 @@
 import { ATTRS, CLASSES, IDS, el } from "../app/dom";
 import type { CodeThemeId } from "../app/settings";
 import { clampEditorPosition, type EditorPosition } from "../app/positions";
+import { SCREEN_COMMENTS } from "../render/commentColors";
 import { CODE_THEME_PAIRS, getHighlighter } from "../render/highlight";
 import { RIGHT_TO_LEFT } from "../render/direction";
 import { mountEditorSearch } from "./EditorSearch";
@@ -273,6 +274,7 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
         themes: { light: pair.sourceLight ?? pair.light, dark: pair.dark },
         defaultColor: "light",
         cssVariablePrefix: "--shiki-",
+        colorReplacements: SCREEN_COMMENTS,
       });
       if (destroyed || token !== highlightToken) return;
       paintTokens(result.tokens);

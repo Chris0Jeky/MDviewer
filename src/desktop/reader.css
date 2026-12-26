@@ -31,18 +31,22 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 .reader-document > :is(h1,h2,h3,h4) { scroll-margin-top: 20px; }
 /* Long lines wrap so a code block never widens the page or scrolls sideways (reader only). */
 .reader-document pre, .reader-document pre > code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.reader-document .callout, .reader-document .mermaid-figure, .reader-document .katex-error { color: #202a38; }
-/* The callout boxes stay pale in the dark theme, so what stands in them takes the light palette back: links, headings,
-   quotes, code chips, task boxes, table edges. A code block keeps its dark side, line numbers included. */
-:root[data-app-theme="dark"] .reader-document .callout {
-  --reader-paper: var(--callout-bg); --reader-fg: #202a38; --reader-muted: #5a6579; --reader-line: #dce2e9; --reader-accent: #3156a6; --reader-hover: #eceff3;
-  --doc-fg: var(--reader-fg); --doc-heading: var(--reader-fg); --doc-link: var(--reader-accent); --doc-fg-muted: var(--reader-muted);
-  --doc-border: var(--reader-line); --doc-rule: var(--reader-line); --doc-code-bg: #f5f6f8; --doc-quote-fg: #41464d; --doc-quote-bar: #c7ccd3; }
-:root[data-app-theme="dark"] .reader-document .callout :not(pre) > code { color: #b3134a; }
-:root[data-app-theme="dark"] .reader-document .callout .shiki { --doc-fg-muted: #a3adbc; }
-/* The tick is white, so the done box keeps its colour here instead of taking the pale box behind it. */
-:root[data-app-theme="dark"] .reader-document .callout .am-box[data-mark="x"] { background-color: var(--doc-link); }
+.reader-document .callout { color: var(--reader-fg); }
+.reader-document .mermaid-figure, .reader-document .katex-error { color: #202a38; }
+/* Dark: a callout is a deep tint of its hue near the page, so what stands in it keeps the dark theme's colours. Its box is
+   the paper there: task boxes and the edges a wide table fades into are painted with it. The pages keep the pale boxes. */
+:root[data-app-theme="dark"] .reader-document .callout { --reader-paper: var(--callout-bg); --callout-accent: #8b95a5; --callout-bg: #2a313c; --callout-title-fg: #c1cbd8; }
+:root[data-app-theme="dark"] .reader-document .callout-note { --callout-accent: #6f9bf5; --callout-bg: #1e2b45; --callout-title-fg: #9dbdff; }
+:root[data-app-theme="dark"] .reader-document .callout-tip { --callout-accent: #35a99a; --callout-bg: #18332f; --callout-title-fg: #6fd3c4; }
+:root[data-app-theme="dark"] .reader-document .callout-warning { --callout-accent: #d18f35; --callout-bg: #372c1a; --callout-title-fg: #f2bd6b; }
+:root[data-app-theme="dark"] .reader-document :is(.callout-danger, .callout-caution) { --callout-accent: #e5736b; --callout-bg: #3d2527; --callout-title-fg: #ffa89c; }
+:root[data-app-theme="dark"] .reader-document .callout-important { --callout-accent: #a383f0; --callout-bg: #2d2746; --callout-title-fg: #c9b0ff; }
+:root[data-app-theme="dark"] .reader-document mark { background: #5c4a12; color: inherit; }
+:root[data-app-theme="dark"] .reader-document :is(.katex-error, .katex-error *) { color: #ff9c8f !important; } /* over KaTeX's inline red, made for white */
 .reader-document figure.mermaid-figure { background: white; border-radius: 6px; padding: 12px; }
+/* A diagram is drawn for white paper; where one failed there is only text. */
+:root[data-app-theme="dark"] .reader-document figure.mermaid-figure:has(> .diagram-error) { background: none; color: inherit; }
+:root[data-app-theme="dark"] .reader-document figure.mermaid-figure .diagram-error { border-color: #6b3a3c; border-left-color: #e5736b; background: #3d2527; color: #ffa89c; }
 .reader-document tbody tr:nth-child(even) { background: transparent; }
 /* A wide table scrolls inside its own box (render.ts wrapTables); the card and the page never do.
    Six or more columns keep each cell on a natural line (capped at 22em, so one long cell wraps) instead of
@@ -103,13 +107,13 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 .am-chip-value { font-weight: 600; }
 .am-chip.am-off { border-style: dashed; border-color: #b45309; }
 /* Dark: the boxes take the page behind them, so what document.css draws in them for white paper is drawn again in light
-   colours. Not in a callout, which stays pale. */
+   colours. */
 :root[data-app-theme="dark"] .reader-document .am-box, :root[data-app-theme="dark"] .reader-document .am-radio { background-color: var(--reader-paper); }
-:root[data-app-theme="dark"] .reader-document .task-list-item input[type="checkbox"]:not(.callout *) { background-color: var(--reader-paper); }
-:root[data-app-theme="dark"] .reader-document .am-radio.am-checked:not(.callout *) { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.5' fill='%23a7c3ff'/%3E%3C/svg%3E"); }
-:root[data-app-theme="dark"] .reader-document .am-box[data-mark="/"]:not(.callout *) { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 16 L16 0 L16 16 Z' fill='%23a7c3ff'/%3E%3C/svg%3E"); }
-:root[data-app-theme="dark"] .reader-document .am-box[data-mark="!"]:not(.callout *) { border-color: #ff9c8f; background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5 V9.5' stroke='%23ff9c8f' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='13' r='1.5' fill='%23ff9c8f'/%3E%3C/svg%3E"); }
-:root[data-app-theme="dark"] .reader-document .am-box[data-mark="?"]:not(.callout *) { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M5.2 5.6 a2.9 2.9 0 1 1 4 2.7 c-1 .5-1.2 1-1.2 2' fill='none' stroke='%23a3adbc' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='13.3' r='1.3' fill='%23a3adbc'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .task-list-item input[type="checkbox"] { background-color: var(--reader-paper); }
+:root[data-app-theme="dark"] .reader-document .am-radio.am-checked { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.5' fill='%23a7c3ff'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .am-box[data-mark="/"] { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 16 L16 0 L16 16 Z' fill='%23a7c3ff'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .am-box[data-mark="!"] { border-color: #ff9c8f; background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5 V9.5' stroke='%23ff9c8f' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='13' r='1.5' fill='%23ff9c8f'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .am-box[data-mark="?"] { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M5.2 5.6 a2.9 2.9 0 1 1 4 2.7 c-1 .5-1.2 1-1.2 2' fill='none' stroke='%23a3adbc' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='13.3' r='1.3' fill='%23a3adbc'/%3E%3C/svg%3E"); }
 .reader-empty { max-width: 540px; margin: clamp(30px, 10vh, 110px) auto; }
 .reader-empty h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.2; letter-spacing: -1px; margin: 18px 0; }
 .reader-empty p { font-size: 16px; color: var(--reader-muted); }

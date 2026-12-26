@@ -28,6 +28,7 @@ import type { ShikiTransformer, BundledLanguage } from "shiki";
 import type { HighlighterCore } from "shiki/core";
 import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
+import { PAGE_COMMENTS } from "./commentColors";
 import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
 import { registerKatex, tagKatexErrors } from "./math";
 import { settleRawHtml } from "./rawHtml";
@@ -426,6 +427,8 @@ export function installMarkdownHighlighter(
   settings: Settings,
   /** A data document's readable view: code stays literal, so no `[!code …]` or meta directives. */
   literal = false,
+  /** The reader passes `SCREEN_COMMENTS`; pages and PDF keep the themes' own colours where they can. */
+  colorReplacements = PAGE_COMMENTS,
 ): void {
   const pair = CODE_THEME_PAIRS[settings.codeTheme];
   const transformers: ShikiTransformer[] = literal ? [] : [
@@ -442,6 +445,7 @@ export function installMarkdownHighlighter(
       themes: { light: pair.light, dark: pair.dark },
       defaultColor: "light", // inline light color → vector PDF is correct with zero extra CSS
       cssVariablePrefix: "--shiki-",
+      ...{ colorReplacements }, // spread: the plugin's type leaves it out, but it passes every option on to Shiki
       transformers,
       // Unknown languages fall back to plain text instead of throwing. "text" is a
       // Shiki special language (always available); the option type only lists real
