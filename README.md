@@ -162,7 +162,7 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Visible PDF progress.** Actual completed-page counts and save outcomes remain visible and politely announced even in Markdown-only and short Find layouts, while source/Find focus stays put. Browser handoff says “PDF sent to your browser. Look in its downloads.”; native Save reports its actual result.
 - **Two PDF paths from one layout.** [Print / Save as PDF](#how-export-works) is the vector path. Download PDF is the raster fallback. Both consume the same already-broken page DOM. The PDF is always dark-on-white, whatever screen theme you are using.
 - **Syntax-highlighted code** via [Shiki](https://shiki.style/) — TextMate grammars, six theme families (GitHub, VS Code, Nord, Min, One, Catppuccin), each a light/dark pair. Print forces the light side. Optional CSS line numbers. Unknown fence languages fall back to plain text and surface a warning.
-- **Math** via [KaTeX](https://katex.org/) (inline and display). Bad TeX renders as a red inline error instead of aborting the document.
+- **Math** via [KaTeX](https://katex.org/) (inline, display and ```` ```math ```` code blocks). Bad TeX renders as a red inline error instead of aborting the document.
 - **Diagrams** via [Mermaid](https://mermaid.js.org/) — rendered to a fixed-size SVG *before* pagination measures heights, then sanitized again. Print stays on the light diagram theme.
 - **Callouts** — `:::note`, `:::tip`, `:::warning`, `:::danger`, and GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` on a quote's first line).
 - **Footnotes** collected at the foot of the page that cites them (Paged.js `float: footnote`), with citation hrefs repaired after preview.

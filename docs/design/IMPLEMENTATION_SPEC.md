@@ -110,6 +110,8 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 
 Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-prose-fences.md`, plus forced-stall and fatal cases.
 
+**Display math.** `src/render/mathBlock.ts` replaces the KaTeX plugin's `$$` block rule, in the app's parser and in the actionable parser, so both see the same blocks. A line that starts with `$$` opens a block, and the next unescaped `$$` closes it wherever it stands on its line. Text after the closing `$$` becomes a paragraph that starts on that line (the line starts no field or checkbox). A line with more than one pair, or with text before the first `$$`, stays a paragraph with display math inside. An unclosed `$$` still runs to the end of its list item, quote or document: the notebook view depends on that to close a cell's math. A fence labelled `math` renders as display math, as on GitHub. Cover: `tests/math.test.ts`.
+
 An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h1, or starts the document when no h1 exists.
 
 **Heading ID and fragment contract (#204).** One `SLUGIFY` (`src/render/markdown.ts`) feeds `markdown-it-anchor`, `markdown-it-toc-done-right` and the synthesized TOC, so a heading id, its permalink and every TOC entry are the same string.

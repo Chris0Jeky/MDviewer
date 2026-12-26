@@ -34,6 +34,12 @@ describe("reader source map", () => {
     expect(root.querySelector(".callout p:not(.callout-title)")?.getAttribute("data-src")).toBe("11-11");
   });
 
+  it("maps an equation, the text after it and a math code block", () => {
+    const { root } = map("$$\na\n$$ where\nb\n\n```math\nc\n```\n\n$$d$$.\n");
+    expect(root.querySelectorAll(".katex-display")).toHaveLength(3);
+    expect(src(root, ":scope > p")).toEqual(["1-3", "3-4", "6-8", "10-10", "10-10"]);
+  });
+
   it("maps lists and their items, tables and rows, nested blockquotes", () => {
     const { root } = map("- a\n- b\n  continued\n\n| h |\n| - |\n| 1 |\n| 2 |\n\n> outer\n>\n> > inner\n");
     expect(src(root, "ul")).toEqual(["1-3"]);
