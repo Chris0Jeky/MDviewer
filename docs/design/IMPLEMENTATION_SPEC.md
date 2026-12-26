@@ -992,7 +992,8 @@ Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the
-PDF host) is `suspend()`ed and `resume()`d when shown.
+PDF host) is `suspend()`ed and `resume()`d when shown. Thumbnail buttons reserve their page-shaped
+slots; the strip releases their canvases outside its viewport and 200 px preload margin.
 
 Coordinates are CSS pixels at zoom 1 in the displayed orientation. Bitmaps are capped at 16,384 px
 per side and 32 M pixels; at most 12 pages hold a bitmap. Links: `page` and http(s) `uri` act,
