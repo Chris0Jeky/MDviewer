@@ -16,9 +16,9 @@ import footnote from "markdown-it-footnote";
 import anchor from "markdown-it-anchor";
 import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
-import attrs from "markdown-it-attrs";
 import taskLists from "markdown-it-task-lists";
 import { actionableGlyphs } from "./actionableGlyphs";
+import { attributeLists } from "./attributes";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
@@ -201,9 +201,31 @@ function lineNumbers(): ShikiTransformer {
   };
 }
 
-/** Keep aliases such as cs/js intact while matching preparation's label rules. */
+/**
+ * Keep aliases such as cs/js intact while matching preparation's label rules. A braced label
+ * (`{python}`, `{r, echo=FALSE}`) names its language when we bundle it, else nothing.
+ */
 function normalizeFenceLabel(language: string): string {
-  return language.toLowerCase().replace(/^language-/, "");
+  const label = language.toLowerCase().replace(/^language-/, "");
+  if (!label.startsWith("{")) return label;
+  const braced = /^\{([a-z][^,}]*)/.exec(label)?.[1] ?? "";
+  return isSupportedLanguage(braced) ? braced : "";
+}
+
+/**
+ * The `{1,3-5}` of a fence as the block's own line numbers: the highlighter builds an array as long
+ * as each range, so `{1-999999999}` would exhaust memory.
+ */
+function boundLineRanges(meta: string, code: string): string {
+  return meta.replace(/\{([\d,-]+)\}/, (_, ranges: string) => {
+    const total = code.split("\n").length;
+    const lines = new Set<number>();
+    for (const range of ranges.split(",")) {
+      const [from = 0, to = from] = range.split("-").map(Number);
+      for (let line = Math.max(from, 1); line <= Math.min(to, total); line++) lines.add(line);
+    }
+    return `{${[...lines].join(",")}}`;
+  });
 }
 
 function fenceLanguage(md: MarkdownIt, info: string): string {
@@ -224,11 +246,11 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     langPrefix: "language-",
   });
 
-  // fenceAttrsOnPre would put a fence's own class before the highlighter's, and the parser keeps only
-  // the first: the block loses its look (tests/e2e/fence-attributes.spec.ts).
-  md.use(attrs, { leftDelimiter: "{", rightDelimiter: "}", fenceAttrsOnPre: false })
+  md.use(attributeLists)
     .use(anchor, {
       slugify: SLUGIFY,
+      // A repeated authored id gets the next free suffix, like a generated one; the default throws.
+      failOnNonUnique: false,
       permalink: anchor.permalink.headerLink({ safariReaderFix: true }),
       level: [1, 2, 3, 4],
     })
@@ -331,7 +353,7 @@ export function installMarkdownHighlighter(
   // markdown-it already decoded and separated this label from its metadata.
   // Normalize case/prefix here, without decoding twice or changing alias classes.
   md.options.highlight = (code, language, attrs) =>
-    highlight(code, normalizeFenceLabel(language), attrs);
+    highlight(code, normalizeFenceLabel(language), boundLineRanges(attrs, code));
 }
 
 /** Actual parser-recognized fences, including nested quotes/lists/footnotes. */
