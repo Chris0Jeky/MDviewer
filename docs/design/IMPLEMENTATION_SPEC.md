@@ -178,6 +178,7 @@ The foundation section 6 tree remains the map for unchanged modules. These curre
 | `src/export/footnoteMarkers.ts` | Clone-only default footnote numeral paint and baseline/layout preservation |
 | `src/export/offlineCapture.ts` | Offline controller predicate, owned `srcdoc` destination, source CSS-order plan and clone adoption |
 | `src/export/markdown.ts` | Exact source download and portable filename |
+| `src/export/hyphens.ts` | Clone-only line breaks and hyphens in the words the browser hyphenated |
 | `src/app/reloadGuard.ts` | Native navigation guard and one explicitly accepted update reload |
 | `src/ui/UpdatePrompt.ts` | Recoverable activation/readiness/reload presentation state |
 | `src/ui/DocumentShortcuts.ts` | Ctrl/Cmd+O and Ctrl/Cmd+S adapter over the existing document buttons |

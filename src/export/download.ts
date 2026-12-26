@@ -15,6 +15,7 @@ import type Html2Canvas from "html2canvas-pro";
 import type { Settings } from "../app/settings";
 import { ATTRS, IDS, PAGEDJS } from "../app/dom";
 import { getDownloadDestination } from "./destination";
+import { writeHyphens } from "./hyphens";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
 
@@ -375,6 +376,7 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         // Measures settled geometry, so it runs once the fonts have loaded.
         unzoomShrunkBlocks(sheet);
         unzoomFittedMath(sheet);
+        writeHyphens(sheet);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
         prepared = true;

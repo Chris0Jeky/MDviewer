@@ -6,6 +6,15 @@ html2canvas-pro measures its cloned reference element after awaiting DocumentClo
 
 The private prepareRasterClone callback in src/export/download.ts removes only the copied stack's screen transform/transition and the copied host's preview sizing/clipping. It reveals the copied sheet for capture from Markdown-only mode. Live preview styles, scroll, view mode and all transforms inside the document sheet remain untouched. No extra pagination, public API or persistence is introduced.
 
+## Words where the preview has them (2026-12-26)
+
+html2canvas-pro draws word by word, each at the box the browser reports for it. Two things put words in the wrong place:
+
+- **The way of measuring.** The library first checks that a `Range` can be measured: it puts a 123px `<boundtest>` box in the live `<body>` and reads its height back through a `Range`. The body is a flex column (`app.css`), so the box shrank, and the library fell back on wrapping each word in an element and measuring that. The wrapper cannot be hyphenated or broken like the text it replaces, so the word moved to another line, over others, and the copy was laid out again for each word. `body > boundtest { flex: none }` keeps the box at its height.
+- **Hyphenated words.** A `Range` over the first letter after an automatic hyphen reports the hyphen's box first (Chromium), and the library takes that one. The hyphen itself is not in the text, so it was never drawn. `src/export/hyphens.ts` breaks such a word for real in the clone, with a `<br>` where the browser broke it, and writes the hyphen out of the flow. A hyphen is written only where the line got narrower without it, so a long word that was cut to fit gets none.
+
+`tests/e2e/raster-text-measuring.spec.ts` compares the ends of every line in the saved PDF with the preview, and checks that no word is measured through a wrapper. Both are tied to the library's internals: look at them again when it is upgraded.
+
 ## Generated content in a parked preview
 
 Run 36190089245 tightened the image check and exposed a separate repeatable omission in Markdown-only mode: the TOC's leader and page number disappeared. All 82 other production-browser tests passed. The prior artifact's image difference is confined to the TOC row, not general font antialiasing.
