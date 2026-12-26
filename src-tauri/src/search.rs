@@ -1472,24 +1472,37 @@ fn starts_other(line: &str) -> bool {
         || line.starts_with("$$")
 }
 
-/// How many lines of front matter the text starts with, and the title in them. By the rules of
+/// How many lines the text's front matter ends after, and the title in it. By the rules of
 /// `readFrontMatter` in `src/render/frontmatter.ts`, so that the reader and the list agree.
 fn front_matter(text: &str) -> (usize, Option<Heading>) {
     let fence = |line: &str, marks: &[&str]| marks.contains(&line.trim_end_matches([' ', '\t']));
     let none = (0, None);
-    let mut lines = text.lines();
-    if !lines.next().is_some_and(|line| fence(line, &["---"])) {
-        return none;
-    }
-    let Some(count) = lines.position(|line| fence(line, &["---", "..."])) else {
+    let empty = |line: &&str| line.trim().is_empty();
+    let before = text.lines().take_while(empty).count();
+    let mut lines = text.lines().skip(before);
+    let toml = match lines.next() {
+        Some(line) if fence(line, &["---"]) => false,
+        Some(line) if fence(line, &["+++"]) => true,
+        _ => return none,
+    };
+    let ends: &[&str] = if toml { &["+++"] } else { &["---", "..."] };
+    let Some(count) = lines.position(|line| fence(line, ends)) else {
         return none;
     };
-    let inner: Vec<&str> = text.lines().skip(1).take(count).collect();
-    // Between two rules can stand anything; front matter opens with a `key:` line.
+    let inner: Vec<&str> = text.lines().skip(before + 1).take(count).collect();
     let first = inner
         .iter()
         .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
-    if first.is_none_or(|line| key_line(line).is_none()) {
+    // Hugo's TOML is shown as written, so its title is not read either.
+    if toml {
+        if first.is_some_and(|line| toml_line(line)) {
+            return (before + count + 2, None);
+        }
+        return none;
+    }
+    // Between two rules can stand anything. A first `key:` line settles it, on line 1.
+    let plain = before == 0 && first.is_some_and(|line| key_line(line).is_some());
+    if !plain && !all_fields(&inner, before > 0) {
         return none;
     }
     let title = inner.iter().enumerate().find_map(|(at, line)| {
@@ -1499,10 +1512,10 @@ fn front_matter(text: &str) -> (usize, Option<Heading>) {
         let more = more.count();
         let text = yaml_text(value, &inner[at + 1..][..more].join(" "))?;
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let lines = at + 1..=at + 1 + more;
+        let lines = before + at + 1..=before + at + 1 + more;
         (!text.is_empty()).then_some(Heading { lines, text })
     });
-    (count + 2, title)
+    (before + count + 2, title)
 }
 
 /// The key and the value of a `key: value` line at the top level.
@@ -1520,6 +1533,64 @@ fn key_line(line: &str) -> Option<(&str, &str)> {
     let value = rest.trim_start_matches([' ', '\t']).strip_prefix(':')?;
     let ends = value.is_empty() || value.starts_with([' ', '\t']);
     (named && ends).then(|| (key, value.trim()))
+}
+
+/// The key of a `key: value` line, also one such as `date created: x`, `$schema: x` or `a/b: x`:
+/// up to four words, without the marks of Markdown or of a sentence, and not a numbered item.
+/// `KEY_LINE` in `frontmatter.ts` has the same rules.
+fn any_key(line: &str) -> Option<&str> {
+    if let Some((key, _)) = key_line(line) {
+        return Some(key);
+    }
+    let (key, value) = line.split_once(':')?;
+    let key = key.trim_end_matches([' ', '\t']);
+    let sign = |c: char| {
+        matches!(c, '_' | '$' | '/' | '\u{2300}'..='\u{23FF}' | '\u{2600}'..='\u{27BF}'
+            | '\u{2B00}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}')
+    };
+    let bad = |c: char| (c.is_whitespace() && c != ' ') || "`*[]<>|{}\"\\#,;!".contains(c);
+    let digits = key.trim_start_matches(|c: char| c.is_ascii_digit());
+    let numbered =
+        digits.len() < key.len() && (digits.starts_with(". ") || digits.starts_with(") "));
+    let named = key.starts_with(|c: char| c.is_alphanumeric() || sign(c));
+    let ends = value.is_empty() || value.starts_with([' ', '\t']);
+    let words = key.split(' ').filter(|word| !word.is_empty()).count();
+    (named && ends && !numbered && words <= 4 && !key.contains(bad)).then_some(key)
+}
+
+/// Whether every line is a field, a list item or an indented line, with enough fields that it is no
+/// heading underlined with `---` ("Part one: the start"). `isYaml` in `frontmatter.ts`.
+fn all_fields(inner: &[&str], below: bool) -> bool {
+    let mut keys = inner.iter().filter_map(|line| any_key(line));
+    let spaced = keys.next().is_some_and(|key| key.contains(' '));
+    let enough = !(below || spaced) || keys.next().is_some();
+    let part = |line: &&str| {
+        let indented = line.starts_with(char::is_whitespace) && !line.trim().is_empty();
+        indented || line.starts_with("- ") || any_key(line).is_some()
+    };
+    let first = inner.first().and_then(|line| any_key(line));
+    enough && first.is_some() && inner.iter().all(part)
+}
+
+/// A `key = value` or `[table]` line of TOML. `TOML_START` in `frontmatter.ts`.
+fn toml_line(line: &str) -> bool {
+    let line = line.trim_start();
+    if let Some(table) = line.strip_prefix('[') {
+        let Some((_, rest)) = table.split_once(']') else {
+            return false;
+        };
+        let rest = rest.strip_prefix(']').unwrap_or(rest);
+        let rest = rest.trim_start_matches([' ', '\t']);
+        return rest.is_empty() || rest.starts_with('#');
+    }
+    let rest = match line.chars().next().filter(|c| ['"', '\''].contains(c)) {
+        Some(quote) => line[1..].split_once(quote).map(|(_, rest)| rest),
+        None => {
+            let part = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+            Some(line.trim_start_matches(part)).filter(|rest| rest.len() < line.len())
+        }
+    };
+    rest.is_some_and(|rest| rest.trim_start_matches([' ', '\t']).starts_with('='))
 }
 
 /// A YAML value that is text; `more` are the indented lines after it, which belong to it.

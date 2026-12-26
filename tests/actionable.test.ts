@@ -307,4 +307,12 @@ describe("actionable parser robustness", () => {
     const document = parseActionable(text);
     expect(planChange(text, document, document.controls[0]!, { kind: "chip", value: "b:" })[0]!.replace).toBe('k: "b:"');
   });
+
+  it("edits a chip in front matter with spaced keys, below an empty line", () => {
+    const text = "\n---\ndate created: Monday\nstate: a # now\nstate.options: [a, b]\n---\n\n- [ ] x\n";
+    const document = parseActionable(text);
+    expect(document.controls.map(control => [control.kind, control.line])).toEqual([["chip", 4], ["mark", 8]]);
+    expect(applyPatches(text, planChange(text, document, document.controls[0]!, { kind: "chip", value: "b" })))
+      .toBe(text.replace("state: a", "state: b"));
+  });
 });

@@ -52,6 +52,11 @@
   min-height: 100%;
 }
 
+/* A link to a file has no address on the pages, but a click on it still answers. */
+#paged-output a[data-local-href] {
+  cursor: pointer;
+}
+
 .pagedjs_pages {
   display: flex;
   flex-direction: column;

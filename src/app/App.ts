@@ -169,6 +169,7 @@ export class App {
   private editorDocumentId: string | null = null;
   /** Fills local images in the pagination source before it is measured; null in the browser app. */
   private localImages: LocalImageFill | null = null;
+  private opensLocalLinks = false;
 
   private constructor(root: HTMLElement) {
     this.root = root;
@@ -185,8 +186,11 @@ export class App {
     createDocument?: () => void;
     layoutInitiallyOpen?: boolean;
     localImages?: LocalImageFill;
+    /** The host opens links to files beside the document itself (the reader's workspace). */
+    opensLocalLinks?: boolean;
   } = {}): App {
     const app = new App(root);
+    app.opensLocalLinks = !!options.opensLocalLinks;
     app.filePicker = options.openFilePicker ?? null;
     app.localImages = options.localImages ?? null;
     app.buildShell(options.canRestoreDocument, options.createDocument, options.layoutInitiallyOpen);
@@ -279,6 +283,7 @@ export class App {
     // synced) but is absent from REFLOW_KEYS, so it can never trigger a re-paginate.
     this.canvas = mountCanvas(this.workspaceEl, {
       onZoom: (zoom) => this.updateSettings({ zoom }),
+      ...(this.opensLocalLinks ? {} : { onLocalLink: (href: string) => this.banner.notice([{ kind: "content", message: localLinkMessage(href) }]) }),
     });
 
     const canvasEl = document.getElementById(IDS.canvas);
@@ -698,7 +703,10 @@ export class App {
       const { html, warnings } = renderMarkdownTokens(md, tokens, env);
 
       // 3 — pagination source (inject TOC nav; end-of-doc footnotes → inline float spans)
-      const source = buildPaginationSource(html, settings);
+      // A view's own folds stay shut on paper: tool calls, and the secrets a config view masks
+      // (READABLE_DATA.md). HTML files and notebooks hold only sections their author wrote.
+      const keepFolds = !!view.data && view.data.kind !== "html" && view.data.kind !== "notebook";
+      const source = buildPaginationSource(html, settings, keepFolds);
 
       // 4 — async Mermaid → fixed-size SVG figures
       // SVG is shared by preview and print, so keep it light/theme-independent.
@@ -907,6 +915,13 @@ export class App {
   get pane(): Pane {
     return this.currentPane;
   }
+}
+
+/** Why a link to a file beside the document opens nothing on the web page. */
+function localLinkMessage(href: string): string {
+  if (!href) return "This link has no address, so nothing was opened.";
+  const shown = href.length > 80 ? `${href.slice(0, 80)}…` : href;
+  return `“${shown}” was not opened: it names a file beside the document, which this page cannot reach. Open that file yourself; a web address starts with https://.`;
 }
 
 /**
