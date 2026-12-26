@@ -652,7 +652,8 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
       // Text after a closing `$$` is a paragraph that starts on the equation's last line.
       const rest = token.type === "math_block" && blockTokens[index + 1]?.map?.[0] === endLine - 1 ? blockTokens[index + 2] : null;
       if (rest) end = source.lastIndexOf(rest.content.split("\n", 1)[0]!, end - 1);
-      blocked.push({ start: lineStarts[startLine]!, end });
+      // Skip what stands before an opening `$$` or fence: a footnote's own label, `[^1]: $$x$$`.
+      blocked.push({ start: source.indexOf(token.markup, lineStarts[startLine]), end });
     }
   }
   blocked.sort((a, b) => a.start - b.start || a.end - b.end);
