@@ -138,12 +138,24 @@ describe("Latin words in a right-to-left sentence, for Download PDF", () => {
 
   it("marks a run whose brackets the browser reads from left to right", () => {
     expect(runs("يعمل على Windows (x64) فقط")).toEqual(["Windows (x64)"]);
-    expect(runs("انظر foo(bar[0]) ثم baz<T> هنا.")).toEqual(["foo(bar[0])", "baz<T>"]);
+    expect(runs("انظر foo(bar[0]) ثم baz<T> هنا.")).toEqual(["foo(bar[0])", "baz<T"]);
+    expect(runs("يدعم (Chrome (x64)) و foo() و a(1)")).toEqual(["Chrome (x64)", "a(1)"]);
+  });
+
+  it("keeps the text of a flex row, such as a callout's title, one item", () => {
+    const sheet = document.createElement("div");
+    sheet.innerHTML = '<div style="display:flex;direction:rtl"><svg></svg>تنبيه Windows (x64) هام</div>';
+    document.body.append(sheet);
+    markLatinRuns(sheet);
+    expect(sheet.firstElementChild!.childNodes).toHaveLength(2);
+    expect(sheet.querySelector("span span")!.textContent).toBe("Windows (x64)");
+    sheet.remove();
   });
 
   it("leaves the brackets of the sentence itself, and text without brackets", () => {
     expect(runs("النظام (Windows) جديد")).toEqual([]);
     expect(runs("النظام (على Windows) جديد")).toEqual([]);
+    expect(runs("يدعم (HTML) (CSS)، [Windows] (x64)، (HTML)/(CSS) الآن")).toEqual([]);
     expect(runs("على Windows و Linux")).toEqual([]);
     expect(runs("On Windows (x64)", "ltr")).toEqual([]);
   });
