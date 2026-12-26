@@ -97,6 +97,12 @@ The same generic layout applies inside YAML multi-document and conversation view
   `body`, `summary`, `instructions`, `system`) or clear Markdown gives a Markdown blockquote unless
   literal text is forced. Other multi-line strings use an unlabelled fence, preserving indentation;
   other long lines use a literal span. Cells keep their full text with line breaks as `<br>`.
+- **Clear Markdown** is a fenced block, two or more list items, or a heading. In a script or a config file
+  `# ` starts a comment, so a heading counts only with a blank line (or the text's edge) on both
+  sides, unless the last word of the key is a prose key, `readme`, `md`, `markdown` or `notes`
+  (`system_prompt`, `README.md`). Text is never Markdown when it starts with `#!`, or when the last word of
+  its key names code: `run`, `script`, `command`, `code` and similar, or a file extension such as in
+  `setup.sh` and `nginx.conf`.
 - **Typed-looking strings** are double-quoted: JSON numbers, `true`, `false`, `null`, or text with
   leading or trailing whitespace in a string with no line break. Empty strings keep
   `"" (empty string)`. CSV and TSV cells stay plain text, including empty cells.
@@ -125,6 +131,12 @@ The same generic layout applies inside YAML multi-document and conversation view
 4. Data cannot create structure. Every value is escaped, so a string holding `|`, a backtick,
    `# heading`, `- [ ]` or HTML shows as that text. Strings rendered as Markdown pass the same
    sanitiser as any document. Actionable controls are off in data documents.
+5. In a string rendered as Markdown, only Markdown is read. HTML, entities (`&lt;`) and `{name}` show as
+   typed, and so does `[label]: text` unless something uses that label as a web link; dashes and quotes
+   are not replaced. A link written `<https://…>` keeps its angle brackets and still opens. Code and
+   maths are literal as in any document. A notebook's Markdown cells are documents of their own, so
+   their HTML is read; only the dashes and quotes rule covers them. Still lost, as in any Markdown: words
+   after the language on a code fence's opening line, and table cells beyond the header's columns.
 
 ## The conversation lens
 

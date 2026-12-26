@@ -21,6 +21,9 @@ On the website now; in the Windows app with the next release.
   count the pages that hold only footnotes [#503].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- Data files show text such as `<name>`, `{name}`, `&lt;` and `--help` in messages, descriptions and chats exactly as
+  written, instead of dropping or changing it. Comments in scripts inside YAML and JSON are no longer shown as
+  headings [#PRNUM].
 
 ## [1.0.0] — 2026-12-24
 

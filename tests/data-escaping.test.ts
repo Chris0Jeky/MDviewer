@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { prepare, toReadable } from "../src/data";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
+import { renderReaderDocument } from "../src/desktop/render";
 
 const md = createMarkdown(null, DEFAULT_SETTINGS);
-function html(text: string): HTMLElement {
+function html(text: string, parser = md): HTMLElement {
   const root = document.createElement("div");
   // renderMarkdown includes the app's DOMPurify sanitiser.
-  root.innerHTML = renderMarkdown(md, text).html;
+  root.innerHTML = renderMarkdown(parser, text).html;
   return root;
 }
 function tags(element: Element): string[] {
@@ -240,5 +241,88 @@ describe("generated text in YAML keys and tags, TOML strings and keys, CSV heade
   it("names a CSV column without a header as column N", () => {
     const view = html(toReadable(",b" + String.fromCharCode(10) + "1,2,3", "csv").markdown);
     expect(Array.from(view.querySelectorAll("thead th"), th => th.textContent)).toEqual(["column 1", "b", "column 3"]);
+  });
+});
+
+describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
+  // As the reader renders a data document: dashes and quotes stay as they are.
+  const exact = createMarkdown(null, DEFAULT_SETTINGS).set({ typographer: false });
+  const prose = (text: string): HTMLElement => html(toReadable(JSON.stringify([{ role: "user", content: text }, { role: "assistant", content: "ok" }]), "json").markdown, exact).querySelector("blockquote")!;
+  const shown = (text: string): string => prose(text).textContent!.trim();
+
+  it.each([
+    ["a generic type and a placeholder", "Expected Map<string, User> but got <null>\nat foo"],
+    ["command usage", "Usage: tool <file> [options]\n    --out <dir>"],
+    ["a line that is only a tag", "<task>\nFix the <title> tag\n</task>"],
+    ["a comment", "<!-- keep this -->\nhello"],
+    ["entities", "a &lt;b&gt; &copy; &#65; AT&T"],
+    ["a placeholder in braces", "Dear {name}"],
+    ["a shell variable", "cd ${HOME}"],
+    ["an object on its own line", 'The result:\n{"ok":true}'],
+    ["a log line that looks like a link definition", "[ERROR]: timeout"],
+    ["a C++ name that looks like an autolink", "vector<std::string>"],
+    ["a tag right after a web address", "<loc>https://example.test/a?b=1</loc>"],
+    ["a tag after a tab", "Usage:\n\t<dir>"],
+    ["a dollar amount beside a placeholder", "costs $5 for <name> and $6"],
+    ["a backtick that opens nothing", "a ` <b>"],
+  ])("shows %s exactly", (_, text) => {
+    const lines = (s: string): string[] => s.split("\n").map(line => line.trim());
+    expect(lines(shown(text))).toEqual(lines(text));
+  });
+
+  it("does not escape code or maths a second time", () => {
+    const root = prose("Use `Vec<T>` and ``a ` <b>``.\n\n```html\n<p>&amp;</p>\n```\n\n- item\n\n  ~~~\n  <in list>\n  ~~~\n\n      <indented> {x}\n\n> ```\n> <quoted>\n> ```\n\n\t<tabbed>");
+    expect(Array.from(root.querySelectorAll("code"), e => e.textContent!.trim()))
+      .toEqual(["Vec<T>", "a ` <b>", "<p>&amp;</p>", "<in list>", "<indented> {x}", "<quoted>", "<tabbed>"]);
+    expect(root.querySelector("p")!.textContent).toBe("Use Vec<T> and a ` <b>.");
+    const maths = prose("So $x<y$ and\n\n$$\na<b\n$$");
+    expect(maths.querySelectorAll(".katex")).toHaveLength(2);
+    expect(maths.querySelector(".katex-error")).toBeNull();
+    expect(maths.textContent).not.toContain("&lt;");
+  });
+
+  it("keeps the Markdown: emphasis, lists, tables, links and used definitions", () => {
+    const root = prose("**Bold** [site](https://a.test/x?a=1&amp;b=2) <https://b.test> [ref][1]\n\n1. one\n2. two\n\n| `a|b` | c |\n| --- | --- |\n| <x> | `<y>` |\n\n[1]: https://c.test");
+    expect(root.querySelector("strong")?.textContent).toBe("Bold");
+    expect(root.querySelectorAll("ol li")).toHaveLength(2);
+    expect(Array.from(root.querySelectorAll("a"), a => a.getAttribute("href"))).toEqual(["https://a.test/x?a=1&b=2", "https://b.test", "https://c.test"]);
+    const table = prose("| k | v |\n| --- | --- |\n| <x> | `<y>` |\n| a ` b | <z> ` |");
+    expect(Array.from(table.querySelectorAll("td"), td => td.textContent)).toEqual(["<x>", "<y>", "a ` b", "<z> `"]);
+  });
+
+  it("creates no element from HTML in the text", () => {
+    const root = prose("<img src=x onerror=alert(1)> <b>x</b> <details><summary>s</summary>\n\n<style>p{}</style> [x](javascript:alert(1))");
+    expect(root.querySelectorAll("img, b, details, summary, style, a")).toHaveLength(0);
+    expect(root.textContent).toContain("<img src=x onerror=alert(1)> <b>x</b>");
+  });
+
+  it("loses no word of generated prose", () => {
+    let seed = 0x1eed;
+    const random = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed >>> 8) % n; };
+    const pieces = ["<W>", "</W>", "<!--W-->", "{W}", '{"W":1}', "[W]", "`", "``", "`W`", "\n```\n", "\\", "|", "\n", "\n", "\n\n", "    ", "  ", "\n- ", "\n1. ",
+      "\n> ", "\n# ", "W", " ", "&W;", "**", "**W**", "\n\n| W | <W> |\n|---|---|\n| <W> | W |\n\n", "\t", "https://W.test/x", "<https://W.test>", "<a href=W>"];
+    for (let i = 0; i < 1500; i++) {
+      const words: string[] = [];
+      let s = "";
+      for (let j = 0, length = 2 + random(10); j < length; j++) s += pieces[random(pieces.length)]!.replace(/W/g, () => { words.push(`w${words.length}q`); return words[words.length - 1]!; });
+      if (/`{3,}\S/.test(s)) continue; // words on a fence's own line are its language
+      const text = prose(`start ${s}`).textContent!;
+      expect(words.filter(word => !text.includes(word)), JSON.stringify(s)).toEqual([]);
+    }
+  }, 60_000);
+
+  it("takes time in proportion to the text", () => {
+    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n"]) {
+      const started = performance.now();
+      toReadable(JSON.stringify({ description: s.repeat(200_000 / s.length) }), "json");
+      toReadable(JSON.stringify({ description: `https://a.test/${s.repeat(200_000 / s.length)}<` }), "json");
+      expect(performance.now() - started, JSON.stringify(s)).toBeLessThan(5_000);
+    }
+  }, 60_000);
+
+  it("leaves dashes and quotes alone in the reader", async () => {
+    const view = toReadable(JSON.stringify({ description: 'Run:\n--out "x" ... (c)' }), "json").markdown;
+    const { document: shownDocument } = await renderReaderDocument(view, DEFAULT_SETTINGS, "a.json", undefined, { data: true });
+    expect(shownDocument.querySelector("blockquote")!.textContent!.trim()).toBe('Run:\n--out "x" ... (c)');
   });
 });
