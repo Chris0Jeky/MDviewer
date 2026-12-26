@@ -1872,7 +1872,7 @@ function step(stack: Visit[], other: Visit[]): void {
 }
 
 /** The section a link into a document names. It waits here until that document is on the page. */
-let pendingSection: { id: string; fragment: string } | null = null;
+let pendingSection: { id: string; fragment: string; request: number } | null = null;
 
 function showSection(target: Element): void {
   // The browser does this for a link inside the document: closed <details> around the target open.
@@ -1887,8 +1887,9 @@ function showSection(target: Element): void {
  */
 function goToSection(doc: { id: string; name: string }): { target?: Element; missing?: string } | null {
   if (pendingSection?.id !== doc.id) return null;
-  const { fragment } = pendingSection;
+  const { fragment, request } = pendingSection;
   pendingSection = null;
+  if (request !== generation) return null; // the reader has gone elsewhere since
   const link = document.createElement("a");
   link.setAttribute("href", `#${fragment}`);
   retargetSectionLinks(content, [link]);
@@ -1897,7 +1898,7 @@ function goToSection(doc: { id: string; name: string }): { target?: Element; mis
   try { name = decodeURIComponent(raw); } catch { /* Undecodable: only an id written just so matches. */ }
   const named = (value: string): Element | null => content.querySelector(`[id="${CSS.escape(value)}"], a[name="${CSS.escape(value)}"]`);
   const target = named(raw) ?? named(name) ?? (name.toLowerCase() === "top" ? content : null); // as in a browser
-  if (!target) return { missing: `${doc.name} has no section “${name}”.` };
+  if (!target) return { missing: `${doc.name} has no section “${name.length > 80 ? `${name.slice(0, 80)}…` : name}”.` };
   showSection(target);
   link.click();
   return { target };
@@ -1916,7 +1917,7 @@ async function openLinked(token: string, href: string, from: string | null): Pro
   const fragment = href.includes("#") ? href.slice(href.indexOf("#") + 1).trim() : "";
   // A file that did not open leaves the document with the link in view: its section is not the one meant.
   if (!fragment || (doc.id === before && (errors.length || !batch.documents.length))) return;
-  pendingSection = { id: doc.id, fragment };
+  pendingSection = { id: doc.id, fragment, request };
   // Already painted (the link names its own document, or a kept one): nothing else will go there.
   if (renderedReaderId !== doc.id) return;
   const missing = goToSection(doc)?.missing;

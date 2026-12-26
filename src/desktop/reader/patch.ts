@@ -34,9 +34,11 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
   const same = new Map<Element, Element>();
   for (const details of next.querySelectorAll("details")) authored.set(details, details.open);
   const available = new Map<string, Element[]>();
-  for (const node of before) {
+  for (const node of [...before].reverse()) { // so that pop() gives the first one
     const key = firstPass.get(node);
-    if (key !== undefined) available.set(key, [...(available.get(key) ?? []), node]);
+    if (key === undefined) continue;
+    const nodes = available.get(key);
+    if (nodes) nodes.push(node); else available.set(key, [node]);
   }
   let replaced = 0;
   // Top-level text (whitespace between blocks) is carried over as is; only elements are keyed.
@@ -45,7 +47,7 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
     // Ranges relative to the block's start: same markup with different inner spacing differs.
     const base = Number(stamp(node)?.getAttribute(SOURCE_ATTR)?.split("-")[0] ?? 0);
     const key = node.outerHTML.replace(RANGE, (_, start: string, end: string) => ` r="${Number(start) - base}-${Number(end) - base}"`);
-    const match = available.get(key)?.shift();
+    const match = available.get(key)?.pop();
     const block = match && !left ? match : node;
     after.push(block);
     if (match) same.set(block, match);
@@ -78,14 +80,21 @@ const authored = new WeakMap<Element, boolean>();
 const PROPERTIES = ".reader-properties"; // one card; its summary counts the fields, so typing one changes it
 const detailsIn = (block: Element): HTMLDetailsElement[] =>
   [...(block.matches("details") ? [block as HTMLDetailsElement] : []), ...block.querySelectorAll("details")];
+/** Text without the note that a missing image gets after it is on the page. */
+function written(element: Element | null): string {
+  if (!element?.querySelector(".missing-image")) return element?.textContent ?? "";
+  const copy = element.cloneNode(true) as Element;
+  for (const note of copy.querySelectorAll(".missing-image")) note.remove();
+  return copy.textContent!;
+}
 const summaryOf = (details: Element): string =>
-  details.matches(PROPERTIES) ? "" : details.querySelector(":scope > summary")?.textContent ?? "";
+  details.matches(PROPERTIES) ? "" : written(details.querySelector(":scope > summary"));
 
 /**
  * Leave each `<details>` the reader opened or closed that way in what takes its place. In a block with the
  * same markup that is the same one. In changed blocks it is the one with the same summary and text, or, in a
  * block that follows the same unchanged block as before, the one at the same position with the same summary (its
- * text is being edited). In doubt it stays as written, so nothing opens that the reader did not open.
+ * text is being edited). In doubt it stays as written.
  */
 function carryDetails(before: readonly Element[], after: readonly Element[], same: ReadonlyMap<Element, Element>, masked: boolean): void {
   const touched = (details: HTMLDetailsElement): boolean => authored.has(details) && details.open !== authored.get(details);
@@ -116,7 +125,8 @@ function carryDetails(before: readonly Element[], after: readonly Element[], sam
   });
 }
 
-const textOf = (details: Element): string => `${summaryOf(details)}\n${details.textContent}`;
+/** In a table the whole row, so that a value stays with its key. */
+const textOf = (details: Element): string => `${summaryOf(details)}\n${written(details.closest("tr") ?? details)}`;
 function byText(list: readonly HTMLDetailsElement[]): Map<string, HTMLDetailsElement[]> {
   const groups = new Map<string, HTMLDetailsElement[]>();
   for (const details of list) {

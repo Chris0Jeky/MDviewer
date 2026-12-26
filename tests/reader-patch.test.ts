@@ -176,5 +176,17 @@ describe("open details while the text changes", () => {
     for (const item of all(live)) item.open = true;
     await reload(live, view("API_TOKEN=first\nDB_PASSWORD=rotated\nMODE=b\n"), "app.env", true);
     expect(all(live).map(item => [item.textContent!.replace("Show value", "").trim(), item.open])).toEqual([["first", true], ["rotated", false]]);
+    // The same value under another key was never uncovered.
+    await reload(live, view("API_TOKEN=new\nDB_PASSWORD=first\nMODE=b\n"), "app.env", true);
+    expect(state(live)).toEqual([false, false]);
+  });
+
+  it("the note a missing image gets does not close the section it is in", async () => {
+    const live = document.createElement("div");
+    await patch(live, "<details><summary><img src='x.png'> S</summary>one</details>");
+    all(live)[0]!.open = true;
+    live.querySelector("img")!.insertAdjacentHTML("afterend", '<span class="missing-image">x.png could not be loaded</span>');
+    await patch(live, "<details><summary><img src='x.png'> S</summary>one two</details>");
+    expect(state(live)).toEqual([true]);
   });
 });
