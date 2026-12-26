@@ -44,7 +44,6 @@ describe("text in braces that is not an attribute list stays as written", () => 
     ["Escaped \\{#x}", "Escaped {#x}"],
     ["Sort it {reversed} or {type=a}", "Sort it {reversed} or {type=a}"],
     ["1. a\n{type=text}", "a {type=text}"],
-    ["[c](#x){target=_blank}", "c{target=_blank}"],
     ["text\n{.a} and then", "text {.a} and then"],
   ])("%j", (src, expected) => {
     const { text, warnings } = render(src);
@@ -164,6 +163,14 @@ describe("heading ids stay unique", () => {
     expect(ids(reader)).toEqual(expected);
     expect(targets(reader)).toEqual(hrefs);
   });
+});
+
+it("reads and drops target, without a notice", () => {
+  const { root, text, warnings } = render("[c](#x){target=_blank .wide}");
+  expect(text).toBe("c");
+  expect(root.querySelector("a")!.className).toBe("wide");
+  expect(root.querySelector("a")!.hasAttribute("target")).toBe(false);
+  expect(warnings).toEqual([]);
 });
 
 it("reports no plugin error and stays quick on many brace groups in one paragraph", () => {

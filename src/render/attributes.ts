@@ -14,8 +14,9 @@ const OPEN = "\uFDD0";
 const CLOSE = "\uFDD1";
 
 const VALUE = String.raw`(?:"[^"\\]*"|[^\s"'{}=<>\x60]+)`;
-// Names that do something here. Any other `name=value` in braces is text (`{x=1}`).
-const NAME = "class|title|lang|dir|style|width|height|align|valign|colspan|rowspan|start|reversed|loading|rel|alt|role|(?:data|aria)-[a-z][a-z0-9-]*";
+// Names that do something here, and `target`, common in documents written for other tools: it is read
+// and dropped (links decide that themselves). Any other `name=value` in braces is text (`{x=1}`).
+const NAME = "class|title|lang|dir|style|width|height|align|valign|colspan|rowspan|start|reversed|loading|target|rel|alt|role|(?:data|aria)-[a-z][a-z0-9-]*";
 const ITEM = String.raw`(?:#[^\s"{}]+|\.-?[\p{L}_][\p{L}\p{N}_:-]*|id=(?:"[^\s"\\]+"|[^\s"'{}=<>\x60]+)|(?:${NAME})=${VALUE})`;
 const list = (item: string): string => String.raw`\{( *${item}(?: +${item})* *)\}`;
 // `{{#each}}`, `${#list}` and `\{#x}` belong to other languages.
@@ -28,7 +29,7 @@ const LEADING = new RegExp(`^${OPEN}([^${CLOSE}]*)${CLOSE}`);
 export function attributeLists(md: MarkdownIt): void {
   // fenceAttrsOnPre would put a fence's own class before the highlighter's, and the parser keeps only
   // the first: the block loses its look (tests/e2e/fence-attributes.spec.ts).
-  md.use(attrs, { leftDelimiter: OPEN, rightDelimiter: CLOSE, fenceAttrsOnPre: false });
+  md.use(attrs, { leftDelimiter: OPEN, rightDelimiter: CLOSE, fenceAttrsOnPre: false, allowedAttributes: [/^(?!target$)/] });
 
   md.core.ruler.before("curly_attributes", "attribute_lists", ({ tokens }) => {
     const mark = (text: string): string => text.includes("{") ? text.replace(ANYWHERE, `${OPEN}$1${CLOSE}`) : text;
