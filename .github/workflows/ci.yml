@@ -52,6 +52,9 @@ jobs:
         run: npm run agent:observatory:check
       - name: Build
         run: npm run build
+      - name: Local production server (HTTP contract and built PDF engine)
+        if: matrix.node-version == '24'
+        run: node --test scripts/serve.test.mjs scripts/serve-dist.test.mjs
 
   authoring:
     name: Authoring (Firefox · production builds)
