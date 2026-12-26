@@ -958,6 +958,9 @@ mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;
 // { pageCount, zoomBy, focusFind, showOutline, suspend, resume, destroy(keepDocument?) }
 ```
 
+Find searches this open PDF only: editing the input invalidates the previous results immediately,
+and Enter, Shift+Enter or a match arrow navigates only complete results for the displayed query.
+
 Native open (P1b): `file_policy.rs` admits `.pdf` (`PDF_EXTENSIONS`, `MAX_PDF_BYTES` 200 MB, `%PDF-`
 signature checked within the first 1 KiB — the first 1,028 bytes are read for the five-byte marker —
 before the full read/hash) outside the 25 MB text budget;
@@ -971,6 +974,9 @@ bytes through `Host.readPdf(token)` (`read_pdf`,
 digest-checked against the open: `changed` when the file differs) and calls `Host.releasePdf(token)`
 (`release_pdf`) when the tab closes. `commitBatch` splits `kind: "pdf"` documents off to
 `openNativePdfs`; only the newest open takes the view.
+
+When the thumbnail strip opens, its current reader page has `aria-current="page"`. Navigation moves
+that marker; `aria-pressed` independently identifies the pages chosen for edits.
 
 Pages (P2): `PdfDocument` gains `movePages`, `rotatePage`, `deletePages`, `duplicatePages`,
 `insertPdf`, `insertBlank`, `insertImage` (PNG/JPEG signature checked here; the view decodes the image
@@ -986,7 +992,8 @@ Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the
-PDF host) is `suspend()`ed and `resume()`d when shown.
+PDF host) is `suspend()`ed and `resume()`d when shown. Thumbnail buttons reserve their page-shaped
+slots; the strip releases their canvases outside its viewport and 200 px preload margin.
 
 Coordinates are CSS pixels at zoom 1 in the displayed orientation. Bitmaps are capped at 16,384 px
 per side and 32 M pixels; at most 12 pages hold a bitmap. Links: `page` and http(s) `uri` act,

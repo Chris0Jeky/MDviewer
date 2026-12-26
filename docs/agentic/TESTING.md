@@ -35,3 +35,23 @@ specs useful; it is not a substitute for the shared lock across worktrees.
 
 Each suite has its own port (`E2E_PORT`, `DESKTOP_E2E_PORT`, `WEBHOST_E2E_PORT`). Pass a free
 port when another checkout or preview server already owns the default one.
+
+## Unit-test environments
+
+Vitest retains per-file isolation, its existing process pool and jsdom by default. A
+file that exercises only a parser, data model, strings, scheduling, filesystem checks or
+Node-side tooling may use `// @vitest-environment node` to avoid constructing a browser
+environment. Keep jsdom in tests of sanitization, HTML/DOM parsing, browser integration,
+rendering or UI. Do not disable isolation or replace real DOM checks with mocks for speed.
+
+**2026-12-25 local experiment** (unchanged main `cadc0b11`, Node 24.24.0, the locked
+Vitest 5.1.2, Linux VM, four workers): retested the same 26 files (745 tests) before and
+after annotating 22 of them. Four files retain jsdom after checks exposed their actual
+DOMPurify/DOMParser dependency. Two unmodified runs took 14.67 and 24.63 s elapsed
+(52.15 and 62.09 aggregate user+system CPU seconds); three annotated runs took
+7.92, 8.48 and 10.26 s (21.60, 23.82 and 27.23 CPU seconds). Concurrency on the VM
+varied. All 144 files and 2,259 tests passed; whole-suite elapsed time was noisy
+(90.02 s before, 100.40 s after), while recorded total CPU went from 371.02 to
+321.66 s. These are development-machine measurements, not hosted-CI billing savings.
+A full `vmThreads` experiment was rejected because it changed the result of tests in
+several renderer, WASM and other suites. The process pool and isolation are unchanged.

@@ -194,6 +194,14 @@ be an explicit, visible setting, off by default.
   that, `Ctrl+S` on a bound PDF asks once per session ("Save over the original file?") and then saves in
   place with the Markdown conflict rules (named assumption).
 
+## Find in an open PDF
+
+Typing replaces the previous query immediately and clears its highlights. The reader waits briefly
+before scanning, unless Enter, Shift+Enter or a match arrow submits the new query. Forward starts
+at the first match; backward starts at the last. While the scan is working, navigation uses the
+latest direction once the complete result is ready; a partial count is never shown. Escape clears
+the search without moving the page. This searches the open PDF locally, not the document library.
+
 ## CSP decision
 
 **`worker-src` stays `'none'`.** PDFium runs on the main thread with no worker (E4, E6): one page
@@ -266,7 +274,9 @@ PDF memory is held only while it is in use.
   view releases every drawn page and its engine page handles, and draws them again on return. The
   document, edits, undo history, zoom, scroll position and find results stay. Pages holding a text
   selection stay drawn (a mouse click on a tab clears the selection by itself; the arrow keys on the
-  tab strip keep it), and so do thumbnails (at most 120 px a side). Live redraws of the other document
+  tab strip keep it). The thumbnail strip keeps a button for every page, but only draws thumbnails
+  (at most 120 px a side) in view or within 200 px of it. Scrolling away frees those bitmaps;
+  returning redraws them without moving the buttons or changing selection. Live redraws of the other document
   do not restart the 10 s. Switching between two PDFs releases the hidden one at once, because only one
   view is mounted.
 - **Measurement.** The native smoke records `pdfWeight` in `metrics.json`: the process tree's private

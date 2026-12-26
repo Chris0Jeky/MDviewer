@@ -67,6 +67,7 @@ const MAX_LIVE = 12;
 const MAX_LIVE_PIXELS = 100_000_000;
 const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const GAP = 16;
+const THUMB_SIDE = 120;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -445,6 +446,9 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   let hits: Array<{ page: number; rects: Rect[] }> = [];
   let hitIndex = -1;
   let findGeneration = 0;
+  let findTimer = 0;
+  // While this query is waiting or scanning, navigation chooses its first or last match.
+  let pendingDirection: 1 | -1 | null = null;
   const hitLayer = (i: number): HTMLElement => {
     const layer = el("div", "pdf-hits");
     hits.forEach((hit, n) => {
@@ -460,21 +464,22 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const repaintHits = (): void => {
     for (const i of live.keys()) pages[i]!.querySelector(".pdf-hits")?.replaceWith(hitLayer(i));
   };
-  const runFind = async (query: string): Promise<void> => {
-    const generation = ++findGeneration;
-    hits = [];
-    hitIndex = -1;
-    repaintHits();
-    if (!query.trim()) { findCount.textContent = ""; return; }
-    findCount.textContent = "Searching…";
+  const runFind = async (query: string, generation: number): Promise<void> => {
+    const results: typeof hits = [];
     for (let i = 0; i < doc.pageCount; i++) {
       if (generation !== findGeneration) return;
-      for (const rects of doc.find(i, query)) hits.push({ page: i, rects });
+      for (const rects of doc.find(i, query)) results.push({ page: i, rects });
       // Yield every few pages so typing and scrolling stay responsive on long files.
       if (i % 20 === 19) await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (generation !== findGeneration) return;
-    if (hits.length) stepHit(1); else { findCount.textContent = "No matches"; repaintHits(); }
+    hits = results; // publish only the complete result for the current input
+    const direction = pendingDirection ?? 1;
+    pendingDirection = null;
+    if (hits.length) {
+      hitIndex = direction === 1 ? -1 : 0;
+      stepHit(direction);
+    } else findCount.textContent = "No matches";
   };
   const stepHit = (delta: number): void => {
     if (!hits.length) return;
@@ -485,17 +490,35 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     goTo(hit.page, rect ? rect.y * zoom - scroller.clientHeight / 3 : 0);
     repaintHits();
   };
-  let findTimer = 0;
-  find.addEventListener("input", () => {
+  const queueFind = (query: string): void => {
+    const generation = ++findGeneration; // invalidate on input, not at the end of the debounce
     window.clearTimeout(findTimer);
-    findTimer = window.setTimeout(() => { void runFind(find.value); }, 200);
-  });
+    findTimer = 0;
+    if (hits.length) { hits = []; repaintHits(); }
+    hitIndex = -1;
+    pendingDirection = query.trim() ? 1 : null;
+    findCount.textContent = pendingDirection ? "Searching…" : "";
+    if (pendingDirection) findTimer = window.setTimeout(() => {
+      findTimer = 0;
+      void runFind(query, generation);
+    }, 200);
+  };
+  const navigateMatch = (direction: 1 | -1): void => {
+    if (pendingDirection === null) { stepHit(direction); return; }
+    pendingDirection = direction;
+    if (findTimer) { // submit now; if already running, let the one scan finish
+      window.clearTimeout(findTimer);
+      findTimer = 0;
+      void runFind(find.value, findGeneration);
+    }
+  };
+  find.addEventListener("input", () => queueFind(find.value));
   find.addEventListener("keydown", event => {
-    if (event.key === "Enter") { event.preventDefault(); stepHit(event.shiftKey ? -1 : 1); }
-    if (event.key === "Escape") { find.value = ""; void runFind(""); scroller.focus(); }
+    if (event.key === "Enter") { event.preventDefault(); navigateMatch(event.shiftKey ? -1 : 1); }
+    if (event.key === "Escape") { find.value = ""; queueFind(""); scroller.focus(); }
   });
-  findNext.addEventListener("click", () => stepHit(1));
-  findPrev.addEventListener("click", () => stepHit(-1));
+  findNext.addEventListener("click", () => navigateMatch(1));
+  findPrev.addEventListener("click", () => navigateMatch(-1));
 
   // Navigation
   const offsetOf = (i: number): number => pages[i]!.offsetTop - column.offsetTop;
@@ -521,10 +544,13 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   function syncPage(): void {
     const page = currentPage();
     if (page === current && pageInput.value === String(page + 1)) return;
+    if (page !== current) {
+      thumbs.children[current]?.removeAttribute("aria-current");
+      thumbs.children[page]?.setAttribute("aria-current", "page");
+    }
     current = page;
     if (document.activeElement !== pageInput) pageInput.value = String(page + 1);
     options.status(`${options.name} · page ${page + 1} of ${doc.pageCount} · PDF`);
-    for (const thumb of thumbs.children) thumb.toggleAttribute("aria-current", (thumb as HTMLElement).dataset.page === String(page));
     if (!session.selected.size) target.textContent = `Page ${page + 1}`;
   }
   scroller.addEventListener("scroll", syncPage, { passive: true });
@@ -558,21 +584,31 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     setZoom((scroller.clientWidth - 2 * GAP) / widest);
   });
 
-  // Thumbnails draw lazily while the strip is open.
+  // The button and its slot keep their geometry, selection and keyboard focus. Only
+  // thumbnail bitmaps enter and leave with the strip viewport (plus its preload margin).
   const thumbObserver = new IntersectionObserver(entries => {
+    if (closed) return;
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
       const item = entry.target as HTMLElement;
-      thumbObserver.unobserve(item);
+      const slot = item.querySelector<HTMLElement>(".pdf-thumb-preview")!;
+      const previous = slot.querySelector("canvas");
+      if (!entry.isIntersecting) {
+        if (previous) {
+          previous.width = previous.height = 0; // release the backing store, not just the DOM node
+          previous.remove();
+        }
+        continue;
+      }
+      if (previous) continue;
       const i = Number(item.dataset.page);
       try {
-        const image = doc.render(i, 120 / Math.max(sizes[i]!.width, sizes[i]!.height));
+        const image = doc.render(i, THUMB_SIDE / Math.max(sizes[i]!.width, sizes[i]!.height));
         const canvas = el("canvas");
         canvas.width = image.width;
         canvas.height = image.height;
         canvas.getContext("2d")?.putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
         canvas.setAttribute("aria-hidden", "true");
-        item.prepend(canvas);
+        slot.append(canvas);
       } catch { /* the label stays; the page view reports the error */ }
       if (!live.has(i)) doc.releasePage(i); // thumbnails keep no engine handles
     }
@@ -590,11 +626,17 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const buildThumbs = (): void => {
     if (thumbsBuilt) return;
     thumbsBuilt = true;
-    thumbs.replaceChildren(...sizes.map((_, i) => {
+    thumbs.replaceChildren(...sizes.map(({ width, height }, i) => {
       const item = button("", `Page ${i + 1}`, "pdf-thumb");
       item.dataset.page = String(i);
       item.draggable = true;
-      item.append(el("span", undefined, String(i + 1)));
+      const slot = el("span", "pdf-thumb-preview");
+      const scale = THUMB_SIDE / Math.max(width, height);
+      const w = Math.max(1, Math.floor(width * scale)), h = Math.max(1, Math.floor(height * scale));
+      slot.style.width = `${w}px`;
+      slot.style.height = `${h}px`;
+      slot.setAttribute("aria-hidden", "true");
+      item.append(slot, el("span", undefined, String(i + 1)));
       item.addEventListener("click", event => {
         if (event.shiftKey) {
           const [from, to] = [Math.min(anchor, i), Math.max(anchor, i)];
@@ -629,6 +671,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
         const to = Math.min(doc.pageCount - moving.length, Math.max(0, i - before));
         void edit({ op: "move", pages: moving, to }, to);
       });
+      if (i === current) item.setAttribute("aria-current", "page");
       thumbObserver.observe(item);
       return item;
     }));
