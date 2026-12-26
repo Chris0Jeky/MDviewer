@@ -641,8 +641,10 @@
   color: var(--doc-fg-muted);
 }
 
-.doc .footnotes hr {
-  display: none; /* the markdown-it-footnote separator; we draw our own border */
+/* The markdown-it-footnote separator, which stands before .footnotes, not in it. We draw our own border,
+ * and a document whose notes all moved to their pages needs none. */
+.doc .footnotes-sep {
+  display: none;
 }
 
 .doc .footnotes ol {
@@ -656,6 +658,10 @@
 .doc .footnote-item > p {
   margin: 0;
   display: inline;
+}
+
+.doc .footnote-item > p + p {
+  display: block; /* only the first line of a note stands beside its number */
 }
 
 .doc .footnote-backref {

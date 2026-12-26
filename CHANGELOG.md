@@ -28,6 +28,9 @@ On the website now; in the Windows app with the next release.
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
+- Footnotes keep all they say in the PDF. Only the first paragraph used to be printed, and a note cited in a
+  heading or in another note could be missing. Notes with a list, table or code are now listed at the end of
+  the document. Contents entries no longer lose words when a heading holds a link or a footnote [#524].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
 
