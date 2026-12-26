@@ -8,7 +8,8 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * settings, and its text (line breaks shown as `<br>`, markup tags shown literally, never
  * interpreted). The overview counts every cue and gives the span of the valid ones; WebVTT
  * `NOTE`, `STYLE` and `REGION` blocks are skipped and counted. Invalid cue blocks are counted
- * in the overview and listed with line and column in a Problems section; a file with no valid
+ * in the overview and listed with line and column in a Problems section; text cut off from its
+ * cue by a blank line is one of them, and still shown with that cue. A file with no valid
  * cue shows the first problem and the raw text. Cue text is escaped with `cellText` like every
  * other data value, so it cannot create Markdown or HTML structure. The `maxRecords` budget
  * (default 500 cues) and the value budget bound the list.
@@ -99,11 +100,21 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
     }
   }
 
+  const timed = (at: number): boolean => lines[at]?.includes("-->") ?? false;
+  /** WebVTT ends a block at an empty line only: a line of spaces is text, unless the next cue follows it. */
+  const blank = (at: number): boolean => lines[at]!.trim() === ""
+    && (format === "srt" || lines[at] === "" || timed(at + 1) || (timed(at + 2) && lines[at + 1]!.trim() !== ""));
+  let before: Cue | undefined; // the cue just before this block
+  let number: string | undefined; // a cue number that a blank line parts from its timing (double-spaced files)
   while (index < lines.length) {
     while (index < lines.length && lines[index]!.trim() === "") index++;
     if (index >= lines.length) break;
     const blockStart = index;
-    while (index < lines.length && lines[index]!.trim() !== "") index++;
+    while (index < lines.length && !blank(index)) index++;
+    const owner = before;
+    before = undefined;
+    const ownNumber = number;
+    number = undefined;
     const block = lines.slice(blockStart, index);
     const first = block[0]!;
     const timingIndex = block.findIndex(line => line.includes("-->"));
@@ -128,25 +139,32 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
           invalidCues++;
           continue;
         }
-        cues.push({
+        before = {
           label: undefined,
           start: parsed.timing.start,
           end: parsed.timing.end,
           settings: parsed.timing.settings,
           text: block.slice(timingIndex + 1).join("\n"),
-        });
+        };
+        cues.push(before);
         continue;
       }
     }
+    if (block.length === 1 && /^\s*\d+\s*$/.test(first)) {
+      let next = index;
+      while (next < lines.length && lines[next]!.trim() === "") next++;
+      if (timed(next)) { number = first; continue; }
+    }
     if (timingIndex < 0) {
-      addProblem({ message: "Cue has no timing line.", line: blockStart + 1, column: 1 });
+      addProblem({ message: `Cue has no timing line.${owner ? " Its text is shown with the cue before it." : ""}`, line: blockStart + 1, column: 1 });
+      if (owner) { owner.text += `\n\n${block.join("\n")}`; before = owner; }
       invalidCues++;
       continue;
     }
     if (timingIndex > 1) {
       addProblem({ message: "Unexpected text before the timing line.", line: blockStart + 1, column: 1 });
     }
-    const label = timingIndex === 1 ? block[0]!.trim() : undefined;
+    const label = (timingIndex === 1 ? first : ownNumber)?.trim();
     const timingLineNumber = blockStart + timingIndex + 1;
     const parsed = parseTiming(block[timingIndex]!, format);
     if ("error" in parsed) {
@@ -154,13 +172,14 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
       invalidCues++;
       continue;
     }
-    cues.push({
+    before = {
       label: label === "" ? undefined : label,
       start: parsed.timing.start,
       end: parsed.timing.end,
       settings: parsed.timing.settings,
       text: block.slice(timingIndex + 1).join("\n"),
-    });
+    };
+    cues.push(before);
   }
   return { cues, problems, problemCount, invalidCues, notes, styles, regions };
 }

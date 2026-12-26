@@ -9,7 +9,7 @@ export function paintFootnoteMarkers(sheet: HTMLElement, sourceSheet: HTMLElemen
   if (!view) return;
   const references = sourceSheet.closest(".pagedjs_pages") ?? sourceSheet;
   const labels = new Map<string, string>();
-  for (const link of references.querySelectorAll<HTMLAnchorElement>("sup.footnote-ref a, a.footnote-ref")) {
+  for (const link of references.querySelectorAll<HTMLAnchorElement>("sup.footnote-ref a, a.footnote-ref, a[id^='fnref']")) {
     const href = link.getAttribute("href") ?? "";
     const label = /^\[(\d+)(?::\d+)?\]$/.exec(link.textContent?.trim() ?? "");
     if (href.startsWith("#") && label && !labels.has(href.slice(1))) labels.set(href.slice(1), label[1]!);

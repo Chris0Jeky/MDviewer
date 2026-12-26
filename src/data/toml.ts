@@ -9,7 +9,7 @@ class TomlProblem extends Error {
 
 /** TOML 1.0 syntax reader. Ordered entries and scalar lexemes never pass through JS objects/numbers. */
 export function parseToml(text: string): ParseResult {
-  let at = 0, line = 1, column = 1;
+  let at = 0, line = 1, column = 1, comments = 0;
   const pos = (): { line: number; column: number } => ({ line, column });
   // `keys` indexes each table's entries by key, so a wide table is linear, not quadratic.
   const tables = new WeakMap<Table, { defined: boolean; sealed: boolean; dotted: boolean; keys: Map<string, JsonValue> }>();
@@ -38,6 +38,7 @@ export function parseToml(text: string): ParseResult {
     }
   }
   function comment(): void {
+    comments++;
     while (at < text.length && text[at] !== "\r" && text[at] !== "\n") {
       const code = text.charCodeAt(at);
       if ((code < 32 && code !== 9) || code === 127) fail("Control character in a comment");
@@ -260,7 +261,7 @@ export function parseToml(text: string): ParseResult {
       const children = node.kind === "object" ? node.entries.map(e => e.value) : node.kind === "array" ? node.items : [];
       for (const child of children) pending.push({ value: child, depth: depth + 1 });
     }
-    return { value: root };
+    return { value: root, comments };
   } catch (error) {
     return { problem: error instanceof TomlProblem ? error.problem : { message: error instanceof Error ? error.message : "Invalid TOML", ...pos() } };
   }
