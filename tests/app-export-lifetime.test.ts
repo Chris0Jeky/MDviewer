@@ -172,7 +172,17 @@ describe("App export ownership and completed-render metadata", () => {
     await pipeline.runPipeline("content");
     await t.app.exportPdf();
     expect(mocks.exportPdf).not.toHaveBeenCalled();
-    expect(t.fatal).toHaveBeenCalledWith(expect.stringContaining("No paginated document"));
+    // The export banner replaces the render's, so it carries the render's own reason.
+    expect(t.fatal).toHaveBeenLastCalledWith("PDF export failed: The document could not be rendered: Preparation failed");
+    expect(t.app.exportState.pdf).toEqual({ phase: "failed", message: "The document could not be rendered: Preparation failed" });
+  });
+
+  it("keeps the render's reason when Print finds no finished render", async () => {
+    const t = fixture();
+    const pipeline = t.app as unknown as { runPipeline(reason: RenderReason): Promise<void> };
+    await pipeline.runPipeline("content");
+    await t.app.exportPrint();
+    expect(t.fatal).toHaveBeenLastCalledWith("Print export failed: The document could not be rendered: Preparation failed");
   });
 });
 

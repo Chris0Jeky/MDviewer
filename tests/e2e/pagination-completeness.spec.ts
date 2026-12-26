@@ -271,7 +271,8 @@ test.describe("a stalled layout is recovered or refused, never truncated", () =>
     await expect(page.locator("#paged-output")).toHaveCSS("visibility", "visible");
 
     await page.evaluate(() => window.__mdviewer?.exportPdf());
-    await expect(error).toContainText(/No paginated document to export/);
+    // Nothing is exported, and the export's message keeps the render's own reason.
+    await expect(error).toContainText(/PDF export failed: The document could not be rendered: Pagination could not place the whole document/);
   });
 });
 
