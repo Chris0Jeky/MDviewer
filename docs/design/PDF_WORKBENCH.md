@@ -207,17 +207,19 @@ the search without moving the page. This searches the open PDF locally, not the 
 A link or bookmark goes to the place its destination names, not just to the page: that place comes to
 the top of the view, on the page as it is shown (turned and cropped). `/XYZ`, `/FitH`, `/FitBH` and
 `/FitR` name one; the other kinds go to the top of the page. The reader's zoom stays, whatever the
-destination asks for. Zoomed in, the view moves sideways only when the place is beside it. The engine
-keeps the place in the page's own coordinates and turns it into a view position (`viewPoint`) when it
-is followed, because that needs the page loaded and a file can have thousands of bookmarks.
+destination asks for. Zoomed in, the view moves sideways only when the place is beside it or right at
+its right edge. The engine keeps the place in the page's own coordinates and turns it into a view
+position (`viewPoint`) when it is followed, because that needs the page loaded and a file can have
+thousands of bookmarks.
 
 Back and Forward (`Alt+Left`, `Alt+Right`, the palette) return to the page, the place on it and the
 side the reader left by a link, a bookmark or the page number field, at the zoom they have now. The
 steps inside the PDF on screen come first, then those between open documents, where a PDF tab counts
-like any other. A new jump, or leaving by a tab, ends Forward. Scrolling, find and thumbnails are not
-steps. The steps (at most 100) live in the tab's `PdfSession` and go when the PDF closes. Each names
-its page by an id that stays with the page through moves, deletes, undo and redo (`Journal.pageIds`),
-so an edit cannot turn it into another page; a step to a deleted page is skipped.
+like any other. A new jump, or leaving by a tab, ends Forward everywhere: in every open PDF and between
+the documents. Scrolling, find and thumbnails are not steps. The steps (at most 100) live in the tab's
+`PdfSession` and go when the PDF closes. Each names its page by an id that stays with the page through
+moves, deletes, undo and redo (`Journal.pageIds`), so an edit cannot turn it into another page; a step
+to a deleted page is skipped.
 
 ## CSP decision
 
