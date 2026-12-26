@@ -12,13 +12,12 @@
  */
 
 import MarkdownItCtor, { type MarkdownIt, type Token } from "markdown-it";
-import footnote from "markdown-it-footnote";
 import anchor from "markdown-it-anchor";
 import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
-import attrs from "markdown-it-attrs";
-import taskLists from "markdown-it-task-lists";
-import { actionableGlyphs } from "./actionableGlyphs";
+import { actionableGlyphs, taskLists } from "./actionableGlyphs";
+import { attributeLists } from "./attributes";
+import { footnotes } from "./footnotes";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
@@ -28,9 +27,10 @@ import {
 import type { ShikiTransformer, BundledLanguage } from "shiki";
 import type { HighlighterCore } from "shiki/core";
 import type { Settings } from "../app/settings";
-import { CLASSES } from "../app/dom";
-import { CODE_THEME_PAIRS, isSupportedLanguage } from "./highlight";
+import { ATTRS, CLASSES } from "../app/dom";
+import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
 import { registerKatex, tagKatexErrors } from "./math";
+import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
 
 export interface RenderWarning {
@@ -66,6 +66,89 @@ export const SLUGIFY: (s: string) => string = (s: string): string => {
   // that throws mid-pagination. Prefix those — and empty slugs — to stay query-safe.
   return base && /^[\p{L}_]/u.test(base) ? base : `sec-${base}`;
 };
+
+/**
+ * The slug of a heading, or the first of `slug-1`, `slug-2`, ... that is not a key of `taken`. It goes on where the last
+ * heading with the same text stopped. The plugins start again at 1 each time, which is quadratic on a changelog
+ * with thousands of "Fixed" headings; they get an id that is free already.
+ */
+function freeSlugs(taken: object): (text: string) => string {
+  const next = new Map<string, number>();
+  return (text) => {
+    const slug = SLUGIFY(text);
+    let id = slug;
+    let suffix = next.get(slug) ?? 1;
+    while (Object.hasOwn(taken, id)) id = `${slug}-${suffix++}`;
+    next.set(slug, suffix);
+    return id;
+  };
+}
+
+/** One spelling for a fragment and GitHub's id: lower case, NFC, no emoji selectors (some writers drop them). */
+export const foldFragment = (s: string): string => s.toLowerCase().normalize("NFC").replace(/[\uFE0E\uFE0F\u20E3]/gu, "");
+
+/**
+ * The id GitHub gives a heading with this text, before it numbers repeats. Unlike `SLUGIFY` it keeps every
+ * space, a leading one too (`🚀 Features` is `-features`), and adds no prefix.
+ */
+export const githubSlug = (s: string): string =>
+  foldFragment(s).replace(/[^\p{L}\p{M}\p{Nd}\p{Pc} -]/gu, "").replace(/ /g, "-");
+
+const typedText = (tokens: Token[]): string =>
+  tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
+
+/**
+ * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
+ * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
+ * A heading keeps GitHub's id for what was typed (`Step -- two`), which the page no longer shows.
+ */
+function replacements(md: MarkdownIt): void {
+  md.core.ruler.at("replacements", ({ md: { options }, tokens }) => {
+    if (!options.typographer) return;
+    tokens.forEach((token, index) => {
+      if (token.type !== "inline" || !token.children) return;
+      const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
+      const typed = heading && githubSlug(typedText(token.children));
+      let autolink = false;
+      for (const child of token.children) {
+        if (child.info === "auto") autolink = child.type === "link_open";
+        if (child.type !== "text" || autolink) continue;
+        child.content = child.content
+          .replace(/\(tm\)/gi, "™")
+          .replace(/\+-/g, "±")
+          .replace(/\.{2,}/g, "…")
+          .replace(/([?!])…/g, "$1..")
+          .replace(/([?!]){4,}/g, "$1$1$1")
+          .replace(/,{2,}/g, ",")
+          .replace(/(^|[^-])---(?=[^-]|$)/gm, "$1—")
+          .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
+          .replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, "$1–");
+      }
+      if (typed === undefined) return;
+      // A formula or a footnote number is on the page in another form than its source.
+      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref)$/.test(t.type));
+      if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
+    });
+  });
+}
+
+/**
+ * `www.example.com` is a link, as on GitHub: after a space, `(`, `*` or `_`. The parser's own guess at bare
+ * addresses stays off, because it takes `setup.py` for one.
+ */
+function wwwLinks(md: MarkdownIt): void {
+  md.linkify.add("www.", {
+    validate: (text, at, linkify) => {
+      const start = at - "www.".length;
+      if (/[^\s(*_]/.test(text.slice(Math.max(start - 1, 0), start)) || !/^[\p{L}\p{N}]/u.test(text.slice(at, at + 2))) return 0;
+      const address = linkify.re.get_relative_proto_validator();
+      address.lastIndex = start;
+      const match = address.exec(text);
+      return match ? match[0].length - "www.".length : 0;
+    },
+    normalize: (match) => { match.url = `http://${match.url}`; },
+  });
+}
 
 /** Container-callout flavours; each becomes a `:::name` fenced block. */
 const CALLOUTS = ["note", "tip", "warning", "danger"] as const;
@@ -201,9 +284,31 @@ function lineNumbers(): ShikiTransformer {
   };
 }
 
-/** Keep aliases such as cs/js intact while matching preparation's label rules. */
+/**
+ * Keep aliases such as cs/js intact while matching preparation's label rules. A braced label
+ * (`{python}`, `{r, echo=FALSE}`) names its language when we bundle it, else nothing.
+ */
 function normalizeFenceLabel(language: string): string {
-  return language.toLowerCase().replace(/^language-/, "");
+  const label = language.toLowerCase().replace(/^language-/, "");
+  if (!label.startsWith("{")) return label;
+  const braced = /^\{([a-z][^,}]*)/.exec(label)?.[1] ?? "";
+  return isSupportedLanguage(braced) ? braced : "";
+}
+
+/**
+ * The `{1,3-5}` of a fence as the block's own line numbers: the highlighter builds an array as long
+ * as each range, so `{1-999999999}` would exhaust memory.
+ */
+function boundLineRanges(meta: string, code: string): string {
+  return meta.replace(/\{([\d,-]+)\}/, (_, ranges: string) => {
+    const total = code.split("\n").length;
+    const lines = new Set<number>();
+    for (const range of ranges.split(",")) {
+      const [from = 0, to = from] = range.split("-").map(Number);
+      for (let line = Math.max(from, 1); line <= Math.min(to, total); line++) lines.add(line);
+    }
+    return `{${[...lines].join(",")}}`;
+  });
 }
 
 function fenceLanguage(md: MarkdownIt, info: string): string {
@@ -224,16 +329,24 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     langPrefix: "language-",
   });
 
-  // fenceAttrsOnPre would put a fence's own class before the highlighter's, and the parser keeps only
-  // the first: the block loses its look (tests/e2e/fence-attributes.spec.ts).
-  md.use(attrs, { leftDelimiter: "{", rightDelimiter: "}", fenceAttrsOnPre: false })
+  // The ids are the parse's own: the plugin keeps them in the environment, authored ones too.
+  const headingSlugs = new WeakMap<object, ReturnType<typeof freeSlugs>>();
+  let tocSlug = SLUGIFY; // counts afresh for each `[[toc]]`, below
+  md.use(attributeLists)
     .use(anchor, {
-      slugify: SLUGIFY,
+      slugifyWithState: (text, { env }) => {
+        const { slugs } = (env as { markdownItAnchor: { slugs: object } }).markdownItAnchor;
+        const free = headingSlugs.get(slugs) ?? freeSlugs(slugs);
+        headingSlugs.set(slugs, free);
+        return free(text);
+      },
+      // A repeated authored id gets the next free suffix, like a generated one; the default throws.
+      failOnNonUnique: false,
       permalink: anchor.permalink.headerLink({ safariReaderFix: true }),
       level: [1, 2, 3, 4],
     })
     .use(tocDoneRight, {
-      slugify: SLUGIFY,
+      slugify: (text: string) => tocSlug(text),
       level: [1, 2, 3],
       listType: "ul",
       containerClass: CLASSES.toc,
@@ -241,7 +354,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       // position rather than treating it as a hand-written TOC.
       listClass: CLASSES.tocGenerated,
     })
-    .use(footnote);
+    .use(footnotes);
   // `$<toc{...}>` JSON is merged over these options at render time; buildSource pairs the
   // marked list with h1-h3 by position, so inline `level` / `listClass` must not apply.
   const tocBody = md.renderer.rules.tocBody!;
@@ -251,11 +364,20 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       delete inline.level;
       delete inline.listClass;
     }
+    const used: Record<string, true> = {};
+    const free = freeSlugs(used);
+    tocSlug = (text) => {
+      const id = free(text);
+      used[id] = true;
+      return id;
+    };
     return tocBody(tokens, idx, ...rest);
   };
-  md.use(taskLists, { enabled: true, label: true })
+  md.use(taskLists)
     .use(actionableGlyphs)
-    .use(githubAlerts);
+    .use(githubAlerts)
+    .use(replacements)
+    .use(wwwLinks);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
@@ -279,8 +401,9 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
 
   if (hl) installMarkdownHighlighter(md, hl, settings);
 
-  // Mermaid is diagram source, never a syntax-grammar request. The standard
-  // fence rule consults md.options.highlight when Shiki is installed later.
+  // Mermaid is diagram source and a math fence is display math (as on GitHub), never
+  // syntax-grammar requests. The standard fence rule consults md.options.highlight when
+  // Shiki is installed later.
   const codeFence = md.renderer.rules.fence;
   if (!codeFence) throw new Error("Markdown fence renderer is unavailable");
   md.renderer.rules.fence = (tokens, idx, options, env, self): string => {
@@ -289,6 +412,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     if (language === "mermaid") {
       return `<pre><code class="language-mermaid">${md.utils.escapeHtml(token?.content ?? "")}</code></pre>\n`;
     }
+    if (language === "math") return md.renderer.rules.math_block!(tokens, idx, options, env, self);
     return codeFence(tokens, idx, options, env, self);
   };
 
@@ -326,12 +450,13 @@ export function installMarkdownHighlighter(
     }),
   );
 
-  const highlight = md.options.highlight;
-  if (!highlight) throw new Error("Markdown highlighter is unavailable");
+  const shiki = md.options.highlight;
+  if (!shiki) throw new Error("Markdown highlighter is unavailable");
+  const highlight: typeof shiki = (code, language, attrs) => shiki(code, shikiLanguage(language), attrs);
   // markdown-it already decoded and separated this label from its metadata.
   // Normalize case/prefix here, without decoding twice or changing alias classes.
   md.options.highlight = (code, language, attrs) =>
-    highlight(code, normalizeFenceLabel(language), attrs);
+    highlight(code, normalizeFenceLabel(language), boundLineRanges(attrs, code));
 }
 
 /** Actual parser-recognized fences, including nested quotes/lists/footnotes. */
@@ -374,6 +499,7 @@ export function renderMarkdownTokens(
   tokens: Token[],
   env: Parameters<MarkdownIt["parse"]>[1],
 ): { html: string; warnings: RenderWarning[] } {
+  settleRawHtml(tokens);
   const rawHtml = md.renderer.render(tokens, md.options, env);
   const sanitized = sanitizeRenderedHtml(rawHtml);
   // Normalise KaTeX's two failure shapes into one detectable marker (class + title) before

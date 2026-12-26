@@ -56,6 +56,14 @@ test("the first frame is the reader's background in the system theme, before any
   }
 });
 
+test("a first start on a dark system keeps the dark of its first frame", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/desktop.html");
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  const root = page.locator("html");
+  expect(await root.evaluate(node => getComputedStyle(node).colorScheme)).toBe("dark");
+});
+
 test("the native window background follows saved explicit themes and skips repeated colours", async ({ page }) => {
   await installFakeHost(page);
   await page.goto("/desktop.html");

@@ -394,6 +394,38 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(root.querySelectorAll("li").length).toBeGreaterThanOrEqual(4);
   });
 
+  it("shows the words of a WebVTT cue that starts with a line of spaces (YouTube's captions)", () => {
+    const vtt = "WEBVTT\nKind: captions\nLanguage: en\n\n00:00:00.000 --> 00:00:02.000 align:start\n \nhello<00:00:00.500><c> world</c>\n\n00:00:02.000 --> 00:00:03.000\nhello world\n \n\n00:00:03.000 --> 00:00:04.000\nbye\n";
+    const view = toReadable(vtt, "subtitle", { fileName: "auto.en.vtt" });
+    expect(view.problems).toEqual([]);
+    expect(textOf(rendered(view.markdown))).toContain("hello<00:00:00.500><c> world</c>");
+    expect(view.markdown).toContain("3 cues · span 00:04");
+    expect(view.markdown).toContain("— hello world\n");
+    // Spaces still part two cues when no empty line does.
+    const spaced = toReadable("WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n \nintro\n00:02.000 --> 00:03.000\nTwo\n  \n00:03.000 --> 00:04.000\nThree\n", "subtitle", { fileName: "s.vtt" });
+    expect(spaced.problems).toEqual([]);
+    expect(spaced.markdown).toContain("- **1** · 00:01 → 00:02 — One\n- **intro** · 00:02 → 00:03 — Two\n- **3** · 00:03 → 00:04 — Three");
+  });
+
+  it("shows text cut off from its cue by a blank line with that cue, and says so", () => {
+    const srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\nstill the same cue\n\nand this\n\n2\n00:00:03,000 --> 00:00:04,000\n \nWorld\n";
+    const view = toReadable(srt, "subtitle", { fileName: "blank.srt" });
+    expect(view.markdown).toContain("— Hello<br><br>still the same cue<br><br>and this\n");
+    expect(view.markdown).toContain("- **2** · 00:03 → 00:04 — World\n");
+    expect(view.problems.map(p => p.line)).toEqual([5, 7, 12]);
+    expect(view.problems[0]!.message).toBe("Cue has no timing line. Its text is shown with the cue before it.");
+    const vtt = toReadable("WEBVTT\n\nstray\n\n00:01.000 --> 00:02.000\nHi\n\nmore\n\nNOTE x\n\nnot a note\n", "subtitle", { fileName: "blank.vtt" });
+    expect(vtt.markdown).toContain("— Hi<br><br>more\n");
+    expect(vtt.problems.map(p => p.message.includes("shown with"))).toEqual([false, true, false]);
+  });
+
+  it("reads a double-spaced file: a number belongs to the timing after it, not to the words before it", () => {
+    for (const [fileName, head] of [["double.srt", ""], ["double.vtt", "WEBVTT\n\n"]]) {
+      const view = toReadable(`${head}1\n\n00:00:01,000 --> 00:00:02,000\n\nHello\n\n7\n\n\n00:00:03,000 --> 00:00:04,000\n\nHow old\n\n42\n\nyears\n`, "subtitle", { fileName });
+      expect(view.markdown, fileName).toContain("- **1** · 00:01 → 00:02 — Hello\n- **7** · 00:03 → 00:04 — How old<br><br>42<br><br>years\n");
+    }
+  });
+
   it("shows an invalid document with its first problem and raw text when no cue is valid", () => {
     const garbage = "just some text\nwithout timing\n";
     const view = toReadable(garbage, "subtitle", { fileName: "bad.srt" });

@@ -1,4 +1,5 @@
 import { ATTRS, CLASSES, IDS, el } from "../app/dom";
+import { shortcutKey } from "../app/shortcutKey";
 import { markdownCommand } from "./MarkdownCommands";
 import type { MarkdownCommand, MarkdownSelection } from "./MarkdownCommands";
 
@@ -123,7 +124,7 @@ export function mountEditorFormatting(pane: HTMLElement, head: HTMLElement,
       return;
     }
     if (event.target !== input || event.altKey || event.shiftKey || event.ctrlKey === event.metaKey) return;
-    const command = ({ b: "bold", i: "italic", k: "link" } as const)[event.key.toLowerCase() as "b" | "i" | "k"];
+    const command = ({ b: "bold", i: "italic", k: "link" } as const)[shortcutKey(event) as "b" | "i" | "k"];
     if (!command) return;
     event.preventDefault();
     void run(command);

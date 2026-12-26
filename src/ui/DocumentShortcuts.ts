@@ -1,3 +1,5 @@
+import { reachesPage, shortcutKey } from "../app/shortcutKey";
+
 /** Keyboard access to the existing local document actions, never a second save path. */
 export function mountDocumentShortcuts(root: HTMLElement, options: { ownedSave?: boolean } = {}): () => void {
   const open = root.querySelectorAll<HTMLButtonElement>('.workspace-actions > button[data-document-command="open"]');
@@ -16,7 +18,10 @@ export function mountDocumentShortcuts(root: HTMLElement, options: { ownedSave?:
   const previous = [...actions.values()].map((button) => ({
     button, title: button.getAttribute("title"), keys: button.getAttribute("aria-keyshortcuts"),
   }));
+  // In a browser tab Ctrl+N opens a window: New keeps its button and gets no hint.
+  const offersNew = create.length > 0 && reachesPage("Mod+N");
   for (const [key, button] of actions) {
+    if (key === "n" && !offersNew) continue;
     button.setAttribute("aria-keyshortcuts", `Control+${key} Meta+${key}`);
     const hint = `Ctrl/Cmd+${key.toUpperCase()}`;
     button.title = button.title ? `${button.title} (${hint})` : hint;
@@ -24,8 +29,8 @@ export function mountDocumentShortcuts(root: HTMLElement, options: { ownedSave?:
   const hint = root.ownerDocument.createElement("span");
   hint.className = "workspace-shortcuts";
   hint.textContent = options.ownedSave
-    ? `Ctrl+${create.length ? "N/O: new/open" : "O: open"} · Ctrl+S: save · Ctrl+Shift+S: save as`
-    : create.length
+    ? `Ctrl+${offersNew ? "N/O: new/open" : "O: open"} · Ctrl+S: save · Ctrl+Shift+S: save as`
+    : offersNew
       ? "Ctrl/Cmd+N/O/S: new/open/save Markdown"
       : "Ctrl/Cmd+O/S: open/save Markdown";
   const navigationHint = privacy.querySelector<HTMLElement>(".workspace-navigation-shortcuts");
@@ -39,7 +44,7 @@ export function mountDocumentShortcuts(root: HTMLElement, options: { ownedSave?:
   function onKeyDown(event: KeyboardEvent): void {
     if (!root.isConnected || event.defaultPrevented || event.isComposing ||
       event.altKey || event.shiftKey || event.ctrlKey === event.metaKey) return;
-    const button = actions.get(event.key.toLowerCase());
+    const button = actions.get(shortcutKey(event));
     if (!button) return;
     // App teardown can remove Toolbar while leaving its root connected.
     if (!button.isConnected || !root.contains(button)) return;

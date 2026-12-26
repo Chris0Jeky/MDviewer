@@ -35,7 +35,9 @@ test("keyboard New, layout, Find and Save expose usable names, states and focus"
   expect(await readFile((await saved.path())!, "utf8")).toBe(text);
   await expect(page.getByRole("button", { name: "Save Markdown", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Open Markdown", exact: true })).toHaveAttribute("aria-keyshortcuts", /Control\+o/);
-  await expect(page.locator("#reader-new")).toHaveAttribute("aria-keyshortcuts", /Control\+N/);
+  // A browser tab opens a window on Ctrl+N, so only the Windows app offers it.
+  if (onBrowserHost()) await expect(page.locator("#reader-new")).not.toHaveAttribute("aria-keyshortcuts");
+  else await expect(page.locator("#reader-new")).toHaveAttribute("aria-keyshortcuts", /Control\+N/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(640);
   await page.screenshot({ path: info.outputPath("keyboard-desktop-reflow.png"), fullPage: true });
 });

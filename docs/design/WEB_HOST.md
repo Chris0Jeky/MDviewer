@@ -91,6 +91,12 @@ the editor in a small window (it now stays one line, with the session-status lin
 rather than hiding — it carries Save Markdown failures), and a dropped item with no file handle
 failed the drop (it now opens as a copy).
 
+A browser tab keeps Ctrl+W and Ctrl+N for itself, so there the menu, the palette, the tabs and the
+New button do not show them (`leaveToBrowserTab`, `src/app/shortcutKey.ts`). Close is the tab's ×,
+Delete on a focused tab, or the command; New is its button or the command. An installed app runs in
+its own window, where the page does get both keys: the hints show, as in the Windows app. The
+commands keep both keys in either case.
+
 PDF via Open is available on the browser host since `readPdf` landed (P1b, on main after this
 branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
 cases open through the picker on both hosts rather than by drop.
