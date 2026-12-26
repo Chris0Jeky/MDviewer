@@ -2,13 +2,56 @@
 
 const RIGHT_TO_LEFT_LETTER = String.raw`\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC`;
 const LATIN_RUN = new RegExp(String.raw`[^\P{L}${RIGHT_TO_LEFT_LETTER}][^${RIGHT_TO_LEFT_LETTER}]*`, "gu");
-const OPENERS: Record<string, string> = { ")": "(", "]": "[", "}": "{", ">": "<", "»": "«" };
+const LATIN_LETTER = /\p{L}/u; // within a run, which holds no other letters
+const OPENERS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
+/** Each bracket's partner within the run, by position. */
+function bracketPairs(run: string): Map<number, number> {
+  const pairs = new Map<number, number>();
+  let open: number[] = [];
+  for (let at = 0; at < run.length; at++) {
+    const char = run[at]!;
+    if ("([{".includes(char)) open.push(at);
+    const opener = OPENERS[char] ? open.findLastIndex((from) => run[from] === OPENERS[char]) : -1;
+    if (opener < 0) continue;
+    pairs.set(open[opener]!, at).set(at, open[opener]!);
+    open = open.slice(0, opener);
+  }
+  return pairs;
+}
+
+/** Where the browser reads left to right in a run: up to a bracket whose partner stands outside. */
+function* bracketedParts(run: string): Generator<{ start: number; end: number }> {
+  const pairs = bracketPairs(run);
+  let start = -1;
+  let end = 0; // after the last letter or digit, or a bracket that closes round one
+  const holdsBracket = (): boolean => start >= 0 && /[()[\]{}<>«»]/.test(run.slice(start, end));
+  for (let at = 0; at < run.length; at++) {
+    const char = run[at]!;
+    if (LATIN_LETTER.test(char)) {
+      if (start < 0) start = at;
+      end = at + 1;
+    } else if (start < 0) continue;
+    else if (/\p{N}/u.test(char)) end = at + 1;
+    else if (/[()[\]{}]/.test(char)) {
+      const partner = pairs.get(at) ?? -1;
+      if (partner >= start) {
+        if (partner < at && end > partner) end = at + 1;
+        continue;
+      }
+      if (holdsBracket()) yield { start, end };
+      start = -1;
+    }
+  }
+  if (holdsBracket()) yield { start, end };
+}
 
 /**
  * It draws word by word in the direction of the block, and a bracket drawn on its own from right to left is
  * mirrored: `Windows (x64)` in an Arabic sentence came out with its brackets the wrong way round. The browser
  * reads such a run from left to right, so the run is marked that way. The mark moves nothing: without
- * `unicode-bidi`, `direction` on a span does not change the layout.
+ * `unicode-bidi`, `direction` on a span does not change the layout. In a flex row, such as a callout's title,
+ * the span would be an item of its own, so the whole text is held in one first.
  */
 export function markLatinRuns(sheet: HTMLElement): void {
   const doc = sheet.ownerDocument;
@@ -21,16 +64,19 @@ export function markLatinRuns(sheet: HTMLElement): void {
     if (/[()[\]{}<>«»]/.test(text.data) && view.getComputedStyle(text.parentElement!).direction === "rtl") texts.push(text);
   }
   for (const text of texts) {
+    const parts = Array.from(text.data.matchAll(LATIN_RUN), ({ 0: run, index }) =>
+      Array.from(bracketedParts(run), ({ start, end }) => ({ start: index + start, end: index + end }))).flat();
+    if (parts.length && /flex|grid/.test(view.getComputedStyle(text.parentElement!).display)) {
+      const whole = doc.createElement("span");
+      text.replaceWith(whole);
+      whole.append(text);
+    }
     let rest = text;
     let done = 0;
-    for (const { 0: found, index } of text.data.matchAll(LATIN_RUN)) {
-      // To the last letter, digit or bracket that was opened within the run.
-      let end = found.length;
-      while (end > 0 && !/[\p{L}\p{N}]/u.test(found[end - 1]!) && !found.slice(0, end - 1).includes(OPENERS[found[end - 1]!] ?? "\0")) end--;
-      if (!/[()[\]{}<>«»]/.test(found.slice(0, end))) continue;
-      const run = rest.splitText(index - done);
-      rest = run.splitText(end);
-      done = index + end;
+    for (const { start, end } of parts) {
+      const run = rest.splitText(start - done);
+      rest = run.splitText(end - start);
+      done = end;
       const span = doc.createElement("span");
       span.style.cssText = "direction:ltr;unicode-bidi:normal";
       run.replaceWith(span);
