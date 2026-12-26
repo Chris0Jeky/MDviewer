@@ -41,7 +41,8 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 :root[data-app-theme="dark"] .reader-document .callout-warning { --callout-accent: #d18f35; --callout-bg: #372c1a; --callout-title-fg: #f2bd6b; }
 :root[data-app-theme="dark"] .reader-document :is(.callout-danger, .callout-caution) { --callout-accent: #e5736b; --callout-bg: #3d2527; --callout-title-fg: #ffa89c; }
 :root[data-app-theme="dark"] .reader-document .callout-important { --callout-accent: #a383f0; --callout-bg: #2d2746; --callout-title-fg: #c9b0ff; }
-:root[data-app-theme="dark"] .reader-document mark { background: #5c4a12; color: inherit; }
+:root[data-app-theme="dark"] .reader-document mark { color: #111827; } /* on a pale colour of its own */
+:root[data-app-theme="dark"] .reader-document mark:not([style*="background"]) { background: #54430f; color: var(--reader-fg); }
 :root[data-app-theme="dark"] .reader-document :is(.katex-error, .katex-error *) { color: #ff9c8f !important; } /* over KaTeX's inline red, made for white */
 .reader-document figure.mermaid-figure { background: white; border-radius: 6px; padding: 12px; }
 /* A diagram is drawn for white paper; where one failed there is only text. */
