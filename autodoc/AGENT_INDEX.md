@@ -277,7 +277,8 @@ renderConversation(lens, root, list, base?): void;   // `base`: the root's own p
 // src/data/{yaml,toml,csv}.ts (D4): parse to JsonValue plus problems
 prepareYaml(): Promise<void>; parseYaml(text: string): YamlResult;   // lazy `yaml` package; throws if not prepared; composes at most MAX_YAML_DOCUMENTS (rest: `unread`)
 parseToml(text: string): ParseResult;
-parseCsv(text: string, delimiter?: string, keep?: number): CsvResult; // RFC 4180; cells kept for `keep` rows, `rows` counts all; TSV passes "\t"
+parseCsv(text: string, delimiter?: string, keep?: number): CsvResult; // RFC 4180; cells kept for `keep` rows, `rows` counts all; skips a `sep=` line and empty lines
+csvDelimiter(text: string, fileName?: string): string; // `sep=`, a tab for .tsv, else comma, semicolon or tab from a bounded sample
 
 // src/data/escape.ts: keep data from becoming Markdown or HTML
 escapeText(text: string): string; cellText(text: string): string; fence(text: string, language?: string): string;

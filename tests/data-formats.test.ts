@@ -2,10 +2,11 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { prepare, toReadable } from "../src/data";
+import { copyValue, prepare, toReadable, valueAt } from "../src/data";
 import { parseYaml } from "../src/data/yaml";
 import { parseToml } from "../src/data/toml";
-import { parseCsv } from "../src/data/csv";
+import { csvDelimiter, parseCsv } from "../src/data/csv";
+import { decodeText } from "../src/desktop/hosts/codec";
 import type { JsonValue } from "../src/data/json";
 
 function entries(value: JsonValue | undefined): Record<string, JsonValue> {
@@ -185,6 +186,11 @@ describe("TOML 1.0", () => {
   });
 });
 
+/** The table a CSV or TSV file shows: header and rows, each cell as plain text. */
+const table = (text: string, fileName = "x.csv"): string[][] => toReadable(text, "csv", { fileName }).markdown.split("\n")
+  .filter(line => line.startsWith("|") && !/^\|[ :|-]+\|$/.test(line))
+  .map(line => line.slice(2, -2).split(" | ").map(cell => cell.trim().replace(/\\(.)/g, "$1")));
+
 describe("CSV and TSV fields", () => {
   it("G6 keeps CSV text and empty cells unquoted; G3a aligns only JSON-grammar numeric columns", () => {
     const view = toReadable('n,mixed,leading,empty,bool\n1,2,01,,true\n-2.5e+3,text,02,,false', "csv");
@@ -230,7 +236,7 @@ describe("CSV and TSV fields", () => {
 
   it.each(["\r\n", "\n", "\r"])("accepts %j row ends and no phantom row after a final terminator", ending => {
     expect(parseCsv(`a,b${ending}x,y${ending}`).value.items).toHaveLength(1);
-    expect(parseCsv(`a${ending}x${ending}${ending}`).value.items).toHaveLength(2);
+    expect(parseCsv(`a${ending}x${ending}${ending}`).value.items).toHaveLength(1);
     expect(parseCsv(`a,b${ending}x,`).value.items[0]).toMatchObject({ entries: [{ value: { value: "x" } }, { value: { value: "" } }] });
   });
 
@@ -258,13 +264,107 @@ describe("CSV and TSV fields", () => {
     expect(toReadable('a\nx', "csv", { maxValues: 0 }).markdown).toContain("Showing 0 of 1 rows.");
   });
 
-  it("selects tab only from a TSV filename", () => {
+  it("always reads a .tsv name with tabs", () => {
     const view = toReadable('name\tvalue\r\nA\t001\r\n', "csv", { fileName: "METRICS.TSV" });
     expect(view.problems).toEqual([]);
     expect(view.markdown).toContain("TSV ·");
     expect(view.markdown).toContain("1 row, 2 columns");
     expect(view.markdown).toContain("| A | 001 |");
     expect(parseCsv('a\tb\nx\ty').columns).toBe(1);
+    // Commas and semicolons in the text never win over the name.
+    expect(table("a;b\tc,d\n1;2\t3,4\n", "x.tsv")).toEqual([["a;b", "c,d"], ["1;2", "3,4"]]);
+    expect(table("a;b\n1;2\n", "x.tsv")).toEqual([["a;b"], ["1;2"]]);
+  });
+});
+
+describe("the delimiter of a .csv file", () => {
+  it("reads semicolons with decimal commas, as Excel writes in most of Europe", () => {
+    expect(table("Name;Price\nApple;1,20\nPear;2,35")).toEqual([["Name", "Price"], ["Apple", "1,20"], ["Pear", "2,35"]]);
+    expect(toReadable("Name;Price\r\nApple;1,20\r\n", "csv").markdown).toContain("1 row, 2 columns");
+    expect(toReadable("Name;Price\n", "csv").markdown).toContain("Columns: Name, Price");
+  });
+
+  it.each([
+    ["a comma in one header", "Name;Price, EUR\nApple;1,20\nPear;2,35", ["Apple", "1,20"]],
+    ["an unspaced comma in one header", "Name;Price,EUR\nApple;1,20\nPear;2,35", ["Apple", "1,20"]],
+    ["a total row with an extra field", "Name;Price,EUR\nApple;1,20\nTotal;3,55;", ["Apple", "1,20", ""]],
+    ["numbers and no header", "1,20;2,35;3,10\n1,30;2,45;3,20", ["1,30", "2,45", "3,20"]],
+    ["addresses with commas", "Name;Address, city\nBob;High St 1, London\nAnn;Main St, Paris", ["Bob", "High St 1, London"]],
+    ["tabs", "Name\tPrice, EUR\nApple\t1,20", ["Apple", "1,20"]],
+  ])("is not a comma: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
+
+  it.each([
+    ["semicolons in the text", "id,tags\n1,a;b\n2,c;d", ["1", "a;b"]],
+    ["semicolons in the header too", "id,name; alias\n1,Bob; Rob\n2,Ann; Nan", ["1", "Bob; Rob"]],
+    ["one semicolon in every line", "id,tags (a;b)\n1,x;y\n2,z;w", ["1", "x;y"]],
+    ["more semicolons than commas", "id,tags;x\n1,a;b;c;d\n2,p;q", ["1", "a;b;c;d"]],
+    ["numbers beside a semicolon", "id,n,range (a;b)\n1,2,3;4\n5,6,7;8", ["1", "2", "3;4"]],
+    ["quoted semicolons", '"a;b;c",d\n"1;2;3",4', ["1;2;3", "4"]],
+    ["quoted line breaks and escaped quotes", '"a ""x"";\n;;",d\n1,2', ["1", "2"]],
+    ["ragged rows", "a,b,c\n1\n2,3;4\n5,6,7,8", ["2", "3;4", "", ""]],
+    ["a title above the table", "Account statement; generated\nDate,Amount\n2 May,3.50", ["Date", "Amount"]],
+    ["a comment with a tab", "# by\ttool\na,b\n1,2", ["1", "2"]],
+  ])("stays a comma: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
+
+  it("ignores commas inside quotes of a semicolon file", () => {
+    expect(table('"Last, first";"a, b, c"\n"Smith, J";1')).toEqual([["Last, first", "a, b, c"], ["Smith, J", "1"]]);
+  });
+
+  it("leaves a one-column file whole when its text has semicolons", () => {
+    expect(table("Note\nHello; world\nBye; all")).toEqual([["Note"], ["Hello; world"], ["Bye; all"]]);
+  });
+
+  it.each(["sep=;", "SEP=;", '"sep=;"'])("honours Excel's first line %s and does not show it", first => {
+    const view = toReadable(`${first}\r\na,b;c\r\n1,2;3\r\n"x`, "csv", { fileName: "x.csv" });
+    expect(view.markdown).toContain("2 rows, 2 columns");
+    expect(table(`${first}\r\na,b;c\r\n1,2;3`)).toEqual([["a,b", "c"], ["1,2", "3"]]);
+    expect(view.markdown).not.toMatch(/sep/i);
+    expect(view.problems).toEqual([{ message: "Unterminated quoted field", line: 4, column: 1 }]); // the file's own line
+    expect(valueAt(`${first}\na,b;c\n1,2;3`, "csv", "$[0].c", "x.csv")).toMatchObject({ value: "3", line: 3 });
+  });
+
+  it("takes any single character from the sep= line, and only from a first line that is nothing else", () => {
+    expect(toReadable("sep=|\na|b\n1|2", "csv").markdown).toContain("1 row, 2 columns");
+    expect(table("sep=;,x\n1,2")).toEqual([["sep=;", "x"], ["1", "2"]]);
+    expect(toReadable("sep=;", "csv").markdown).toContain("0 rows, 0 columns");
+  });
+
+  it("reads the file through its byte order mark", () => {
+    const text = decodeText(new TextEncoder().encode('\uFEFFsep=;\n"Name";Price\nApple;1,20\n')).text;
+    expect(table(text)).toEqual([["Name", "Price"], ["Apple", "1,20"]]);
+  });
+
+  it("looks at a bounded sample of a huge file", () => {
+    // Read whole, the later lines would make this a comma file.
+    expect(csvDelimiter("Name;Price, EUR\n" + "Apple;1,20\n".repeat(10_000) + "a,b;c;d\n".repeat(100_000))).toBe(";");
+    const started = performance.now();
+    expect(csvDelimiter(`"${"a,".repeat(3_000_000)}`)).toBe(","); // one quoted field that never ends
+    expect(csvDelimiter("a;".repeat(3_000_000))).toBe(";"); // one line longer than the sample
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe("blank lines in CSV and TSV", () => {
+  it.each(["\r\n", "\n", "\r"])("are not rows, wherever they are (%j)", ending => {
+    const text = ["", "a,b", "", "1,2", "", "", "3,4", "", ""].join(ending);
+    const parsed = parseCsv(text);
+    expect(parsed).toMatchObject({ rows: 2, columns: 2, keys: ["a", "b"], problems: [] });
+    expect(parsed.value.items.map(item => item.line)).toEqual([4, 7]); // the file's own lines
+    expect(parseCsv(text, ",", 1)).toMatchObject({ rows: 2, value: { items: [{ line: 4 }] } });
+    expect(toReadable(text, "csv").markdown).toContain("2 rows, 2 columns");
+    expect(copyValue(valueAt(text, "csv", "$[1].a")!)).toBe("3");
+    expect(parseCsv(text.replaceAll(",", "\t"), "\t").rows).toBe(2);
+  });
+
+  it("keeps rows of empty fields, spaces and quoted empty fields", () => {
+    expect(parseCsv("a,b,c\n,,\n1,2,3\n").rows).toBe(2);
+    expect(parseCsv('a\n""\nx\n').rows).toBe(2);
+    expect(parseCsv("a\n \nx\n").rows).toBe(2);
+    expect(parseCsv('a\n"x\n\ny"\n').value.items).toMatchObject([{ entries: [{ value: { value: "x\n\ny" } }] }]);
+  });
+
+  it("leaves a file of blank lines without rows or columns", () => {
+    expect(toReadable("\n\n", "csv").markdown).toContain("0 rows, 0 columns");
   });
 });
 
