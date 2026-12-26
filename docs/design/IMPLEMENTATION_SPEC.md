@@ -887,10 +887,18 @@ coalesced. Native creation paints the system theme before the first frame. Cover
 `tests/helpers/desktopTabs.ts` for the jsdom suites. `color-scheme` follows the theme shown, so
 scroll bars and native controls do too.
 
-Callout boxes stay pale in the reader's dark theme, so `reader.css` gives everything inside one the light
-palette back (`--reader-*` and `--doc-*`); a code block in it keeps its dark side. Task and choice marks
-outside callouts are drawn again in light colours there, at least 3:1 on their box. Text must reach 4.5:1
-against what is behind it, in callouts and in the source pane's plain text, word count and placeholder.
+In the dark theme of the reader and the embedded reader a callout is a deep tint of its hue, near the page, with a
+lighter bar and title (at least 3:1 and 4.5:1). `reader.css` gives each kind only those three `--callout-*` colours
+and makes the box its `--reader-paper`, so everything inside keeps the dark theme's colours. `<mark>`, failed math
+and the note of a failed diagram are dark there too; a drawn diagram keeps its white box, because it is drawn for
+white paper. Pages, PDF, Light and Sepia keep the pale boxes. Task and choice marks are drawn again in light
+colours in dark, at least 3:1 on their box. Text must reach 4.5:1 against what is behind it, in callouts and in the
+source pane's plain text, word count and placeholder.
+
+Comments must reach 4.5:1 too, in the reader's code blocks and the source pane, in every code theme and screen
+theme. Where a bundled theme draws them fainter, `src/render/commentColors.ts` replaces the colour with a lighter or
+darker one of the same hue (Shiki's `colorReplacements`). `PAGE_COMMENTS`, for the pages and the PDF, holds only the
+themes whose comments were under 3:1 there (`nord`, `min-light`, `one-light`); `SCREEN_COMMENTS` adds the others.
 Other source tokens must reach 3:1, except the few colours that the bundled themes themselves draw fainter
 (listed in the test). Nord has no light side: `CodeThemePair.sourceLight` lends its source pane `light-plus`
 in Light and Sepia, while rendered blocks keep Nord's own dark background. Coverage: `tests/contrast.test.ts`.

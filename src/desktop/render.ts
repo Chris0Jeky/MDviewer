@@ -1,3 +1,4 @@
+import { SCREEN_COMMENTS } from "../render/commentColors";
 import { getReaderHighlighter, isSupportedLanguage } from "../render/highlight";
 import type { MarkdownIt, Token } from "markdown-it";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
@@ -104,7 +105,7 @@ export async function renderReaderDocument(
   // The text is already on screen: an upgrade failure is a warning, never a failed render.
   if (highlight) {
     try {
-      installMarkdownHighlighter(md, await getReaderHighlighter(languages), settings, options.data);
+      installMarkdownHighlighter(md, await getReaderHighlighter(languages), settings, options.data, SCREEN_COMMENTS);
       upgradeCode(md, tokens, env, root);
     } catch (error) {
       warnings.push(`Code highlighting is unavailable: ${reason(error)}`);

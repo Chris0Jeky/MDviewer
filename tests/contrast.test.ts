@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { CODE_THEME_PAIRS } from "../src/render/highlight";
+import { CODE_THEME_PAIRS, getHighlighter } from "../src/render/highlight";
+import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { mountEditor } from "../src/ui/Editor";
 import { DEFAULT_SETTINGS, type CodeThemeId } from "../src/app/settings";
 import { renderReaderDocument } from "../src/desktop/render";
@@ -66,6 +67,8 @@ const INSIDE = `Plain **bold** and [a link](https://example.com) with \`code\` a
 
 > A quote with [a link](https://example.com)
 
+Press <kbd>Ctrl</kbd>, <mark>marked</mark>, $x^2$ and a mistake: $\\notacommand{y}$, $\\sqrt{$
+
 - [x] done
 - [ ] open
 - [-] dropped
@@ -100,8 +103,10 @@ describe("contrast: callouts in the reader", () => {
         seen.add(node.closest("h2") ? "h2" : node.localName);
         if (ratio < TEXT) poor.add(`${ratio.toFixed(2)} ${node.localName} in ${callout.className}`);
       }
-      expect([...seen]).toEqual(expect.arrayContaining(["p", "a", "strong", "code", "h2", "h6", "th", "td"]));
+      expect([...seen]).toEqual(expect.arrayContaining(["p", "a", "strong", "code", "h2", "h6", "th", "td", "kbd", "mark"]));
       expect([...poor]).toEqual([]);
+
+      expect(article.querySelectorAll(".callout .katex-error")).toHaveLength(2 * CALLOUTS.length);
 
       // The box of a task, and the edges a wide table fades into, belong to the callout too.
       const callout = article.querySelector(".callout")!;
@@ -115,6 +120,60 @@ describe("contrast: callouts in the reader", () => {
         .toBeGreaterThanOrEqual(TEXT);
     }, 30_000);
   }
+
+  it("dark: a callout is a dark tint of its own hue, with the theme's text in it", async () => {
+    show("dark", READER, '<article class="doc reader-document"></article>');
+    const article = document.querySelector("article")!;
+    article.append(...(await renderReaderDocument(CALLOUTS.join("\n\n"), DEFAULT_SETTINGS)).document.childNodes);
+    const page = getComputedStyle(article).backgroundColor;
+    const bars = new Set<string>();
+    for (const callout of article.querySelectorAll(".callout")) {
+      const { backgroundColor: box, borderLeftColor, borderInlineStartColor, color } = getComputedStyle(callout);
+      const bar = borderInlineStartColor || borderLeftColor;
+      expect(contrast(box, page), `${callout.className}: near the page`).toBeLessThan(1.3);
+      expect(box, callout.className).not.toBe(page);
+      expect(Math.min(contrast(bar, box), contrast(bar, page)), `${callout.className}: its bar`).toBeGreaterThanOrEqual(3);
+      expect(color).toBe(getComputedStyle(article).color);
+      for (const [selector, property] of [["h2", "color"], ["p a", "color"], ["blockquote", "color"], [":not(pre) > code", "color"], ["thead th", "backgroundColor"]] as const) {
+        const inside = getComputedStyle(callout.querySelector(selector)!)[property];
+        const outside = document.createElement("div");
+        outside.innerHTML = '<h2></h2><p><a href="#x"></a><code></code></p><blockquote></blockquote><table><thead><tr><th></th></tr></thead></table>';
+        article.append(outside);
+        expect(inside, `${selector} as on the page`).toBe(getComputedStyle(outside.querySelector(selector)!)[property]);
+        outside.remove();
+      }
+      bars.add(bar);
+    }
+    expect(bars.size, "note, tip, warning, danger and important; caution is red too").toBe(5);
+  }, 30_000);
+
+  it("dark: the note of a diagram that failed is dark too, the diagram itself keeps its white", () => {
+    show("dark", READER, `<article class="doc reader-document"><figure class="mermaid-figure"><div class="diagram-error">Failed</div><pre><code>graph</code></pre></figure>
+      <figure class="mermaid-figure"><svg></svg></figure></article>`);
+    const page = getComputedStyle(document.querySelector("article")!).backgroundColor;
+    const [failed, drawn] = document.querySelectorAll("figure");
+    for (const node of [failed!.querySelector("div")!, failed!.querySelector("code")!]) {
+      expect(contrast(behind(node), page)).toBeLessThan(1.3);
+      expect(contrast(getComputedStyle(node).color, behind(node))).toBeGreaterThanOrEqual(TEXT);
+    }
+    expect(contrast(behind(drawn!), "#ffffff")).toBe(1);
+  });
+
+  it("dark: on the pages, which are paper, a callout keeps its pale box and dark text", () => {
+    show("dark", `${READER}\n${css("styles/preview.css", "styles/print.css")}`, "");
+    const look = (theme: string): string[] => {
+      document.documentElement.setAttribute("data-app-theme", theme);
+      document.body.innerHTML = `<div id="paged-output"><div class="pagedjs_page"><div class="doc">${["note", "tip", "warning", "danger", "important", "caution"]
+        .map(kind => `<div class="callout callout-${kind}"><p class="callout-title">T</p><p>x <mark>m</mark></p></div>`).join("")}</div></div></div>`;
+      return [...document.querySelectorAll(".callout, .callout *")].map(node => {
+        const style = getComputedStyle(node);
+        return [style.backgroundColor, style.color, style.borderLeftColor].join(" ");
+      });
+    };
+    const light = look("light");
+    expect(light[0]).toContain("rgb(238, 244, 255)");
+    expect(look("dark")).toEqual(light);
+  });
 
   it("dark: a code block in a callout keeps its own dark side, line numbers included", () => {
     show("dark", READER, `<article class="doc reader-document"><div class="callout callout-note"><div class="reader-code">
@@ -193,7 +252,7 @@ describe("contrast: the embedded reader", () => {
     it(`${theme}: its text and marks can be read, in the reader's own font and size`, async () => {
       await import("../src/embed/reader");
       const element = document.createElement("mdviewer-reader") as HTMLElement & { markdown: string };
-      element.markdown = `${INSIDE}\n${GLYPHS}\n\n[^1]: The note.\n`;
+      element.markdown = `${INSIDE}\n${GLYPHS}\n\n${CALLOUTS[2]}\n\n[^1]: The note.\n`;
       const shadow = element.shadowRoot!;
       await vi.waitFor(() => expect(shadow.querySelectorAll(".am-box").length).toBeGreaterThan(6), 20_000);
       // jsdom does not style a shadow tree: show the same sheet and nodes as a page, the host as its root.
@@ -214,6 +273,8 @@ describe("contrast: the embedded reader", () => {
         if (ratio < 3) poor.add(`${ratio.toFixed(2)} mark ${box.getAttribute("data-mark")}`);
       }
       expect([...poor]).toEqual([]);
+      const box = getComputedStyle(article.querySelector(".callout-warning")!).backgroundColor;
+      expect(contrast(box, getComputedStyle(article).backgroundColor)).toBeLessThan(1.3);
       expect(getComputedStyle(article).fontFamily).toContain("system-ui");
       expect(getComputedStyle(article).getPropertyValue("--doc-font-size")).toContain("17px");
       // A menu row under the pointer: its text on the hover colour, which shell.css gives the app.
@@ -221,6 +282,57 @@ describe("contrast: the embedded reader", () => {
       expect(contrast(root.getPropertyValue("--reader-fg"), root.getPropertyValue("--reader-hover") || "#eceff3")).toBeGreaterThanOrEqual(TEXT);
     }, 30_000);
   }
+});
+
+const COMMENTED = `\`\`\`ts
+/** A comment, @param {string} name of the caller */
+const a = 1; // a comment
+\`\`\`
+
+\`\`\`python
+# a comment
+\`\`\`
+
+\`\`\`html
+<!-- a comment -->
+\`\`\`
+`;
+const commentsIn = (root: ParentNode): HTMLElement[] =>
+  [...root.querySelectorAll<HTMLElement>(".shiki .line span")].filter(span => /comment|of the caller/.test(span.textContent!));
+
+describe("contrast: comments in code blocks", () => {
+  const ids = Object.keys(CODE_THEME_PAIRS) as CodeThemeId[];
+  for (const theme of ["light", "dark", "sepia"]) {
+    it(`reader, ${theme}: comments can be read in every code theme`, async () => {
+      const poor: string[] = [];
+      for (const id of ids) {
+        show(theme, READER, `<article class="doc reader-document" data-code-theme="${id}"></article>`);
+        const article = document.querySelector("article")!;
+        article.append(...(await renderReaderDocument(COMMENTED, { ...DEFAULT_SETTINGS, codeTheme: id })).document.childNodes);
+        const comments = commentsIn(article);
+        expect(comments.length, id).toBeGreaterThanOrEqual(5);
+        for (const span of comments) {
+          const ratio = contrast(getComputedStyle(span).color, behind(span));
+          if (ratio < TEXT) poor.push(`${id} ${ratio.toFixed(2)} ${span.textContent!.trim()}`);
+        }
+      }
+      expect(poor).toEqual([]);
+    }, 30_000);
+  }
+
+  it("pages and PDF: a theme's own comment colour stays, unless it is under 3:1", async () => {
+    const hl = await getHighlighter();
+    const colours: Record<string, string> = {};
+    for (const id of ids) {
+      show("light", READER, "");
+      document.body.innerHTML = renderMarkdown(createMarkdown(hl, { ...DEFAULT_SETTINGS, codeTheme: id }), COMMENTED).html;
+      const comments = commentsIn(document);
+      expect(comments.length, id).toBeGreaterThanOrEqual(5);
+      for (const span of comments) expect(contrast(getComputedStyle(span).color, behind(span)), id).toBeGreaterThanOrEqual(TOKEN);
+      colours[id] = getComputedStyle(comments.at(-1)!).color;
+    }
+    expect(colours).toMatchObject({ github: "rgb(106, 115, 125)", vscode: "rgb(0, 128, 0)", catppuccin: "rgb(124, 127, 147)" });
+  }, 30_000);
 });
 
 const SOURCE = `---
@@ -244,11 +356,10 @@ const a = 1; // comment
 `;
 /**
  * Colours the themes themselves draw fainter than 3:1 on a pale (or, for \`one\`, dark) page. We ship the
- * themes as their authors made them, so these stay; anything not listed must reach 3:1.
+ * themes as their authors made them, so these stay; anything not listed must reach 3:1, and comments 4.5:1.
  */
 const FAINT: Partial<Record<CodeThemeId, string[]>> = {
-  min: ["#c2c3c5"], // comments
-  one: ["#a0a1a7", "#50a14f", "#5c6370"], // comments and quotes; strings on sepia; quotes on dark
+  one: ["#50a14f"], // strings on sepia
   catppuccin: ["#ea76cb", "#04a5e5", "#fe640b", "#7287fd"], // quotes, fence names, numbers; links on sepia
 };
 const HOSTS = {
@@ -274,9 +385,10 @@ describe("contrast: the Markdown source pane", () => {
           const color = getComputedStyle(span).color;
           const ratio = contrast(color, behind(span));
           const plain = span === first();
-          if (ratio >= (plain ? TEXT : TOKEN)) continue;
+          const comment = span.textContent!.includes("comment");
+          if (ratio >= (plain || comment ? TEXT : TOKEN)) continue;
           const hex = "#" + parse(color).slice(0, 3).map(v => v.toString(16).padStart(2, "0")).join("");
-          if (!plain && FAINT[id]?.includes(hex)) continue;
+          if (!plain && !comment && FAINT[id]?.includes(hex)) continue;
           poor.push(`${id} ${hex} ${ratio.toFixed(2)} ${span.textContent!.trim()}`);
         }
       }
