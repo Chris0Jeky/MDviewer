@@ -34,7 +34,7 @@ Export click → capture document id/name/text and settings NOW
 | Concern | Owning seam | Tests / contract |
 | --- | --- | --- |
 | Reader shell: bar, tabs, More menu, palette, panel (Library, Outline), status (S3) | `src/desktop/shell/{tabs,menu,palette,panel,library-panel,status}.ts`, `src/desktop/shell/shell.css`, `desktop.html` | `tests/desktop-e2e/{shell,library}.spec.ts`, spec §14 |
-| Documents panel and search over all pinned folders (Windows, opt-in) | `src-tauri/src/search.rs` (engine: `walk`, `sync`, `touch`, `tidy`, `find`, `newest`, `snippet`; clone versions from git `HEAD`), `src-tauri/src/commands/search.rs` (thread, watcher, `search_*` commands), `src/desktop/shell/documents-panel.ts`, `native.search` in `src/desktop/native.ts` | `src-tauri/src/search_tests.rs` (rules and speed budget), `src-tauri/src/search_scale_tests.rs` (large folders, by hand), `tests/desktop-e2e/documents.spec.ts`, `tests/desktop-documents.test.ts`, `docs/design/DOCUMENT_INDEX.md` |
+| Documents panel and search over all pinned folders (Windows, opt-in) | `src-tauri/src/search.rs` (engine: `walk`, `sync`, `touch`, `tidy`, `find`, `newest`, `snippet`; clone versions from git `HEAD`), `src-tauri/src/commands/search.rs` (thread, watcher, `search_*` commands), `src/desktop/shell/documents-panel.ts`, `native.search` in `src/desktop/native.ts` | `src-tauri/src/search_tests.rs` (rules and speed budget), `tests/fixtures/document-titles.json` with `tests/document-titles.test.ts` (titles agree with the reader), `src-tauri/src/search_scale_tests.rs` (large folders, by hand), `tests/desktop-e2e/documents.spec.ts`, `tests/desktop-documents.test.ts`, `docs/design/DOCUMENT_INDEX.md` |
 | Windows continuous reader and lazy workspace handoff | `src/desktop/{main,documents,commands,panels,session,render,workspace,native}.ts`, `desktop.html`, `vite.desktop.config.ts` | `tests/desktop-{session,lifetime,foundations}.test.ts`, `tests/desktop-e2e/` (including bounded Undo recovery), spec §14; `docs/WINDOWS_DESKTOP.md` |
 | Crash recovery admission policy (#197 R2; pure, driven by the writer) | `src/desktop/recovery/policy.ts` (`RecoveryPolicy`, `RECOVERY_BOUNDS`): coalescing, epochs, generations, save/close/Undo Close/restore/clean-exit transitions over an injected clock | `tests/recovery-policy.test.ts` (one row per plan transition); `docs/design/RECOVERY.md`, `docs/design/RECOVERY_IMPLEMENTATION_PLAN.md` |
 | Crash recovery native store (#197 R1; hard class) | `src-tauri/src/recovery.rs` (`RecoveryLock`, `write_generation`, `enumerate`, `delete_all`; bounds `MAX_ENTRIES`, `MAX_GENERATION_BYTES`, `MAX_DISK_BYTES`): versioned manifest, flushed payloads then atomic manifest rename, bounded reads that never trust the manifest's sizes, links/reparse points refused, delete-all with verification, exclusive directory lock; `collect_unpublished` removes files no manifest names, and an unchanged entry keeps its payload file | `src-tauri/src/recovery_tests.rs` (Rust unit tests per the plan's R1 list; junction tests on Windows, symlink tests elsewhere) |
@@ -59,7 +59,8 @@ Export click → capture document id/name/text and settings NOW
 | DOM IDs/classes and factories | `src/app/dom.ts` | `tests/dom-contract.test.ts`; spec §8 |
 | Native beforeunload and explicitly accepted reload | `src/app/reloadGuard.ts` | `tests/reload-guard.test.ts` |
 | Recoverable activation/readiness/reload prompt | `src/ui/UpdatePrompt.ts`, `src/main.ts` | `tests/update-prompt.test.ts`; live AI-7 remains open |
-| Markdown, sanitization, warnings, anchors | `src/render/markdown.ts`, `src/render/sanitize.ts` | Markdown and sanitizer tests |
+| Attribute lists `{#id .class}`: which braces are a list and which are text | `src/render/attributes.ts` | `tests/attributes.test.ts`, `tests/e2e/fence-attributes.spec.ts`, spec §4 |
+| Markdown, sanitization, warnings, anchors; unclosed raw tags and comments | `src/render/markdown.ts`, `src/render/sanitize.ts`, `src/render/rawHtml.ts` | Markdown and sanitizer tests, `tests/raw-html.test.ts` |
 | Actionable Markdown: parser, patches, glyphs, reader fields/chips (A1) | `src/render/{actionable,actionableGlyphs}.ts`, `src/desktop/reader/actionable.ts` | `tests/actionable.test.ts`, `tests/fixtures/actionable/`, `tests/desktop-e2e/actionable.spec.ts`, spec §14 |
 | Templates: New from template, placeholder form (A4, #286, wired to the native read in #295) | `src/desktop/reader/template.ts` (pure: `templateFields`, `templateTitle`, `fillTemplate`), `src/desktop/shell/templates.ts` (`chooseTemplate`, `isTemplatePath`), `document.newFromTemplate` in `src/desktop/main.ts` (More menu and palette), `native.library.readTemplate` in `src/desktop/native.ts` | `tests/template.test.ts`, `tests/desktop-templates.test.ts` |
 | Templates: native read-only template read (A4, #285; boundary change) | `src-tauri/src/library.rs` (`read_template`, `MAX_TEMPLATE_BYTES`), `src-tauri/src/commands/library.rs` (`library_read_template`), registered in `src-tauri/src/main.rs` | Rust unit tests in `library.rs` and `commands/library.rs`; `src-tauri/README.md` |
@@ -75,17 +76,23 @@ Export click → capture document id/name/text and settings NOW
 | Embeddable reader element `<mdviewer-reader>` and its `change` event (A5, #300) | `src/embed/reader.ts`, `vite.embed.config.ts`, `src/desktop/reader/controls.ts` (`decorateControls(root, actionable, onAction, menuHost)`), `src/desktop/render.ts` (`options.controls`, `options.copy`) | `tests/embed-e2e/reader.spec.ts` (`npm run embed:test`; CI e2e job), `tests/desktop-e2e/actionable.spec.ts` |
 | Reader text-first paint and block patching | `src/desktop/render.ts`, `src/desktop/reader/patch.ts` | `tests/desktop-e2e/text-first.spec.ts`, `tests/reader-patch.test.ts`, spec §14 |
 | Data copy menu (value, JSONPath, jq, subtree), data-document copy reference, Save readable view as Markdown (D5, #299) | `src/desktop/reader/dataCopy.ts` (`dataCopy`, `dataReference`, `readableCopy`, `pathAt`, `trackDataTarget`); commands `data.copy.*` and `document.saveReadable` in `src/desktop/main.ts`; `MenuEntry.hidden` in `src/desktop/shell/menu.ts` | `tests/desktop-data-copy.test.ts`, `tests/desktop-e2e/data-copy.spec.ts`, spec READABLE_DATA.md "Copy" |
+| What a file written for GitHub relies on: section links, `(c)`, `www.` links, fence aliases | `src/render/{markdown,buildSource,highlight}.ts` (`retargetSectionLinks`, `githubSlug`) | `tests/github-text.test.ts` |
 | Reader source map (`data-src`) and copy toolkit | `src/desktop/reader/{sourcemap,copy}.ts`, `src/desktop/render.ts` | `tests/reader-sourcemap.test.ts`, `tests/desktop-e2e/copy.spec.ts`, spec §14 |
 | Front matter blanking, tolerant YAML reader, lint; reader Properties card | `src/render/frontmatter.ts`, `src/desktop/reader/frontmatter.ts` | `tests/frontmatter.test.ts`, `tests/desktop-e2e/frontmatter.spec.ts`, spec §3 |
 | Fine-grained Shiki + curated grammars | `src/render/highlight.ts` | `tests/highlight.test.ts` |
+| KaTeX options and error marking; the `$$` block rule shared with the actionable parser | `src/render/math.ts`, `src/render/mathBlock.ts` | `tests/math.test.ts`, spec §4 |
+| Footnote parsing without a document copy per note; task lists, repeated heading ids on long documents | `src/render/footnotes.ts`, `src/render/actionableGlyphs.ts` (`taskLists`), `src/render/markdown.ts` (`freeSlugs`) | `tests/long-documents.test.ts`, spec §4 |
 | Mermaid preparation and graceful failure | `src/render/mermaid.ts` | `tests/mermaid.test.ts` |
-| TOC placement, unique float identity, source preparation | `src/render/buildSource.ts` | `tests/buildSource.test.ts`, `tests/footnote-targets.test.ts` |
+| TOC placement, unique float identity, source preparation | `src/render/buildSource.ts` | `tests/buildSource.test.ts`, `tests/footnote-targets.test.ts`, `tests/footnote-content.test.ts` |
 | Generated footnote destinations after preview | `src/paginate/footnoteLinks.ts` | `tests/footnote-targets.test.ts`, `tests/e2e/footnote-targets.spec.ts` |
 | Paged.js lifecycle, handlers, CSS, in-context measurement, shrink (Tier 3) and split (Tier 4) tiers, repeated table headers, completeness audit and recovery | `src/paginate/{paginate,handler,cssBuilder,measure,shrinkToFit,repeatHeader,footnoteRoom}.ts` | `tests/paginate-completeness.test.ts`, `tests/{repeat-header,footnote-room}.test.ts`, `tests/e2e/table-header.spec.ts`, `tests/e2e/nocutoff.spec.ts`, `tests/e2e/pagination-completeness.spec.ts` |
+| Right-to-left text (Arabic, Hebrew) | `src/render/direction.ts`, `src/export/rightToLeft.ts` | `tests/direction.test.ts`, `tests/{e2e,desktop-e2e}/right-to-left.spec.ts`; spec §4 |
 | Vector / raster PDF | `src/export/{print,download,footnoteMarkers}.ts` | `tests/export-download.test.ts`, `tests/raster-{content-clone,styles-ready,footnote-markers}.test.ts`, `tests/e2e/export.spec.ts`, `tests/e2e/raster-resolution.spec.ts` (preview isolation), `tests/e2e/raster-{visual,footnotes,styles-ready}.spec.ts` (saved pixels, CSS delay/failure recovery and damage controls); spec §§5,10 and `docs/PDF_VISUAL_REGRESSION.md` |
 | Offline raster capture document and CSS ownership | `src/export/offlineCapture.ts`, `src/export/download.ts` | `tests/raster-offline-capture.test.ts`, `tests/e2e/raster-offline-frame.spec.ts`, existing saved-PDF pixels and real CSS/font cache-loss/no-save/retry in `tests/e2e/raster-{visual,styles-ready,fonts-ready}.spec.ts`; spec §§5,6,10; `docs/design/RASTER_OFFLINE_CAPTURE.md` |
 | Export progress and outcomes in every workspace view | `src/ui/ExportStatus.ts`, `src/app/App.ts`, `src/export/download.ts` | `tests/export-status.test.ts`, export-lifetime/download tests, `tests/e2e/export-status.spec.ts`, `tests/e2e/export-cancel.spec.ts` (#201 cancellation: `App.cancelPdfExport`, `FallbackPdfOptions.signal`, `ExportCanceled`); spec §§5,7, `docs/design/EXPORT_STATUS.md`, `RASTER_OFFLINE_CAPTURE.md` |
 | Exact source download and filename | `src/export/markdown.ts` | `tests/markdown-download.test.ts`, `tests/e2e/workspace-design.spec.ts` |
+| Shortcut letters on non-Latin layouts, and keys a browser tab keeps | `src/app/shortcutKey.ts` (`shortcutKey`, `leaveToBrowserTab`, `reachesPage`), `shownKeys` in `src/desktop/commands.ts` | `tests/shortcut-layouts.test.ts`, `tests/desktop-e2e/shell.spec.ts`; `docs/design/WEB_HOST.md` |
+| Web page title from the open document (the browser's file name for Save as PDF) | `src/app/pageTitle.ts` (`mountPageTitle`), `src/main.ts` | `tests/page-title.test.ts`, `tests/e2e/shell-entry.spec.ts`; spec §5 |
 | Local Open/Save and optional desktop New keyboard adapter and hint | `src/ui/DocumentShortcuts.ts`, `src/main.ts` | `tests/document-shortcuts.test.ts`, `tests/e2e/document-shortcuts.spec.ts`; spec §§6-8 |
 | Action hierarchy, layout disclosure, source-save UI | `src/ui/Toolbar.ts`, `src/styles/workspace.css` | Workspace and existing export/editor E2E |
 | Preview zoom envelope, horizontal reach, pinned feedback | `src/ui/Canvas.ts`, `src/styles/{preview,workspace}.css` | `tests/e2e/workspace-design.spec.ts` and canvas E2E |
@@ -277,10 +284,12 @@ renderConversation(lens, root, list, base?): void;   // `base`: the root's own p
 // src/data/{yaml,toml,csv}.ts (D4): parse to JsonValue plus problems
 prepareYaml(): Promise<void>; parseYaml(text: string): YamlResult;   // lazy `yaml` package; throws if not prepared; composes at most MAX_YAML_DOCUMENTS (rest: `unread`)
 parseToml(text: string): ParseResult;
-parseCsv(text: string, delimiter?: string, keep?: number): CsvResult; // RFC 4180; cells kept for `keep` rows, `rows` counts all; TSV passes "\t"
+parseCsv(text: string, delimiter?: string, keep?: number): CsvResult; // RFC 4180; cells kept for `keep` rows, `rows` counts all; skips a `sep=` line and empty lines
+csvDelimiter(text: string, fileName?: string): string; // `sep=`, a tab for .tsv, else comma, semicolon or tab from a bounded sample
 
 // src/data/escape.ts: keep data from becoming Markdown or HTML
 escapeText(text: string): string; cellText(text: string): string; fence(text: string, language?: string): string;
+proseLines(text: string): string[];                      // prose shown as Markdown: `<`, entities, `{name}` and definitions of no link escaped outside code and maths
 
 // src/data/{code,diff,lines}.ts (D7): source code by extension and unified/git diffs
 splitLines(text: string): string[];                      // CRLF/LF/CR; a final break ends the last line; empty text: []
@@ -296,7 +305,7 @@ subtitleView(text, size, lens, options): Readable;       // cue bullets with tim
 notebookView(text, size, lens, options): Readable;       // markdown cells as Markdown, fenced code cells with counts, text/raster outputs; maxLines/maxRecords cut
 
 // src/data/config.ts (D7): .env/.ini/.properties/.conf key/value tables
-configView(text, size, lens, options): Readable;         // Key/Value tables, section headings, secret-like values behind closed <details>; Problems list; maxRecords cut
+configView(text, size, lens, options): Readable;         // Key/Value tables, section headings, secret-like values behind closed <details>; Problems list; maxRecords cut; an nginx or Apache .conf as a fenced block with <redacted> values and no comments
 
 // src/app/renderText.ts: the one seam the reader, Edit preview and PDF workspace share
 renderTextOf(name: string, text: string): RenderText;   // { text, data: DataView | null }; Markdown passes through
@@ -351,6 +360,10 @@ MARKS, MARK_LABELS, SUPPORTED_VERSION; types Mark, Control, ControlAction, LineP
 
 // src/render/actionableGlyphs.ts
 actionableGlyphs(md: MarkdownIt): void;                              // static glyphs for marks and choices
+taskLists(md: MarkdownIt): void;                                     // [ ] and [x] through markdown-it-task-lists, one item at a time
+
+// src/render/footnotes.ts
+footnotes(md: MarkdownIt): void;                                     // markdown-it-footnote with a one-pass footnote_tail
 
 // src/desktop/reader/actionable.ts: reader-only rendering of fields and status chips
 markFields(tokens, actionable, TokenCtor): void; chipRow(actionable): HTMLElement | null;

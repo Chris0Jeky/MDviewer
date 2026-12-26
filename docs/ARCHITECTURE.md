@@ -102,7 +102,7 @@ on the light side in every screen theme.
   `sanitize.ts` removes executable HTML and automatic remote-resource loads before DOM insertion;
   `highlight.ts` is the Shiki singleton and theme pairs; `math.ts` is the KaTeX plugin config;
   `mermaid.ts` renders diagrams to fixed-size, re-sanitized SVG; `buildSource.ts` injects the TOC, moves
-  footnotes inline as page-bottom floats, and awaits fonts/images.
+  footnotes of plain paragraphs inline as page-bottom floats, and awaits fonts/images.
 - **`src/paginate/`** — the single pagination engine (Paged.js 0.4.3). `cssBuilder.ts` produces the
   full stylesheet string; `measure.ts` computes the printable page area; `handler.ts` runs the
   Paged.js lifecycle hooks (shrink-to-fit, TOC page numbers); `shrinkToFit.ts` is the Tier-3
@@ -193,7 +193,7 @@ the normal pipeline. Later renders, switches and closes remain queued behind tha
 The exported PDF is **always dark-on-white** regardless of the screen theme: Shiki writes the light side
 inline and nothing on the paper swaps it, so print and Download PDF show the preview's colours. The one
 exception is the Nord code theme, which has only a dark side: print turns its code into plain dark text on
-white, Download PDF keeps the dark block.
+white, Download PDF keeps the dark block. In Light and Sepia the source pane uses a light theme instead.
 
 ## Threading and performance model
 

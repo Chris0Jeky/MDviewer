@@ -185,7 +185,7 @@ The source scrolls to the selected match while your typing stays in the search f
 
 Choose **Replace…** or press **Ctrl+H** to reveal replacement controls. **Replace**
 changes the selected match; **Replace all** changes every result as one undoable
-edit. Replacement text is used exactly as typed; **Enter** in the replacement field
+edit, says how many it replaced and leaves you where you were. Replacement text is used exactly as typed; **Enter** in the replacement field
 replaces the selected match. **Escape** closes Find and returns to the source.
 In Preview-only mode, Ctrl+F keeps the normal browser/WebView Find.
 

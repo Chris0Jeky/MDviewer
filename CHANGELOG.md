@@ -11,16 +11,63 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 On the website now; in the Windows app with the next release.
 
+- Text or a space after an equation on its closing `$$`, as in `$$E=mc^2$$.`, no longer turns the rest of
+  the document into one red error, and text after a closing `$$` line is no longer dropped. A code block
+  marked `math` now shows as an equation, as on GitHub [#521].
+- Subtitles no longer lose the words of a cue that has a blank line or a line of spaces in it, as YouTube's captions
+  do. nginx and Apache `.conf` files open as code instead of a broken table, with secret values still hidden and
+  comments left out; they, YAML, TOML and JSON views say how many comments they leave out [#528].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
+- Text in braces, such as `/users/{id}` or `{1, 2, 3}`, is no longer removed from the page, and
+  `{1,3}` after a code block's language highlights those lines. Two headings with the same `{#id}` no
+  longer stop the document from showing: the later one gets a numbered id [#522].
+- Section links written for GitHub, such as `#1-set-up` or `#-features`, reach numbered, emoji, small and repeated
+  headings. "(c)" and "(r)" stay letters, `www.example.com` is a link, and code blocks marked `zsh`, `golang`,
+  `jsonc`, `console`, `patch` and the like have their colours [#531].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
+- Headings such as "Links", "Title" or "Method" are back in the outline and the contents, and links to them
+  work. A tag you mention but never close (`<title>`, `<script>`, `<!--`) is shown as text instead of hiding
+  the rest of the document, and HTML comments no longer raise the notice about blocked HTML [#523].
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
+- Footnotes keep all they say in the PDF. Only the first paragraph used to be printed, and a note cited in a
+  heading or in another note could be missing. Notes with a list, table or code are now listed at the end of
+  the document. Contents entries no longer lose words when a heading holds a link or a footnote [#524].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- In the editor, Tab and Shift+Tab indent and outdent the selected lines instead of replacing them. Bold and
+  Italic keep lists, headings, quotes and tables intact, Numbers counts nested lists level by level, and
+  Replace all says how many it replaced and leaves you where you were [#525].
+- Shortcuts work on Russian, Greek, Arabic and Hebrew keyboards wherever the key types a letter, such as Ctrl+S.
+  Palette commands keep the focus they set, screen readers hear every document switch but not the word count at each
+  key, and links or files that cannot open say why. A browser tab no longer offers Ctrl+N and Ctrl+W [#526].
+- Data files show text such as `<name>`, `{name}`, `&lt;` and `--help` in messages, descriptions and chats exactly as
+  written, instead of dropping or changing it. Comments in scripts inside YAML and JSON are no longer shown as
+  headings [#527].
+- Easier to read: with the Nord code theme, the Markdown source in Light and Sepia is no longer nearly
+  invisible; in the reader's dark theme, links, headings, quotes and tables inside callouts stand out
+  from their pale box; the word count and the hint in an empty source pane are darker [#529].
+- The website's writing page opens UTF-16 files, such as those Windows PowerShell writes with `>`, as text
+  instead of garbage. A file in an older encoding, such as a plain CSV from Excel, is refused with what to
+  do, so saving can no longer keep damaged letters [#530].
+- The Documents panel names a file by the `title:` in its front matter or by an underlined heading, no longer by a
+  comment in front matter, and a search without accents (`cafe` for "café") shows the matching line. It reads
+  every document once more after the update; until then the old names stay [#532].
+- Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
+  PDFs and the source editor. List markers, quote bars and table columns start at the right, and
+  sentences end where they should. Code and math stay left to right [#533].
+- Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
+  thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
+- CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
+  do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
+  The file itself stays as it was [#535].
+- Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
+  in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
+  open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
 
 ## [1.0.0] — 2026-12-24
 
