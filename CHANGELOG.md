@@ -60,6 +60,8 @@ On the website now; in the Windows app with the next release.
 - Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
   PDFs and the source editor. List markers, quote bars and table columns start at the right, and
   sentences end where they should. Code and math stay left to right [#533].
+- Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
+  thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
 
 ## [1.0.0] — 2026-12-24
 

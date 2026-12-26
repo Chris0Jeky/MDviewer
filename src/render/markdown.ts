@@ -12,13 +12,12 @@
  */
 
 import MarkdownItCtor, { type MarkdownIt, type Token } from "markdown-it";
-import footnote from "markdown-it-footnote";
 import anchor from "markdown-it-anchor";
 import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
-import taskLists from "markdown-it-task-lists";
-import { actionableGlyphs } from "./actionableGlyphs";
+import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { attributeLists } from "./attributes";
+import { footnotes } from "./footnotes";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
@@ -67,6 +66,23 @@ export const SLUGIFY: (s: string) => string = (s: string): string => {
   // that throws mid-pagination. Prefix those — and empty slugs — to stay query-safe.
   return base && /^[\p{L}_]/u.test(base) ? base : `sec-${base}`;
 };
+
+/**
+ * The slug of a heading, or the first of `slug-1`, `slug-2`, ... that is not a key of `taken`. It goes on where the last
+ * heading with the same text stopped. The plugins start again at 1 each time, which is quadratic on a changelog
+ * with thousands of "Fixed" headings; they get an id that is free already.
+ */
+function freeSlugs(taken: object): (text: string) => string {
+  const next = new Map<string, number>();
+  return (text) => {
+    const slug = SLUGIFY(text);
+    let id = slug;
+    let suffix = next.get(slug) ?? 1;
+    while (Object.hasOwn(taken, id)) id = `${slug}-${suffix++}`;
+    next.set(slug, suffix);
+    return id;
+  };
+}
 
 /** One spelling for a fragment and GitHub's id: lower case, NFC, no emoji selectors (some writers drop them). */
 export const foldFragment = (s: string): string => s.toLowerCase().normalize("NFC").replace(/[\uFE0E\uFE0F\u20E3]/gu, "");
@@ -313,16 +329,24 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     langPrefix: "language-",
   });
 
+  // The ids are the parse's own: the plugin keeps them in the environment, authored ones too.
+  const headingSlugs = new WeakMap<object, ReturnType<typeof freeSlugs>>();
+  let tocSlug = SLUGIFY; // counts afresh for each `[[toc]]`, below
   md.use(attributeLists)
     .use(anchor, {
-      slugify: SLUGIFY,
+      slugifyWithState: (text, { env }) => {
+        const { slugs } = (env as { markdownItAnchor: { slugs: object } }).markdownItAnchor;
+        const free = headingSlugs.get(slugs) ?? freeSlugs(slugs);
+        headingSlugs.set(slugs, free);
+        return free(text);
+      },
       // A repeated authored id gets the next free suffix, like a generated one; the default throws.
       failOnNonUnique: false,
       permalink: anchor.permalink.headerLink({ safariReaderFix: true }),
       level: [1, 2, 3, 4],
     })
     .use(tocDoneRight, {
-      slugify: SLUGIFY,
+      slugify: (text: string) => tocSlug(text),
       level: [1, 2, 3],
       listType: "ul",
       containerClass: CLASSES.toc,
@@ -330,7 +354,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       // position rather than treating it as a hand-written TOC.
       listClass: CLASSES.tocGenerated,
     })
-    .use(footnote);
+    .use(footnotes);
   // `$<toc{...}>` JSON is merged over these options at render time; buildSource pairs the
   // marked list with h1-h3 by position, so inline `level` / `listClass` must not apply.
   const tocBody = md.renderer.rules.tocBody!;
@@ -340,9 +364,16 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       delete inline.level;
       delete inline.listClass;
     }
+    const used: Record<string, true> = {};
+    const free = freeSlugs(used);
+    tocSlug = (text) => {
+      const id = free(text);
+      used[id] = true;
+      return id;
+    };
     return tocBody(tokens, idx, ...rest);
   };
-  md.use(taskLists, { enabled: true, label: true })
+  md.use(taskLists)
     .use(actionableGlyphs)
     .use(githubAlerts)
     .use(replacements)
