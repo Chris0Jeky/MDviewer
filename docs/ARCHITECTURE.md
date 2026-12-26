@@ -101,7 +101,8 @@ on the light side in every screen theme.
   instance (callouts, footnotes, anchors, TOC, task lists, attrs) with Shiki and KaTeX wired in;
   `sanitize.ts` removes executable HTML and automatic remote-resource loads before DOM insertion;
   `highlight.ts` is the Shiki singleton and theme pairs; `math.ts` is the KaTeX plugin config;
-  `mermaid.ts` renders diagrams to fixed-size, re-sanitized SVG; `buildSource.ts` injects the TOC, moves
+  `mermaid.ts` renders diagrams to fixed-size, re-sanitized SVG, each with a name for screen readers (its `accTitle`,
+  title or kind), or shows the parser's reason and the source; `buildSource.ts` injects the TOC, moves
   footnotes of plain paragraphs inline as page-bottom floats, and awaits fonts/images.
 - **`src/paginate/`** — the single pagination engine (Paged.js 0.4.3). `cssBuilder.ts` produces the
   full stylesheet string; `measure.ts` computes the printable page area; `handler.ts` runs the
