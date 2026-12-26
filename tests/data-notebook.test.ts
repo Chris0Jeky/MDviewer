@@ -562,23 +562,25 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(root.querySelector(".katex-display")?.parentElement?.textContent).not.toContain("mdviewer");
   });
 
-  it("keeps a footnote that starts with an equation or a code block", () => {
+  it("keeps a footnote that starts with an equation, a code block or HTML", () => {
     const view = toReadable(JSON.stringify({
       nbformat: 4, metadata: { language_info: { name: "python" } },
       cells: [
         { cell_type: "markdown", source: "One [^1] two [^b]\n\n[^1]: $$r$$ note\n\n[^b]: ```\n    code\n    ```" },
         { cell_type: "markdown", source: "Three [^1]\n\n[^1]: plain" },
+        { cell_type: "markdown", source: "Four [^1]\n\n[^1]: <details>more</details>" },
       ],
     }), "notebook", { fileName: "notes.ipynb" });
     const root = rendered(view.markdown);
     expect(textOf(root)).not.toMatch(/mdviewer|\[\^/);
-    expect(root.querySelectorAll(".footnote-ref")).toHaveLength(3);
+    expect(root.querySelectorAll(".footnote-ref")).toHaveLength(4);
     const notes = [...root.querySelectorAll(".footnote-item")];
-    expect(notes).toHaveLength(3);
+    expect(notes).toHaveLength(4);
     expect(notes[0]!.querySelector(".katex-display")).not.toBeNull();
     expect(notes[0]!.textContent).toContain("note");
     expect(notes[1]!.querySelector("pre")?.textContent).toContain("code");
     expect(notes[2]!.textContent).toContain("plain");
+    expect(notes[3]!.querySelector("details")?.textContent).toBe("more");
   });
 
   it("does not mistake a closed math block containing fence or HTML markers for an open block", () => {
