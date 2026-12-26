@@ -3,7 +3,7 @@ import "../styles/shiki.css";
 import "./reader.css";
 import "../styles/recovery.css";
 import "./shell/shell.css";
-import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
+import { clampReaderTextSize, loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import { COPIES_FAILED } from "../app/reloadGuard";
@@ -147,7 +147,8 @@ let editTimer: ReturnType<typeof setTimeout> | undefined;
 /** What each document's last live redraw cost, by id; its next one waits as long (`liveDelay`). */
 const liveCost = new Map<string, number>();
 let editSplitter: SplitterController | null = null;
-let textSize = 17;
+let textSize = settings.readerTextSize;
+content.style.setProperty("--reader-text-size", `${textSize}px`);
 let nativeSaveBusy = false;
 const queuedBatches: Array<{ batch: OpenBatch; request: number }> = [];
 let renderedReaderId: string | null = null;
@@ -1277,8 +1278,9 @@ openFolderEmpty.addEventListener("click", () => {
 });
 function resizeText(delta: number): void {
   if (pdfShown()) { void pdfView?.view.then(view => view.zoomBy(delta), () => undefined); return; }
-  textSize = Math.min(26, Math.max(13, textSize + delta));
+  textSize = clampReaderTextSize(textSize + delta);
   content.style.setProperty("--reader-text-size", `${textSize}px`);
+  saveSettings({ ...loadSettings(), readerTextSize: textSize });
 }
 window.addEventListener("dragover", event => {
   if (event.dataTransfer?.types.includes("Files")) event.preventDefault();

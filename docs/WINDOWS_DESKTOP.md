@@ -39,7 +39,7 @@ Open a file with **Open** in the reader or **Open Markdown** in the editing work
 drop files into the window, or open a file from Explorer. Launching another file
 reuses the existing MDviewer window. A document selector keeps multiple files open.
 The reader includes a heading outline, text-size
-controls, and light, dark and sepia screen themes. Code highlighting, math,
+controls (`Ctrl+=` and `Ctrl+-`; the size is remembered), and light, dark and sepia screen themes. Code highlighting, math,
 diagrams, tables and footnotes use the same rendering modules as the web app.
 
 Choose **Edit** (`Ctrl+E`) to write in the source beside the document: the preview
