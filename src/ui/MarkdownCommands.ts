@@ -499,6 +499,14 @@ function nestedIndent(indent: string, parent: OpenItem | undefined, marker: bool
   return marker && column - inside < 4 && columns(text) - moved > 3 ? " ".repeat(moved + column - inside) : text;
 }
 
+/** The same for a line of nothing but space inside code: the space right of the item's content is code too. */
+function blankIndent(indent: string, parent: OpenItem | undefined): string {
+  if (!parent || !indent) return indent;
+  const column = columns(indent);
+  if (!parent.listed || column > parent.inside) return nestedIndent(indent, parent, false);
+  return column > parent.moved ? " ".repeat(parent.moved) : indent;
+}
+
 function lines(source: string, selection: MarkdownSelection, command: MarkdownCommand): MarkdownEdit {
   const { start, end } = lineRange(source, selection);
   const original = source.slice(start, end).split("\n");
@@ -526,7 +534,7 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
           : /^[-+*]/.test(prefix) && !/\[[ xX]\]/.test(prefix);
     const blank = !body.trim();
     const column = columns(indent);
-    const parent = heading || blank ? undefined : parentAt(column);
+    const parent = heading ? undefined : !blank ? parentAt(column) : code ? open.at(-1) : undefined;
     // An item's further paragraphs and code belong to it; they are not items themselves.
     const inner = code || !!parent?.listed && !prefix;
     const item: OpenItem = { listed: !!prefix, inside: prefix ? contentColumn(body, column) : column + 2, moved: 0, count: 0 };
@@ -537,8 +545,8 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
   const remove = active.length > 0 && active.every((line) => line.matches);
   let number = 0;
   let caret = selection.start - start;
-  const text = parsed.map((line, index) => {
-    if (line.blank && parsed.length > 1) return original[index] ?? "";
+  const text = parsed.map((line) => {
+    if (line.blank && parsed.length > 1) return (remove ? line.indent : blankIndent(line.indent, line.parent)) + line.content;
     const indent = remove ? line.indent : nestedIndent(line.indent, line.parent, !!line.prefix);
     if (line.inner) return indent + line.content;
     const count = line.parent ? ++line.parent.count : ++number;
@@ -565,7 +573,7 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
       const parent = body.trim() ? parentAt(column) : undefined;
       if (body.trim() && !parent) break;
       const marker = !fenced[index] && /^(?:[-+*]|\d+[.)])[ \t]/.test(body);
-      const moved = nestedIndent(indent, parent, marker);
+      const moved = body.trim() ? nestedIndent(indent, parent, marker) : blankIndent(indent, fenced[index] ? open.at(-1) : undefined);
       if (marker) {
         const inside = contentColumn(body, column);
         open.push({ listed: true, inside, moved: columns(moved) + inside - column, count: 0 });

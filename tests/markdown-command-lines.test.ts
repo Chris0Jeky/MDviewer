@@ -156,6 +156,25 @@ describe("numbers on nested lists", () => {
     }
   });
 
+  it.each([
+    ["Numbers", "- a\n\n  ```\n  x\n    \n \n  \n\n  \ty\n      \n  ```\n- b", "ordered-list"],
+    ["Bullets", "1. a\n\n   ```\n   x\n     \n  \n   \n\n   ```", "unordered-list"],
+    ["Bullets on two digits", "10. a\n\n    ```\n    x\n   \n     \n    ```", "unordered-list"],
+    ["Numbers on a nested item", "- a\n  - b\n\n    ~~~\n        \n    ~~~", "ordered-list"],
+    ["Numbers on CRLF", "- a\r\n\r\n  ```\r\n    \r\n  x\r\n  ```", "ordered-list"],
+    ["Numbers on text in an item", "- a\n\n  b\n\n  ```\n     \n  ```", "ordered-list"],
+  ] as const)("%s in an item keeps the spaces of the code's blank lines", (name, source, command) => {
+    const code = (text: string) => /<code[^>]*>([^]*?)<\/code>/.exec(md.render(text))?.[1];
+    expect(code(source)).toMatch(/^ +$/m);
+    for (const start of name.endsWith("text in an item") ? [0, source.indexOf("b")] : [0]) {
+      for (const end of [start, source.length]) {
+        const changed = run(source, command, start, end);
+        expect(changed).not.toBe(source);
+        expect(code(changed)).toBe(code(source));
+      }
+    }
+  });
+
   it("moves the lists after an item's code as lists again", () => {
     const source = "- a\n\n  ```\n  - x\n  ```\n\n  - b\n- c";
     expect(run(source, "ordered-list")).toBe("1. a\n\n   ```\n   - x\n   ```\n\n   1. b\n2. c");
