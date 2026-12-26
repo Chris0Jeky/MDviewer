@@ -374,6 +374,30 @@ describe("memory before the display budget, and YAML/CSV fidelity (#282)", () =>
     expect(toReadable("a: &x 1" + NL + "---" + NL + "b: *x" + NL, "yaml").problems).toHaveLength(1);
   });
 
+  it.each([",", "\t"])("checks every skipped field with %j, including quotes across CRLF", delimiter => {
+    const text = [
+      ["first", "second"].join(delimiter),
+      ['"a""b"tail', '"row\r\none"'].join(delimiter),
+      ['"hidden""value"', 'x"bad', ""].join(delimiter),
+      '"never closed',
+    ].join("\r\n");
+    const full = parseCsv(text, delimiter);
+    const capped = parseCsv(text, delimiter, 1);
+    expect(capped.rows).toBe(3);
+    expect(capped.keys).toEqual(["first", "second", "column 3"]);
+    expect(capped.value.items).toEqual(full.value.items.slice(0, 1));
+    expect(capped.value.items[0]).toMatchObject({ entries: [
+      { value: { value: 'a"btail', line: 2, column: 1 } },
+      { value: { value: "row\r\none", line: 2, column: 12 } },
+    ] });
+    expect(capped.problems).toEqual([
+      { line: 2, column: 7, message: "Unexpected text after a quoted field" },
+      { line: 4, column: 18, message: "Quote in an unquoted field" },
+      { line: 5, column: 1, message: "Unterminated quoted field" },
+    ]);
+    expect(parseCsv(text, delimiter, 0).problems).toEqual(capped.problems);
+  });
+
   it("retains CSV rows only up to the cap yet counts every row, column and problem", () => {
     const text = "a,b" + NL + "1,2" + NL + "3,4" + NL + "5,6,7" + NL + '8,"9' + NL;
     const full = parseCsv(text);
