@@ -71,6 +71,34 @@ describe("emphasis on whole lines", () => {
     expect(run("a | b", "bold")).toBe("**a | b**");
   });
 
+  it.each([
+    ["a heading", "# A | B", "# **A | B**"],
+    ["a list", "- A | B\n- C", "- **A | B**\n- **C**"],
+    ["a list from 2", "2. A | B", "2. **A | B**"],
+    ["a quote", "> A | B", "> **A | B**"],
+    ["text after a rule", "***\nA | B", "***\n**A | B**", 4],
+    ["text after a fence", "```\nx | y\n```\nA | B", "```\nx | y\n```\n**A | B**", 14],
+    ["text after a sum", "$$\nx\n$$\nA | B", "$$\nx\n$$\n**A | B**", 8],
+    ["text in a callout", "::: tip\nA | B\n:::", "::: tip\n**A | B**\n:::", 8, 13],
+  ])("a table ends at %s right below it", (_name, below, bolded, from = 0, to = below.length) => {
+    for (const table of ["| x | y |\n|---|---|\n| 1 | 2 |\n", "| x | y |\n|---|---|\n"]) {
+      const bold = run(table + below, "bold", table.length + from, table.length + to);
+      expect(bold).toBe(table + bolded);
+      expect(html(bold).replace(/<\/?strong>/g, "").replace(/ id="[^"]*"| href="[^"]*"/g, "")).toBe(html(table + below).replace(/ id="[^"]*"| href="[^"]*"/g, ""));
+      expect(run(bold, "bold", table.length + from, bold.length - below.length + to)).toBe(table + below);
+    }
+  });
+
+  it("a table goes on at a row that only looks like the start of a block", () => {
+    const table = "x | y\n---|---\n";
+    for (const row of ["#a | b", "-- | b", "*a* c | b", "1.5 | b"]) {
+      expect(run(table + row, "bold", table.length + row.length - 1), row).toBe(`${table}${row.slice(0, -1)}**b**`);
+    }
+    const quoted = "> x | y\n> ---|---\n> a | b\n";
+    expect(run(`${quoted}> c | d`, "bold", quoted.length)).toBe(`${quoted}> **c** | **d**`);
+    expect(run(`${quoted}> > c | d`, "bold", quoted.length)).toBe(`${quoted}> > **c | d**`);
+  });
+
   it("takes the wrapped list that older versions made apart again", () => {
     expect(run("**- one**\n**- two**", "bold")).toBe("- one\n- two");
   });
