@@ -92,6 +92,11 @@ On the website now; in the Windows app with the next release.
 - After a link, bookmark or page number in a PDF, a button in the toolbar goes back and names the page, so a
   phone has a way back too. In a narrow window a bookmark closes the panel that covered its page, and holding Enter on
   Delete takes one page, not one after another [#549].
+- Long documents keep your place. Back (`Alt+Left`, or a phone's own Back) returns to a link, footnote or outline entry
+  you followed inside a document. Another text size, a narrower window or opening Edit keeps the words you were reading
+  on screen. The outline marks the section you are in, and `Ctrl+K` finds a section by its title. Screen readers say a
+  heading's title without the names of its two buttons, and highlighted, added and removed code lines show on the dark
+  theme [#PRNUM].
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
   section's title has its triangle again instead of a stray "1." [#548].

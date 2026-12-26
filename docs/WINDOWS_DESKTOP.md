@@ -172,7 +172,8 @@ keeps every layout setting and your Markdown unchanged.
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` | Bold / Italic / Link | Source textarea |
 | `Alt+Shift+P` / `Alt+Shift+N` | Previous / next document, PDFs included in the reader | Reader and editing workspace |
 | `Alt+Shift+D` | Focus the document tabs or picker | Reader and editing workspace |
-| `Alt+Left` / `Alt+Right` | Back / forward, inside a PDF first and then between documents | Reader |
+| `Alt+Left` / `Alt+Right` | Back / forward through the links followed: inside a document or PDF, and between documents | Reader |
+| `Ctrl+K` | Search commands, files and, as you type, the sections of the document | Reader |
 | `Ctrl+W` | Close the current document | Reader |
 
 Native window controls close the app. Workspace controls stay unavailable while a
