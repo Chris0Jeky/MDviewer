@@ -143,6 +143,19 @@ Reproduce after `npm ci` and `npx playwright install chromium`: run
 `MDVIEWER_SCROLL_RECEIPT=1` to print counts. On the base revision, copying just the test
 back reproduces the failing deep-page budget.
 
+### Painting the chip only when its values change
+
+The page lookup and the DOM update are separate costs. In the same local Chromium version,
+12 real scroll events of 2 px on page 1 of a 10-sheet fixture produced **12 label replacements
+and 12 writes to `data-page`** on `1622131`, despite the chip continuing to say “Page 1 / 10”.
+With the page number and total guarded independently, the same 12 events produced **zero
+of either mutation**. Crossing onto page 2 still produced one of each; replacing the
+document at page 1 still updated the total to 1. This counts DOM changes observed on the
+chip, not browser paints or milliseconds. The live region is separate and unchanged.
+
+Reproduce with `npm run test:e2e -- --project=chromium canvas-chip-mutations.spec.ts`
+(`MDVIEWER_SCROLL_RECEIPT=1` prints the observer counts).
+
 ## The budget
 
 - **Up to 250 kB (~170 pages):** seconds-scale on the reference machine

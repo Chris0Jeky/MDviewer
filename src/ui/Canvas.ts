@@ -231,6 +231,8 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
   // ---- page chip -------------------------------------------------------------
 
   let totalPages = 0;
+  let chipPage = -1;
+  let chipTotal = -1;
 
   /** Paged.js owns one direct stack; its direct children are the sheets in vertical order. */
   function sheets(): HTMLCollection | undefined {
@@ -273,8 +275,15 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
   function renderChip(): void {
     const current = totalPages > 0 ? (topmostVisible()?.page ?? 1) : 0;
     const shown = Math.min(Math.max(current, totalPages > 0 ? 1 : 0), Math.max(totalPages, 0));
-    pageChipLabel.textContent = `Page ${shown} / ${totalPages}`;
-    pageChip.dataset["page"] = String(shown);
+    // Most scroll frames stay on the same page. Keep its text node and attribute intact.
+    if (shown !== chipPage || totalPages !== chipTotal) {
+      pageChipLabel.textContent = `Page ${shown} / ${totalPages}`;
+      chipTotal = totalPages;
+    }
+    if (shown !== chipPage) {
+      pageChip.dataset["page"] = String(shown);
+      chipPage = shown;
+    }
   }
 
   // rAF-throttled: scroll fires far more often than the chip can meaningfully change,
