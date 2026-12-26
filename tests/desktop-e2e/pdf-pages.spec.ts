@@ -226,3 +226,21 @@ test("the thumbnail strip identifies the current page separately from pages sele
   await toggle.click();
   await expect(current).toHaveAccessibleName("Page 4");
 });
+
+test("Delete in the thumbnail strip stays at its place in the strip, and Ctrl+Z brings the page back", async ({ page }) => {
+  await openPdfFile(page, "strip.pdf", await longDocument(14, 1));
+  await view(page).getByRole("button", { name: "Page thumbnails" }).click();
+  const strip = view(page).locator(".pdf-thumbs");
+  await thumb(page, 10).click();
+  const before = await strip.evaluate(node => node.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  await page.keyboard.press("Delete");
+  await expect(view(page).locator(".pdf-thumb")).toHaveCount(13);
+  await expect(thumb(page, 10)).toBeFocused();
+  await expect(page.locator("#reader-status")).toContainText("Deleted a page · not saved");
+  // The neighbour is where the deleted page was, give or take what bringing it fully into view needs.
+  expect(Math.abs(await strip.evaluate(node => node.scrollTop) - before)).toBeLessThan(40);
+  await page.keyboard.press("Control+z");
+  await expect(view(page).locator(".pdf-thumb")).toHaveCount(14);
+  expect(await strip.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+});

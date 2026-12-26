@@ -17,6 +17,8 @@ export interface OpenBatch {
   }>;
   errors: Array<{ name: string; message: string }>;
   canceled: boolean;
+  /** Session restore: the token of the document that was shown last; without one the first is shown. */
+  active?: string | null;
 }
 
 /** One actionable-Markdown line patch (docs/design/ACTIONABLE_MARKDOWN.md, "Write-back"); `line` is 1-based. */
@@ -210,9 +212,9 @@ export interface Host {
   readPdf(token: string): Promise<Uint8Array>;
   /** Forget a PDF token when its tab closes. */
   releasePdf(token: string): Promise<void>;
-  /** The last session (S7): the webview sends tokens. */
+  /** The last session (S7): the webview sends tokens; `active` is the document shown, when it is not the first. */
   session: {
-    record(tokens: string[]): Promise<void>;
+    record(tokens: string[], active?: string): Promise<void>;
     restore(): Promise<OpenBatch>;
     setting(restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }>;
   };
