@@ -435,7 +435,8 @@ interface OpenItem {
   inside: number;   // the column where its content starts now
   moved: number;    // and after the command
   count: number;    // numbered items directly inside it
-  shift?: number;
+  shift?: number;   // columns its lines gain when it only now becomes an item
+  spaced?: boolean; // some line in it was moved, so tabs move too
 }
 
 /** Where an item's content starts: after its marker and up to four spaces. */
@@ -448,12 +449,21 @@ function contentColumn(line: string, column: number): number {
 }
 
 /** Move a nested line with its item's content, unless a tab already reaches the new column. */
-function nestedIndent(indent: string, parent: OpenItem | undefined): string {
+function nestedIndent(indent: string, parent: OpenItem | undefined, marker: boolean): string {
   if (!parent) return indent;
+  const { inside, moved } = parent;
   const column = columns(indent);
-  parent.shift ??= parent.listed && !indent.includes("\t") ? parent.moved - parent.inside
-    : Math.max(0, parent.moved - column);
-  return parent.shift < 0 ? " ".repeat(column + parent.shift) : indent + " ".repeat(parent.shift);
+  if (!parent.listed) return indent + " ".repeat(parent.shift ??= Math.max(0, moved - column));
+  if (!parent.spaced && indent.slice(0, inside).includes("\t") && column >= moved &&
+    !(marker && column - moved > 3)) return indent;
+  parent.spaced = true;
+  // Replace only what reaches the content: a tab after it can be code (Go, a Makefile).
+  let at = 0;
+  let reached = 0;
+  while (reached < inside) reached = columns(indent[at++]!, reached);
+  const text = " ".repeat(moved + reached - inside) + indent.slice(at);
+  // But a tab can jump a nested marker to four columns, where it would turn into code.
+  return marker && column - inside < 4 && columns(text) - moved > 3 ? " ".repeat(moved + column - inside) : text;
 }
 
 function lines(source: string, selection: MarkdownSelection, command: MarkdownCommand): MarkdownEdit {
@@ -491,7 +501,7 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
   let caret = selection.start - start;
   const text = parsed.map((line, index) => {
     if (line.blank && parsed.length > 1) return original[index] ?? "";
-    const indent = remove ? line.indent : nestedIndent(line.indent, line.parent);
+    const indent = remove ? line.indent : nestedIndent(line.indent, line.parent, !!line.prefix);
     if (line.inner) return indent + line.content;
     const count = line.parent ? ++line.parent.count : ++number;
     const prefix = remove ? "" : heading ?? (command === "ordered-list" ? `${count}. `
@@ -512,10 +522,17 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
       const next = newline < 0 ? source.length : newline;
       const line = source.slice(at + 1, next);
       const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
-      const parent = line.trim() ? parentAt(columns(indent)) : undefined;
-      if (line.trim() && !parent) break;
-      const moved = nestedIndent(indent, parent);
-      pending += `\n${moved}${line.slice(indent.length)}`;
+      const body = line.slice(indent.length);
+      const column = columns(indent);
+      const parent = body.trim() ? parentAt(column) : undefined;
+      if (body.trim() && !parent) break;
+      const marker = /^(?:[-+*]|\d+[.)])[ \t]/.test(body);
+      const moved = nestedIndent(indent, parent, marker);
+      if (marker) {
+        const inside = contentColumn(body, column);
+        open.push({ listed: true, inside, moved: columns(moved) + inside - column, count: 0 });
+      }
+      pending += `\n${moved}${body}`;
       if (moved !== indent) { tail += pending; pending = ""; last = next; }
       at = next;
     }

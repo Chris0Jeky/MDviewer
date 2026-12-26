@@ -63,16 +63,20 @@ an item's content starts belongs to that item. Its own paragraphs and code are n
 turned into items. When a marker changes width, everything inside the item moves by
 the same number of columns, including nested lines below the selection, so a
 `- parent` that becomes `1. parent` keeps its children. An indent made with tabs
-stays as it is while it still reaches the new content column. Removing prefixes
-moves nothing.
+stays as it is while it still reaches the new content column, unless other lines of
+the same item had to move. Only the indentation up to the item's content is replaced:
+a tab after it belongs to the text, as in Go code or a Makefile, and stays a tab.
+Removing prefixes moves nothing.
 
 ### Tab and Shift+Tab
 
 With several lines selected, Tab adds one tab in front of every line that has text,
 and Shift+Tab takes one step off: a tab, or as many spaces as the least indented of
-the indented lines has, at most four. Deeper lines therefore keep their level. Each
-is one Undo entry and leaves the same lines selected. A selection that ends at the
-start of a line does not include that line.
+the indented lines has, at most four. Deeper lines therefore keep their level where
+the lines indent alike. Where some use tabs and others fewer than four spaces, a tab
+is still one step and comes off whole, so a deeper line can end up level with the
+others. Each is one Undo entry and leaves the same lines selected. A selection that
+ends at the start of a line does not include that line.
 
 With no selection, or one inside a line, Tab inserts a tab and Shift+Tab leaves the
 source. Shift+Tab also leaves it when none of the selected lines is indented, so

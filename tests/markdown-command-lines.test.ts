@@ -130,6 +130,25 @@ describe("numbers on nested lists", () => {
     expect(change?.selection).toEqual({ start: 4, end: 4, direction: "none" });
   });
 
+  it.each([
+    ["Bullets on Go code", "1. Write main.go:\n\n   ```go\n   func main() {\n   \tfmt.Println(1)\n   }\n   ```\n2. Run it", "unordered-list"],
+    ["Numbers on a Makefile", "- Build:\n\n  ```make\n  all:\n  \tgcc a.c\n  ```", "ordered-list"],
+    ["Numbers on a tabbed line that opens the code", "- Copy:\n\n  ```\n  \tx\n  \t\ty\n  ```", "ordered-list"],
+  ] as const)("%s in an item leaves the code's tabs alone", (_name, source, command) => {
+    const code = (text: string) => /<code[^>]*>([^]*?)<\/code>/.exec(md.render(text))?.[1];
+    expect(code(source)).toContain("\t");
+    for (const end of [0, source.length]) expect(code(run(source, command, 0, end))).toBe(code(source));
+  });
+
+  it.each([
+    ["a tab, then spaces", "- a\n\t- b\n  - c\n\t- d", "ordered-list"],
+    ["spaces, then a tab", "2. a\n   1. b\n\t2. c", "unordered-list"],
+    ["a tab after spaces", "- a\n   \t- b", "ordered-list"],
+    ["a tab below another child", "- a\n  - b\n\t- c", "ordered-list"],
+  ] as const)("keeps every level where the children mix tabs and spaces: %s", (_name, source, command) => {
+    for (const end of [0, source.length]) expect(outline(run(source, command, 0, end))).toEqual(outline(source));
+  });
+
   it("removes the numbers of a nested list again", () => {
     expect(run("1. a\n   1. b\n   2. c", "ordered-list")).toBe("a\n   b\n   c");
   });
