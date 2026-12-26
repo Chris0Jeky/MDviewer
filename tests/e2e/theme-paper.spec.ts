@@ -178,6 +178,22 @@ test.describe("theme-color follows the screen theme", () => {
     );
   });
 
+  test("a first visit on a dark system is dark from the first paint on", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.addInitScript(() => {
+      const seen: Array<string | null> = [];
+      (window as never as { seen: typeof seen }).seen = seen;
+      new MutationObserver(() => seen.push(document.documentElement.getAttribute("data-app-theme")))
+        .observe(document, { subtree: true, attributes: true, attributeFilter: ["data-app-theme"] });
+    });
+    await page.goto("/");
+    await expect(page.locator("#toolbar")).toBeVisible();
+    const seen = await page.evaluate(() => (window as never as { seen: string[] }).seen);
+    expect([...new Set(seen)]).toEqual(["dark"]);
+    await expect(page.locator("meta[name='theme-color']")).toHaveAttribute("content", "#1d2026");
+    await expect(page.getByRole("button", { name: "Dark", exact: true })).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("a corrupt persisted theme degrades the meta to light, not prototype garbage", async ({
     page,
   }) => {

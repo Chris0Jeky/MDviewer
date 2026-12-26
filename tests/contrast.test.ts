@@ -5,6 +5,13 @@ import { mountEditor } from "../src/ui/Editor";
 import { DEFAULT_SETTINGS, type CodeThemeId } from "../src/app/settings";
 import { renderReaderDocument } from "../src/desktop/render";
 
+// Vitest hands out empty stylesheets; the embedded reader's are the real ones.
+const inline = vi.hoisted(() => async (file: string) => ({ default: (await import("node:fs")).readFileSync(file, "utf8") }));
+vi.mock("katex/dist/katex.min.css?inline", () => inline("node_modules/katex/dist/katex.min.css"));
+vi.mock("../src/desktop/reader.css?inline", () => inline("src/desktop/reader.css"));
+vi.mock("../src/styles/document.css?inline", () => inline("src/styles/document.css"));
+vi.mock("../src/styles/shiki.css?inline", () => inline("src/styles/shiki.css"));
+
 /** Text people read must stand out from what is behind it. Measured on the real stylesheets. */
 const TEXT = 4.5;
 const TOKEN = 3;
@@ -119,6 +126,97 @@ describe("contrast: callouts in the reader", () => {
     const painted = parse("#24292e").map((under, i) => Math.round(under * 0.4 + number[i]! * 0.6));
     expect(contrast(`rgb(${painted.slice(0, 3).join(",")})`, "#24292e")).toBeGreaterThanOrEqual(TOKEN);
   });
+});
+
+const GLYPHS = `- [ ] open
+- [x] done
+- [/] half
+- [-] dropped
+- [!] blocked
+- [?] question
+
+1. ( ) small
+2. (x) large
+`;
+/** The colours a mark is drawn in: the strokes and fills of its background image. */
+const drawn = (box: Element): string[] =>
+  [...getComputedStyle(box).backgroundImage.matchAll(/(?:stroke|fill)='%23([0-9a-f]{6})'/g)].map(match => `#${match[1]}`);
+
+describe("contrast: task and choice marks in the reader", () => {
+  for (const theme of ["light", "dark", "sepia"]) for (const live of [false, true]) {
+    it(`${theme}, ${live ? "clickable" : "static, as in a conversation file"}: every mark stands out, on the page and in a callout`, async () => {
+      show(theme, READER, '<div class="desktop-reader"><article class="doc reader-document"></article></div>');
+      const article = document.querySelector("article")!;
+      await renderReaderDocument(`${GLYPHS}\n:::warning\n${GLYPHS}\n:::\n`, DEFAULT_SETTINGS, "", staged => {
+        article.replaceChildren(...staged.childNodes);
+        return article;
+      }, { data: !live });
+      const boxes = [...article.querySelectorAll(".am-box, .am-radio, .task-list-item-checkbox")];
+      expect(boxes).toHaveLength(16);
+      const poor: string[] = [];
+      let inks = 0;
+      for (const box of boxes) {
+        const name = `${box.closest(".callout") ? "callout" : "page"} ${box.className} ${box.getAttribute("data-mark") ?? ""}`;
+        const fill = getComputedStyle(box).backgroundColor;
+        // The outline, or the box it fills, against the page; then the sign against the box.
+        const edge = Math.max(contrast(getComputedStyle(box).borderTopColor, behind(box.parentElement!)), contrast(fill, behind(box.parentElement!)));
+        if (edge < 3) poor.push(`${edge.toFixed(2)} edge of ${name}`);
+        for (const ink of drawn(box)) {
+          inks += 1;
+          if (contrast(ink, fill) < 3) poor.push(`${contrast(ink, fill).toFixed(2)} sign in ${name}`);
+        }
+      }
+      // One tick, half, dot; "!" and "?" are a stroke and a point each. Twice: page and callout.
+      expect(inks).toBe(14);
+      expect(poor).toEqual([]);
+      for (const dropped of article.querySelectorAll(".am-dropped")) {
+        expect(contrast(getComputedStyle(dropped).color, behind(dropped))).toBeGreaterThanOrEqual(TEXT);
+      }
+    }, 30_000);
+  }
+});
+
+describe("the reader's own theme reaches what the browser draws", () => {
+  // Scroll bars, lists of choices and form fields follow `color-scheme`, not the page's colours.
+  it.each([["light", "light"], ["dark", "dark"], ["sepia", "light"]])("%s", (theme, scheme) => {
+    show(theme, READER, "");
+    expect(getComputedStyle(document.documentElement).colorScheme).toBe(scheme);
+  });
+});
+
+describe("contrast: the embedded reader", () => {
+  for (const theme of ["light", "dark", "sepia"]) {
+    it(`${theme}: its text and marks can be read, in the reader's own font and size`, async () => {
+      await import("../src/embed/reader");
+      const element = document.createElement("mdviewer-reader") as HTMLElement & { markdown: string };
+      element.markdown = `${INSIDE}\n${GLYPHS}\n\n[^1]: The note.\n`;
+      const shadow = element.shadowRoot!;
+      await vi.waitFor(() => expect(shadow.querySelectorAll(".am-box").length).toBeGreaterThan(6), 20_000);
+      // jsdom does not style a shadow tree: show the same sheet and nodes as a page, the host as its root.
+      const sheet = shadow.querySelector("style")!.textContent!.replace(/:host\((\[[^)]*\])\)/g, ":root$1").replace(/:host\b/g, ":root");
+      show(theme, sheet, shadow.querySelector(".desktop-reader")!.outerHTML);
+
+      const article = document.querySelector("article")!;
+      const poor = new Set<string>();
+      const walk = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const node = walk.currentNode.parentElement!;
+        if (!walk.currentNode.textContent!.trim()) continue;
+        const ratio = contrast(getComputedStyle(node).color, behind(node));
+        if (ratio < TEXT) poor.add(`${ratio.toFixed(2)} ${node.localName}`);
+      }
+      for (const box of article.querySelectorAll(".am-box, .am-radio")) for (const ink of drawn(box)) {
+        const ratio = contrast(ink, getComputedStyle(box).backgroundColor);
+        if (ratio < 3) poor.add(`${ratio.toFixed(2)} mark ${box.getAttribute("data-mark")}`);
+      }
+      expect([...poor]).toEqual([]);
+      expect(getComputedStyle(article).fontFamily).toContain("system-ui");
+      expect(getComputedStyle(article).getPropertyValue("--doc-font-size")).toContain("17px");
+      // A menu row under the pointer: its text on the hover colour, which shell.css gives the app.
+      const root = getComputedStyle(document.documentElement);
+      expect(contrast(root.getPropertyValue("--reader-fg"), root.getPropertyValue("--reader-hover") || "#eceff3")).toBeGreaterThanOrEqual(TEXT);
+    }, 30_000);
+  }
 });
 
 const SOURCE = `---
