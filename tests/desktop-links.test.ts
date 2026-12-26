@@ -174,6 +174,26 @@ describe("links to a section of another document", () => {
     expect(top()).toBe(30); // nothing moved
   });
 
+  it("forgets a section when the reader goes back before its document is shown", async () => {
+    await openLinks("next.md#part-two", "next.md");
+    boundary.openRelative.mockResolvedValueOnce(next());
+    const renders = boundary.render.mock.calls.length;
+    const render = boundary.render.getMockImplementation()!;
+    let finish = (): void => {};
+    boundary.render.mockImplementationOnce(async (...args) => { // still working when Back is pressed
+      await new Promise<void>(resolve => { finish = resolve; });
+      return render(...args);
+    });
+    link("l0").click();
+    await vi.waitFor(() => expect(boundary.render.mock.calls.length).toBe(renders + 1));
+    alt("ArrowLeft");
+    finish();
+    await settled();
+    expect(document.title).toContain("guide.md");
+    await follow("l1", next(), "next.md");
+    expect(top()).toBe(0);
+  });
+
   it("a file that does not open does not move the document with the link", async () => {
     await openLinks("next.md#one");
     boundary.openRelative.mockResolvedValueOnce({ documents: [], errors: [{ name: "next.md", message: "This linked file does not exist." }], canceled: false });
