@@ -10,7 +10,7 @@ import type { MarkdownIt } from "markdown-it";
 type BlockRule = Parameters<MarkdownIt["block"]["ruler"]["at"]>[1];
 
 /** Offset of the first unescaped `$$` at or after `from`, or -1. */
-function delimiter(text: string, from: number): number {
+export function delimiter(text: string, from: number): number {
   for (let at = from; at < text.length - 1; at++) {
     if (text[at] === "\\") at++;
     else if (text[at] === "$" && text[at + 1] === "$") return at;

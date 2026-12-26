@@ -1,3 +1,5 @@
+import { delimiter } from "../render/mathBlock";
+
 /** Escape all ASCII punctuation, before plugins can interpret it as Markdown or HTML. */
 export function escapeText(text: string): string {
   return Array.from(text, c => {
@@ -49,8 +51,15 @@ export function proseLines(text: string): string[] {
   const named = new Set(Array.from(text.matchAll(/\[([^[\]]+)\](?![:(])/g), m => labelKey(m[1]!))); // and [label] alone
   const used = new Set(Array.from(text.matchAll(/(?<=[^\s>])\[(\^[^\s[\]]+)\]|\[(\^[^\s[\]]+)\](?!:)/g), m => m[1] ?? m[2]!));
   let boxes: number[] = []; // open containers: 0 for a quote, else a list item's indent
-  let literal: ((line: string) => boolean) | undefined; // finds the end of the open fence or maths block
+  let literal: ((line: string, at: number) => boolean) | undefined; // finds the end of the open fence or maths block
   let paragraph: number[] = [];
+  const equations = new Map<number, string>(); // what stands before the text that follows a closing `$$`
+  const afterMaths = (at: number, text: string): void => {
+    if (!text.trim()) return;
+    equations.set(at, lines[at]!.slice(0, -text.length));
+    lines[at] = text;
+    paragraph.push(at);
+  };
   const flush = (): void => {
     const rule = paragraph.findIndex((at, i) => i > 0 && /^[\s>|:-]*$/.test(lines[at]!) && /-/.test(lines[at]!) && /[|:]/.test(lines[at]!));
     const table = rule < 0 ? paragraph.length : rule - 1;
@@ -86,7 +95,7 @@ export function proseLines(text: string): string[] {
       rest = rest.slice(width || quote![0].length);
     }
     if (literal) {
-      if (depth === boxes.length) { if (depth) lines[index] = spaced; if (literal(rest)) literal = undefined; continue; }
+      if (depth === boxes.length) { if (depth) lines[index] = spaced; if (literal(rest, index)) literal = undefined; continue; }
       literal = undefined; // its quote or list item ended
     }
     lines[index] = spaced;
@@ -105,14 +114,16 @@ export function proseLines(text: string): string[] {
     }
     const fenced = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(rest);
     const run = fenced?.[1] ?? fenced?.[2];
-    const sum = /^ {0,3}\$\$(.*)$/.exec(rest)?.[1]?.split("$$");
-    const maths = !!sum && sum.length < 3;
+    const sum = /^ {0,3}\$\$(.*)$/.exec(rest)?.[1];
+    const close = sum === undefined ? -1 : delimiter(sum, 0);
+    const maths = sum !== undefined && (close < 0 || delimiter(sum, close + 2) < 0); // as mathBlock.ts reads it
     const callout = CALLOUT.test(rest);
     const alone = callout || RULE.test(rest) || /^ {0,3}#{1,6}(?: |$)/.test(rest);
     // Otherwise the line continues the paragraph, even without the paragraph's own indent.
     if (fresh.length || run || maths || alone || !paragraph.length) { flush(); boxes = [...boxes.slice(0, depth), ...fresh]; }
     if (run) literal = end => { const mark = /^ {0,3}(`+|~+) *$/.exec(end)?.[1]; return !!mark && mark[0] === run[0] && mark.length >= run.length; };
-    else if (maths) literal = sum.length === 2 && !sum[1] ? undefined : end => end.includes("$$");
+    else if (maths && close >= 0) afterMaths(index, sum.slice(close + 2));
+    else if (maths) literal = (line, at) => { const end = delimiter(line, 0); if (end >= 0) afterMaths(at, line.slice(end + 2)); return end >= 0; };
     // Its title is no Markdown and shows as it is, but for a last `{name}` with nothing after it.
     else if (callout) lines[index] = spaced.replace(/\}$/, "} ");
     else if (rest.trim() && (paragraph.length || !/^ {4}/.test(rest))) paragraph.push(index); // else indented code
@@ -120,6 +131,7 @@ export function proseLines(text: string): string[] {
     if (used.has(/^ {0,3}\[(\^[^\s[\]]+)\]:/.exec(rest)?.[1] ?? "")) boxes.push(4); // a footnote's own paragraphs
   }
   flush();
+  for (const [at, equation] of equations) lines[at] = equation + lines[at]!;
   return lines.flatMap(line => line.split("\n"));
 }
 

@@ -290,6 +290,18 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     expect(maths.textContent).not.toContain("&lt;");
   });
 
+  it("keeps text beside and after an equation", () => {
+    const after = "Expected Map<string, User> but got <null> at /users/{id}.";
+    for (const equation of ["$$E=mc^2$$.", "$$E=mc^2$$ ", "$$\na<b\n$$ where <name> is {x}", "- $$\n  a\n  $$ <name>", "> $$a$$ <name>\n> and <b>"]) {
+      const root = prose(`Energy is\n\n${equation}\n\n${after}`);
+      expect(root.querySelectorAll(".katex")).toHaveLength(1);
+      expect(root.querySelector(".katex-error")).toBeNull();
+      expect(root.textContent).toContain(after);
+      for (const word of equation.match(/<\w+>|\{x\}/g) ?? []) expect(root.textContent).toContain(word);
+      expect(root.textContent).not.toContain("\\");
+    }
+  });
+
   it("keeps the Markdown: emphasis, lists, tables, links and used definitions", () => {
     const root = prose("**Bold** [site](https://a.test/x?a=1&amp;b=2) <https://b.test> [ref][1]\n\n1. one\n2. two\n\n| `a|b` | c |\n| --- | --- |\n| <x> | `<y>` |\n\n[1]: https://c.test");
     expect(root.querySelector("strong")?.textContent).toBe("Bold");
