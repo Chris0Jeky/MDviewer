@@ -597,3 +597,68 @@ describe("config file readable view (D7)", () => {
     expect(fallback).toContain("mail=a@b.example");
   });
 });
+
+describe("a .conf file made of blocks is code", () => {
+  const conf = (source: string, options = {}) => toReadable(source, "config", { fileName: "site.conf", ...options });
+  const code = (source: string): string => rendered(conf(source).markdown).querySelector("pre code")!.textContent!.trimEnd();
+
+  it("shows nginx and Apache files as written, not as a table with every } a problem", () => {
+    const nginx = "# front end\nserver {\n  listen 80;\n  location /auth/ {\n    root /var/www; # files\n  }\n}\n";
+    const view = conf(nginx);
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain(`Conf \u00b7 ${sizeOf(nginx)} \u00b7 7 lines\n\n\`\`\`nginx\n`);
+    expect(code(nginx)).toBe(nginx.trimEnd());
+    expect(rendered(view.markdown).querySelector("table")).toBeNull();
+    const apache = "<VirtualHost *:80>\n  ServerName example.test\n  <Directory \"/var/www\">\n    Options -Indexes\n  </Directory>\n</VirtualHost>\n";
+    expect(code(apache)).toBe(apache.trimEnd());
+    const logrotate = "/var/log/app.log {\n  weekly\n  compress\n}\n";
+    expect(conf(logrotate).markdown).toContain("```\n/var/log/app.log {\n");
+  });
+
+  it("keeps keys and values without blocks a table, and other formats too", () => {
+    for (const source of ["listen 8080\nmatch = a{\n", "a = <b>\nhost = x\n", "[s]\nk = {}\n"]) expect(conf(source).markdown).toContain("| Key | Value |");
+    expect(toReadable("a = {\nb = 1\n}\n", "config", { fileName: "x.ini" }).markdown).toContain("| Key | Value |");
+  });
+
+  it("masks everything the table masks", () => {
+    const lines = ["password hunter2;", "\tssl_certificate_key /etc/hunter2.pem;", "requirepass = hunter2", "apiKey: hunter2", "db_url postgres://u:hunter2@host/db;",
+      "proxy_pass http://user:p/hunter2@up;", 'set $dsn "Server=x;Password=hunter2";', "x Password=hunter2", "hook https://hooks.slack.com/services/hunter2;",
+      "auth_basic_user_file hunter2;", "\u00a0secret hunter2;", "session\\ id hunter2", 'token "a; hunter2"; # b', "key hunter2 {", "sessionToken=hunter2"];
+    for (const line of lines) {
+      const source = `server {\n${line}\n}\n`;
+      // The same lines as a table: its value sits behind a closed "Show value".
+      const cell = rendered(toReadable(source, "config", { fileName: "site.ini" }).markdown).querySelector("details");
+      expect(cell?.textContent, line).toContain("hunter2");
+      expect(conf(source).markdown, line).not.toContain("hunter2");
+      expect(code(source), line).toContain("<redacted>");
+    }
+    expect(conf("server {\npassword hunter2;\n}\n").markdown).toContain("Values that look secret are shown as \\<redacted\\>".replace("\\<", "&lt;"));
+  });
+
+  it("masks a secret that the table never showed or only by chance hid", () => {
+    for (const body of ['password\n  "hunter2";', "password\n  hunter2 x;", 'proxy_set_header Authorization\n  "Bearer hunter2";', 'password "one\n  two hunter2\n  three";\nlisten 80;',
+      "password one\n  hunter2;", "SetEnv DB_PASSWORD \\\n  hunter2 x", "fastcgi_param DB_PASSWORD hunter2;", "# password hunter2", "location / { # password hunter2", "key x { # hunter2", "set $x 1; # token: hunter2"]) {
+      const shown = conf(`server {\n${body}\n}\nlisten 81;\n`).markdown;
+      expect(shown, body).not.toContain("hunter2");
+      expect(shown, body).toContain("listen 81;");
+    }
+  });
+
+  it("hides the whole of a value that holds a secret, as the table does", () => {
+    expect(code("server {\n  proxy_pass https://u:p@up.test/x?sig=abc;\n  root /srv;\n}")).toBe("server {\n  proxy_pass <redacted>;\n  root /srv;\n}");
+  });
+
+  it("stops hiding where the statement ends", () => {
+    expect(code('server {\n  password "a";\n  listen 80;\n  auth_basic "x"; # note\n  root /srv;\n}')).toBe("server {\n  password <redacted>;\n  listen 80;\n  auth_basic <redacted>;\n  root /srv;\n}");
+    expect(code("a {\n  password x\n  weekly\n  size 1\n}")).toBe("a {\n  password <redacted>\n  weekly\n  size 1\n}");
+  });
+
+  it("cuts at the line budget and stays linear on hostile lines", () => {
+    const view = conf("a {\n" + "b 1;\n".repeat(10) + "}\n", { maxLines: 3 });
+    expect(view.truncated).toBe(true);
+    expect(view.markdown).toContain("Showing 3 of 12 lines.");
+    const started = performance.now();
+    for (const s of [" ", "#", "<a", "password ", '"', "\\", "a=", "://", "{", "x\n"]) conf(`a {\n${s.repeat(200_000 / s.length)}\n}\n`);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+});
