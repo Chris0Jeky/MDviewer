@@ -828,4 +828,26 @@ describe("rich notebook outputs", () => {
     expect(root.querySelector("details")?.textContent).not.toMatch(/two|Showing/);
     expect(textOf(root)).toContain("Showing 4 of 6 lines.");
   });
+
+  it("shows a progress bar's last state, as a terminal does", () => {
+    const stream = (text: string | string[]) => ({ output_type: "stream", name: "stderr", text });
+    const { pre } = show([outputs(
+      stream(["\r  0%|   | 0/3\r 33%|#  |", " 1/3\r100%|###| 3/3\n", "done\r\nnext\r\r\n"]),
+      stream("Downloading\rDone"), // what is not overwritten stays
+      stream("Downloading\r\u001b[KDone\nold line\u001b[2K\r\u001b[32mnew\u001b[0m\n"),
+      stream("1/2 [=>.]\b\b\b\b\b\b\b\b\b2/2 [===]\n😀😀\rab\n100%\r"),
+    )]);
+    expect(pre).toEqual(["x", "100%|###| 3/3\ndone\nnext", "Doneloading", "Done\nnew", "2/2 [===]\nab\n100%"]);
+  });
+
+  it("redraws a long line in linear time", () => {
+    const run = (redraws: number): number => {
+      const text = "x".repeat(redraws) + "\ry".repeat(redraws) + "\u001b[K".repeat(redraws);
+      const started = performance.now();
+      expect(show([outputs({ output_type: "stream", name: "stdout", text })]).pre[1]).toBe("y");
+      return performance.now() - started;
+    };
+    run(50_000);
+    expect(run(800_000)).toBeLessThan(5_000); // 800,000 copies of an 800,000 character line would take minutes
+  });
 });

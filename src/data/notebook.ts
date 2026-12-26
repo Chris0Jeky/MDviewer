@@ -218,6 +218,27 @@ function stripTerminalEscapes(text: string): string {
   return out;
 }
 
+/**
+ * Printed text as a terminal leaves it: a progress bar goes back to the start of its line (`\r`),
+ * steps back (`\b`) or erases (`ESC[K`, kept as NUL past the escape removal), then writes over what
+ * stood there. One write per character, so it is linear however often a line is redrawn.
+ */
+function streamOutput(text: string): string {
+  const erases = text.replaceAll("\u001b[K", "\0").replaceAll("\u001b[0K", "\0").replaceAll("\u001b[2K", "\r\0");
+  return stripTerminalEscapes(erases).replaceAll("\r\n", "\n").split("\n").map(line => {
+    if (!/[\r\0\b]/.test(line)) return line;
+    const shown: string[] = [];
+    let at = 0;
+    for (const char of line) {
+      if (char === "\r") at = 0;
+      else if (char === "\b") at = Math.max(0, at - 1);
+      else if (char === "\0") shown.length = at;
+      else shown[at++] = char;
+    }
+    return shown.join("");
+  }).join("\n");
+}
+
 /** Raster content check on the decoded base64 prefix, so a wrong MIME or text payload is not embedded. */
 function hasRasterSignature(mime: string, base64: string): boolean {
   let head: Uint8Array;
@@ -1076,7 +1097,7 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
         if (kind === "stream") {
           const rawName = (plainText(member(outNode, "name")) || plainText(member(outNode, "stream"))).trim();
           const name = rawName === "stdout" ? "stdout" : rawName === "stderr" ? "stderr" : rawName ? rawName.slice(0, MAX_LABEL) : "output";
-          const streamText = stripTerminalEscapes(normalizeNewlines(stringValue(member(outNode, "text")) ?? "")).replace(/\n+$/, "");
+          const streamText = streamOutput(stringValue(member(outNode, "text")) ?? "").replace(/\n+$/, "");
           outputs.push({ kind: "text", label: `**${cellText(name)}**`, text: streamText, language: "", path: outPath });
         } else if (kind === "execute_result" || kind === "display_data" || kind === "pyout") {
           const countValue = kind === "execute_result" || kind === "pyout"
