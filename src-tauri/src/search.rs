@@ -23,7 +23,7 @@ use crate::library::{is_markdown, now_ms, seen_key};
 /// An index of the three versions before is migrated instead (`migrate`), keeping what was read.
 const SCHEMA: i64 = 5;
 /// Version 4 took titles and headings from `#` lines only, also those in front matter: every
-/// document is read again at the next walk.
+/// document is read again at the next walk (`RETITLE`).
 const TITLED_BY_MARKS: i64 = 4;
 /// Version 3 did not know which texts were read, only (in `library.json`) which paths.
 const READ_BY_PATH: i64 = 3;
@@ -32,6 +32,9 @@ const READ_BY_PATH: i64 = 3;
 const PREFIX_HASHED: i64 = 2;
 /// The time in `files.modified` of a file that must be read again: no file has it.
 const READ_AGAIN: i64 = -1;
+/// The same, of the file that stands for a document whose words are still there: no other copy
+/// takes its place, because that one may never have been opened and would be listed as new.
+const RETITLE: i64 = -2;
 /// Only this much of a file is indexed. Longer Markdown is generated output.
 const MAX_TEXT: u64 = 2_000_000;
 /// The content hash covers this much of a file, so an edit past `MAX_TEXT` still marks the
@@ -176,10 +179,10 @@ fn migrate(db: &mut Connection) -> Result<()> {
     }
     if [PREFIX_HASHED, READ_BY_PATH, TITLED_BY_MARKS].contains(&version) {
         // The file that stands for a document gives the title and the words (`store`). Until the
-        // indexer has read it, the old ones stay.
+        // indexer has read it, the old ones stay. A document without words takes any copy.
         tx.execute(
-            "UPDATE files SET modified=? WHERE key IN (SELECT key FROM docs)",
-            [READ_AGAIN],
+            "UPDATE files SET modified=?1 WHERE modified<>?2 AND key IN (SELECT key FROM docs)",
+            [RETITLE, READ_AGAIN],
         )?;
         tx.pragma_update(None, "user_version", SCHEMA)?;
     }
@@ -1347,19 +1350,27 @@ fn headings(text: &str) -> Vec<Heading> {
     let (skipped, title) = front_matter(text);
     let mut found: Vec<Heading> = title.into_iter().collect();
     let mut block = Block::None;
-    let mut fence: Option<(char, usize)> = None;
+    // Its mark, how many close it, and the column where the list item around it starts its text.
+    let mut fence: Option<(char, usize, usize)> = None;
     for (n, line) in text.lines().enumerate().skip(skipped) {
         let start = line.trim_start_matches([' ', '\t']);
         let indent = &line[..line.len() - start.len()];
         let start = start.trim_end();
         let run = |mark: char| start.len() - start.trim_start_matches(mark).len();
-        if let Some((mark, least)) = fence {
-            if run(mark) >= least && run(mark) == start.len() {
-                fence = None;
+        if let Some((mark, least, item)) = fence {
+            // A line further left ends the list item, and the fence with it.
+            if start.is_empty() || column(indent) >= item {
+                if run(mark) >= least && run(mark) == start.len() {
+                    fence = None;
+                }
+                continue;
             }
-            continue;
         }
-        fence = opened_fence(list_item(start).unwrap_or(start));
+        let inner = list_item(start);
+        let item = inner.map_or(0, |inner| {
+            column(&line[..indent.len() + start.len() - inner.len()])
+        });
+        fence = opened_fence(inner.unwrap_or(start)).map(|(mark, least)| (mark, least, item));
         if fence.is_some() {
             block = Block::None;
             continue;
@@ -1405,6 +1416,14 @@ fn headings(text: &str) -> Vec<Heading> {
         }
     }
     found
+}
+
+/// Where text after this stands: a tab goes to the next multiple of four.
+fn column(before: &str) -> usize {
+    before.chars().fold(0, |at, c| match c {
+        '\t' => at / 4 * 4 + 4,
+        _ => at + 1,
+    })
 }
 
 /// The mark of the code fence this line opens, and how many of them must close it.
@@ -1475,9 +1494,12 @@ fn front_matter(text: &str) -> (usize, Option<Heading>) {
     }
     let title = inner.iter().enumerate().find_map(|(at, line)| {
         let (_, value) = key_line(line).filter(|(key, _)| *key == "title")?;
-        let text = yaml_text(value, &inner[at + 1..])?;
+        let next = inner[at + 1..].iter();
+        let more = next.take_while(|line| line.trim().is_empty() || line.starts_with(' '));
+        let more = more.count();
+        let text = yaml_text(value, &inner[at + 1..][..more].join(" "))?;
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let lines = at + 1..=at + 1;
+        let lines = at + 1..=at + 1 + more;
         (!text.is_empty()).then_some(Heading { lines, text })
     });
     (count + 2, title)
@@ -1500,15 +1522,17 @@ fn key_line(line: &str) -> Option<(&str, &str)> {
     (named && ends).then(|| (key, value.trim()))
 }
 
-/// A YAML value that is text; `next` are the lines after it.
-fn yaml_text(value: &str, next: &[&str]) -> Option<String> {
-    let mut chars = value.chars();
-    match chars.next()? {
-        '|' | '>' if chars.all(|c| "+-".contains(c) || c.is_ascii_digit()) => {
-            let block = next
-                .iter()
-                .take_while(|line| line.trim().is_empty() || line.starts_with(' '));
-            Some(block.copied().collect::<Vec<_>>().join(" "))
+/// A YAML value that is text; `more` are the indented lines after it, which belong to it.
+fn yaml_text(value: &str, more: &str) -> Option<String> {
+    let whole = format!("{value} {more}");
+    let mut chars = whole.chars();
+    match chars.next().filter(|_| !value.is_empty())? {
+        '|' | '>'
+            if value[1..]
+                .chars()
+                .all(|c| "+-".contains(c) || c.is_ascii_digit()) =>
+        {
+            Some(more.to_string())
         }
         quote @ ('"' | '\'') => {
             let mut text = String::new();
@@ -1519,8 +1543,13 @@ fn yaml_text(value: &str, next: &[&str]) -> Option<String> {
                         c => text.push(c),
                     },
                     c if c == quote => {
-                        if quote == '"' || !chars.as_str().starts_with(quote) {
-                            return Some(text);
+                        let rest = chars.as_str();
+                        if quote == '"' || !rest.starts_with(quote) {
+                            // Only a comment may follow.
+                            let comment = rest.starts_with([' ', '\t']);
+                            let rest = rest.trim_start();
+                            return (rest.is_empty() || (comment && rest.starts_with('#')))
+                                .then_some(text);
                         }
                         text.push(chars.next()?);
                     }
@@ -1531,8 +1560,8 @@ fn yaml_text(value: &str, next: &[&str]) -> Option<String> {
         }
         '#' | '[' | '{' | '&' | '*' | '!' | '%' | '@' | '`' => None,
         _ => {
-            let comment = value.find(" #").or_else(|| value.find("\t#"));
-            Some(value[..comment.unwrap_or(value.len())].to_string())
+            let comment = [" #", "\t#"].iter().filter_map(|mark| whole.find(mark));
+            Some(whole[..comment.min().unwrap_or(whole.len())].to_string())
         }
     }
 }
@@ -1675,11 +1704,11 @@ fn store(db: &Connection, file: &Found, page: &Page, opened: &Opened) -> Result<
                 .execute([doc, written])?;
             // Of several copies, one named or filed as a report stands for the document. If the one
             // that stands could not be read (`settle`), the first that can gives its words now.
-            let owed = db
-                .prepare_cached("SELECT modified=?2 FROM files WHERE key=?1")?
-                .query_row(params![stands, READ_AGAIN], |row| row.get(0))
-                .optional()?
-                .unwrap_or(false);
+            let marked: Option<i64> = db
+                .prepare_cached("SELECT modified FROM files WHERE key=?")?
+                .query_row([&stands], |row| row.get(0))
+                .optional()?;
+            let owed = marked == Some(READ_AGAIN) || (marked == Some(RETITLE) && key == stands);
             if owed || (!report && is_report(&file.path)) {
                 untidy(db)?;
                 describe(db, doc, &file.path, Some(page))?;
@@ -2144,8 +2173,10 @@ pub fn snippet(path: &Path, query: &Query) -> Option<Snippet> {
     };
     let mut best: Option<(usize, &str)> = None;
     // The title is shown above the snippet already, also when front matter and a heading have it.
+    // Not more than those two: every line is compared with them.
     let all = headings(&text);
-    let titles = all.iter().take_while(|heading| heading.text == all[0].text);
+    let titles = all.iter().take(2);
+    let titles = titles.filter(|heading| heading.text == all[0].text);
     let titles: Vec<&Heading> = titles.collect();
     for (n, line) in text.lines().enumerate() {
         if titles.iter().any(|title| title.lines.contains(&n)) {
