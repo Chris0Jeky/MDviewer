@@ -3,13 +3,15 @@ import type { Token } from "markdown-it";
 /**
  * Comments, and raw tags that take the rest of the document with them when they are left open: the HTML parser
  * takes what follows as text or sets it aside (`Fix the <title> tag.` hid everything after it), `<select>`
- * drops the tags in it, and `<video>` and `<audio>` are removed with all that is in them.
+ * drops the tags in it, and `<video>`, `<audio>` and `<noscript>` are removed with all that is in them.
  */
 const EVENT =
-  /<!--(-?>)?|--!?>|<(\/?)(title|textarea|style|script|xmp|iframe|noembed|noframes|plaintext|template|select|video|audio)(?=[\s/>])/gi;
+  /<!--(-?>)?|--!?>|<(\/?)(title|textarea|style|script|xmp|iframe|noembed|noframes|plaintext|template|select|video|audio|noscript)(?=[\s/>])/gi;
 
 /** The ones with markup in them, which can hold each other and themselves. The others hold only text. */
-const LIVE = ["template", "select", "video", "audio"];
+const LIVE = ["template", "select", "video", "audio", "noscript"];
+/** The parser passes over these closing tags inside a paragraph that began within them. */
+const NOT_FROM_PROSE = ["video", "audio"];
 
 interface RawEvent {
   token: Token;
@@ -82,8 +84,9 @@ export function settleRawHtml(tokens: Token[]): void {
 
     const open = live.get(event.kind);
     if (open) {
-      if (event.role === "close") open.pop();
-      else open.push(event);
+      const opening = open.at(-1);
+      if (event.role === "open") open.push(event);
+      else if (!event.inline || opening?.unit === event.unit || !NOT_FROM_PROSE.includes(event.kind)) open.pop();
     } else if (event.role === "both") {
       edit(token, { at: event.at, end: event.end, text: "" });
     } else if (event.role === "open") {

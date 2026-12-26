@@ -112,7 +112,7 @@ describe("the notice about blocked HTML", () => {
 
 describe("a raw tag that is never closed", () => {
   const SWALLOWS = ["title", "textarea", "style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext", "template",
-    "select", "video", "audio"];
+    "select", "video", "audio", "noscript"];
 
   it.each(SWALLOWS)("<%s> in prose is shown as text and hides nothing", (tag) => {
     const { root, text, notices } = render(`Fix the <${tag}> tag.\n\nNext *paragraph*\n\n- item <${tag.toUpperCase()} class="a"> here\n\n## Last`);
@@ -127,6 +127,12 @@ describe("a raw tag that is never closed", () => {
   it.each(SWALLOWS)("<%s> on its own line hides nothing either", (tag) => {
     const { text } = render(`Before\n\n<${tag}>\n\nNext\n\nLast`);
     for (const part of ["Before", `<${tag}>`, "Next", "Last"]) expect(text).toContain(part);
+  });
+
+  it.each(["video", "audio"])("a <%s> closed only from inside a paragraph hides nothing", (tag) => {
+    const { root, text } = render(`<${tag} controls>\n\nYour browser cannot play this.</${tag}>\n\n## Next`);
+    expect(text).toContain("cannot play this");
+    expect(root.querySelector("h2")?.textContent).toBe("Next");
   });
 
   it("a comment left open inside an HTML block hides nothing", () => {
