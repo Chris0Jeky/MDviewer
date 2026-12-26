@@ -23,7 +23,7 @@ On the website now; in the Windows app with the next release.
   of being undone by that session's next change to the library [#506].
 - CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
   do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
-  The file itself stays as it was [#PRNUM].
+  The file itself stays as it was [#535].
 
 ## [1.0.0] — 2026-12-24
 
