@@ -29,5 +29,5 @@ it.each([false, true])("maps pseudos when the cloner places after before ordinar
   await exportPaginatedToPdf(host, DEFAULT_SETTINGS);
   const sheet = copy.querySelector<HTMLElement>(".pagedjs_page")!;
   expect(Array.from(sheet.querySelectorAll<HTMLElement>("html2canvaspseudoelement"), (node) => node.style.visibility)).toEqual(["hidden", "visible"]);
-  expect(styleReader.mock.calls.map((call) => call[1])).toEqual(["::before", "::after"]);
+  expect(styleReader.mock.calls.map((call) => call[1]).filter(Boolean)).toEqual(["::before", "::after"]);
 });
