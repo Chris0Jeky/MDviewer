@@ -23,7 +23,7 @@ On the website now; in the Windows app with the next release.
   of being undone by that session's next change to the library [#506].
 - Data files show text such as `<name>`, `{name}`, `&lt;` and `--help` in messages, descriptions and chats exactly as
   written, instead of dropping or changing it. Comments in scripts inside YAML and JSON are no longer shown as
-  headings [#PRNUM].
+  headings [#527].
 
 ## [1.0.0] — 2026-12-24
 
