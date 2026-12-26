@@ -27,29 +27,39 @@ export function fence(text: string, language = ""): string {
 /** A thematic break, or a rule of dashes that starts no list item. */
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const QUOTE = /^ {0,3}> ?/;
+const CALLOUT = /^ {0,3}:{3,}\s*(?:note|tip|warning|danger)(?: |$)/;
+/** `[label]: target`, after any quote and list markers. */
+const DEFINITION = /^((?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))*)\[([^[\]]+)\]:\s*(\S*)/gm;
+/** A web address, a path or a file name, unlike the `timeout` of `[ERROR]: timeout`. */
+const LINK_TARGET = /^<?(?:[a-z][\w+.-]*:\/\/|mailto:|\.{0,2}\/|#|[^\s:]+\/|[^\s:]*\.[a-z]\w*(?:[#?]\S*)?>?$)/i;
 
 /**
- * Prose read as Markdown, one entry per line, with what Markdown would take out of the text
- * escaped: `<words>` and entities (HTML), `{name}` (attributes) and unused `[label]: text`
- * definitions. Code and maths are literal already, so they stay as written; a small block scanner
- * finds the fenced and indented code, inside quotes and list items too.
+ * Prose read as Markdown, as lines, with what Markdown would take out of the text escaped: `<words>` and
+ * entities (HTML), `{name}` (attributes) and `[label]: text` that defines no link. Code and maths are
+ * literal already, so they stay as written; a small block scanner finds the fenced and indented code,
+ * inside quotes and list items too.
  */
 export function proseLines(text: string): string[] {
   const lines = text.split(/\r\n|\r|\n/);
-  const used = new Set(Array.from(text.matchAll(/\[([^[\]]+)\](?!:)/g), m => m[1]!.toLowerCase()));
-  // Markdown shows a definition nowhere, so only one that is used, with a web link, stays one.
-  const definition = (line: string): string => line.replace(/^((?:[\s>*+-]|\d{1,9}[.)](?=\s))*)\[([^[\]]+)\]:(?=\s*(\S*))/, (all, before: string, label: string, target: string) =>
-    used.has(label.toLowerCase()) && (label.startsWith("^") || /^<?(?:https?|mailto):/i.test(target)) ? all : `${before}\\[${label}]:`);
+  const linked = new Set(Array.from(text.matchAll(/\]\[([^[\]]+)\]/g), m => m[1]!.toLowerCase())); // [words][label]
+  const used = new Set(Array.from(text.matchAll(/(?<=[^\s>])\[(\^[^\s[\]]+)\]|\[(\^[^\s[\]]+)\](?!:)/g), m => m[1] ?? m[2]!));
   let boxes: number[] = []; // open containers: 0 for a quote, else a list item's indent
   let literal: ((line: string) => boolean) | undefined; // finds the end of the open fence or maths block
   let paragraph: number[] = [];
   const flush = (): void => {
     const rule = paragraph.findIndex((at, i) => i > 0 && /^[\s>|:-]*$/.test(lines[at]!) && /-/.test(lines[at]!) && /[|:]/.test(lines[at]!));
     const table = rule < 0 ? paragraph.length : rule - 1;
-    for (const at of paragraph) lines[at] = definition(lines[at]!);
+    // Markdown shows a definition nowhere. Escaping one would end its block's definitions, so they are kept
+    // where any is a link's; `[ERROR]: timeout` is not.
+    const block = paragraph.map(at => lines[at]!).join("\n");
+    const links = Array.from(block.matchAll(DEFINITION)).some(m => LINK_TARGET.test(m[3]!) || linked.has(m[2]!.toLowerCase()));
+    for (const at of paragraph) lines[at] = lines[at]!.replace(DEFINITION, (all, before: string, label: string) =>
+      (label.startsWith("^") ? used.has(label) : links) ? all : `${before}\\${all.slice(before.length)}`);
     const prose = escapeProse(paragraph.slice(0, table).map(at => lines[at]!).join("\n"), paragraph[0] === 0).split("\n");
     // A table cell is read on its own: a backtick in one cannot pair with one in the next.
     paragraph.forEach((at, i) => { lines[at] = i < table ? prose[i]! : lines[at]!.split(/(?<!\\)\|/).map(cell => escapeProse(cell)).join("|"); });
+    // A comment line ended its block; now that it is text, a blank line keeps the definitions after it working.
+    if (links) paragraph.forEach((at, i) => { if (i && /-->\s*$/.test(lines[at - 1]!) && lines[at]!.search(DEFINITION) === 0) lines[at] = `\n${lines[at]!}`; });
     paragraph = [];
   };
   for (const [index, line] of lines.entries()) {
@@ -89,17 +99,20 @@ export function proseLines(text: string): string[] {
     const run = fenced?.[1] ?? fenced?.[2];
     const sum = /^ {0,3}\$\$(.*)$/.exec(rest)?.[1]?.split("$$");
     const maths = !!sum && sum.length < 3;
-    const alone = RULE.test(rest) || /^ {0,3}#{1,6}(?: |$)/.test(rest);
+    const callout = CALLOUT.test(rest);
+    const alone = callout || RULE.test(rest) || /^ {0,3}#{1,6}(?: |$)/.test(rest);
     // Otherwise the line continues the paragraph, even without the paragraph's own indent.
     if (fresh.length || run || maths || alone || !paragraph.length) { flush(); boxes = [...boxes.slice(0, depth), ...fresh]; }
     if (run) literal = end => { const mark = /^ {0,3}(`+|~+) *$/.exec(end)?.[1]; return !!mark && mark[0] === run[0] && mark.length >= run.length; };
     else if (maths) literal = sum.length === 2 && !sum[1] ? undefined : end => end.includes("$$");
+    // Its title is no Markdown and shows as it is, but for a last `{name}` with nothing after it.
+    else if (callout) lines[index] = spaced.replace(/\}$/, "} ");
     else if (rest.trim() && (paragraph.length || !/^ {4}/.test(rest))) paragraph.push(index); // else indented code
     if (alone) flush();
-    if (used.has(/^ {0,3}\[(\^[^[\]]+)\]:/.exec(rest)?.[1]?.toLowerCase() ?? "")) boxes.push(4); // a footnote's own paragraphs
+    if (used.has(/^ {0,3}\[(\^[^\s[\]]+)\]:/.exec(rest)?.[1] ?? "")) boxes.push(4); // a footnote's own paragraphs
   }
   flush();
-  return lines;
+  return lines.flatMap(line => line.split("\n"));
 }
 
 /** One paragraph, heading or table cell. Escapes, code spans, maths and web link targets pass as they are. */
@@ -111,7 +124,9 @@ function escapeProse(text: string, opening = false): string {
     starts.push(m.index); runs.set(m[0].length, starts);
   }
   for (const starts of runs.values()) starts.reverse();
-  const token = /\\[^\n]|`+|\$\$?|\]\((?:<https?:[^<>\n]*>|https?:[^\s<>()]*(?=\)))|(?<![\w.+-])(?:https?|ftp):\/\/[\w-](?:[^\s<>&]|&(?!#?\w+;))*|<(?=[a-z/!?])|&(?=#?\w+;)|\{(?![ \t]*(?:["}]|$))|(?<=^[ \t>*_\d.)-]*)\{(?=[ \t]*")/gim;
+  const token = /\\[^\n]|`+|\$\$?|\]\((?:<https?:[^<>\n]*>|https?:[^\s<>()]*(?=\)))|(?<![\w.+-])(?:https?|ftp):\/\/[\w-](?:[^\s<>&{]|&(?!#?\w+;)|\{[\w.-]+\})*|<[\w.+-]+@[a-z\d]+(?:[.-][a-z\d]+)+>|<(?=[a-z/!?])|&(?=#?\w+;)|\{/gi;
+  // A message that starts as plain JSON needs no escape there: the attribute parser reads no `{"` with paired quotes.
+  const jsonOnly = opening && text.startsWith('{"') && !text.includes("\\") && text.split('"').length % 2 === 1;
   let out = "", from = 0;
   for (let m = token.exec(text); m; m = token.exec(text)) {
     const at = m.index;
@@ -123,10 +138,12 @@ function escapeProse(text: string, opening = false): string {
     } else if (m[0][0] === "$") end = mathsEnd(text, at, m[0].length);
     let plain = text.slice(at, end);
     if (plain === "<") plain = "&lt;";
+    else if (plain[0] === "<") plain = `&lt;${plain}&gt;`; // a mail address stays a link, inside its brackets
     else if (plain === "&") plain = "&amp;";
-    else if (plain === "{") { if (at || !opening || !/^\s*"/.test(text.slice(end))) plain = "\\{"; }
-    // The renderer takes an escape right after a bare link for a part of the link, so mark where it ends.
-    else if (/^[hf]/i.test(plain) && /[<&]/.test(text[end] ?? "")) {
+    else if (plain === "{") { if (at || !jsonOnly) plain = "\\{"; }
+    // The renderer takes an escape right after a bare link for a part of the link, and `{id}` at its end for
+    // attributes, so mark where it ends.
+    else if (/^[hf]/i.test(plain) && (/[<&{]/.test(text[end] ?? "") || plain.includes("{"))) {
       let stop = plain.length;
       while (/[*_~.,;:!?'")\]]/.test(plain[stop - 1]!)) stop--;
       plain = `<${plain.slice(0, stop)}>${plain.slice(stop)}`;

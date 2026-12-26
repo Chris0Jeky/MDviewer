@@ -259,7 +259,14 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     ["a placeholder in braces", "Dear {name}"],
     ["a shell variable", "cd ${HOME}"],
     ["an object on its own line", 'The result:\n{"ok":true}'],
+    ["an object with spaces inside its braces", '{ "answer": 42 }'],
+    ["such an object after words", 'Result: { "x": 1 }'],
+    ["an object with an odd quote", '{"size":5","b":2}'],
+    ["a placeholder in a web address", "GET https://example.test/users/{id}"],
+    ["empty braces", "{ }"],
     ["a log line that looks like a link definition", "[ERROR]: timeout"],
+    ["log lines that look like definitions", "[ERROR]: timeout\n[WARN]: slow (2)\n[INFO]:\ndone after [ERROR]"],
+    ["a mail address in angle brackets", "By Ann <ann@example.test>, <b@c..>"],
     ["a C++ name that looks like an autolink", "vector<std::string>"],
     ["a tag right after a web address", "<loc>https://example.test/a?b=1</loc>"],
     ["a tag after a tab", "Usage:\n\t<dir>"],
@@ -290,6 +297,26 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     expect(Array.from(table.querySelectorAll("td"), td => td.textContent)).toEqual(["<x>", "<y>", "a ` b", "<z> `"]);
   });
 
+  it("keeps reference links and badges, whatever stands beside their definitions", () => {
+    const links = (text: string): (string | null)[] => Array.from(prose(text).querySelectorAll("a, img"), e => e.getAttribute("href") ?? e.getAttribute("src"));
+    expect(links("See [a][a].\n\n[unused]: https://u.test\n[a]: https://a.test")).toEqual(["https://a.test"]);
+    expect(links("Read the [guide][guide]: it helps.\n\n[guide]: ./guide.md\n[b]: https://b.test\n\n[b]")).toEqual(["./guide.md", "https://b.test"]);
+    expect(links("[Big\n Label] and [MIT][license] and [c]\n\n[big label]: https://a.test\n[license]: license\n[c]: #part")).toEqual(["https://a.test", "license", "#part"]);
+    const badges = "# pkg\n\n[![npm][npm-image]][npm-url] [![ci][ci-image]][ci-url]\n\n<!-- badges -->\n[npm-image]: https://img.test/npm.svg\n[npm-url]: https://npm.test/pkg\n[old-url]: https://old.test\n[ci-image]: https://img.test/ci.svg \"CI\"\n[ci-url]: https://ci.test/pkg\n<!-- end -->";
+    const root = prose(badges);
+    expect(Array.from(root.querySelectorAll("p > a"), a => a.getAttribute("href"))).toEqual(["https://npm.test/pkg", "https://ci.test/pkg"]);
+    expect(root.querySelectorAll("p > a > img")).toHaveLength(2);
+    expect(root.textContent).not.toContain("]:");
+  });
+
+  it("shows a callout's title as written, and its body as Markdown", () => {
+    const titles = (text: string): string[] => Array.from(prose(text).querySelectorAll(".callout-title"), e => e.textContent!);
+    expect(titles("::: warning Use <tool> &amp; {x} now\n<b> **y**\n:::")).toEqual(["Use <tool> &amp; {x} now"]);
+    expect(titles("Before\n:::note Fix {name}\ny\n:::")).toEqual(["Fix {name}"]);
+    expect(shown("::: warning Use <tool>\n<b> **y** {z}\n:::")).toContain("<b> y {z}");
+    expect(shown("::: other <x> {y}")).toBe("::: other <x> {y}");
+  });
+
   it("creates no element from HTML in the text", () => {
     const root = prose("<img src=x onerror=alert(1)> <b>x</b> <details><summary>s</summary>\n\n<style>p{}</style> [x](javascript:alert(1))");
     expect(root.querySelectorAll("img, b, details, summary, style, a")).toHaveLength(0);
@@ -300,19 +327,19 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     let seed = 0x1eed;
     const random = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed >>> 8) % n; };
     const pieces = ["<W>", "</W>", "<!--W-->", "{W}", '{"W":1}', "[W]", "`", "``", "`W`", "\n```\n", "\\", "|", "\n", "\n", "\n\n", "    ", "  ", "\n- ", "\n1. ",
-      "\n> ", "\n# ", "W", " ", "&W;", "**", "**W**", "\n\n| W | <W> |\n|---|---|\n| <W> | W |\n\n", "\t", "https://W.test/x", "<https://W.test>", "<a href=W>"];
+      "\n> ", "\n# ", "\n\n[W]: W\n", '{ "W": 1 }', "\n::: tip <W> {W}\n", "W", " ", "&W;", "**", "**W**", "\n\n| W | <W> |\n|---|---|\n| <W> | W |\n\n", "\t", "https://W.test/x", "<https://W.test>", "<a href=W>"];
     for (let i = 0; i < 1500; i++) {
       const words: string[] = [];
       let s = "";
       for (let j = 0, length = 2 + random(10); j < length; j++) s += pieces[random(pieces.length)]!.replace(/W/g, () => { words.push(`w${words.length}q`); return words[words.length - 1]!; });
-      if (/`{3,}\S/.test(s)) continue; // words on a fence's own line are its language
+      if (/`{3,}[ \t]*\S/.test(s)) continue; // words on a fence's own line are its language
       const text = prose(`start ${s}`).textContent!;
       expect(words.filter(word => !text.includes(word)), JSON.stringify(s)).toEqual([]);
     }
   }, 60_000);
 
   it("takes time in proportion to the text", () => {
-    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n"]) {
+    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "{ \"", "<a@", "[a]:\n", "][a", ":::note }\n", "<!-- -->\n[a]: #a\n", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n"]) {
       const started = performance.now();
       toReadable(JSON.stringify({ description: s.repeat(200_000 / s.length) }), "json");
       toReadable(JSON.stringify({ description: `https://a.test/${s.repeat(200_000 / s.length)}<` }), "json");
