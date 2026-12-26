@@ -637,7 +637,7 @@ batch/admission/notice path (`openFromLibrary` in `main.ts`). Palette commands:
 (`src/desktop/shell/library-panel.ts`, S4 panel half) shows Pinned (Unpin), Recent (Pin, Remove
 from Recent), Projects (expand to Agent files, "Changed since you looked", Mark all as seen, and a closed
 "All Markdown (N)" that lists every Markdown file of the scan newest first, 200 rows at a time;
-the rows on show stay until a new scan is there; Remove) and Activity, which scans every project
+the rows on show stay until a new scan is there, and focus then goes to the same file; Remove) and Activity, which scans every project
 only while shown and lists changed files newest first (20 at most). Every action sends an opaque id. Proof: `tests/library-panel.test.ts` and
 `tests/desktop-e2e/library.spec.ts` against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
 rules over the IndexedDB handle store (`handle-store.ts`: handles and display metadata only; caps
@@ -664,7 +664,8 @@ dirty document re-reads with `adopt: false`, is marked `disk: "changed"` and sho
 hides it for that token until the next change. Explicit Reload always sends
 `adopt: true, tail: false` and replaces the whole text. It also reads the document's local images again
 (`LocalImages.reload`): one whose bytes changed gets a new URL (the workspace then draws its pages again), the others
-keep theirs, and the notice says that the pictures were reloaded when only they changed. The live path does not look
+keep theirs, and the notice says that the pictures were reloaded when only they changed. One that cannot be read then
+(any code but `missing`) keeps the old picture, and the notice names it. The live path does not look
 at images. `missing` keeps the text and
 reports it.
 
