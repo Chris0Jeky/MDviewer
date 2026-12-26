@@ -448,6 +448,39 @@ function contentColumn(line: string, column: number): number {
   return inside - text > 4 || !line.slice(marker.length).trim() ? text + 1 : inside;
 }
 
+/** For each line, whether it belongs to a fenced block inside a list item: a `- ` there is code, not an item. */
+function fencedInItem(source: string): boolean[] {
+  const open: number[] = []; // where the content of the items around the line starts
+  let fence: { run: string; column: number } | null = null;
+  return source.split("\n").map((line) => {
+    let body = line.trimStart();
+    let column = columns(line.slice(0, line.length - body.length));
+    // A line left of the item's content ends the item, and its code with it.
+    if (fence && (!body || column >= fence.column)) {
+      const inItem = fence.column > 0;
+      const closing = column - fence.column < 4 ? /^(`+|~+)\s*$/.exec(body)?.[1] : undefined;
+      if (closing?.startsWith(fence.run)) fence = null;
+      return inItem;
+    }
+    fence = null;
+    if (!body) return false;
+    while (open.length && column < open.at(-1)!) open.pop();
+    const nested = () => column - (open.at(-1) ?? 0) < 4;
+    let item = false;
+    while (nested()) {
+      const marker = /^(?:[-+*]|\d+[.)])(?:[ \t]+|$)/.exec(body)?.[0];
+      if (!marker) break;
+      open.push(contentColumn(body, column));
+      column = columns(marker, column);
+      body = body.slice(marker.length);
+      item = true;
+    }
+    const run = nested() ? /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(body) : null;
+    if (run) fence = { run: (run[1] ?? run[2])!, column: open.at(-1) ?? 0 };
+    return !!run && !item && open.length > 0;
+  });
+}
+
 /** Move a nested line with its item's content, unless a tab already reaches the new column. */
 function nestedIndent(indent: string, parent: OpenItem | undefined, marker: boolean): string {
   if (!parent) return indent;
@@ -470,17 +503,22 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
   const { start, end } = lineRange(source, selection);
   const original = source.slice(start, end).split("\n");
   const heading = command.startsWith("heading-") ? "#".repeat(Number(command.at(-1))) + " " : null;
+  // Code in an item stays as written, unless nothing but code is selected: then that is what to format.
+  const fenced = heading ? [] : fencedInItem(source);
+  const first = heading ? 0 : source.slice(0, start).split("\n").length - 1;
+  if (original.every((_, index) => fenced[first + index])) fenced.length = 0;
   // The items the current line sits in, outermost first. Headings have no levels.
   const open: OpenItem[] = [];
   const parentAt = (column: number): OpenItem | undefined => {
     while (open.length && column < open.at(-1)!.inside) open.pop();
     return open.at(-1);
   };
-  const parsed = original.map((line) => {
+  const parsed = original.map((line, index) => {
+    const code = fenced[first + index];
     const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
     const body = line.slice(indent.length);
     const prefix = heading ? /^(#{1,6})[ \t]+/.exec(body)?.[0] ?? ""
-      : /^(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/.exec(body)?.[0] ?? "";
+      : code ? "" : /^(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/.exec(body)?.[0] ?? "";
     const content = body.slice(prefix.length);
     const matches = heading ? prefix.trim() === heading.trim()
       : command === "task-list" ? /\[[ xX]\]/.test(prefix)
@@ -490,7 +528,7 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
     const column = columns(indent);
     const parent = heading || blank ? undefined : parentAt(column);
     // An item's further paragraphs and code belong to it; they are not items themselves.
-    const inner = !!parent?.listed && !prefix;
+    const inner = code || !!parent?.listed && !prefix;
     const item: OpenItem = { listed: !!prefix, inside: prefix ? contentColumn(body, column) : column + 2, moved: 0, count: 0 };
     if (!heading && !blank && !inner) open.push(item);
     return { indent, prefix, content, matches, blank, parent, inner, item };
@@ -517,7 +555,7 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
   let last = end;
   if (!heading && !remove) {
     let pending = "";
-    for (let at = end; at < source.length;) {
+    for (let at = end, index = first + original.length; at < source.length; index++) {
       const newline = source.indexOf("\n", at + 1);
       const next = newline < 0 ? source.length : newline;
       const line = source.slice(at + 1, next);
@@ -526,7 +564,7 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
       const column = columns(indent);
       const parent = body.trim() ? parentAt(column) : undefined;
       if (body.trim() && !parent) break;
-      const marker = /^(?:[-+*]|\d+[.)])[ \t]/.test(body);
+      const marker = !fenced[index] && /^(?:[-+*]|\d+[.)])[ \t]/.test(body);
       const moved = nestedIndent(indent, parent, marker);
       if (marker) {
         const inside = contentColumn(body, column);

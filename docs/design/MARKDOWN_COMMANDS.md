@@ -46,8 +46,8 @@ backward unless the command explicitly selects a new placeholder.
 A selection ending exactly at the start of another line does not include that
 next line in a line command. An empty line is a valid insertion target. Emphasis,
 heading, and list commands leave whitespace-only multiline selections unchanged. Commands transform the
-selected source without trying to infer surrounding fenced code context; the user
-chooses the source to format.
+selected source without trying to infer surrounding fenced code context, except for the
+list commands below; the user chooses the source to format.
 
 Bold and Italic go after what the line opens with, at any nesting: quote markers,
 list markers, task and other boxes, footnote labels, alert kinds, heading hashes.
@@ -60,7 +60,9 @@ block. Toggling off looks in the same places.
 
 The list commands read nesting from indentation: a line at or past the column where
 an item's content starts belongs to that item. Its own paragraphs and code are not
-turned into items. When a marker changes width, everything inside the item moves by
+turned into items: a `- name` inside a fenced block of an item is code, and keeps its
+text and its place in the block, also when the selection starts inside that block. When
+nothing but such code is selected, it is formatted like any other lines. When a marker changes width, everything inside the item moves by
 the same number of columns, including nested lines below the selection, so a
 `- parent` that becomes `1. parent` keeps its children. An indent made with tabs
 stays as it is while it still reaches the new content column, unless other lines of

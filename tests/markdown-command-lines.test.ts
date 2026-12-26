@@ -141,6 +141,37 @@ describe("numbers on nested lists", () => {
   });
 
   it.each([
+    ["Bullets on YAML below a tab", "1. Add the job:\n\n\t```yaml\n\tjobs:\n\t  - name: x\n\t    run: y\n\t```\n2. Push", "unordered-list"],
+    ["Bullets on deeper YAML below a tab", "1. Add:\n\n\t```yaml\n\tjobs:\n\t  build:\n\t    steps:\n\t      - run: a\n\n\t      - run: b\n\t```", "unordered-list"],
+    ["Numbers on YAML", "- Add:\n\n  ```yaml\n  jobs:\n  - name: x\n    run: y\n  ```\n- Push", "ordered-list"],
+    ["Tasks on a list in the code of a nested item", "- a\n  1. b\n\n     ~~~~\n     - x\n     ~~~\n     - y\n     ~~~~\n  2. c\n- d", "task-list"],
+    ["Numbers on code that opens with its item", "- ```\n  - x\n  1. y\n  ```\n- b", "ordered-list"],
+  ] as const)("%s in an item keeps the code as written", (_name, source, command) => {
+    const code = (text: string) => [...md.render(text).matchAll(/<code[^>]*>([^]*?)<\/code>/g)].map((match) => match[1]);
+    expect(code(source)).toHaveLength(1);
+    for (const end of [0, source.length]) {
+      const changed = run(source, command, 0, end);
+      expect(changed).not.toBe(source);
+      expect(code(changed)).toEqual(code(source));
+    }
+  });
+
+  it("moves the lists after an item's code as lists again", () => {
+    const source = "- a\n\n  ```\n  - x\n  ```\n\n  - b\n- c";
+    expect(run(source, "ordered-list")).toBe("1. a\n\n   ```\n   - x\n   ```\n\n   1. b\n2. c");
+    // A line left of the item's content ends the code too.
+    expect(run("- a\n  ```\n  - x\n- c", "ordered-list")).toBe("1. a\n   ```\n   - x\n2. c");
+  });
+
+  it("leaves the rest of the code alone when the selection starts inside it, and formats a selection of code only", () => {
+    const source = "1. a\n\n   ```yaml\n   jobs:\n   - x\n   ```\n\n   1. b\n2. c";
+    const jobs = source.indexOf("jobs");
+    expect(run(source, "unordered-list", jobs)).toBe("1. a\n\n   ```yaml\n   jobs:\n   - x\n   ```\n\n   - b\n- c");
+    expect(run(source, "unordered-list", jobs, jobs + 5)).toBe(source.replace("jobs:", "- jobs:"));
+    expect(run(source, "ordered-list", jobs + 9, jobs + 13)).toBe(source.replace("- x", "1. x"));
+  });
+
+  it.each([
     ["a tab, then spaces", "- a\n\t- b\n  - c\n\t- d", "ordered-list"],
     ["spaces, then a tab", "2. a\n   1. b\n\t2. c", "unordered-list"],
     ["a tab after spaces", "- a\n   \t- b", "ordered-list"],
