@@ -1,3 +1,4 @@
+import { linePrefix } from "./lines";
 import { cellText, fence } from "./escape";
 import { conversationList, conversationOverview, conversationRecord, isConversation, renderConversation } from "./conversation";
 import { parseJson, type ParseResult } from "./json";
@@ -42,10 +43,15 @@ export function dataKindOf(fileName: string): DataKind | null {
 
 /** UTF-8 byte count without DOM APIs, including replacement encoding of lone surrogates. */
 function size(text: string): string {
-  let bytes = 0;
-  for (const c of text) {
-    const cp = c.codePointAt(0)!;
-    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+  // ASCII logs and source files already have one byte per UTF-16 code unit. Avoid
+  // iterating characters in JS (or allocating an encoded copy) on this common path.
+  let bytes = text.length;
+  if (/[\u0080-\uffff]/.test(text)) {
+    bytes = 0;
+    for (const c of text) {
+      const cp = c.codePointAt(0)!;
+      bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    }
   }
   return bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${(bytes / 1000).toFixed(1)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
 }
@@ -260,13 +266,10 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
  * space exactly. The app's code blocks wrap and paginate (Tier 4 splits a long one).
  */
 function plainText(text: string, options: ReadableOptions, lens: Lens): Readable {
-  const lines = text.split(/\r\n|\r|\n/);
-  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop(); // a final line break ends the last line
-  const max = budget(options.maxLines, 20000);
-  const shown = lines.slice(0, max);
-  lens.line(`Plain text · ${size(text)} · ${count(lines.length, "line")}`); lens.line();
-  lens.line(fence(shown.join("\n")), "line 1");
-  const truncated = shown.length < lines.length;
-  if (truncated) { lens.line(); lens.line(`Showing ${shown.length.toLocaleString("en-US")} of ${lines.length.toLocaleString("en-US")} lines.`); }
+  const preview = linePrefix(text, budget(options.maxLines, 20000), 1);
+  lens.line(`Plain text · ${size(text)} · ${count(preview.total, "line")}`); lens.line();
+  lens.line(fence(preview.text), "line 1");
+  const truncated = preview.shown < preview.total;
+  if (truncated) { lens.line(); lens.line(`Showing ${preview.shown.toLocaleString("en-US")} of ${preview.total.toLocaleString("en-US")} lines.`); }
   return { markdown: lens.finish(), problems: [], truncated, map: lens.map };
 }
