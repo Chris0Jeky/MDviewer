@@ -11,7 +11,8 @@
  *   filter(content)         -> undo Paged.js's bogus "undisplayed" marks (restoreDisplayedElements).
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
- *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts).
+ *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts), and keep
+ *                              the browser's own "Details" off a continued section.
  *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
  *   onOverflow(..)          -> take that header off a page it leaves no room on.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
@@ -113,6 +114,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           if (this.pageStart) {
             this.pageStart = false;
             this.headers = repeatTableHeaders(rendered, source);
+            hideContinuedSummaries(rendered);
           }
           keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
         }
@@ -162,6 +164,20 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
     });
 
   await registrationPromise;
+}
+
+/**
+ * A browser writes its own "Details" line over a `<details>` without a `<summary>`, which is what
+ * Paged.js rebuilds on the page where a section continues. An undisplayed summary keeps it away.
+ * `rendered` is the first node laid out on the page.
+ */
+export function hideContinuedSummaries(rendered: Node): void {
+  for (let el = rendered.parentElement; el; el = el.parentElement) {
+    if (!(el instanceof HTMLDetailsElement) || !el.hasAttribute("data-split-from") || el.querySelector(":scope > summary")) continue;
+    const summary = el.ownerDocument.createElement("summary");
+    summary.style.display = "none";
+    el.prepend(summary);
+  }
 }
 
 /** The part of Paged.js's chunker that `clonePage` leaves behind. */
@@ -253,7 +269,7 @@ export function fillTocPageNumbers(host: HTMLElement): void {
 }
 
 /** Find an element by id within a host, tolerating ids that aren't valid selectors. */
-function findById(host: HTMLElement, id: string): HTMLElement | null {
+export function findById(host: HTMLElement, id: string): HTMLElement | null {
   const cssEscape = (globalThis as { CSS?: { escape?: (s: string) => string } }).CSS?.escape;
   if (cssEscape) {
     return host.querySelector<HTMLElement>(`#${cssEscape(id)}`);

@@ -9,7 +9,8 @@ export type JsonValue = Position & (
   | { kind: "literal"; raw: string }
 );
 
-export type ParseResult = { value: JsonValue; problem?: never } | { value?: never; problem: Problem };
+/** `comments` counts the ones skipped, where the format has them. */
+export type ParseResult = { value: JsonValue; comments?: number; problem?: never } | { value?: never; comments?: never; problem: Problem };
 class SyntaxProblem extends Error {
   constructor(readonly problem: Problem) { super(problem.message); }
 }
@@ -19,6 +20,7 @@ export function parseJson(text: string, comments = false, lineOffset = 0): Parse
   let at = 0;
   let line = lineOffset + 1;
   let column = 1;
+  let skipped = 0;
   function advance(): string {
     const c = text[at++] ?? "";
     if (c === "\n" || (c === "\r" && text[at] !== "\n")) { line++; column = 1; }
@@ -31,8 +33,10 @@ export function parseJson(text: string, comments = false, lineOffset = 0): Parse
       if (/[ \t\r\n]/.test(text[at]!)) { advance(); continue; }
       if (!comments || text[at] !== "/") return;
       if (text[at + 1] === "/") {
+        skipped++;
         while (at < text.length && !/[\r\n]/.test(text[at]!)) advance();
       } else if (text[at + 1] === "*") {
+        skipped++;
         advance(); advance();
         while (at < text.length && !(text[at] === "*" && text[at + 1] === "/")) advance();
         if (at === text.length) fail("Unterminated comment");
@@ -113,7 +117,7 @@ export function parseJson(text: string, comments = false, lineOffset = 0): Parse
   try {
     const result = value(0); space();
     if (at !== text.length) fail("Unexpected text after a value");
-    return { value: result };
+    return { value: result, comments: skipped };
   } catch (error) {
     if (error instanceof SyntaxProblem) return { problem: error.problem };
     throw error;

@@ -36,18 +36,53 @@ backward unless the command explicitly selects a new placeholder.
 
 | Command | Empty selection | Selected text | Existing formatting |
 | --- | --- | --- | --- |
-| Bold / Italic | Insert `**text**` / `*text*`; select `text`. | Wrap each nonblank selected line, leaving surrounding whitespace and blank lines intact. For a single line, keep its content selected without the surrounding whitespace. Multiline results select the complete replacement. | A single recognized `*` or `_` span can be removed from either a complete or content selection. Nested bold and italic toggle independently. Escaped, unmatched, intraword underscore, and multiple-span boundaries are refused unchanged. In multiline selections, remove markers when every nonblank segment is one recognized span; otherwise add only missing markers. An ambiguous segment refuses the whole command. |
+| Bold / Italic | Insert `**text**` / `*text*`; select `text`. | Wrap the text of each nonblank selected line after its prefix (see below), leaving surrounding whitespace and blank lines intact. For a single line, keep its content selected without the surrounding whitespace. Multiline and table-row results select the complete replacement. | A single recognized `*` or `_` span can be removed from either a complete or content selection. Nested bold and italic toggle independently. Escaped, unmatched, intraword underscore, and multiple-span boundaries are refused unchanged. In multiline selections, remove markers when every nonblank segment is one recognized span; otherwise add only missing markers. An ambiguous segment refuses the whole command. |
 | Inline code | Insert a code span; select `code`. | A single line uses a backtick delimiter longer than any internal run, with CommonMark padding when required. Keep the original content selected. Multiline selections are refused with guidance to use Code block. | Remove delimiters only when they enclose one complete span with no earlier matching closing run. A complete selection containing multiple code spans is safely wrapped with a longer delimiter, preserving the selected source. A selection across the bodies of separate spans, escaped openers, or partial delimiters is refused. Generated padding is removed only when it matches the span's actual padding; literal all-space content is retained. |
 | Code block | Fence the current line; on an empty line, leave the caret between the fences. | Expand to complete affected lines and fence them. Use at least three backticks and a longer run than any existing backticks in the body. Select the body. | Remove a complete selected fenced block, or the matching fence lines immediately surrounding the selected body. Backtick/tilde fences and an opening language tag are recognized. |
 | H1 / H2 / H3 | Add or toggle a prefix on the current line; preserve the caret's content offset. | Expand to complete affected lines, preserve indentation and blank lines, and select the result. | Remove the requested level when every nonblank affected line uses it; otherwise replace existing ATX opening prefixes with that level. Trailing text, including optional closing hashes, is retained. |
 | Link | Insert `[text](url)`; select `text`. | Wrap a plain single-line label and select `url` for replacement. Multiline selections are refused. | A complete `[label](destination)` selection, or its selected label, unwraps to the label. Destination parentheses are balanced and escaped delimiters are respected before any text is removed. Nested labels, optional titles, angle-delimited destinations, images, escaped openers, incomplete links, and selections across multiple links are refused unchanged. |
-| Bullets / Numbers / Tasks | Add or toggle the current line's prefix; retain the caret's content offset. | Expand to complete affected lines; preserve indentation and blank lines; select the result. Numbered lists count nonblank affected lines from 1. | If all nonblank affected lines have the requested kind, remove their prefixes. Otherwise replace existing bullet, ordered, or task prefixes. Converting mixed lines to Tasks preserves checked items and creates unchecked items for the rest. |
+| Bullets / Numbers / Tasks | Add or toggle the current line's prefix; retain the caret's content offset. | Expand to complete affected lines; preserve blank lines; select the result. Numbered lists count each level of nesting on its own, from 1 inside each parent item. Nested lines move with their item when its marker gets wider or narrower (see below). | If all affected items have the requested kind, remove their prefixes. Otherwise replace existing bullet, ordered, or task prefixes. Converting mixed lines to Tasks preserves checked items and creates unchecked items for the rest. |
 
 A selection ending exactly at the start of another line does not include that
 next line in a line command. An empty line is a valid insertion target. Emphasis,
-heading, and list commands leave whitespace-only multiline selections unchanged. Line commands transform the
-selected source without trying to infer surrounding Markdown nesting or fenced
-code context; the user chooses the source to format.
+heading, and list commands leave whitespace-only multiline selections unchanged. Commands transform the
+selected source without trying to infer surrounding fenced code context, except for the
+list commands below; the user chooses the source to format.
+
+Bold and Italic go after what the line opens with, at any nesting: quote markers,
+list markers, task and other boxes, footnote labels, alert kinds, heading hashes.
+A heading's closing hashes and `{#id}` stay outside too. Rules, heading underlines,
+callout fences and `[[toc]]` have no text and are left alone. In a table (a row
+that belongs to a delimiter row) each selected cell is styled by itself and the
+delimiter row is skipped; a pipe outside a table is ordinary text. A selection that
+holds a code or math fence line is refused, because markers there would end the
+block. Toggling off looks in the same places.
+
+The list commands read nesting from indentation: a line at or past the column where
+an item's content starts belongs to that item. Its own paragraphs and code are not
+turned into items: a `- name` inside a fenced block of an item is code, and keeps its
+text and its place in the block, also when the selection starts inside that block. When
+nothing but such code is selected, it is formatted like any other lines. When a marker changes width, everything inside the item moves by
+the same number of columns, including nested lines below the selection, so a
+`- parent` that becomes `1. parent` keeps its children. An indent made with tabs
+stays as it is while it still reaches the new content column, unless other lines of
+the same item had to move. Blank lines of code whose fence stayed at a tab stay too. Only the indentation up to the item's content is replaced:
+a tab after it belongs to the text, as in Go code or a Makefile, and stays a tab.
+Removing prefixes moves nothing.
+
+### Tab and Shift+Tab
+
+With several lines selected, Tab adds one tab in front of every line that has text,
+and Shift+Tab takes one step off: a tab, or as many spaces as the least indented of
+the indented lines has, at most four. Deeper lines therefore keep their level where
+the lines indent alike. Where some use tabs and others fewer than four spaces, a tab
+is still one step and comes off whole, so a deeper line can end up level with the
+others. Each is one Undo entry and leaves the same lines selected. A selection that
+ends at the start of a line does not include that line.
+
+With no selection, or one inside a line, Tab inserts a tab and Shift+Tab leaves the
+source. Shift+Tab also leaves it when none of the selected lines is indented, so
+pressing it again always gets a keyboard user out.
 
 Inline toggles use conservative source recognizers, not a complete Markdown
 parser. Ambiguous selections produce no edit and no Undo entry. The refusal

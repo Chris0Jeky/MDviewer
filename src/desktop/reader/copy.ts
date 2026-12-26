@@ -1,3 +1,4 @@
+import { shortcutKey } from "../../app/shortcutKey";
 import { SOURCE_ATTR, rangeOf, sectionRange, selectionRange, sliceSource, type ReaderSource } from "./sourcemap";
 
 /**
@@ -129,7 +130,7 @@ export function mountSelectionCopy(root: HTMLElement): void {
   liveRegion(); // Exists before the first message, so screen readers announce it.
   window.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
-    if (event.key.toLowerCase() !== "c" || !event.shiftKey || event.altKey || event.ctrlKey === event.metaKey) return;
+    if (shortcutKey(event) !== "c" || !event.shiftKey || event.altKey || event.ctrlKey === event.metaKey) return;
     const source = sourceOf(root);
     const range = source && selectionRange(root, window.getSelection());
     if (!source || !range) return;

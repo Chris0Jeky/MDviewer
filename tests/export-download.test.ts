@@ -278,7 +278,7 @@ describe("exportPaginatedToPdf: cancellation", () => {
     const opened = new Promise<void>(resolve => { open = resolve; });
     return { opened, open };
   };
-  const rendered = () => ({ toDataURL: () => "data:image/png;base64,AAAA" as const, width: 800, height: 1131 });
+  const rendered = () => ({ getContext: () => null, toDataURL: () => "data:image/png;base64,AAAA" as const, width: 800, height: 1131 });
   const settled = async (promise: Promise<unknown>) => {
     let done = false;
     void promise.then(() => { done = true; }, () => { done = true; });

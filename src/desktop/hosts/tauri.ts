@@ -80,7 +80,7 @@ export const tauriHost: Host = {
   releasePdf: (token: string): Promise<void> => invoke("release_pdf", { token }),
   /** The last session (S7): paths stay native; the webview sends tokens. */
   session: {
-    record: (tokens: string[]): Promise<void> => invoke("session_record", { tokens }),
+    record: (tokens: string[], active?: string): Promise<void> => invoke("session_record", { tokens, active: active ?? null }),
     restore: (): Promise<OpenBatch> => invoke("session_restore"),
     setting: (restore: boolean | null): Promise<{ restore: boolean; persisted: boolean }> =>
       invoke("session_setting", { restore }),
