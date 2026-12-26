@@ -40,13 +40,83 @@ describe("reader block patching", () => {
     const live = document.createElement("div");
     await patch(live, BEFORE);
     const heading = live.querySelector("h1")!;
-    const observer = new MutationObserver(() => {});
+    const observed: MutationRecord[] = [];
+    const observer = new MutationObserver(batch => observed.push(...batch));
     observer.observe(live, { childList: true });
     expect(await patch(live, AFTER)).toBe(2);
-    const removed = observer.takeRecords().flatMap(mutation => [...mutation.removedNodes]);
+    const removed = observed.concat(observer.takeRecords()).flatMap(mutation => [...mutation.removedNodes]);
     observer.disconnect();
     expect(removed).not.toContain(heading);
     expect(live.querySelector("h1")).toBe(heading);
+  });
+
+  it("keeps an unchanged suffix attached and its keyboard focus after editing an earlier block", async () => {
+    const live = document.body.appendChild(document.createElement("div"));
+    try {
+      await patch(live, BEFORE);
+      const code = live.querySelector(".reader-code")!;
+      const button = code.querySelector("button")!;
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      const observed: MutationRecord[] = [];
+      const observer = new MutationObserver(batch => observed.push(...batch));
+      observer.observe(live, { childList: true });
+      await patch(live, AFTER);
+      const removed = observed.concat(observer.takeRecords()).flatMap(record => [...record.removedNodes]);
+      observer.disconnect();
+      expect(removed).not.toContain(code);
+      expect(document.activeElement).toBe(button);
+    } finally { live.remove(); }
+  });
+
+  it("emits no child-list mutations for identical markup including inter-block whitespace", async () => {
+    const live = document.createElement("div");
+    await patch(live, BEFORE);
+    const observed: MutationRecord[] = [];
+    const observer = new MutationObserver(batch => observed.push(...batch));
+    observer.observe(live, { childList: true });
+    expect(await patch(live, BEFORE)).toBe(0);
+    const records = observed.concat(observer.takeRecords());
+    observer.disconnect();
+    expect(records).toHaveLength(0);
+  });
+
+  it("matches repeated blocks FIFO across reorder, insertion, deletion and shifted stamps", async () => {
+    const live = document.createElement("div");
+    await patch(live, "A\n\nB\n\nA\n\nC\n\nA");
+    const [a1, b, a2, c] = [...live.children];
+    expect(await patch(live, "C\n\nA\n\nD\n\nB\n\nA")).toBe(1);
+    expect([...live.children].map(p => p.textContent)).toEqual(["C", "A", "D", "B", "A"]);
+    expect([...live.children]).toEqual([c, a1, live.children[2], b, a2]);
+    expect([...live.children].map(p => p.getAttribute("data-src"))).toEqual(["1-1", "3-3", "5-5", "7-7", "9-9"]);
+  });
+
+  it("reconciles every pair of short repeated-block sequences to fresh render order and FIFO identity", () => {
+    const sequences = ["", "A", "B", "AA", "AB", "BA", "BB", "ABA", "BAA", "BAB", "AAB", "ABC", "CBA"];
+    const tree = (sequence: string): HTMLElement => {
+      const root = document.createElement("div");
+      for (const [i, letter] of [...sequence].entries()) {
+        if (i) root.append("\n");
+        const p = document.createElement("p");
+        p.setAttribute("data-src", `${2 * i + 1}-${2 * i + 1}`);
+        p.textContent = letter;
+        root.append(p);
+      }
+      return root;
+    };
+    for (const old of sequences) for (const wanted of sequences) {
+      const live = document.createElement("div");
+      patchDocument(live, tree(old));
+      const original = [...live.children];
+      const fresh = tree(wanted);
+      const expected = fresh.innerHTML;
+      patchDocument(live, fresh);
+      expect(live.innerHTML, old + " → " + wanted).toBe(expected);
+      for (const after of live.children) {
+        const i = original.findIndex(before => before.textContent === after.textContent);
+        if (i >= 0) expect(after).toBe(original.splice(i, 1)[0]);
+      }
+    }
   });
 
   it("replaces a block whose markup depends on a changed block elsewhere", async () => {

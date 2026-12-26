@@ -7,9 +7,9 @@ import { setSource, sourceOf } from "./copy";
  * Mermaid figure, open details), and only the others are replaced. Kept nodes get their
  * line ranges moved to the new positions. Returns how many blocks were replaced.
  *
- * Kept nodes stay in the live tree (only changed blocks are inserted/removed): removing the
- * whole subtree would clamp the reader's scroll offset to 0 and drop focus inside a kept
- * block (#345, #369).
+ * Kept nodes in unchanged relative order stay attached through insertions, replacements and
+ * deletions. This preserves focus and text selection inside untouched blocks (#345, #369).
+ * A genuine reorder can still move a matched node; it keeps its identity, not necessarily focus.
  *
  * Call it as the `paint` step of `renderReaderDocument` for the SAME document and settings
  * (live reload, Edit): copy handlers keep their file name, and kept code keeps its theme, so
@@ -25,39 +25,63 @@ const RANGE = new RegExp(` ${SOURCE_ATTR}="(\\d+)-(\\d+)"`, "g");
 
 export function patchDocument(live: HTMLElement, next: HTMLElement): number {
   const available = new Map<string, Element[]>();
-  for (const node of live.children) {
+  // Build each bucket backwards, so pop() reuses duplicate blocks in document order
+  // without copying or shifting an ever-longer list for repeated paragraphs.
+  for (let node = live.lastElementChild; node; node = node.previousElementSibling) {
     const key = firstPass.get(node);
-    if (key !== undefined) available.set(key, [...(available.get(key) ?? []), node]);
+    if (key === undefined) continue;
+    const bucket = available.get(key);
+    if (bucket) bucket.push(node);
+    else available.set(key, [node]);
   }
   let replaced = 0;
   // Top-level text (whitespace between blocks) is carried over as is; only elements are keyed.
+  const retained = new Set<Node>();
+  const source = sourceOf(next);
   const children = [...next.childNodes].map(node => {
     if (!(node instanceof Element)) return node;
     // Ranges relative to the block's start: same markup with different inner spacing differs.
     const base = Number(stamp(node)?.getAttribute(SOURCE_ATTR)?.split("-")[0] ?? 0);
     const key = node.outerHTML.replace(RANGE, (_, start: string, end: string) => ` r="${Number(start) - base}-${Number(end) - base}"`);
-    const kept = available.get(key)?.shift();
+    const kept = available.get(key)?.pop();
     if (!kept) {
       replaced++;
       firstPass.set(node, key);
       return node;
     }
+    retained.add(kept);
     moveRanges(kept, node);
     return kept;
   });
-  // Reconcile in place: matched nodes never leave the document, so the reader keeps its scroll
-  // offset and focus while changed blocks are swapped.
+  // An obsolete sibling must not force the whole retained suffix through insertBefore:
+  // moving an attached node can blur a descendant and collapse a live selection. Replace
+  // old slots locally; for a retained node, discard only obsolete predecessors. An actual
+  // reorder may still require moving a retained element.
   let cursor = live.firstChild;
   for (const node of children) {
-    if (node === cursor) { cursor = cursor.nextSibling; continue; }
-    live.insertBefore(node, cursor);
+    if (retained.has(node)) {
+      while (cursor && !retained.has(cursor)) {
+        const following = cursor.nextSibling;
+        live.removeChild(cursor);
+        cursor = following;
+      }
+    }
+    if (node === cursor || (cursor?.nodeType === Node.TEXT_NODE &&
+      node.nodeType === Node.TEXT_NODE && node.nodeValue === cursor.nodeValue)) {
+      cursor = cursor.nextSibling;
+    } else if (cursor && !retained.has(cursor)) {
+      const following = cursor.nextSibling;
+      live.replaceChild(node, cursor);
+      cursor = following;
+    } else {
+      live.insertBefore(node, cursor);
+    }
   }
   while (cursor) {
     const nextNode = cursor.nextSibling;
     live.removeChild(cursor);
     cursor = nextNode;
   }
-  const source = sourceOf(next);
   if (source) setSource(live, source);
   return replaced;
 }

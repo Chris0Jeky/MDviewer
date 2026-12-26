@@ -42,6 +42,39 @@ test("Ctrl+E edits the open document beside the reader and typing patches only c
   expect(audit.requests.filter(url => /pagedjs|\/assets\/(?:workspace|App)[^/]*\.js$/i.test(url))).toEqual([]);
 });
 
+test("an earlier source edit leaves focus on the unchanged reader copy button", async ({ page }) => {
+  await openFiles(page, [{ name: "notes.md", text: NOTES }]);
+  await readyReader(page, "Notes");
+  const button = page.locator("#reader-document .reader-code button").first();
+  await expect(button).toBeVisible();
+  await page.keyboard.press("Control+e");
+  await expect(edit(page)).toBeFocused();
+  // Type the edit, then move focus to the reader before the debounced repaint lands.
+  // Keep both actions in one task so even a slow CI runner tests the same sequence.
+  await edit(page).evaluate((input, value) => {
+    (input as HTMLTextAreaElement).value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLButtonElement>("#reader-document .reader-code button")!.focus();
+  }, NOTES.replace("First paragraph.", "Revised paragraph."));
+  await expect(page.locator("#reader-document p").first()).toHaveText("Revised paragraph.");
+  await expect(button).toBeFocused();
+});
+
+test("source redraw preserves a selection inside an unchanged following paragraph", async ({ page }) => {
+  await openFiles(page, [{ name: "notes.md", text: NOTES }]);
+  await readyReader(page, "Notes");
+  await page.keyboard.press("Control+e");
+  await expect(edit(page)).toBeFocused();
+  await edit(page).evaluate((input, value) => {
+    (input as HTMLTextAreaElement).value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const text = document.querySelector("#reader-document p:last-of-type")!.firstChild!;
+    window.getSelection()!.setBaseAndExtent(text, 0, text, 4);
+  }, NOTES.replace("First paragraph.", "Revised paragraph."));
+  await expect(page.locator("#reader-document p").first()).toHaveText("Revised paragraph.");
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Last");
+});
+
 test("undo history survives hiding and showing Edit", async ({ page }) => {
   await openFiles(page, [{ name: "notes.md", text: NOTES }]);
   await readyReader(page, "Notes");

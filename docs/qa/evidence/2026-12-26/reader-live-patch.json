@@ -1,0 +1,205 @@
+{
+  "chromium": "151.0.7922.34",
+  "runs": [
+    {
+      "size": 20,
+      "pair": 1,
+      "build": "base",
+      "retained": 23,
+      "detached": 22,
+      "records": 94,
+      "focusKept": false,
+      "inputToDomMs": 134.2
+    },
+    {
+      "size": 20,
+      "pair": 1,
+      "build": "candidate",
+      "retained": 23,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 129.7
+    },
+    {
+      "size": 20,
+      "pair": 2,
+      "build": "candidate",
+      "retained": 23,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 163
+    },
+    {
+      "size": 20,
+      "pair": 2,
+      "build": "base",
+      "retained": 23,
+      "detached": 22,
+      "records": 94,
+      "focusKept": false,
+      "inputToDomMs": 173.7
+    },
+    {
+      "size": 20,
+      "pair": 3,
+      "build": "base",
+      "retained": 23,
+      "detached": 22,
+      "records": 94,
+      "focusKept": false,
+      "inputToDomMs": 148.9
+    },
+    {
+      "size": 20,
+      "pair": 3,
+      "build": "candidate",
+      "retained": 23,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 137.8
+    },
+    {
+      "size": 20,
+      "pair": 4,
+      "build": "candidate",
+      "retained": 23,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 143.9
+    },
+    {
+      "size": 20,
+      "pair": 4,
+      "build": "base",
+      "retained": 23,
+      "detached": 22,
+      "records": 94,
+      "focusKept": false,
+      "inputToDomMs": 169.6
+    },
+    {
+      "size": 20,
+      "pair": 5,
+      "build": "base",
+      "retained": 23,
+      "detached": 22,
+      "records": 94,
+      "focusKept": false,
+      "inputToDomMs": 149.4
+    },
+    {
+      "size": 20,
+      "pair": 5,
+      "build": "candidate",
+      "retained": 23,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 134.7
+    },
+    {
+      "size": 1200,
+      "pair": 1,
+      "build": "base",
+      "retained": 1203,
+      "detached": 1202,
+      "records": 4814,
+      "focusKept": false,
+      "inputToDomMs": 516.5
+    },
+    {
+      "size": 1200,
+      "pair": 1,
+      "build": "candidate",
+      "retained": 1203,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 490.9
+    },
+    {
+      "size": 1200,
+      "pair": 2,
+      "build": "candidate",
+      "retained": 1203,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 328.7
+    },
+    {
+      "size": 1200,
+      "pair": 2,
+      "build": "base",
+      "retained": 1203,
+      "detached": 1202,
+      "records": 4814,
+      "focusKept": false,
+      "inputToDomMs": 938.5
+    },
+    {
+      "size": 1200,
+      "pair": 3,
+      "build": "base",
+      "retained": 1203,
+      "detached": 1202,
+      "records": 4814,
+      "focusKept": false,
+      "inputToDomMs": 1174.8
+    },
+    {
+      "size": 1200,
+      "pair": 3,
+      "build": "candidate",
+      "retained": 1203,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 3345.2
+    },
+    {
+      "size": 1200,
+      "pair": 4,
+      "build": "candidate",
+      "retained": 1203,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 646.2
+    },
+    {
+      "size": 1200,
+      "pair": 4,
+      "build": "base",
+      "retained": 1203,
+      "detached": 1202,
+      "records": 4814,
+      "focusKept": false,
+      "inputToDomMs": 340.6
+    },
+    {
+      "size": 1200,
+      "pair": 5,
+      "build": "base",
+      "retained": 1203,
+      "detached": 1202,
+      "records": 4814,
+      "focusKept": false,
+      "inputToDomMs": 394.5
+    },
+    {
+      "size": 1200,
+      "pair": 5,
+      "build": "candidate",
+      "retained": 1203,
+      "detached": 0,
+      "records": 1,
+      "focusKept": true,
+      "inputToDomMs": 782.1
+    }
+  ]
+}
