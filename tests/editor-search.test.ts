@@ -86,6 +86,22 @@ describe("source Find and Replace", () => {
     expect(editor.input.selectionStart).toBe(8);
   });
 
+  it("reads each native selection endpoint once when refreshing 10,000 matches", async () => {
+    editor.setDocument({ name: "many.md", text: "x ".repeat(10_000) });
+    editor.input.setSelectionRange(0, 0);
+    button("Find").click();
+    await query("x");
+    editor.input.setSelectionRange(19_998, 19_999);
+    const start = vi.spyOn(editor.input, "selectionStart", "get");
+    const end = vi.spyOn(editor.input, "selectionEnd", "get");
+    try {
+      editor.input.dispatchEvent(new Event("keyup"));
+      expect(root.querySelector('[role="status"]')?.textContent).toBe("10000 of 10000 matches");
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(end).toHaveBeenCalledTimes(1);
+    } finally { start.mockRestore(); end.mockRestore(); }
+  });
+
   it("keeps query focus during incremental literal search and supports match case", async () => {
     button("Find").click();
     await query("cat");

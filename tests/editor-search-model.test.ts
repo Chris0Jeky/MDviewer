@@ -47,6 +47,35 @@ describe("source search: navigation", () => {
     expect(nextMatch(matches, matches[0]!, -1)).toBe(2);
   });
 
+  it("agrees with a linear oracle for exact, partial, spanning, and collapsed selections", () => {
+    // Adjacent UTF-16 ranges plus gaps; some endpoints fall inside an astral character.
+    const ranges = findMatches("🌙🌙--🌙x🌙🌙", "🌙").matches;
+    for (let start = 0; start <= 14; start++) {
+      for (let end = start; end <= 14; end++) {
+        const forward = ranges.findIndex(match => match.start >= end);
+        const previous = ranges.filter(match => match.end <= start).length - 1;
+        expect(nextMatch(ranges, { start, end }, 1)).toBe(forward < 0 ? 0 : forward);
+        expect(nextMatch(ranges, { start, end }, -1)).toBe(previous < 0 ? ranges.length - 1 : previous);
+      }
+    }
+  });
+
+  it("bounds match-table probes when moving around the 10,000-result cap", () => {
+    let probes = 0;
+    const ranges = new Proxy(findMatches("x ".repeat(MAX_SEARCH_MATCHES), "x").matches, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) probes++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    for (const direction of [1, -1] as const) {
+      probes = 0;
+      expect(nextMatch(ranges, { start: 19_997, end: 19_997 }, direction))
+        .toBe(direction === 1 ? 9_999 : 9_998);
+      expect(probes).toBeLessThanOrEqual(16);
+    }
+  });
+
   it("handles missing results without inventing an index", () => {
     expect(nextMatch([], { start: 0, end: 0 }, 1)).toBe(-1);
   });

@@ -1,6 +1,6 @@
 /** In-memory source search. The editor retains sole ownership of source edits. */
 import { ATTRS, CLASSES, IDS, el } from "../app/dom";
-import { findMatches, MAX_SEARCH_QUERY_CHARS, nextMatch, replaceMatches, replacementByteLength } from "./EditorSearchModel";
+import { findMatches, MAX_SEARCH_QUERY_CHARS, nextMatch, selectedMatchIndex, replaceMatches, replacementByteLength } from "./EditorSearchModel";
 import type { SearchResults, SourceMatch } from "./EditorSearchModel";
 import { mountEditorMatchCue } from "./EditorMatchCue";
 
@@ -82,14 +82,15 @@ export function mountEditorSearch(
   }
 
   function currentIndex(): number {
-    return results.matches.findIndex((match) => match.start === input.selectionStart && match.end === input.selectionEnd);
+    return selectedMatchIndex(results.matches, selection());
   }
 
   function sync(): void {
     const disabled = busy || stale || results.matches.length === 0;
-    cue.show(!panel.hidden && !disabled ? results.matches[currentIndex()] : undefined);
+    const current = disabled ? -1 : currentIndex();
+    cue.show(!panel.hidden ? results.matches[current] : undefined);
     previous.disabled = next.disabled = disabled;
-    replace.disabled = disabled || currentIndex() === -1;
+    replace.disabled = current === -1;
     replaceAll.disabled = disabled || results.limited;
     query.disabled = replacement.disabled = caseButton.disabled = busy;
     findButton.disabled = busy;
@@ -100,7 +101,6 @@ export function mountEditorSearch(
     else if (results.limited) status.textContent = "10,000+ matches; refine search";
     else if (!results.matches.length) status.textContent = "No matches";
     else {
-      const current = currentIndex();
       const total = `${results.matches.length} match${results.matches.length === 1 ? "" : "es"}`;
       status.textContent = current === -1 ? total : `${current + 1} of ${total}`;
     }

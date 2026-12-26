@@ -47,19 +47,37 @@ export function findMatches(text: string, query: string, matchCase = false): Sea
   return { matches, limited: false };
 }
 
-/** Select relative to the current native selection, wrapping at either end. */
+/** First matching index for a monotone predicate, or matches.length. */
+function firstWhere(matches: readonly SourceMatch[], accepts: (match: SourceMatch) => boolean): number {
+  let lo = 0, hi = matches.length;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (accepts(matches[mid]!)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** Only a selection with both endpoints equal owns the match cue and Replace button. */
+export function selectedMatchIndex(matches: readonly SourceMatch[], selection: SourceMatch): number {
+  const index = firstWhere(matches, match => match.start >= selection.start);
+  const match = matches[index];
+  return match && match.start === selection.start && match.end === selection.end ? index : -1;
+}
+
+/**
+ * findMatches returns sorted, nonempty, non-overlapping ranges. Moving forward starts
+ * at the selection's end; moving backward ends at its start. This also skips an exact
+ * current match without a separate lookup, including when two matches are adjacent.
+ */
 export function nextMatch(matches: readonly SourceMatch[], selection: SourceMatch, direction: 1 | -1): number {
   if (!matches.length) return -1;
-  const current = matches.findIndex((m) => m.start === selection.start && m.end === selection.end);
-  if (current !== -1) return (current + direction + matches.length) % matches.length;
   if (direction === 1) {
-    const next = matches.findIndex((m) => m.start >= selection.end);
-    return next === -1 ? 0 : next;
+    const next = firstWhere(matches, match => match.start >= selection.end);
+    return next === matches.length ? 0 : next;
   }
-  for (let index = matches.length - 1; index >= 0; index--) {
-    if (matches[index]!.end <= selection.start) return index;
-  }
-  return matches.length - 1;
+  const after = firstWhere(matches, match => match.end > selection.start);
+  return after === 0 ? matches.length - 1 : after - 1;
 }
 
 /** Results are ordered, non-overlapping ranges from findMatches. */
