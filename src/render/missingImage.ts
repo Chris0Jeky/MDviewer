@@ -4,8 +4,10 @@ const MAX_NAME = 100;
 /** Images whose alt text is the sentence given here, not the document's. */
 const named = new WeakSet<HTMLImageElement>();
 
-/** The path as the document gives it, or of a long one the file name, which can be cut too. */
-function shownName(path: string): string {
+/** The path of an image as the document gives it, or of a long one the file name, which can be cut too. */
+export function imageName(source: string): string {
+  let path = source;
+  try { path = decodeURIComponent(source); } catch { /* a bare `%`: the name as written */ }
   if (path.length <= MAX_NAME) return path;
   const file = path.replace(/[?#][^]*$/, "").split(/[\\/]/).pop() || path;
   return file.length > MAX_NAME ? `${file.slice(0, MAX_NAME)}…` : file;
@@ -17,9 +19,7 @@ function shownName(path: string): string {
  * heading it stays the alt text, since the words of a heading are also its contents entry and page header.
  */
 export function markMissing(image: HTMLImageElement, reason = "could not be loaded"): void {
-  let name = image.dataset.localSrc!;
-  try { name = decodeURIComponent(name); } catch { /* a bare `%`: the name as written */ }
-  const why = `${shownName(name)} ${reason}`;
+  const why = `${imageName(image.dataset.localSrc!)} ${reason}`;
   const words = image.alt && image.alt !== why ? `${image.alt} (${why})` : why;
   if (!image.alt) {
     image.alt = why;
