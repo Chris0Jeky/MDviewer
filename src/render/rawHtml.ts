@@ -11,7 +11,7 @@ const EVENT =
 /** The ones with markup in them, which can hold each other and themselves. The others hold only text. */
 const LIVE = ["template", "select", "video", "audio", "noscript"];
 /** The parser passes over these closing tags inside a paragraph that began within them. */
-const NOT_FROM_PROSE = ["video", "audio"];
+const NOT_FROM_PROSE = ["video", "audio", "noscript"];
 
 interface RawEvent {
   token: Token;
