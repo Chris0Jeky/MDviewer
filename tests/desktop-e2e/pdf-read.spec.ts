@@ -151,3 +151,61 @@ test("Edit closes, with its text kept, when a PDF tab is shown", async ({ page }
   await page.getByRole("tab", { name: /draft\.md/ }).click();
   await expect(page.locator("#reader-document")).toContainText("Typed before the PDF.");
 });
+
+test("PDF find navigation always uses what is in the search field, even before the typing delay", async ({ page }) => {
+  await openPdfFile(page, "find.pdf", await longDocument(3, 1));
+  const reader = view(page);
+  const find = reader.getByRole("searchbox", { name: "Find in PDF" });
+  const count = reader.locator(".pdf-find-count");
+  const number = reader.getByRole("spinbutton", { name: "Page number" });
+  await find.fill("quick brown");
+  await expect(count).toHaveText("1 of 3");
+
+  // Put typing and the key in the same event turn: an arbitrary sleep can miss this race.
+  const immediately = await find.evaluate(input => {
+    (input as HTMLInputElement).value = "absent phrase";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const view = input.closest(".pdf-view")!;
+    return { count: view.querySelector(".pdf-find-count")!.textContent, page: view.querySelector<HTMLInputElement>(".pdf-page-input")!.value };
+  });
+  // No jump to the second old hit while the replacement waits to be searched.
+  expect(immediately).toEqual({ count: "No matches", page: "1" });
+
+  // The first backward navigation of a fresh query starts from its last match.
+  await find.evaluate(input => {
+    (input as HTMLInputElement).value = "lazy dog";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    (input.closest(".pdf-view")!.querySelector('[aria-label="Previous match (Shift+Enter)"]') as HTMLButtonElement).click();
+  });
+  await expect(count).toHaveText("3 of 3");
+  await expect(number).toHaveValue("3");
+  await find.press("Enter");
+  await expect(count).toHaveText("1 of 3");
+  await find.press("Escape");
+  await expect(count).toBeEmpty();
+  await expect(reader.locator(".pdf-hit")).toHaveCount(0);
+});
+
+test("a new PDF find abandons a scan between page batches without publishing partial matches", async ({ page }) => {
+  await openPdfFile(page, "many-pages.pdf", await longDocument(45, 1));
+  const reader = view(page);
+  const find = reader.getByRole("searchbox", { name: "Find in PDF" });
+  const states = await find.evaluate(input => {
+    const field = input as HTMLInputElement;
+    const count = input.closest(".pdf-view")!.querySelector(".pdf-find-count")!;
+    const type = (value: string): void => { field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); };
+    const enter = (back = false): void => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: back, bubbles: true, cancelable: true }));
+    };
+    type("quick brown"); enter(); // more than twenty pages: the real PDF scan has yielded
+    enter(true); // must not navigate the partly collected matches
+    const first = count.textContent;
+    type("not in the document"); enter();
+    return [first, count.textContent];
+  });
+  expect(states).toEqual(["Searching…", "Searching…"]);
+  await expect(reader.locator(".pdf-find-count")).toHaveText("No matches");
+  await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("1");
+  await expect(reader.locator(".pdf-hit")).toHaveCount(0);
+});

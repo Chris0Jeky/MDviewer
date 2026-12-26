@@ -194,6 +194,14 @@ be an explicit, visible setting, off by default.
   that, `Ctrl+S` on a bound PDF asks once per session ("Save over the original file?") and then saves in
   place with the Markdown conflict rules (named assumption).
 
+## Find in an open PDF
+
+Typing replaces the previous query immediately and clears its highlights. The reader waits briefly
+before scanning, unless Enter, Shift+Enter or a match arrow submits the new query. Forward starts
+at the first match; backward starts at the last. While the scan is working, navigation uses the
+latest direction once the complete result is ready; a partial count is never shown. Escape clears
+the search without moving the page. This searches the open PDF locally, not the document library.
+
 ## CSP decision
 
 **`worker-src` stays `'none'`.** PDFium runs on the main thread with no worker (E4, E6): one page
