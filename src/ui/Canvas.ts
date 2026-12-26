@@ -129,6 +129,7 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
   function followLink(event: Event, link: HTMLAnchorElement): void {
     const href = link.getAttribute("href");
     if (href === null) {
+      event.preventDefault(); // in a summary it would close the section
       const local = link.getAttribute(ATTRS.localHref);
       if (local !== null) options.onLocalLink?.(local);
       return;

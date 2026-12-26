@@ -50,6 +50,7 @@ describe("a click on the pages", () => {
     expect(onLocalLink.mock.calls).toEqual([["docs/other.md"], ["docs/other.md"]]);
     expect(click(link(host, "w"))).toBe(true);
     expect(onLocalLink).toHaveBeenCalledTimes(2);
+    expect(click(link(host, "x"))).toBe(false); // in a summary the browser would go on to close the section
   });
 
   it("scrolls to a heading that shares its name with a part of the app, and to the top", () => {
