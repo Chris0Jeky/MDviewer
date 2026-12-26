@@ -42,6 +42,10 @@ describe("text in braces that is not an attribute list stays as written", () => 
     ["In the {.middle} of a line", "In the {.middle} of a line"],
     ["*** {.a} more", "*** {.a} more"],
     ["Escaped \\{#x}", "Escaped {#x}"],
+    ["Sort it {reversed} or {type=a}", "Sort it {reversed} or {type=a}"],
+    ["1. a\n{type=text}", "a {type=text}"],
+    ["[c](#x){target=_blank}", "c{target=_blank}"],
+    ["text\n{.a} and then", "text {.a} and then"],
   ])("%j", (src, expected) => {
     const { text, warnings } = render(src);
     expect(text).toBe(expected);
@@ -63,12 +67,25 @@ describe("attribute lists still apply", () => {
     ["- a\n\n{.list}", "ul.list"],
     ["| a | b |\n|---|---|\n| c {colspan=2} | |\n\n{.wide}", "table.wide td[colspan='2']"],
     ["--- {.rule}", "hr.rule"],
+    ["# T {#x class=\"lead big\"}", "h1#x.lead.big"],
+    ["1. a\n{type=a}", "ol[type=a]"],
+    ["1. a\n\n{reversed start=3}", "ol[reversed][start='3']"],
+    ["![i](data:image/png;base64,AAAA){loading=lazy}", "img[loading=lazy]"],
     ["# T {data-kind=x aria-label=\"y z\"}", "h1[data-kind=x][aria-label='y z']"],
   ])("%j", (src, selector) => {
     const { root, warnings } = render(src);
     expect(root.querySelector(selector), root.innerHTML).not.toBeNull();
     expect(root.textContent).not.toMatch(/[{\uFDD0\uFDD1]/);
     expect(warnings).toEqual([]);
+  });
+
+  it.each([
+    ["text\n{.a} and then {.b}", "p.b:not(.a)"],
+    ["- text\n{.a} and then {.b}", "ul:not(.a) > li.b"],
+  ])("%j keeps the line when a list only starts it", (src, selector) => {
+    const { root, text } = render(src);
+    expect(root.querySelector(selector), root.innerHTML).not.toBeNull();
+    expect(text).toBe("text {.a} and then");
   });
 
   it("blocks what it blocked before", () => {
@@ -84,6 +101,15 @@ describe("a code block's info string", () => {
 
   it("highlights the lines in {1,3}, in both outputs", async () => {
     const src = "```js {1,3}\nlet a;\nlet b;\nlet c;\n```";
+    const { root, warnings } = render(src);
+    expect(lines(root)).toEqual(["let a;", "let c;"]);
+    expect(root.querySelectorAll("pre.shiki span[style]").length).toBeGreaterThan(3);
+    expect(warnings).toEqual([]);
+    expect(lines((await renderReaderDocument(src, DEFAULT_SETTINGS)).document)).toEqual(["let a;", "let c;"]);
+  });
+
+  it.each(["js{1,3}", "language-js{1,3}", " js{1,3} title=x"])("reads %j without a space before the lines", async (info) => {
+    const src = "```" + info + "\nlet a;\nlet b;\nlet c;\n```";
     const { root, warnings } = render(src);
     expect(lines(root)).toEqual(["let a;", "let c;"]);
     expect(root.querySelectorAll("pre.shiki span[style]").length).toBeGreaterThan(3);
