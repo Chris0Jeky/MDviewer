@@ -65,6 +65,8 @@ export interface PdfSession {
   /** The place on that page, once the reader has left its top. */
   at?: Offset;
   thumbs: boolean;
+  /** How far the thumbnail strip was scrolled. */
+  strip: number;
   selected: Set<number>;
   /** The places jumps left (Back) and the ones Back left (Forward), newest last. They go with the tab. */
   jumps: { back: Place[]; forward: Place[] };
@@ -134,7 +136,7 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
   // A superseded mount can run after the newer one (two `import("../pdf")` calls do not always
   // resolve in order): it must leave what is on screen alone.
   if (!options.signal?.aborted) host.replaceChildren(root);
-  let view: PdfView | null = null;
+  let view: BuiltView | null = null;
   let destroyed = false;
 
   const shell: PdfView = {
@@ -157,8 +159,10 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
   // reaches the view that shows the session now, never a destroyed one.
   let owned: PdfSession | null = null;
   const rebuild = (): void => {
+    const refocus = keepFocus(root, view?.ids ?? []);
     view?.destroy(true);
     view = buildView(root, owned!.doc, options, owned!);
+    refocus(view.ids);
   };
   const mountSession = (session: PdfSession): void => {
     try {
@@ -169,6 +173,7 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
     }
     owned = session;
     session.refresh = rebuild;
+    view.sayPage(); // here and not on a rebuild, where the line says what the edit did
   };
 
   const attempt = async (password: string): Promise<boolean> => {
@@ -182,7 +187,7 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
       const doc = await openPdf(options.bytes, password);
       if (destroyed || options.signal?.aborted) { doc.close(); root.remove(); return true; }
       const session: PdfSession = {
-        doc, journal: new Journal(options.bytes, password), zoom: 1, page: 0, thumbs: false, selected: new Set(), jumps: { back: [], forward: [] },
+        doc, journal: new Journal(options.bytes, password), zoom: 1, page: 0, thumbs: false, strip: 0, selected: new Set(), jumps: { back: [], forward: [] },
         dispose: () => { session.disposed = true; session.doc.close(); },
       };
       mountSession(session);
@@ -198,6 +203,30 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
 
   if (!await attempt("")) passwordPrompt(root, options, attempt);
   return shell;
+}
+
+/** The view of one state of the document: `ids` names its pages (`Journal.pageIds`). */
+interface BuiltView extends PdfView {
+  readonly ids: readonly number[];
+  /** Say in the status line where the reader is. */
+  sayPage(): void;
+}
+
+/**
+ * An edit builds the view anew, which would drop the keyboard focus, and Ctrl+Z with it. The control that
+ * had it gets it back; in the strip it stays with its page or, when that is gone, goes to its neighbour.
+ */
+function keepFocus(root: HTMLElement, before: readonly number[]): (after: readonly number[]) => void {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || !root.contains(active)) return () => {};
+  const controls = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(".pdf-toolbar :is(button, input)")];
+  const thumb = active.closest<HTMLElement>(".pdf-thumb");
+  const at = thumb ? Number(thumb.dataset.page) : controls().indexOf(active);
+  return after => {
+    const page = after.indexOf([...before.slice(at), ...before.slice(0, at).reverse()].find(id => after.includes(id)) ?? -1);
+    const next = thumb ? root.querySelector<HTMLElement>(`.pdf-thumb[data-page="${page}"]`) : controls()[at];
+    (next && !next.matches(":disabled") ? next : root.querySelector<HTMLElement>(".pdf-scroll"))?.focus();
+  };
 }
 
 /** The password lives only in this closure and the engine call (security rule 5). */
@@ -232,7 +261,7 @@ function passwordPrompt(root: HTMLElement, options: PdfViewOptions, attempt: (pa
   queueMicrotask(() => input.focus());
 }
 
-function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: PdfSession): PdfView {
+function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: PdfSession): BuiltView {
   const sizes = Array.from({ length: doc.pageCount }, (_, i) => doc.pageSize(i));
   const ids = session.journal.pageIds(doc);
   let zoom = session.zoom;
@@ -249,7 +278,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   pageInput.type = "number";
   pageInput.min = "1";
   pageInput.max = String(doc.pageCount);
-  pageInput.value = "1";
+  pageInput.value = String(current + 1);
   pageInput.setAttribute("aria-label", "Page number");
   const pageOf = el("span", "pdf-page-of", `of ${doc.pageCount}`);
   const zoomOut = button(icon("minus"), "Zoom out (Ctrl+-)");
@@ -613,9 +642,10 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     }
     current = page;
     if (document.activeElement !== pageInput) pageInput.value = String(page + 1);
-    options.status(`${options.name} · page ${page + 1} of ${doc.pageCount} · PDF`);
+    sayPage();
     if (!session.selected.size) target.textContent = `Page ${page + 1}`;
   }
+  const sayPage = (): void => options.status(`${options.name} · page ${current + 1} of ${doc.pageCount} · PDF`);
   scroller.addEventListener("scroll", syncPage, { passive: true });
   pageInput.addEventListener("change", () => {
     const n = Math.min(doc.pageCount, Math.max(1, Math.round(Number(pageInput.value)) || 1));
@@ -716,7 +746,10 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
         showSelection();
       });
       item.addEventListener("keydown", event => {
-        if (event.key === "Delete") { event.preventDefault(); remove.click(); }
+        if (event.key !== "Delete") return;
+        event.preventDefault();
+        if (!session.selected.size) session.selected.add(i); // the page under the focus, not the one being read
+        remove.click();
       });
       item.addEventListener("dragstart", event => {
         if (!session.selected.has(i)) { session.selected.clear(); session.selected.add(i); showSelection(); }
@@ -965,11 +998,13 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   if (!unplaced) showOutline(); // hidden: the panel belongs to what is on screen; the shell asks on return
   if (session.at) settle(current, session.at); // before the thumbnails, which read the page back from the scroll position
   if (session.thumbs) setThumbs(true);
+  thumbs.scrollTop = session.strip;
   showSelection();
-  if (!session.journal.dirty) options.status(`${options.name} · page ${current + 1} of ${doc.pageCount} · PDF`);
 
   return {
     pageCount: doc.pageCount,
+    ids,
+    sayPage,
     zoomBy,
     focusFind: () => { find.focus(); find.select(); },
     go,
@@ -985,11 +1020,12 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     resume: () => {
       if (!suspended && !unplaced) return;
       suspended = false;
-      if (unplaced) { unplaced = false; if (session.at) settle(current, session.at); }
+      if (unplaced) { unplaced = false; if (session.at) settle(current, session.at); thumbs.scrollTop = session.strip; }
       drawQueue();
     },
     destroy: (keepDocument = false) => {
       remember(current);
+      if (!root.closest("[hidden]")) session.strip = thumbs.scrollTop; // hidden, it reads 0
       closed = true;
       for (const i of [...live.keys()]) release(i); // a kept document holds no page handles
       ++findGeneration;

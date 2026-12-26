@@ -119,3 +119,79 @@ describe("Back and Forward inside a PDF", () => {
     expect([again.view.go("back"), number(), below(1)]).toEqual([true, "1", -16]);
   });
 });
+
+describe("after an edit", () => {
+  const strip = (): HTMLElement => one(".pdf-thumbs");
+  const thumb = (n: number): HTMLElement => document.querySelectorAll<HTMLElement>(".pdf-thumb")[n - 1]!;
+  const count = (): number => document.querySelectorAll(".pdf-thumb").length;
+  const press = (key: string, ctrlKey = false): boolean =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true }));
+  const text = (doc: PdfSession["doc"]): number[] => Array.from({ length: doc.pageCount }, (_, i) => Number(/Page (\d+)/.exec(doc.pageText(i))![1]));
+  const choose = (n: number): void => { thumb(n).focus(); thumb(n).click(); };
+
+  it("Delete in the strip keeps its scroll, goes to the next page and lets Ctrl+Z bring the page back", async () => {
+    const { session, said } = await show(await longDocument(8, 1));
+    named("Page thumbnails").click();
+    choose(6);
+    strip().scrollTop = 420;
+    press("Delete");
+    expect([count(), strip().scrollTop]).toEqual([7, 420]);
+    expect(document.activeElement).toBe(thumb(6)); // page 7, in the place of page 6
+    expect(said.at(-1)).toBe("book.pdf · Deleted a page · not saved");
+    press("Delete");
+    expect(text(session.doc)).toEqual([1, 2, 3, 4, 5, 8]);
+    press("Delete");
+    expect(document.activeElement).toBe(thumb(5)); // there is none after it
+    for (const left of [6, 7, 8]) {
+      expect(press("z", true)).toBe(false);
+      await vi.waitFor(() => expect(count()).toBe(left));
+    }
+    expect(text(session.doc)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect([document.activeElement!.className, strip().scrollTop]).toEqual(["pdf-thumb", 420]);
+    expect(said.at(-1)).toBe("book.pdf · Undone");
+  });
+
+  it("Delete takes the page under the focus when none is selected, not the one being read", async () => {
+    const { session } = await show(await longDocument(6, 1));
+    named("Page thumbnails").click();
+    thumb(2).focus();
+    press("Delete");
+    press("Delete");
+    expect(text(session.doc)).toEqual([1, 4, 5, 6]);
+    expect(document.activeElement).toBe(thumb(2));
+  });
+
+  it("the focus follows a moved page, and stays on a button of the bar while it can be pressed", async () => {
+    const { session } = await show(await longDocument(4, 1));
+    named("Page thumbnails").click();
+    choose(3);
+    named("Move earlier").click();
+    expect(document.activeElement).toBe(thumb(2));
+    named("Rotate right").focus();
+    named("Rotate right").click();
+    expect(document.activeElement).toBe(named("Rotate right"));
+    expect(document.activeElement!.isConnected).toBe(true);
+    for (const more of [true, false]) {
+      const undo = named("Undo");
+      undo.focus();
+      undo.click();
+      await vi.waitFor(() => expect(undo.isConnected).toBe(false));
+      expect(session.journal.canUndo).toBe(more);
+      expect(document.activeElement).toBe(more ? named("Undo") : pane()); // nothing left to undo: that button is off
+    }
+  });
+
+  it("a view shown again says where it is; an edit made elsewhere does not take the focus", async () => {
+    const bytes = await longDocument(3, 1);
+    const { view, session } = await show(bytes);
+    named("Rotate right").click();
+    view.destroy(true);
+    const { said } = await show(bytes, { session });
+    expect(said.at(-1)).toBe("book.pdf · page 1 of 3 · PDF");
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    session.refresh!();
+    expect(document.activeElement).toBe(other);
+  });
+});

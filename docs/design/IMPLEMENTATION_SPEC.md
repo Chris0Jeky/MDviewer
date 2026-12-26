@@ -1057,11 +1057,17 @@ with `createImageBitmap` first, because PDFium traps on some malformed images), 
 `save("incremental" | "full")`. `src/pdf/journal.ts`: `PdfEdit` (plain data), `Journal.record`
 (applies, then records; a failure records nothing), `undo`/`redo` (reopen the original bytes, replay),
 `removes` (a delete in the applied edits); caps 500 entries and 400 MB of inserted files. The view
-rebuilds after each edit (zoom, page and place on it, thumbnails, selection and jumps survive in a `PdfSession`, one per tab;
+rebuilds after each edit (zoom, page and place on it, thumbnails and their scroll, selection and jumps survive in a `PdfSession`, one per tab;
 work that finishes late rebuilds through `session.refresh` and leaves a disposed session alone). Save a copy:
 unchanged → the original bytes; a removal → full rewrite; otherwise incremental (the original stays
 a byte prefix). The shell saves through the download destination (Windows dialog) or a download, opens
-Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them.
+Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them. A saved copy leaves the tab unsaved, as for
+any document ([FILE_LIFECYCLE.md](FILE_LIFECYCLE.md), "Save Copy").
+
+The keyboard focus survives the rebuild too, so Ctrl+Z works right after an edit: a toolbar control
+keeps it, a thumbnail keeps it with its page, and the neighbour takes it when that page is gone. The
+status line then says what the edit did. Delete on a thumbnail takes the selected pages, or the
+focused one when none is selected.
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the
