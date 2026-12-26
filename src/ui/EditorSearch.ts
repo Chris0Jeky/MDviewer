@@ -3,6 +3,7 @@ import { ATTRS, CLASSES, IDS, el } from "../app/dom";
 import { findMatches, MAX_SEARCH_QUERY_CHARS, nextMatch, replaceMatches, replacementByteLength } from "./EditorSearchModel";
 import type { SearchResults, SourceMatch } from "./EditorSearchModel";
 import { mountEditorMatchCue } from "./EditorMatchCue";
+import { shortcutKey } from "../app/shortcutKey";
 
 export interface EditorSearchController {
   /** Rebind the current native textarea after a document identity boundary. */
@@ -252,7 +253,7 @@ export function mountEditorSearch(
   const onSelection = (): void => { if (!panel.hidden && !stale && !busy) sync(); };
   const onKey = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || event.isComposing || event.altKey || !available()) return;
-    const key = event.key.toLowerCase();
+    const key = shortcutKey(event);
     if (event.ctrlKey !== event.metaKey && !event.shiftKey && (key === "f" || key === "h")) {
       event.preventDefault();
       if (!event.repeat) open(key === "h");

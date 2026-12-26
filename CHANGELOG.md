@@ -21,6 +21,9 @@ On the website now; in the Windows app with the next release.
   count the pages that hold only footnotes [#503].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- Shortcuts such as Ctrl+S and Ctrl+B work on Russian, Greek, Arabic and Hebrew keyboards. Palette commands
+  keep the focus they set, screen readers no longer hear the word count at every key, and links or files that
+  cannot open say why. A browser tab no longer offers Ctrl+N and Ctrl+W, which it keeps for itself [#PRNUM].
 
 ## [1.0.0] — 2026-12-24
 

@@ -3,6 +3,7 @@
  * text layer, find, bookmarks as the outline, thumbnails, zoom, links and a password prompt.
  * Only visible pages hold bitmaps; at most MAX_LIVE pages are drawn at once.
  */
+import { shortcutKey } from "../app/shortcutKey";
 import { openPdf, PdfOpenError, type PdfDocument, type Rect } from "./engine";
 import { describe, Journal, type PdfEdit } from "./journal";
 
@@ -859,11 +860,11 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     if (!root.isConnected || root.closest("[hidden]")) return;
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && root.contains(document.activeElement)) {
-      const key = event.key.toLowerCase();
+      const key = shortcutKey(event);
       if (key === "z" && !event.shiftKey) { event.preventDefault(); void step("undo"); return; }
       if (key === "y" || (key === "z" && event.shiftKey)) { event.preventDefault(); void step("redo"); return; }
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && shortcutKey(event) === "f") {
       event.preventDefault();
       find.focus();
       find.select();

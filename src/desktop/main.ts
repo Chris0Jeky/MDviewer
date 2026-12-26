@@ -7,6 +7,7 @@ import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import { COPIES_FAILED } from "../app/reloadGuard";
+import { leaveToBrowserTab, reachesPage, shortcutKey } from "../app/shortcutKey";
 import type { App } from "../app/App";
 import type { Doc } from "../app/state";
 import { native, type OpenBatch, type ReadResult, type SaveResult } from "./native";
@@ -52,6 +53,7 @@ const appRoot = element("app");
 const scroll = element("reader-scroll");
 const pdfHost = element("reader-pdf");
 const status = element("reader-status");
+const announcer = element("reader-announce");
 const fileInput = element<HTMLInputElement>("reader-file-input");
 const workspace = element("desktop-workspace");
 const editHost = element("reader-edit");
@@ -62,6 +64,10 @@ const panel = element("shell-panel");
 const panelToggle = element<HTMLButtonElement>("shell-panel-toggle");
 const returnButton = element<HTMLButtonElement>("reader-return");
 const settings = loadSettings();
+/** The shell runs in a browser: words, commands and shortcuts of Windows do not belong there. */
+const inBrowser = native.recovery?.browser === true;
+if (inBrowser) leaveToBrowserTab("Mod+N", "Mod+W");
+if (!reachesPage("Mod+N")) for (const button of newButtons) { button.title = "New document"; button.removeAttribute("aria-keyshortcuts"); }
 // The single owner of open documents across reading and the PDF workspace.
 const docs = new DesktopDocuments();
 // PDF tabs (PDF_WORKBENCH.md, P1). The view loads lazily; at most one is mounted at a time.
@@ -245,7 +251,7 @@ setControlHandler((control, action) => { void writeback.change(control, action);
 // and the workspace own Ctrl+Z there; a shortcut with nothing to undo is left to the browser.
 window.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.isComposing || event.repeat || app || editing || modalOpen() || document.querySelector(".am-menu")) return;
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || shortcutKey(event) !== "z") return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
   if (writeback.undoLast()) event.preventDefault();
@@ -341,6 +347,11 @@ function report(message: string): void {
   notice.hidden = !message;
   workspaceNotice.textContent = message;
   workspaceNotice.hidden = !message;
+}
+
+/** Status text a screen reader should hear. The size line is not: it changes with every key typed in Edit. */
+function announce(message: string): void {
+  status.textContent = announcer.textContent = message;
 }
 
 function errorText(error: unknown): string {
@@ -490,7 +501,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
     kept = null; // nothing open: nothing to switch back to
     content.replaceChildren();
     releaseImages();
-    status.textContent = "Local files · No uploads";
+    announce("Local files · No uploads");
     return Promise.resolve();
   }
   if (candidate && reuseRendered(candidate, doc)) return Promise.resolve();
@@ -503,7 +514,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
     scroll.scrollTop = 0;
     scroll.scrollLeft = 0;
     scroll.style.scrollBehavior = behavior;
-    status.textContent = `Opening ${doc.name}…`;
+    announce(`Opening ${doc.name}…`);
   }
   // Mermaid's singleton is not re-entrant; serialize and skip obsolete renders.
   renderChain = renderChain.catch(() => undefined).then(async () => {
@@ -562,6 +573,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       renderedState = { id: doc.id, name: doc.name, text: renderedText, settings: renderedSettings, warnings: result.warnings };
       const parts = statusParts({ name: doc.name, path: doc.binding?.path, text: doc.text, dirty: doc.dirty, disk: doc.binding?.disk, format: view.data?.label });
       status.textContent = `${parts.where} · ${parts.size}`;
+      if (!patching) announcer.textContent = `Opened ${doc.name}`;
       if (view.data?.readable.truncated) content.append(moreBar(doc.name));
       // A new open/action may have reported a newer failure while this render ran.
       const warnings = editing ? result.warnings.filter(warning => !warning.startsWith("This document is empty.")) : result.warnings;
@@ -574,7 +586,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       if (currentNotice === noticeGeneration) {
         report([...importErrors, `Could not render ${doc.name}: ${errorText(error)}`].join(" "));
       }
-      status.textContent = "Rendering failed. You can still open Edit & PDF or another file.";
+      announce("Rendering failed. You can still open Edit & PDF or another file.");
     }
   });
   return renderChain;
@@ -611,7 +623,7 @@ function showPdf(): void {
   if (pdfView?.id === tab.id) { void pdfView.view.then(view => { view.showOutline(); view.resume(); }, () => undefined); return; }
   closePdfView(true);
   outline.replaceChildren();
-  status.textContent = `Opening ${tab.name}…`;
+  announce(`Opening ${tab.name}…`);
   saveState.textContent = "";
   const abort = new AbortController();
   const kept = pdfSessions.get(tab.id);
@@ -622,7 +634,7 @@ function showPdf(): void {
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
     onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
-    status: text => { if (pdfView?.id === tab.id && pdfShown()) status.textContent = text; },
+    status: text => { if (pdfView?.id === tab.id && pdfShown()) announce(text); },
   }));
   const current = { id: tab.id, view, abort };
   pdfView = current;
@@ -1543,7 +1555,7 @@ registerCommand({ id: "view.textLarger", title: "Larger text", keys: ["Mod+="], 
 const modalOpen = (): boolean => !!document.querySelector("dialog[open]");
 // Under the open palette, Ctrl+P and Ctrl+S do nothing rather than reach the webview's own print or save.
 window.addEventListener("keydown", event => {
-  if (modalOpen() && (event.ctrlKey !== event.metaKey) && !event.altKey && ["p", "s"].includes(event.key.toLowerCase())) event.preventDefault();
+  if (modalOpen() && (event.ctrlKey !== event.metaKey) && !event.altKey && ["p", "s"].includes(shortcutKey(event))) event.preventDefault();
 }, true);
 installShortcuts(window, command => !app && !modalOpen() && !command.id.startsWith("document.save"));
 // In the workspace Ctrl+P is the paginated print as well, never the webview's own print.
@@ -1658,9 +1670,6 @@ async function printOrExport(): Promise<void> {
 }
 registerCommand({ id: "export.pdf", title: "Print…", keys: ["Mod+P"],
   enabled: () => !changingMode && !nativeSaveBusy && !!(app ? app.store.active : docs.reader.active), run: printOrExport });
-
-/** The shell runs in a browser tab: words and commands about Windows do not belong there. */
-const inBrowser = native.recovery?.browser === true;
 for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", inBrowser ? "Follow the system theme" : "Follow Windows theme"]] as const) {
   registerCommand({ id: `view.theme.${choice}`, title, run: () => setTheme(choice) });
 }
@@ -1776,12 +1785,31 @@ document.addEventListener("click", event => {
 
 /** The one path for web links, from Markdown documents and from PDFs. */
 function openWebLink(href: string): void {
+  let url: URL | null = null;
+  try { url = new URL(href); } catch { /* No web address: the message says what it is. */ }
+  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) { report(closedLink(href.trim(), url)); return; }
   try {
-    const url = new URL(href);
-    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) throw new Error("Only web links can open. Local resource links are disabled.");
     if (native.available) void native.external(url.href).catch(error => report(errorText(error)));
     else window.open(url.href, "_blank", "noopener,noreferrer");
   } catch (error) { report(errorText(error)); }
+}
+
+/** Why a link did not open, and what the reader can do instead. */
+function closedLink(href: string, url: URL | null): string {
+  if (/^[\\/]/.test(href)) {
+    return "This link starts with a slash, so it points to the top of a website or drive, and MDviewer cannot tell which. Use Open files… to open the file yourself.";
+  }
+  if (url?.protocol === "mailto:") {
+    return `This is an email link, and MDviewer does not open those. Write to ${url.pathname || "the address"} from your mail app.`;
+  }
+  if (url && /^(?:file|[a-z]):$/.test(url.protocol)) {
+    return "This link points to a file by its full address, and MDviewer opens only web links and links relative to the document. Use Open files… to open the file yourself.";
+  }
+  if (url?.username || url?.password) {
+    return "This web link has a user name or password in it, so MDviewer did not open it. Copy the address without them into your browser.";
+  }
+  return url ? `MDviewer opens only web links (http and https), and this is a “${url.protocol}” link. It was not opened.`
+    : "The web address in this link is not valid, so it was not opened. Check it in the document's source.";
 }
 
 /** A reference with no scheme and no root: resolved natively against the document's folder. */
