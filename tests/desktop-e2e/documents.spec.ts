@@ -131,3 +131,20 @@ test("says what is missing when no folder is pinned", async ({ page }) => {
   await expect(panel(page)).toContainText("Add a folder that holds your projects");
   await expect(panel(page).getByRole("button", { name: "Add a folder…" })).toBeVisible();
 });
+
+test("a long title and its matching line wrap to their clamps instead of being cut on one line", async ({ page }) => {
+  const long = "A very long report title that keeps going and going to see how the panel wraps or cuts it";
+  const words = "the report stays small and fast and the report keeps its memory low while the indexer reads every folder";
+  await open(page, { on: true, hits: [hit("long", long, 1, { report: true, mark: "new" })], lines: { long: [[`${words} `, false], ["report", true], [` ${words}`, false]] } });
+  await page.setViewportSize({ width: 640, height: 900 });
+  await page.keyboard.press("Control+Shift+F");
+  const measure = (selector: string) => panel(page).locator(selector).first().evaluate(el => ({
+    lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), cut: el.scrollWidth > el.clientWidth + 1,
+  }));
+  await expect(titles(page)).toHaveText([long]);
+  // Buttons in the reader are nowrap; one cut line hid the rest of the title with no ellipsis.
+  expect(await measure(".shell-docs-title")).toEqual({ lines: 2, cut: false });
+  await box(page).fill("report");
+  await expect(panel(page).locator(".shell-docs-line")).toBeVisible();
+  expect(await measure(".shell-docs-line")).toEqual({ lines: 3, cut: false });
+});
