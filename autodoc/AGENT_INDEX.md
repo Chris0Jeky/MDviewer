@@ -124,6 +124,8 @@ recordSourceHeights(content: ParentNode, area: PageArea): void; // in-context, b
 shrinkToFit(content: ParentNode, area: PageArea): void;          // Tier 3
 markOverTallSplittable(content: ParentNode, area: PageArea): void; // Tier 4 -> data-mdv-splittable
 
+// src/paginate/crossingRow.ts (onOverflow, for a table the browser left in one piece: Firefox)
+overflowFromCrossingRow(overflow: Range | undefined, rendered: Element): Range | undefined;
 // src/paginate/repeatHeader.ts (renderNode on a page's first node, then onOverflow)
 repeatTableHeaders(rendered: Node, source: Node): HTMLElement[]; // copies of <thead>, data-mdv-repeated-header
 dropCrowdingHeaders(headers, overflow, rendered, bounds, layout): Range | null | undefined; // null: no overflow left
