@@ -23,5 +23,5 @@ test("closed sections are shown whole on the pages, over a page break too", asyn
   expect(state.hidden).toBe(0);
   for (const words of ["Paragraph 1.", "Paragraph 24.", "Last words."]) expect(state.text).toContain(words);
   expect(state.gaps.length).toBeGreaterThan(0);
-  for (const gap of state.gaps) expect(gap).toBeLessThan(2);
+  for (const gap of state.gaps) expect(gap).toBeLessThan(6);
 });

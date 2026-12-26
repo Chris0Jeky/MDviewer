@@ -50,8 +50,15 @@ raw audit results may still contain that invalid development-only residue.
 Step 0 calls `readFrontMatter(text)` (`src/render/frontmatter.ts`) in both pipelines. A
 leading `---` line closed by `---` or `...`, whose first content line looks like YAML, is
 replaced by the same number of empty lines so source maps keep original line numbers; any
-other document is returned unchanged, so its paginated output is identical. The paginated
-pipeline prints no front matter. The Windows reader prepends a collapsible Properties card
+other document is returned unchanged, so its paginated output is identical. "Looks like YAML"
+is a first plain `key:` in a block that opens on line 1, whatever follows it. A first key with a
+space (`date created`, up to four words) or a sign (`$schema`, `a/b`, an emoji), and a block below empty lines, count only
+when every line is a field, a list item or indented, with no empty line; and with a space or below
+empty lines it takes two fields. So `---`, `Part one: the start`, `---` stays a rule and a heading,
+while `---`, `Note: see below`, `---` on line 1 is front matter, as it is to GitHub. TOML between
+`+++` lines (Hugo) goes the same way when it starts with `key =` or `[table]`; the card shows it as
+written. `front_matter` in `search.rs` has the same rules (`tests/fixtures/document-titles.json`).
+The paginated pipeline prints no front matter. The Windows reader prepends a collapsible Properties card
 (`src/desktop/reader/frontmatter.ts`, text nodes only) that lists the fields read by a
 tolerant line reader (flat keys, one nested level, lists, quoted strings, block scalars) or
 the raw YAML in monospace. Its lint, open by default when present: an unquoted value

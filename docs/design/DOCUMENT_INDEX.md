@@ -80,7 +80,7 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    and never closed hides the headings after it. A title keeps what the reader draws in another way:
    the Markdown of badges and links, `{#id}` and entities such as `&amp;`. The reader shows front matter
    it cannot take apart, such as a `title:` over several lines, as text; the list still takes the title
-   from it. `tests/fixtures/document-titles.json` holds the texts on which both sides must agree. A
+   from it. Hugo's TOML front matter is skipped, its title too. `tests/fixtures/document-titles.json` holds the texts on which both sides must agree. A
    snippet leaves the title's own lines out and marks words as the index has them: without case,
    accents or common endings.
 7. **Derived and disposable.** When the indexer opens the file, it is deleted and rebuilt if SQLite
