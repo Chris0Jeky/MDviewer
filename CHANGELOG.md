@@ -18,7 +18,7 @@ On the website now; in the Windows app with the next release.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
 - Headings such as "Links", "Title" or "Method" are back in the outline and the contents, and links to them
   work. A tag you mention but never close (`<title>`, `<script>`, `<!--`) is shown as text instead of hiding
-  the rest of the document, and HTML comments no longer raise the notice about blocked HTML [#PRNUM].
+  the rest of the document, and HTML comments no longer raise the notice about blocked HTML [#523].
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
