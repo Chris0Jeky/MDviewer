@@ -57,7 +57,7 @@ import { DocStore, hasProtectableWork } from "./state";
 import type { Doc, RenderReason, RenderScheduler } from "./state";
 import { createRenderScheduler } from "./state";
 import type { DocumentPosition } from "./positions";
-import { loadSettings, migrateSettings, saveSettings } from "./settings";
+import { loadSettings, migrateSettings, saveChangedSettings } from "./settings";
 import type { Settings } from "./settings";
 import { syncThemeColor } from "./themeColor";
 import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
@@ -395,7 +395,7 @@ export class App {
     const next = migrateSettings({ ...prev, ...patch });
     if (next.viewMode !== prev.viewMode) this.captureDocumentPosition();
     this.settings = next;
-    saveSettings(next);
+    saveChangedSettings(next, Object.keys(patch));
     for (const listener of this.settingsListeners) listener(next);
 
     // Always reflect theme attributes immediately (cheap, no reflow).
