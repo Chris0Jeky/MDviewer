@@ -113,6 +113,36 @@ goes on without a pause. In bursts of 20 keys 80 ms apart with 1.5 s between the
 redraws) and 1 MB is redrawn 2 times instead of 7. A redraw itself costs the same: about 0.4 s at 300 kB and 1.6 s at
 1 MB, mostly `insertBefore`, Markdown rendering and DOMPurify.
 
+## Page-chip lookup while scrolling (2026-12-26)
+
+On a long PDF preview the chip used to collect every descendant sheet and measure sheets in
+order up to the reader's position, every scroll frame. The preview is a single vertical
+stack. Look up the first painted sheet whose bottom is more than 8 px below the viewport
+top using its ordered children. Read geometry at the current zoom; do not keep rectangles
+or old sheet references between calls. The first page still needs one sheet measurement.
+
+Local Chromium 151.0.7922.34, Vite dev server, Paged.js 0.4.3, 200 generated Markdown
+sections paginated into 31 real sheets. Numbers are **sheet rectangle reads per chip
+update**, not elapsed time, frame rate, number of browser layouts, or pagination speed.
+
+| Visible page | Main `37ad1fe`, 100% | Candidate, 100% | Candidate, 50% |
+| --- | ---: | ---: | ---: |
+| 1 | 1 | 1 | 1 |
+| 4 / 5 (opposite sides of the 8 px boundary) | 4 / 5 | 7 / 7 | 7 / 7 |
+| 18 | 18 | 7 | 7 |
+| 31 | 31 | 6 | 6 |
+
+The tradeoff is a few more reads on some early pages; deep reads are bounded by
+`ceil(log2(sheetCount)) + 2`. The test verifies each displayed number against a separate
+linear oracle on the painted page bottoms. It runs on synthetic input via the app's file
+picker and instruments the actual scroll listener. It does not qualify the native package,
+change exported sheets, or claim a wall-clock improvement.
+
+Reproduce after `npm ci` and `npx playwright install chromium`: run
+`npm run test:e2e -- --project=chromium canvas-scroll-cost.spec.ts`. Set
+`MDVIEWER_SCROLL_RECEIPT=1` to print counts. On the base revision, copying just the test
+back reproduces the failing deep-page budget.
+
 ## The budget
 
 - **Up to 250 kB (~170 pages):** seconds-scale on the reference machine
