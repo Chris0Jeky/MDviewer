@@ -88,6 +88,9 @@ pub struct Store {
     pub seen: Vec<Stamped>,
     /// The bound files open when the app last changed its open set (S7), in order.
     pub session: Vec<Stamped>,
+    /// The session's file that was shown last; `None` when it is the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_active: Option<PathBuf>,
     /// "Reopen last session on launch" is on unless this is set.
     pub restore_off: bool,
     /// "Keep recovery copies" (#197) is on unless this is set: on by default, for new
@@ -112,7 +115,7 @@ pub fn seen_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     seen_key(a) == seen_key(b)
 }
 
@@ -291,6 +294,9 @@ impl Store {
             list.retain(|e| unique.insert(e.path.to_string_lossy().to_lowercase()));
             list.truncate(cap);
         }
+        let session = &self.session;
+        self.session_active
+            .take_if(|shown| !session.iter().any(|entry| same(&entry.path, shown)));
         self.version = STORE_VERSION;
         self
     }
@@ -621,6 +627,24 @@ mod tests {
         assert_eq!(load(&file), (store.clone().sanitize(), true));
         store.clear();
         assert_eq!(store, Store::default());
+    }
+
+    #[test]
+    fn the_document_shown_last_is_kept_with_its_session_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("library.json");
+        let (a, b) = (abs(&dir, "a.md"), abs(&dir, "b.md"));
+        let mut store = Store::default();
+        store.record_session(&[a.clone(), b.clone()], 5);
+        store.session_active = Some(b.clone());
+        save(&file, &store).unwrap();
+        assert_eq!(load(&file).0.session_active, Some(b.clone()));
+        // A file that is not in the session (a damaged or edited store) names nothing.
+        store.session_active = Some(abs(&dir, "other.md"));
+        assert_eq!(store.clone().sanitize().session_active, None);
+        store.session_active = Some(b);
+        store.clear();
+        assert_eq!(store, Store::default(), "Clear forgets this path too");
     }
 
     /// A path `serde_json` cannot write: an unpaired UTF-16 surrogate (Windows) or invalid UTF-8.

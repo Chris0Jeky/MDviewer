@@ -363,17 +363,21 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Remember which bound files are open (tokens -> paths natively), coalesced.
+// Remember which bound files are open and which is shown (tokens -> paths natively), coalesced.
 let sessionReady = false;
 let sessionTimer: ReturnType<typeof setTimeout> | undefined;
 let lastSession = "";
 // Records run one after another, so a flush at close can never be overtaken by an older list (#250).
 let recording: Promise<void> = Promise.resolve();
-function sendSession(tokens: string[]): Promise<void> {
-  const key = tokens.join(",");
+function sendSession(): Promise<void> {
+  const tokens = docs.boundTokens();
+  // The host shows the first one unless it is told another.
+  const active = docs.saveTarget()?.binding?.token;
+  const shown = active && active !== tokens[0] ? [active] as const : [] as const;
+  const key = [tokens, shown].join(";");
   const sent = recording.then(async () => {
     if (key === lastSession) return;
-    await native.session.record(tokens);
+    await native.session.record(tokens, ...shown);
     lastSession = key;
   });
   return recording = sent.catch(() => undefined);
@@ -385,7 +389,7 @@ function recordSession(): void {
   clearTimeout(sessionTimer);
   sessionTimer = setTimeout(() => {
     if (changingMode) return; // finishMode syncs and schedules again.
-    void sendSession(docs.boundTokens());
+    void sendSession();
   }, 500);
 }
 
@@ -399,7 +403,7 @@ async function flushSession(): Promise<void> {
   if (!native.available) return;
   clearTimeout(sessionTimer);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([sendSession(docs.boundTokens()), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
+  await Promise.race([sendSession(), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
   clearTimeout(timer);
 }
 
@@ -766,7 +770,7 @@ function commitBatch(batch: OpenBatch, request: number, retainedErrors: readonly
   const errors = [...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)];
   const previousActiveId = docs.reader.activeId;
   const keepPdf = pdfShown() && request !== generation;
-  errors.push(...docs.addBatch(batch.documents, request === generation));
+  errors.push(...docs.addBatch(batch.documents, request === generation, batch.active));
   if (keepPdf) docs.reader.activeId = null;
   syncDocuments(); // The workspace's addBatch emits before the imported clean baselines are recorded.
   if (errors.length) report(errors.join(" "));

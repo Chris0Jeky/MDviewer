@@ -88,8 +88,8 @@ an `@path` import resolves against the folder of the document you are reading. A
 (`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward.
 Images stored next to a document show in the reader. Web links open in your browser as before.
 
-MDviewer reopens the files you had open (from disk) when you start it again. It remembers
-only their paths. Turn this off with the command **Reopen last session on launch**.
+MDviewer reopens the files you had open (from disk) when you start it again, and shows the one you
+looked at last. It remembers only their paths. Turn this off with the command **Reopen last session on launch**.
 
 **Recovery copies of unsaved edits** are on by default. MDviewer will save copies of your unsaved
 edits to this Windows account so you can get them back after a crash. Anyone or anything that can

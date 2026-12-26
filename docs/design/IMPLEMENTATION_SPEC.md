@@ -598,7 +598,9 @@ export use the new folder's images. Proof: `tests/desktop-e2e/workspace-images.s
 Session restore (S7): after the first launch drain, `native.session.restore()` reopens the last
 session's bound files (focus stays with launch files; unreopenable files are summarised in one
 notice). `recordSession()` sends the open bound tokens, coalesced (500 ms, deduplicated) and never
-during a mode transition. Command `session.toggleRestore`. Sessions keep paths only.
+during a mode transition. When the shown document is not the first of them it goes along as `active`; the restored
+batch names it again (`OpenBatch.active`), and it is shown where no launch file or newer action has the view. Command
+`session.toggleRestore`. Sessions keep paths only.
 
 Crash recovery (#197, R3; `docs/design/RECOVERY.md`): `src/desktop/recovery/writer.ts`
 `RecoveryWriter` drives the R2 policy (`policy.ts`) against `docs.list()`, reconciled from

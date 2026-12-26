@@ -606,18 +606,20 @@ pub(crate) async fn session_record(
     app: AppHandle,
     state: State<'_, DesktopState>,
     tokens: Vec<String>,
+    active: Option<String>,
 ) -> Result<(), String> {
     let epoch = state.epoch();
-    let paths: Vec<PathBuf> = {
+    let (paths, shown) = {
         let registry = state
             .registry
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        tokens
-            .iter()
-            .filter_map(|token| Token::parse(token))
-            .filter_map(|token| registry.get(&token).map(|binding| binding.path.clone()))
-            .collect()
+        let path = |token: &String| {
+            let token = Token::parse(token)?;
+            registry.get(&token).map(|binding| binding.path.clone())
+        };
+        let paths: Vec<PathBuf> = tokens.iter().filter_map(path).collect();
+        (paths, active.as_ref().and_then(path))
     };
     if state.epoch() != epoch {
         return Ok(());
@@ -633,6 +635,7 @@ pub(crate) async fn session_record(
                 return;
             }
             library.store.record_session(&paths, at);
+            library.store.session_active = shown;
             let _ = library.persist();
         });
     })
@@ -665,13 +668,13 @@ pub(crate) async fn session_restore(
             crate::file_policy::MAX_BATCH_FILES.saturating_sub(registry.len()),
         )
     };
-    let restore = {
+    let (restore, shown) = {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             with_library(&app, |library| {
                 let mut restore = library.store.session_to_restore(&open);
                 restore.truncate(free);
-                restore
+                (restore, library.store.session_active.clone())
             })
         })
         .await
@@ -694,12 +697,7 @@ pub(crate) async fn session_restore(
             library.store.settle_restore(&attempted, &reopened, is_gone);
         }
     });
-    Ok(OpenBatch::for_page(
-        batch,
-        &state,
-        epoch,
-        Some(&mut reservation),
-    ))
+    Ok(OpenBatch::for_page(batch, &state, epoch, Some(&mut reservation)).showing(shown.as_deref()))
 }
 
 #[derive(Serialize)]
@@ -718,6 +716,7 @@ pub(crate) fn session_setting(app: AppHandle, restore: Option<bool>) -> SessionS
             library.store.restore_off = !restore;
             if !restore {
                 library.store.session.clear();
+                library.store.session_active = None;
                 library.store.unrestored.clear();
             }
             persisted = library.persist();
