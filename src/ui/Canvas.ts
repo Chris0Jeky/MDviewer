@@ -21,7 +21,7 @@
  *    (`.canvas-controls`) pinned to the bottom of the canvas viewport.
  */
 
-import { CLASSES, IDS, PAGEDJS, PREVIEW_ZOOM_VAR, el } from "../app/dom";
+import { ATTRS, CLASSES, IDS, PAGEDJS, PREVIEW_ZOOM_VAR, el } from "../app/dom";
 import type { Settings } from "../app/settings";
 
 /** A restorable reading position: a 1-based page plus a fraction into it. */
@@ -107,6 +107,13 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
     id: IDS.pagedOutput,
     class: "paged-output",
     attrs: { role: "document", "aria-label": "Paginated document" },
+  });
+
+  host.addEventListener("click", (event) => {
+    const at = event.target as Element;
+    if (at.closest("a")) return;
+    // Print takes the pages as they stand: a section closed here would be missing on paper.
+    if (at.closest("summary")?.parentElement?.hasAttribute(ATTRS.unfolded)) event.preventDefault();
   });
 
   // ---- Page chip: "Page n / N" ----

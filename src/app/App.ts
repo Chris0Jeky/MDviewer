@@ -698,7 +698,10 @@ export class App {
       const { html, warnings } = renderMarkdownTokens(md, tokens, env);
 
       // 3 — pagination source (inject TOC nav; end-of-doc footnotes → inline float spans)
-      const source = buildPaginationSource(html, settings);
+      // A view's own folds stay shut on paper: tool calls, and the secrets a config view masks
+      // (READABLE_DATA.md). HTML files and notebooks hold only sections their author wrote.
+      const keepFolds = !!view.data && view.data.kind !== "html" && view.data.kind !== "notebook";
+      const source = buildPaginationSource(html, settings, keepFolds);
 
       // 4 — async Mermaid → fixed-size SVG figures
       // SVG is shared by preview and print, so keep it light/theme-independent.

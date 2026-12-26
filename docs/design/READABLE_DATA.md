@@ -124,7 +124,7 @@ The same generic layout applies inside YAML multi-document and conversation view
 
 - **Reader.** Every table sits in a `.reader-table` box (`wrapTables` in `src/desktop/render.ts`, carrying the table's source range like a code block's wrapper). A table of six or more columns keeps each cell on a natural line (capped at 22em) and scrolls sideways inside that box; the card and the page never scroll sideways. Fewer columns reflow to the card. Headers are never broken inside a word.
 - **PDF.** A table always reflows to the page width and is never zoomed or clipped. Seven or more columns also get a smaller type size (`print.css`: 7, 10 and 14 columns). Past about 16 columns of long values the columns still break words; that is the cost of the no-clip guarantee in portrait.
-- **Collapsed content.** A closed `<details>` (tool calls, metadata) stays closed in the PDF, so its content is not printed; the pagination audit ignores blocks inside it.
+- **Collapsed content.** What a view folds itself (tool calls, metadata, a masked config value) stays closed in the PDF, so its content is not printed; the pagination audit ignores blocks inside it. A section the author wrote, in an HTML file or a notebook, is printed open, as in Markdown.
 
 ## Fidelity
 

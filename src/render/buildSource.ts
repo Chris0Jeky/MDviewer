@@ -75,8 +75,9 @@ export function stampAtomicBlocks(root: ParentNode): number {
 /**
  * Parse `html` into a `.doc` root inside a DocumentFragment and apply the TOC + footnote
  * transforms. The returned fragment is the pristine, layout-free source Paged.js paginates.
+ * `keepFolds` leaves closed `<details>` closed, for a view that folds things on purpose.
  */
-export function buildPaginationSource(html: string, settings: Settings): DocumentFragment {
+export function buildPaginationSource(html: string, settings: Settings, keepFolds = false): DocumentFragment {
   const fragment = document.createDocumentFragment();
   const doc = document.createElement("div");
   doc.className = CLASSES.doc;
@@ -92,6 +93,7 @@ export function buildPaginationSource(html: string, settings: Settings): Documen
 
   doc.innerHTML = html;
   fragment.appendChild(doc);
+  if (!keepFolds) unfold(doc);
 
   // Order matters: point section links at their headings, synthesize/normalise the TOC against the freshly-parsed heading ids
   // first, then relocate footnotes (which removes the end-of-doc section).
@@ -102,6 +104,15 @@ export function buildPaginationSource(html: string, settings: Settings): Documen
   applyDirection(doc);
 
   return fragment;
+}
+
+/** Nobody can open a closed section on paper, so the pages show every one of them open. */
+function unfold(root: ParentNode): void {
+  for (const section of root.querySelectorAll("details")) {
+    section.open = true;
+    section.removeAttribute("name"); // of a group with one name, a browser keeps only one open
+    section.setAttribute(ATTRS.unfolded, "");
+  }
 }
 
 interface Note {
