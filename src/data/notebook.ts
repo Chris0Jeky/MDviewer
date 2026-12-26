@@ -14,9 +14,10 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * become one fenced block in the notebook's language when it is one of the bundled languages,
  * labelled with the execution count; raw cells are fenced literally. Outputs are data and are
  * never executed or rendered as HTML: stream/result text, tracebacks (with terminal escape
- * sequences removed) and non-raster representations are fenced literally, raster image outputs
- * are embedded only when they are a valid base64 PNG, JPEG, GIF or WebP under a size cap, and
- * anything else is counted as not shown. Every label derived from the file is escaped with
+ * sequences removed) and non-raster representations are fenced literally, Markdown outputs go the
+ * way of Markdown cells, raster image outputs are embedded only when they are a valid base64 PNG,
+ * JPEG, GIF or WebP under a size cap, and anything else is counted as not shown. When the text is
+ * only an object's name (`<IPython.core.display.HTML object>`), the words of its HTML stand in. Every label derived from the file is escaped with
  * `cellText`, and `fence` keeps hostile content from closing a block early.
  *
  * The display budget (`maxLines`, default 20,000 content lines; `maxRecords`, default 500
@@ -33,6 +34,7 @@ const MAX_LABEL = 120;
 type Output =
   | { kind: "text"; label: string; text: string; language: string; path: string }
   | { kind: "image"; label: string; alt: string; mime: string; base64: string; path: string }
+  | { kind: "markdown"; label: string; lines: string[]; path: string }
   | { kind: "note"; text: string; path: string };
 
 type Cell =
@@ -265,10 +267,12 @@ const V3_DATA_KEYS: Readonly<Record<string, readonly string[]>> = {
   "text/html": ["html"],
   "application/json": ["json"],
   "text/markdown": ["markdown"],
+  "text/latex": ["latex"],
   "image/png": ["png"],
   "image/jpeg": ["jpeg"],
   "image/gif": ["gif"],
   "image/webp": ["webp"],
+  "image/svg+xml": ["svg"],
 };
 const V3_KEYS = ["text", "html", "png", "jpeg", "gif", "webp", "svg", "latex", "json", "markdown", "javascript"] as const;
 
@@ -280,6 +284,31 @@ function outputMember(node: JsonValue, data: JsonValue | undefined, mime: string
     if (value !== undefined) return value;
   }
   return undefined;
+}
+
+/** What Python prints for an object that has no text of its own: its class, or a figure's size. */
+const PLACEHOLDER = /^<(?:[\w.]+ (?:object|(?:object )?at 0x[\da-f]+)|Figure size [^<>]*)>$/i;
+const BLOCKS = "address, article, blockquote, caption, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, summary, table, tr, ul";
+
+/**
+ * The words of an HTML output, a line per block or table row. It is read into an inert document, as
+ * html.ts does, so nothing in it runs or loads, and only text comes out.
+ */
+function htmlText(html: string): string {
+  const { body } = new DOMParser().parseFromString(html, "text/html");
+  for (const node of body.querySelectorAll("script, style, template, noscript, iframe")) node.remove();
+  for (const row of body.querySelectorAll("tr")) {
+    if (!body.contains(row)) continue; // in a table inside a cell that is text by now
+    row.textContent = Array.from(row.cells, cell => cell.textContent.replace(/\s+/g, " ").trim()).join(" | ");
+  }
+  const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const node = texts.currentNode as Text;
+    if (!node.parentElement!.closest("pre")) node.data = node.data.replace(/\s+/g, " ");
+  }
+  for (const node of body.querySelectorAll("br")) node.replaceWith("\n");
+  for (const node of body.querySelectorAll(BLOCKS)) { node.before("\n"); node.after("\n"); }
+  return body.textContent.split("\n").filter(line => line.trim()).map(line => line.replace(/^ (?! )/, "").trimEnd()).join("\n");
 }
 
 /** One `execute_result`/`display_data` output, or null when it has nothing shown. */
@@ -301,19 +330,29 @@ function outputFromData(
     counters.omittedImages += 1;
     omittedImages.push({ mime, omitted: payload.omitted });
   }
-  const textOutput = (text: string, language: string): Output =>
-    ({ kind: "text", label, text: stripTerminalEscapes(normalizeNewlines(text)), language, path });
+  const textOutput = (text: string, language: string, name = label): Output =>
+    ({ kind: "text", label: name, text: stripTerminalEscapes(normalizeNewlines(text)), language, path });
+  const markdown = stringValue(outputMember(node, data, "text/markdown"));
+  if (markdown?.trim()) {
+    return { kind: "markdown", label, lines: trimBlankEdges(normalizeNewlines(markdown).split("\n")), path };
+  }
   const textPlain = stringValue(outputMember(node, data, "text/plain"));
-  if (textPlain !== undefined) return textOutput(textPlain, "");
+  const placeholder = textPlain !== undefined && PLACEHOLDER.test(textPlain.trim());
+  if (textPlain !== undefined && !placeholder) return textOutput(textPlain, "");
   const html = stringValue(outputMember(node, data, "text/html"));
-  if (html !== undefined) return textOutput(html, "html");
+  if (html !== undefined && !placeholder) return textOutput(html, "html");
+  const words = html === undefined ? "" : htmlText(html);
+  if (words) return textOutput(words, "", `${label} · text of its HTML`);
+  const latex = placeholder ? stringValue(outputMember(node, data, "text/latex")) : undefined;
+  if (latex?.trim()) {
+    const math = /^\$\$?([^$]+)\$\$?$/.exec(latex.trim())?.[1];
+    return math ? textOutput(math.trim(), "math") : textOutput(latex, "latex");
+  }
   const jsonValue = outputMember(node, data, "application/json");
   if (jsonValue !== undefined) {
     const json = jsonValue.kind === "string" ? jsonValue.value : jsonOutput(jsonValue);
     return textOutput(json, "json");
   }
-  const markdown = stringValue(outputMember(node, data, "text/markdown"));
-  if (markdown !== undefined) return textOutput(markdown, "markdown");
   if (omittedImages.length === 1) {
     const image = omittedImages[0]!;
     return { kind: "note", text: `*[Image output (${image.mime}) not shown: ${image.omitted}.]*`, path };
@@ -322,6 +361,16 @@ function outputFromData(
     const details = omittedImages.map(image => `${image.mime}: ${image.omitted}`).join(", ");
     return { kind: "note", text: `*[Image outputs not shown (${details}).]*`, path };
   }
+  // An SVG image is a document with styles and links of its own, which the sanitizer lets no image be.
+  if (placeholder && outputMember(node, data, "image/svg+xml") !== undefined) {
+    counters.omittedImages += 1;
+    return { kind: "note", text: "*[Image output not shown: it is only stored as SVG, which cannot be shown here.]*", path };
+  }
+  if (html !== undefined) {
+    counters.omittedOutputs += 1;
+    return { kind: "note", text: "*[HTML output not shown: it holds no text.]*", path };
+  }
+  if (textPlain !== undefined) return textOutput(textPlain, "");
   counters.omittedOutputs += 1;
   const names = data?.kind === "object"
     ? data.entries.map(entry => entry.key)
@@ -342,7 +391,7 @@ function cellLineCount(cell: Cell): number {
   if (cell.kind === "raw") return textLines(cell.source).length;
   let total = textLines(cell.source).length;
   for (const output of cell.outputs) {
-    total += output.kind === "text" ? textLines(output.text).length : 1;
+    total += output.kind === "text" ? textLines(output.text).length : output.kind === "markdown" ? output.lines.length : 1;
   }
   return total;
 }
@@ -1087,7 +1136,15 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
   let linesShown = 0;
   let cutByCells = false;
   let cutByLines = false;
-  let markdownCells = 0;
+  let markdownBlocks = 0;
+  const markdownBlock = (shown: readonly string[], path: string): void => {
+    const namespaced = namespaceCellReferences(shown, `${markdownBlocks}-`);
+    const closers = cellClosers(namespaced);
+    // A cell's unclosed block (or one cut by maxLines) must end here so it cannot swallow
+    // later cells, labels or the truncation notice.
+    lens.line([namespaced.join("\n"), ...closers].join("\n"), path);
+    markdownBlocks += 1;
+  };
 
   for (const cell of cells) {
     if (cellsShown >= maxCells) { cutByCells = true; break; }
@@ -1105,13 +1162,7 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
 
     if (cell.kind === "markdown") {
       if (take > 0) {
-        const shown = cell.lines.slice(0, take);
-        const namespaced = namespaceCellReferences(shown, `${markdownCells}-`);
-        const closers = cellClosers(namespaced);
-        // A cell's unclosed block (or one cut by maxLines) must end here so it cannot swallow
-        // later cells, labels or the truncation notice.
-        lens.line([namespaced.join("\n"), ...closers].join("\n"), cell.path);
-        markdownCells += 1;
+        markdownBlock(cell.lines.slice(0, take), cell.path);
       }
       if (cell.lines.length) lens.line();
     } else if (cell.kind === "raw") {
@@ -1135,6 +1186,14 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
           } else if (output.kind === "note") {
             lens.line(output.text, output.path); lens.line();
             left -= 1;
+          } else if (output.kind === "markdown") {
+            const outTake = Math.min(output.lines.length, left);
+            lens.line(output.label, output.path); lens.line();
+            markdownBlock(output.lines.slice(0, outTake), output.path); lens.line();
+            // As between cells: an indented output or a list must not run on into what follows.
+            lens.line(CELL_BOUNDARY); lens.line();
+            left -= outTake;
+            if (outTake < output.lines.length) break;
           } else {
             const outLines = textLines(output.text);
             const outTake = Math.min(outLines.length, left);

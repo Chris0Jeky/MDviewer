@@ -747,3 +747,85 @@ describe("Jupyter notebook readable view (D7)", () => {
     }
   }, 60_000);
 });
+
+describe("rich notebook outputs", () => {
+  const notebook = (cells: object[]) => JSON.stringify({ nbformat: 4, metadata: { language_info: { name: "python" } }, cells });
+  const outputs = (...list: object[]) => ({ cell_type: "code", execution_count: 1, source: "x", outputs: list });
+  const display = (data: object) => ({ output_type: "display_data", data });
+  const show = (cells: object[], options = {}) => {
+    const view = toReadable(notebook(cells), "notebook", { fileName: "rich.ipynb", ...options });
+    const { html, warnings } = renderMarkdown(md, view.markdown);
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    return { view, root, warnings, pre: [...root.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, "")) };
+  };
+
+  it("renders a Markdown output like a Markdown cell, not the name of its object", () => {
+    const { root, pre, warnings } = show([
+      outputs(
+        display({ "text/plain": "<IPython.core.display.Markdown object>", "text/markdown": ["## Result **42**\n", "\n", "See [r].\n\n[r]: https://one.example\n\n- open\n\n```js\nleft open"] }),
+        { output_type: "stream", name: "stdout", text: "after\n" },
+      ),
+      { cell_type: "markdown", source: "[r] again\n\n[r]: https://two.example" },
+    ]);
+    expect(root.querySelector("h2")?.textContent).toBe("Result 42");
+    expect([...root.querySelectorAll('a[href^="https:"]')].map(node => node.getAttribute("href"))).toEqual(["https://one.example", "https://two.example"]);
+    expect(pre).toEqual(["x", "left open", "after"]);
+    expect(textOf(root)).not.toContain("IPython");
+    expect(warnings).toEqual([]);
+  });
+
+  it("gives Markdown and HTML outputs no more than the sanitizer gives a Markdown cell", () => {
+    const evil = '<img src="https://evil.test/a.png" onerror="alert(1)"><script>alert(2)</script><iframe src="https://evil.test"></iframe><a href="javascript:alert(3)">go</a><p>words</p>';
+    const { root } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.Markdown object>", "text/markdown": evil }),
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": evil }),
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": "&lt;/pre&gt;&lt;img src=x onerror=alert(4)&gt;<p>```</p>\n# no heading" }),
+    )]);
+    expect(root.querySelectorAll("script, iframe, [onerror], [src], h1 + h1")).toHaveLength(0);
+    expect(root.innerHTML).not.toContain("evil.test");
+    expect(root.innerHTML).not.toContain("javascript:");
+    expect([...root.querySelectorAll("h1")].map(node => node.textContent)).toEqual(["rich.ipynb"]);
+    expect(textOf(root)).toContain("</pre><img src=x onerror=alert(4)>");
+  });
+
+  it("shows the words of an HTML output whose text is only the name of an object", () => {
+    const table = "<style>.a{}</style><table>\n<thead><tr><th>&nbsp;</th><th>price</th></tr></thead>\n<tbody><tr><th>0</th><td>\n 1.50 </td></tr></tbody></table>";
+    const { root, pre } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": "<b>hello</b>\nworld<br>next<pre>a\n  b</pre>" }),
+      display({ "text/plain": "<pandas.io.formats.style.Styler at 0x7f1c2ab4>", "text/html": table }),
+      display({ "text/plain": "<IPython.lib.display.YouTubeVideo at 0x7f1c2ab4>", "text/html": '<iframe src="https://video.test/1"></iframe>' }),
+      display({ "text/plain": "   price\n0  1.50", "text/html": table }),
+    )]);
+    expect(pre).toEqual(["x", "hello world\nnext\na\n  b", "| price\n0 | 1.50", "   price\n0  1.50"]);
+    expect(textOf(root)).toContain("HTML output not shown: it holds no text.");
+    expect(textOf(root)).toContain("Display output · text of its HTML");
+    expect(textOf(root)).not.toMatch(/Styler|YouTube|IPython/);
+  });
+
+  it("shows equations, says why a plot is missing, and keeps an object's name when there is no more", () => {
+    const { root, view, pre } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.Math object>", "text/latex": "$\\displaystyle x^2$" }),
+      display({ "text/plain": "<IPython.core.display.Latex object>", "text/latex": "Area: $x$ and $y$" }),
+      display({ "text/plain": "<Figure size 640x480 with 1 Axes>", "image/svg+xml": "<svg onload='alert(1)'></svg>" }),
+      display({ "text/plain": "<Figure size 640x480 with 1 Axes>", "image/png": "AAAA" }),
+      display({ "text/plain": "<__main__.Thing object at 0x7f1c2ab4>" }),
+      display({ "text/plain": "a <b> c", "image/svg+xml": "<svg/>" }),
+    )]);
+    expect(root.querySelectorAll(".katex-display")).toHaveLength(1);
+    expect(textOf(root)).toContain("Image output not shown: it is only stored as SVG");
+    expect(textOf(root)).toContain("Image output (image/png) not shown: invalid image data.");
+    expect(textOf(root)).not.toContain("Figure size");
+    expect(view.markdown).toContain("2 images not shown");
+    expect(pre).toEqual(["x", "Area: $x$ and $y$", "<__main__.Thing object at 0x7f1c2ab4>", "a <b> c"]);
+    expect(root.querySelector("svg[onload]")).toBeNull();
+  });
+
+  it("counts Markdown outputs in the line budget and closes what the cut left open", () => {
+    const { view, root } = show([outputs(display({ "text/markdown": "<details>\n<summary>S</summary>\none\ntwo\n</details>" }))], { maxLines: 4 });
+    expect(view.truncated).toBe(true);
+    expect(root.querySelector("details")?.textContent).toContain("one");
+    expect(root.querySelector("details")?.textContent).not.toMatch(/two|Showing/);
+    expect(textOf(root)).toContain("Showing 4 of 6 lines.");
+  });
+});
