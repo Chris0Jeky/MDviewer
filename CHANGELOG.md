@@ -11,16 +11,95 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 On the website now; in the Windows app with the next release.
 
+- Text or a space after an equation on its closing `$$`, as in `$$E=mc^2$$.`, no longer turns the rest of
+  the document into one red error, and text after a closing `$$` line is no longer dropped. A code block
+  marked `math` now shows as an equation, as on GitHub [#521].
+- Subtitles no longer lose the words of a cue that has a blank line or a line of spaces in it, as YouTube's captions
+  do. nginx and Apache `.conf` files open as code instead of a broken table, with secret values still hidden and
+  comments left out; they, YAML, TOML and JSON views say how many comments they leave out [#528].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
+- Text in braces, such as `/users/{id}` or `{1, 2, 3}`, is no longer removed from the page, and
+  `{1,3}` after a code block's language highlights those lines. Two headings with the same `{#id}` no
+  longer stop the document from showing: the later one gets a numbered id [#522].
+- Section links written for GitHub, such as `#1-set-up` or `#-features`, reach numbered, emoji, small and repeated
+  headings. "(c)" and "(r)" stay letters, `www.example.com` is a link, and code blocks marked `zsh`, `golang`,
+  `jsonc`, `console`, `patch` and the like have their colours [#531].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
+- Headings such as "Links", "Title" or "Method" are back in the outline and the contents, and links to them
+  work. A tag you mention but never close (`<title>`, `<script>`, `<!--`) or cut off in the middle is shown as
+  text instead of hiding the rest of the document, and HTML comments no longer raise the notice about blocked
+  HTML [#523].
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
+- Footnotes keep all they say in the PDF. Only the first paragraph used to be printed, and a note cited in a
+  heading or in another note could be missing. Notes with a list, table or code are now listed at the end of
+  the document. Contents entries no longer lose words when a heading holds a link or a footnote [#524].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- In the editor, Tab and Shift+Tab indent and outdent the selected lines instead of replacing them. Bold and
+  Italic keep lists, headings, quotes and tables intact, Numbers counts nested lists level by level, and
+  Replace all says how many it replaced and leaves you where you were [#525].
+- Shortcuts work on Russian, Greek, Arabic and Hebrew keyboards wherever the key types a letter, such as Ctrl+S.
+  Palette commands keep the focus they set, screen readers hear every document switch but not the word count at each
+  key, and links or files that cannot open say why. A browser tab no longer offers Ctrl+N and Ctrl+W [#526].
+- Data files show text such as `<name>`, `{name}`, `&lt;` and `--help` in messages, descriptions and chats exactly as
+  written, instead of dropping or changing it. Comments in scripts inside YAML and JSON are no longer shown as
+  headings [#527].
+- Easier to read: with the Nord code theme, the Markdown source in Light and Sepia is no longer nearly
+  invisible; in the reader's dark theme, links, headings, quotes and tables inside callouts stand out
+  from their pale box; the word count and the hint in an empty source pane are darker [#529].
+- The website's writing page opens UTF-16 files, such as those Windows PowerShell writes with `>`, as text
+  instead of garbage. A file in an older encoding, such as a plain CSV from Excel, is refused with what to
+  do, so saving can no longer keep damaged letters [#530].
+- The Documents panel names a file by the `title:` in its front matter or by an underlined heading, no longer by a
+  comment in front matter, and a search without accents (`cafe` for "café") shows the matching line. It reads
+  every document once more after the update; until then the old names stay [#532].
+- Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
+  PDFs and the source editor. List markers, quote bars and table columns start at the right, and
+  sentences end where they should. Code and math stay left to right [#533].
+- Notebooks show Markdown and HTML outputs and pasted images, not an object's name or nothing, progress bars as they
+  ended, and all cells after an HTML tag that is cut off or never closed. In all documents, screen readers hear what
+  a diagram is, a failed diagram says why, and an image that cannot be loaded leaves its name [#540].
+- Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
+  thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
+- A link to a section of another document (`other.md#set-up`) opens it at that section, and says so when it has none;
+  Back returns to where you were. Parts you unfolded no longer fold up when the file changes or while you type in
+  them. The reader keeps its text size for the next launch [#539].
+- CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
+  do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
+  The file itself stays as it was [#535].
+- Two tabs of the website no longer undo each other's settings. A first visit on a dark system stays dark instead of
+  turning light, scroll bars follow the chosen theme, dark `[/]`, `[!]` and `[?]` task marks stand out, and the
+  embedded reader has readable text in its dark theme and the app's own font and size [#537].
+- A pinned project lists all its Markdown, also what you have seen. Reload from disk shows a picture that changed. A
+  restart shows the document you looked at last (after a PDF or an unsaved note: the first tab). A `.patch` file shows
+  each commit's subject, author and message above its files, and notebooks show images named through a reference [#544].
+- Download PDF is much faster for long documents, because drawing a page no longer copies all the others with it. The
+  file is somewhat smaller too, with exactly the same pixels [#547].
+- Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
+  in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
+  open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
+- In the reader's dark theme, notes, tips and warnings are dark tinted boxes instead of bright ones, and highlighted
+  text and math mistakes suit the dark page. Faint comments in code are easier to read, also in the
+  source pane; on the pages and in the PDF only the faintest ones (Nord, Min, One) changed [#546].
+- In a PDF, links and bookmarks go to the place they name, and Back (`Alt+Left`) returns to where you were. Deleting a
+  page keeps your place in the thumbnails, so `Ctrl+Z` works at once. `Alt+Shift+N/P/D` count PDF tabs, zoom steps go
+  below 50%, and `Ctrl+P` says how to print a PDF [#543].
+- After a link, bookmark or page number in a PDF, a button in the toolbar goes back and names the page, so a
+  phone has a way back too. In a narrow window a bookmark closes the panel that covered its page, and holding Enter on
+  Delete takes one page, not one after another [#549].
+- Long documents keep your place. Back (`Alt+Left`, or a phone's own Back) returns to a link, footnote or outline entry
+  you followed inside a document. Another text size, a narrower window or opening Edit keeps the words you were reading
+  on screen. The outline marks the section you are in, and `Ctrl+K` finds a section by its title. Screen readers say a
+  heading's title without the names of its two buttons, and highlighted, added and removed code lines show on the dark
+  theme [#550].
+- Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
+  A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
+  section's title has its triangle again instead of a stray "1." [#548].
 
 ## [1.0.0] — 2026-12-24
 

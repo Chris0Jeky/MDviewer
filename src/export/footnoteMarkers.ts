@@ -6,16 +6,18 @@
 export function paintFootnoteMarkers(sheet: HTMLElement, sourceSheet: HTMLElement): void {
   const document = sheet.ownerDocument;
   const view = document.defaultView;
-  if (!view) return;
+  const notes = sheet.querySelectorAll<HTMLElement>(".pagedjs_footnote_inner_content .footnote[data-footnote-marker]:not([data-split-from])");
+  // Most pages have no note, and the search below goes through every page.
+  if (!view || !notes.length) return;
   const references = sourceSheet.closest(".pagedjs_pages") ?? sourceSheet;
   const labels = new Map<string, string>();
-  for (const link of references.querySelectorAll<HTMLAnchorElement>("sup.footnote-ref a, a.footnote-ref")) {
+  for (const link of references.querySelectorAll<HTMLAnchorElement>("sup.footnote-ref a, a.footnote-ref, a[id^='fnref']")) {
     const href = link.getAttribute("href") ?? "";
     const label = /^\[(\d+)(?::\d+)?\]$/.exec(link.textContent?.trim() ?? "");
     if (href.startsWith("#") && label && !labels.has(href.slice(1))) labels.set(href.slice(1), label[1]!);
   }
 
-  for (const note of sheet.querySelectorAll<HTMLElement>(".pagedjs_footnote_inner_content .footnote[data-footnote-marker]:not([data-split-from])")) {
+  for (const note of notes) {
     const marker = view.getComputedStyle(note, "::marker");
     // Only normalize Paged.js's default decimal marker. Explicitly hidden or
     // custom authored marker content must not be replaced with an invented one.

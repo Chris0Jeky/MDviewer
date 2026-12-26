@@ -519,7 +519,8 @@ describe("browser folders: templates, images and relative links (W4)", () => {
     await expect(h.folders.readAsset("guide", "../img/x.bmp")).rejects.toThrow("unsupported-type");
     await expect(h.folders.readAsset("guide", "../img/big.png")).rejects.toThrow("too-large");
     await expect(h.folders.readAsset("guide", "../../outside.png")).rejects.toThrow("not-local");
-    await expect(h.folders.readAsset("guide", "../img/missing.png")).rejects.toThrow("unreadable");
+    await expect(h.folders.readAsset("guide", "../img/missing.png")).rejects.toThrow("missing");
+    await expect(h.folders.readAsset("guide", "../none/a.png")).rejects.toThrow("missing");
     await expect(h.folders.readAsset("guide", "../CON.png")).rejects.toThrow("not-local");
     root.queryPermission = permission("prompt");
     root.requestPermission = permission("denied");

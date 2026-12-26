@@ -117,7 +117,7 @@ test.describe("empty and error states", () => {
     await page.evaluate(() => {
       const valid = new File(["# Valid drop"], "valid.md", { type: "text/markdown" });
       const unreadable = new File(["x"], "unreadable.md", { type: "text/markdown" });
-      Object.defineProperty(unreadable, "text", { value: async () => { throw new Error("Synthetic read failure"); } });
+      Object.defineProperty(unreadable, "arrayBuffer", { value: async () => { throw new Error("Synthetic read failure"); } });
       const huge = new File(["x"], "huge.md", { type: "text/markdown" });
       Object.defineProperty(huge, "size", { value: 25_000_001 });
       const transfer = new DataTransfer();
@@ -133,6 +133,21 @@ test.describe("empty and error states", () => {
     await expect(banner).toContainText("photo.png");
     await expect(page.locator("#paged-output")).toContainText("Valid drop");
     await expect(page.locator("#paged-output")).not.toContainText("Skipped");
+  });
+
+  test("a UTF-16 file opens as text and a Windows-1252 one is refused with what to do", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("#file-input").setInputFiles([
+      // What Windows PowerShell 5 writes for `>`, and a CSV as Excel saves it by default.
+      { name: "powershell.md", mimeType: "", buffer: Buffer.from("\uFEFF# Café from PowerShell\r\n", "utf16le") },
+      { name: "excel.csv", mimeType: "text/csv", buffer: Buffer.from("name;town\nZo\xe9;Orl\xe9ans\n", "latin1") },
+    ]);
+    await waitForPagination(page);
+    await expect(page.locator("#paged-output")).toContainText("Café from PowerShell");
+    const banner = page.locator("#warning-banner");
+    await expect(banner).toContainText("excel.csv");
+    await expect(banner).toContainText("Save as UTF-8");
+    await expect(page.locator("#editor-input")).toHaveValue("# Café from PowerShell\n");
   });
 
   test("loading valid markdown after an error clears the empty/error state", async ({ page }) => {

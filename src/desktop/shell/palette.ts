@@ -1,20 +1,24 @@
-import { isEnabled, listCommands, runCommand } from "../commands";
+import { isEnabled, listCommands, runCommand, shownKeys } from "../commands";
 import { shortcutLabel } from "./menu";
 
 /**
  * Command palette (S3, Ctrl+K). Loaded on first use, so it never delays the first document.
- * A modal <dialog> with a combobox and a listbox: open documents, recent files and every
- * enabled command, filtered as you type. Enter runs the highlighted entry; Escape closes and
- * returns focus.
+ * A modal <dialog> with a combobox and a listbox: open documents, recent files, every enabled
+ * command and, once you type, the sections of the document, filtered as you type. Enter runs the highlighted entry; Escape closes and
+ * returns focus. So does a command that moves focus nowhere itself.
  */
 export interface PaletteSource {
   documents(): Array<{ id: string; label: string; detail: string; active: boolean }>;
+  /** Places in the document on screen; found by typing only, a long document has hundreds. */
+  sections?(): Array<{ label: string; run(): void }>;
   recent(): Promise<Array<{ id: string; label: string; detail: string }>>;
   activate(id: string): void;
   openRecent(id: string): void;
 }
 
 interface Entry { group: string; label: string; detail?: string; keys?: string; run(): void }
+
+const MAX_SECTIONS = 50;
 
 let dialog: HTMLDialogElement | null = null;
 
@@ -47,8 +51,8 @@ export async function openPalette(source: PaletteSource): Promise<void> {
   input.setAttribute("aria-expanded", "true");
   input.setAttribute("aria-controls", "shell-palette-list");
   input.setAttribute("aria-autocomplete", "list");
-  input.setAttribute("aria-label", "Search commands and files");
-  input.placeholder = "Search commands and open or recent files";
+  input.setAttribute("aria-label", "Search commands, sections and files");
+  input.placeholder = "Search commands, sections of this document and files";
   input.spellcheck = false;
   input.autocomplete = "off";
   const list = document.createElement("div");
@@ -68,19 +72,24 @@ export async function openPalette(source: PaletteSource): Promise<void> {
 
   const commandEntries = (): Entry[] => listCommands()
     .filter(command => isEnabled(command) && command.id !== "palette.open")
-    .map(command => ({ group: "Commands", label: command.title, keys: command.keys?.[0], run: () => runCommand(command.id) }));
+    .map(command => ({ group: "Commands", label: command.title, keys: shownKeys(command), run: () => runCommand(command.id) }));
   const documentEntries = (): Entry[] => source.documents().map(doc => ({
     group: "Open documents", label: doc.label, detail: doc.active ? `${doc.detail} · current` : doc.detail,
     run: () => source.activate(doc.id),
   }));
+  const sections = source.sections?.() ?? [];
+  /** Last among equals, so a command keeps the place it had, and only where the words themselves are in the title. */
+  const sectionEntries = (query: string): Entry[] => !query ? [] : sections.filter(section => score(query, section.label) > 1)
+    .slice(0, MAX_SECTIONS).map(section => ({ group: "Sections", label: section.label, detail: "Section", run: section.run }));
   let recentEntries: Entry[] = [];
   let results: Entry[] = [];
   let selected = 0;
+  let chosen = false;
 
   function draw(): void {
     const query = input.value.trim();
-    results = [...documentEntries(), ...recentEntries, ...commandEntries()]
-      .map(entry => ({ entry, score: score(query, `${entry.label} ${entry.detail ?? ""}`) }))
+    results = [...documentEntries(), ...recentEntries, ...commandEntries(), ...sectionEntries(query)]
+      .map(entry => ({ entry, score: score(query, entry.group === "Sections" ? entry.label : `${entry.label} ${entry.detail ?? ""}`) }))
       .filter(item => item.score > 0)
       .sort((a, b) => (query ? b.score - a.score : 0))
       .map(item => item.entry);
@@ -122,7 +131,7 @@ export async function openPalette(source: PaletteSource): Promise<void> {
     if (!results.length) {
       const none = document.createElement("div");
       none.className = "shell-palette-empty";
-      none.textContent = "No matching command or file";
+      none.textContent = "No matching command, section or file";
       list.append(none);
     }
     const current = list.querySelector<HTMLElement>(`#shell-palette-option-${selected}`);
@@ -138,6 +147,7 @@ export async function openPalette(source: PaletteSource): Promise<void> {
   function choose(index: number): void {
     const entry = results[index];
     if (!entry) return;
+    chosen = true;
     close();
     entry.run();
   }
@@ -156,11 +166,14 @@ export async function openPalette(source: PaletteSource): Promise<void> {
   dialog.addEventListener("close", () => {
     dialog?.remove();
     dialog = null;
+    // This event comes after close(), which gave focus back, and after the command ran: focus that is
+    // somewhere by then is where the command put it.
+    const nowhere = !document.activeElement || document.activeElement === document.body;
+    if (!nowhere && (chosen || !returnTo?.isConnected)) return;
     // A command may have rebuilt the element that had focus (a tab); fall back to the active tab.
     const target = returnTo?.isConnected ? returnTo
       : document.querySelector<HTMLElement>('#shell-tabs [role="tab"][aria-selected="true"]');
-    if (target && !target.contains(document.activeElement) && document.activeElement === document.body) target.focus();
-    else if (returnTo?.isConnected) returnTo.focus();
+    target?.focus({ preventScroll: true }); // the command may have scrolled elsewhere
   });
   dialog.addEventListener("pointerdown", event => { if (event.target === dialog) close(); });
 

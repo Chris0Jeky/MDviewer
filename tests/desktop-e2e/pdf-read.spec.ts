@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, onBrowserHost, openFiles, readyReader } from "./helpers";
-import { encrypted, linkedDocument, longDocument } from "../helpers/pdfCorpus";
+import { encrypted, linkedDocument, longDocument, placedDocument } from "../helpers/pdfCorpus";
 
 const pdfAsset = /\/assets\/(?:pdf-[^/]+\.(?:js|css)|pdfium-[^/]+\.(?:js|wasm))$/;
 
@@ -129,7 +129,7 @@ test("a 1,000-page PDF stays responsive and keeps few pages drawn", async ({ pag
   await expect(view(page).locator(".pdf-page").last().locator(".pdf-text")).toContainText("Page 1000 line 1 ");
   expect(await view(page).locator(".pdf-page canvas").count()).toBeLessThanOrEqual(12);
   // Zoomed far out, more than 12 pages are on screen: still at most 12 bitmaps.
-  for (let i = 0; i < 6; i++) await view(page).getByRole("button", { name: "Zoom out (Ctrl+-)" }).click();
+  for (let i = 0; i < 4; i++) await view(page).getByRole("button", { name: "Zoom out (Ctrl+-)" }).click();
   await expect(view(page).locator(".pdf-zoom-label")).toHaveText("50%");
   await page.waitForTimeout(1500);
   expect(await view(page).locator(".pdf-page canvas").count()).toBeLessThanOrEqual(12);
@@ -208,4 +208,82 @@ test("a new PDF find abandons a scan between page batches without publishing par
   await expect(reader.locator(".pdf-find-count")).toHaveText("No matches");
   await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("1");
   await expect(reader.locator(".pdf-hit")).toHaveCount(0);
+});
+
+test("a link inside a PDF brings the place it names to the top of the view and keeps the zoom", async ({ page }) => {
+  await openPdfFile(page, "places.pdf", placedDocument(["/XYZ 72 300 4"]));
+  const reader = view(page);
+  const second = reader.locator(".pdf-page").nth(1);
+  await reader.getByRole("button", { name: "Zoom in (Ctrl+=)" }).click();
+  await expect(reader.locator(".pdf-zoom-label")).toHaveText("110%");
+  await reader.getByRole("link", { name: "Go to page 2" }).click();
+  await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("2");
+  await expect(reader.locator(".pdf-zoom-label")).toHaveText("110%");
+  // The place is 492 pt down the page: that far above the view's top edge at 110%.
+  const above = await second.evaluate(node => node.closest(".pdf-scroll")!.getBoundingClientRect().top - node.getBoundingClientRect().top);
+  expect(Math.abs(above - 492 * 1.1)).toBeLessThan(3);
+});
+
+test("Back returns to where a PDF link was followed, then to the document before the PDF; Forward goes the same way", async ({ page }) => {
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nPlain." }]);
+  await readyReader(page, "Notes");
+  await openPdfFile(page, "places.pdf", placedDocument(["/XYZ 72 300 null"]));
+  const reader = view(page), scroller = reader.locator(".pdf-scroll");
+  await expect(reader.locator(".pdf-page")).toHaveCount(3);
+  await page.getByRole("tab", { name: "notes.md" }).click();
+  await readyReader(page, "Notes");
+  await page.getByRole("tab", { name: "places.pdf" }).click();
+  await scroller.evaluate(node => { node.scrollTop = 40; });
+  await reader.getByRole("link", { name: "Go to page 2" }).click();
+  const number = reader.getByRole("spinbutton", { name: "Page number" });
+  await expect(number).toHaveValue("2");
+  const place = await scroller.evaluate(node => node.scrollTop);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(number).toHaveValue("1");
+  expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(40, 0);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await readyReader(page, "Notes");
+  await expect(page.locator("#reader-pdf")).toBeHidden();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(page.locator("#reader-pdf")).toBeVisible();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(number).toHaveValue("2");
+  expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(place, 0);
+});
+
+test("on a phone a bookmark closes the panel over the page, and a button goes back", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await openPdfFile(page, "linked.pdf", linkedDocument());
+  const reader = view(page), number = reader.getByRole("spinbutton", { name: "Page number" });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  const back = reader.getByRole("button", { name: /^Back to page/ });
+  await expect(back).toHaveCount(0);
+  await page.locator("#shell-panel-toggle").click();
+  const panel = page.locator("#shell-panel");
+  if (onBrowserHost()) await panel.getByRole("tab", { name: "Outline", exact: true }).click();
+  await panel.getByRole("button", { name: "Second page" }).focus();
+  const zoom = reader.getByRole("button", { name: "Zoom in (Ctrl+=)" }), before = await zoom.boundingBox();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter"); // held a moment too long: the panel stays closed
+  await page.keyboard.up("Enter");
+  await expect(panel).toBeHidden();
+  await expect(number).toHaveValue("2");
+  await expect(back).toHaveAccessibleName("Back to page 1 (Alt+Left)");
+  await expect(back).toBeInViewport({ ratio: 1 });
+  expect(await zoom.boundingBox()).toEqual(before); // the button moved nothing
+  await back.click();
+  await expect(number).toHaveValue("1");
+  await expect(back).toHaveCount(0);
+});
+
+test("Enter held down on Delete takes one page of a PDF", async ({ page }) => {
+  await openPdfFile(page, "long.pdf", await longDocument(6, 1));
+  const pages = view(page).locator(".pdf-page");
+  await expect(pages).toHaveCount(6);
+  await view(page).getByRole("button", { name: /^Delete/ }).focus();
+  await page.keyboard.down("Enter");
+  await expect(pages).toHaveCount(5);
+  for (let n = 0; n < 3; n++) await page.keyboard.down("Enter"); // the key repeats
+  await page.keyboard.up("Enter");
+  await expect(pages).toHaveCount(5);
 });
