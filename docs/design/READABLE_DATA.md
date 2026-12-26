@@ -104,7 +104,8 @@ The same generic layout applies inside YAML multi-document and conversation view
   `.tsv` name means tabs, and a `.csv` file uses the comma, semicolon or tab its header holds outside
   quotes. If the header holds several, the one most records repeat as often wins; a delimiter before a
   space counts less, a decimal comma (`1,20`) not at all, and a tie goes to the comma. Only the first
-  65,536 characters are looked at. A header with none of them, such as a title line, means commas.
+  65,536 characters are looked at. A header with none of them, or whose delimiter no later record holds,
+  is a title or a comment above the table and means commas.
 - **Empty lines** in CSV and TSV are not rows. A line of empty fields (`,,`), of spaces or with a quoted
   empty field (`""`) is. Line numbers stay those of the file.
 - **Hints are appended, never substituted.** An epoch or ISO time under a time-like key gains a
