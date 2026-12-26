@@ -122,6 +122,16 @@ An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h
 
 Cover: `tests/heading-ids.test.ts` (slug matrix, duplicates, TOC and permalink agreement, `fillTocPageNumbers`), `tests/e2e/unicode-headings.spec.ts` (shown TOC page numbers and the Print PDF's link destinations via `tests/helpers/pdfLinks.ts`), `tests/desktop-e2e/unicode-headings.spec.ts` (reader TOC and outline navigation). The raster Download PDF carries no link annotations (unchanged; clickable links there stay out of scope).
 
+**Right-to-left text.** `applyDirection` (`src/render/direction.ts`) gives blocks a direction once per render, at the end of `buildPaginationSource` and of the reader's markup. It follows `dir="auto"`: a block runs the way its first letter does, and a list, quote or table the way its first letter inside does. The result is written as `dir="rtl"` or `dir="ltr"`, only on a block that differs from what surrounds it, and a document without right-to-left letters is returned untouched.
+
+- **What decides.** Code, math and drawings are skipped, so a sentence that starts with a command follows its words (`dir="auto"` would count the command). A callout goes by its text, not by its title, and the title the app adds ("Note") follows the callout. The contents run one way as a whole; an entry only orders its own words. A `dir` in the document wins for everything inside it.
+- **Containers stay left to right.** Paged.js finds overflow in columns that follow each other to the right (`left >= bounds.right + gap`), and compares words in reading order, so `dir` goes on blocks inside the page content, never on a page, `.doc` or the notes area. Paged.js moves a note to the page foot, where it inherits nothing, so a right-to-left note always carries its own `dir`.
+- **CSS.** `document.css` and `reader.css` use logical properties for what follows direction (list and quote indents, bars, task boxes), which paint exactly as before in left-to-right text. Do not use `:dir()`: the production build rewrites it to a list of `:lang()` guesses. Code, math and SVG are held left to right inside such blocks. A table cell that runs against its table keeps the table's side, so columns stay lined up.
+- **Download PDF.** html2canvas-pro draws list markers at the left of every item, so `paintRtlListMarkers` (`src/export/listMarkers.ts`) writes disc, circle, square and decimal markers into the clone where the browser has them; other kinds (`type="a"` in raw HTML) still come out at the left.
+- **Editor.** The textarea and its backdrop both take `unicode-bidi: plaintext`, so each source line runs by its first letter in both, and the search cue's mirror copies it.
+
+Cover: `tests/direction.test.ts`, `tests/e2e/right-to-left.spec.ts`, `tests/desktop-e2e/right-to-left.spec.ts`.
+
 `transformFootnotesToInline` allocates one retained float per note. It preserves the original ID unless occupied outside the removed endnote section, then allocates a collision-free `-footnote-N` suffix. Every citation, including repeats, is rewritten before the single-float guard. Never rename a heading to make room for a note.
 
 Paged.js replaces a floated note's ID and retains its source identity in `data-id`. `repairFootnoteLinks` maps `[data-footnote-marker][data-id][id]` back to those generated destinations. Only citation hrefs change; generated IDs, unrelated links, unmatched references, page geometry and counters stay untouched. The repair is idempotent.
@@ -176,6 +186,8 @@ The foundation section 6 tree remains the map for unchanged modules. These curre
 | --- | --- |
 | `src/paginate/footnoteLinks.ts` | Generated destination repair, called only after preview resolves |
 | `src/export/footnoteMarkers.ts` | Clone-only default footnote numeral paint and baseline/layout preservation |
+| `src/export/listMarkers.ts` | Clone-only markers of right-to-left lists |
+| `src/render/direction.ts` | `dir` on the blocks that need it, once per render |
 | `src/export/offlineCapture.ts` | Offline controller predicate, owned `srcdoc` destination, source CSS-order plan and clone adoption |
 | `src/export/markdown.ts` | Exact source download and portable filename |
 | `src/app/reloadGuard.ts` | Native navigation guard and one explicitly accepted update reload |
