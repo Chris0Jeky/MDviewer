@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, onBrowserHost, openFiles, readyReader } from "./helpers";
-import { encrypted, linkedDocument, longDocument } from "../helpers/pdfCorpus";
+import { encrypted, linkedDocument, longDocument, placedDocument } from "../helpers/pdfCorpus";
 
 const pdfAsset = /\/assets\/(?:pdf-[^/]+\.(?:js|css)|pdfium-[^/]+\.(?:js|wasm))$/;
 
@@ -208,4 +208,18 @@ test("a new PDF find abandons a scan between page batches without publishing par
   await expect(reader.locator(".pdf-find-count")).toHaveText("No matches");
   await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("1");
   await expect(reader.locator(".pdf-hit")).toHaveCount(0);
+});
+
+test("a link inside a PDF brings the place it names to the top of the view and keeps the zoom", async ({ page }) => {
+  await openPdfFile(page, "places.pdf", placedDocument(["/XYZ 72 300 4"]));
+  const reader = view(page);
+  const second = reader.locator(".pdf-page").nth(1);
+  await reader.getByRole("button", { name: "Zoom in (Ctrl+=)" }).click();
+  await expect(reader.locator(".pdf-zoom-label")).toHaveText("110%");
+  await reader.getByRole("link", { name: "Go to page 2" }).click();
+  await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("2");
+  await expect(reader.locator(".pdf-zoom-label")).toHaveText("110%");
+  // The place is 492 pt down the page: that far above the view's top edge at 110%.
+  const above = await second.evaluate(node => node.closest(".pdf-scroll")!.getBoundingClientRect().top - node.getBoundingClientRect().top);
+  expect(Math.abs(above - 492 * 1.1)).toBeLessThan(3);
 });

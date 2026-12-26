@@ -4,7 +4,7 @@
  * Only visible pages hold bitmaps; at most MAX_LIVE pages are drawn at once.
  */
 import { shortcutKey } from "../app/shortcutKey";
-import { openPdf, PdfOpenError, type PdfDocument, type Rect } from "./engine";
+import { openPdf, PdfOpenError, type PdfDocument, type Rect, type Spot } from "./engine";
 import { describe, Journal, type PdfEdit } from "./journal";
 
 export interface PdfViewOptions {
@@ -422,7 +422,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
         node = el("a", "pdf-link");
         (node as HTMLAnchorElement).href = `#page-${target.page + 1}`;
         node.setAttribute("aria-label", `Go to page ${target.page + 1}`);
-        node.addEventListener("click", event => { event.preventDefault(); goTo(target.page); });
+        node.addEventListener("click", event => { event.preventDefault(); jump(target.page, target.at); });
       } else if (target.kind === "uri") {
         // No href: only this handler opens it, through the shell (no middle-click or drag bypass).
         node = el("a", "pdf-link");
@@ -530,6 +530,17 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     aimed = { page: i, top: scroller.scrollTop };
     syncPage(); // no scroll event comes when every page is already in view
   }
+  const leftOf = (i: number): number => pages[i]!.offsetLeft - column.offsetLeft;
+  /** Follow a link or a bookmark: the place it names comes to the top of the view, at the reader's zoom. */
+  const jump = (i: number, at?: Spot): void => {
+    let place: { x: number | null; y: number | null } = { x: null, y: null };
+    try { if (at) place = doc.viewPoint(i, at); } catch { /* the page view reports the error */ }
+    goTo(i, (place.y ?? 0) * zoom);
+    if (place.x === null) return;
+    // Zoomed in, the place can be beside the view: only then does the view move sideways.
+    const x = leftOf(i) + place.x * zoom;
+    if (x < scroller.scrollLeft || x > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x - GAP;
+  };
   const currentPage = (): number => {
     // Zoomed out, the middle of the pane can be on a later page than the one just asked for.
     if (aimed?.top === scroller.scrollTop) return aimed.page;
@@ -860,7 +871,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
         if (item.page === null) entry.disabled = true;
         else {
           const page = item.page;
-          entry.addEventListener("click", () => goTo(page));
+          entry.addEventListener("click", () => jump(page, item.at));
         }
         li.append(entry);
         if (item.children.length) li.append(list(item.children));

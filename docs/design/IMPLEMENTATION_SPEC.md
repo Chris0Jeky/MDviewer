@@ -1021,7 +1021,9 @@ while it is shown. `import("../pdf")` happens only in `showPdf()`; one view is m
 loadEngine(wasmBinary?: ArrayBuffer): Promise<WrappedPdfiumModule>;
 openPdf(bytes: Uint8Array, password?: string): Promise<PdfDocument>; // throws PdfOpenError{code}
 class PdfDocument { pageCount; pageSize(i); render(i, scale); textRuns(i); pageText(i); find(i, q);
-  outline(); links(i); releasePage(i); close() }
+  outline(); links(i); // a page target carries `at?: Spot`, the place it names in page space
+  viewPoint(i, at): { x: number | null; y: number | null }; // that place on the page as shown
+  releasePage(i); close() }
 unloadEngine(): void; // drops the instance once no document is open or opening
 // src/pdf/index.ts (lazy chunk; re-exports unloadEngine)
 mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;

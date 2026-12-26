@@ -202,6 +202,15 @@ at the first match; backward starts at the last. While the scan is working, navi
 latest direction once the complete result is ready; a partial count is never shown. Escape clears
 the search without moving the page. This searches the open PDF locally, not the document library.
 
+## Links and bookmarks
+
+A link or bookmark goes to the place its destination names, not just to the page: that place comes to
+the top of the view, on the page as it is shown (turned and cropped). `/XYZ`, `/FitH`, `/FitBH` and
+`/FitR` name one; the other kinds go to the top of the page. The reader's zoom stays, whatever the
+destination asks for. Zoomed in, the view moves sideways only when the place is beside it. The engine
+keeps the place in the page's own coordinates and turns it into a view position (`viewPoint`) when it
+is followed, because that needs the page loaded and a file can have thousands of bookmarks.
+
 ## CSP decision
 
 **`worker-src` stays `'none'`.** PDFium runs on the main thread with no worker (E4, E6): one page
