@@ -1474,6 +1474,19 @@ async function followChange(token: string): Promise<void> {
   syncDocuments();
 }
 
+/**
+ * An explicit Reload reads the pictures of a document again too: a chart can change while the text that
+ * shows it does not. True when one did.
+ */
+async function reloadImages(doc: SaveTarget, token: string): Promise<boolean> {
+  const images = doc.owner === "workspace" ? workspaceImages : renderedReaderId === doc.id ? readerImages : null;
+  if (!images || !await images.reload(token)) return false;
+  if (doc.owner === "workspace") {
+    if (workspaceImages === images && !changingMode) app?.invalidateRender(); // the pages measure them
+  } else if (renderedReaderId === doc.id) void loadLocalImages(content, token, renderGeneration);
+  return true;
+}
+
 // Tokens with an explicit Reload in flight: a second click waits for the first.
 const reloading = new Set<string>();
 async function reloadFromDisk(): Promise<void> {
@@ -1501,7 +1514,8 @@ async function reloadFromDisk(): Promise<void> {
     report(`You edited ${target.name} while it reloaded. Your edits are kept; choose Reload again to replace them.`);
   } else if (result?.outcome === "changed" && result.text !== null && docs.applyReload(now, { ...result, text: result.text })) {
     refollowed.delete(token);
-    if (now.owner === "reader" && docs.reader.activeId === now.id) void render();
+    if (now.owner === "workspace") void reloadImages(now, token);
+    else if (docs.reader.activeId === now.id) void render(); // a full render reads the pictures again
     report(`Reloaded ${target.name} from disk.`);
   } else if (result?.outcome === "appended" && !now.dirty && docs.applyAppend(now, result)) {
     refollowed.delete(token);
@@ -1509,7 +1523,11 @@ async function reloadFromDisk(): Promise<void> {
     report(`Reloaded ${target.name} from disk.`);
   } else if (result?.outcome === "unchanged") {
     docs.markDisk(token, "synced");
-    report(`${target.name} already matches the file on disk.`);
+    syncDocuments();
+    const before = noticeGeneration;
+    const pictures = await reloadImages(now, token);
+    // Reading them takes a moment: a newer notice stays.
+    if (before === noticeGeneration) report(pictures ? `Reloaded the pictures in ${target.name} from disk.` : `${target.name} already matches the file on disk.`);
   } else if (result?.outcome === "missing") {
     docs.markDisk(token, "missing");
     report(`${target.name} was moved or deleted. Your text is still open. ${SAVE_AS_HINT}`);

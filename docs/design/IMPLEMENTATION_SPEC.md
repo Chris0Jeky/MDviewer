@@ -659,7 +659,10 @@ re-renders; S2c's block patching and change flash will replace the full re-rende
 dirty document re-reads with `adopt: false`, is marked `disk: "changed"` and shows the
 `.file-conflict` bar (Reload / Keep mine / Save As) next to the notice line; Keep mine
 hides it for that token until the next change. Explicit Reload always sends
-`adopt: true, tail: false` and replaces the whole text. `missing` keeps the text and
+`adopt: true, tail: false` and replaces the whole text. It also reads the document's local images again
+(`LocalImages.reload`): one whose bytes changed gets a new URL (the workspace then draws its pages again), the others
+keep theirs, and the notice says that the pictures were reloaded when only they changed. The live path does not look
+at images. `missing` keeps the text and
 reports it.
 
 `desktop.html` and `vite.desktop.config.ts` build a separate `dist-desktop` entry.
