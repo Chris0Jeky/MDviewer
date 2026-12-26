@@ -18,6 +18,7 @@ import { getDownloadDestination } from "./destination";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
 import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
+import { addPackedPage, packPage } from "./pageImage";
 
 export interface FallbackPdfOptions {
   scale?: number;
@@ -475,8 +476,11 @@ export async function exportPaginatedToPdf(
     const canvas = await capturePage(html2canvas, page, scale, signal, whole);
     try {
       signal.throwIfAborted();
+      const packed = await packPage(canvas);
+      signal.throwIfAborted();
       if (i > 0) pdf.addPage(settings.paperSize, "portrait");
-      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, w, h, undefined, "FAST");
+      if (packed) addPackedPage(jsPDF, pdf, packed, `page-${i + 1}`, w, h);
+      else pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, w, h, undefined, "FAST");
     } finally {
       // The PDF owns the encoded page; drop the full-resolution bitmap now, not at GC.
       canvas.width = canvas.height = 0;
