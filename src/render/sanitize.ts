@@ -59,6 +59,8 @@ const SVG_RESOURCE_ATTRS = new Set([
   "cursor",
   "color-profile",
 ]);
+/** What a property of `document` or of a form is called; see `keptHeadingId`. */
+const PROPERTY_NAME = /^\w+$/;
 const SAFE_EMBEDDED_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i;
 
 function serialize(fragment: DocumentFragment): string {
@@ -83,6 +85,20 @@ function hasUnsafeCssResource(value: string): boolean {
 }
 
 /**
+ * DOMPurify drops an id that is also a property name of `document` or of a form ("links", "title",
+ * "method"), because a form, image or field with that id or name could stand in for the property. A heading
+ * cannot (named access on both covers only those elements), and without its id a "Links" section has no
+ * contents entry and no working link. So an HTML heading gets its id back; every other element, and `name`
+ * on a heading, stays stripped.
+ */
+function keptHeadingId(attribute: Attr | null, from: Node): boolean {
+  if (attribute?.name !== "id" || !PROPERTY_NAME.test(attribute.value)) return false;
+  if (!(from instanceof HTMLHeadingElement)) return false;
+  from.id = attribute.value;
+  return true;
+}
+
+/**
  * Return safe HTML plus the number of removed elements/attributes/resources.
  * The count is only used to tell the user that content was blocked; it is not a
  * security decision (the sanitized output itself is the security boundary).
@@ -95,7 +111,12 @@ function sanitizeHtml(html: string, allowSvgStyles: boolean): SanitizedHtml {
     ...(allowSvgStyles ? { ADD_TAGS: ["style"] } : {}),
   }) as DocumentFragment;
 
-  let removedCount = DOMPurify.removed.length;
+  let removedCount = 0;
+  for (const item of DOMPurify.removed) {
+    // A comment is no unsafe item: authors write them, and so do the notebook and HTML views.
+    const harmless = "from" in item ? keptHeadingId(item.attribute, item.from) : item.element.nodeType === Node.COMMENT_NODE;
+    if (!harmless) removedCount += 1;
+  }
 
   for (const element of Array.from(fragment.querySelectorAll("*"))) {
     if (element.localName === "style" && hasUnsafeCssResource(element.textContent ?? "")) {
