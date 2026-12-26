@@ -81,8 +81,10 @@
     0 8px 24px rgba(17, 24, 39, 0.18);
   border: 1px solid rgba(17, 24, 39, 0.1);
   /* Counteract the body color so the sheet always shows dark-on-white text,
-     matching the export, regardless of the active screen theme. */
+     matching the export, regardless of the active screen theme. An SVG image with a dark
+     style of its own follows color-scheme, and would print light on white. */
   color: #111827;
+  color-scheme: light;
   overflow: hidden;
 }
 

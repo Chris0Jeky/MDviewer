@@ -177,6 +177,10 @@ describe("contrast: task and choice marks in the reader", () => {
 });
 
 describe("the reader's own theme reaches what the browser draws", () => {
+  it("the paper is light in every theme, for the SVG images on it too", () => {
+    expect(readFileSync("src/styles/preview.css", "utf8")).toMatch(/\.pagedjs_page \{[^}]*color-scheme: light;/);
+  });
+
   // Scroll bars, lists of choices and form fields follow `color-scheme`, not the page's colours.
   it.each([["light", "light"], ["dark", "dark"], ["sepia", "light"]])("%s", (theme, scheme) => {
     show(theme, READER, "");
