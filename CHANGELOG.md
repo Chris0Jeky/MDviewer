@@ -64,7 +64,7 @@ On the website now; in the Windows app with the next release.
   thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
 - A link to a section of another document (`other.md#set-up`) opens it at that section, and says so when it has none;
   Back returns to where you were. Parts you unfolded no longer fold up when the file changes or while you type in
-  them. The reader keeps its text size for the next launch [#PRNUM].
+  them. The reader keeps its text size for the next launch [#539].
 - CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
   do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
   The file itself stays as it was [#535].
