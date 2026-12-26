@@ -346,11 +346,12 @@ function leftOutOfCopy(element: Element, page: HTMLElement): boolean {
 
 /**
  * Raw HTML can make one page's look depend on another's content: a CSS counter counted across pages, or a
- * filter defined elsewhere. Only then is the whole document copied for each page. Footnotes set their
+ * filter defined elsewhere. So do the line numbers of a listing that runs on. Only then is the whole document copied for each page. Footnotes set their
  * number outright (`buildSource.ts`), so they are no such case.
  */
 function dependsOnOtherPages(host: HTMLElement): boolean {
-  if (host.querySelector('svg[filter], [style*="url(" i]')) return true;
+  // A listing's line numbers count on from the page before.
+  if (host.querySelector('svg[filter], [style*="url(" i], .with-line-numbers[data-split-from]')) return true;
   return Array.from(host.querySelectorAll('[style*="counter" i]')).some(element =>
     /counter/i.test(element.getAttribute("style")!.replace(/counter-set:\s*footnote-marker\s+\d+/, "")));
 }

@@ -68,6 +68,7 @@ describe("what the renderer copies for each page", () => {
   it.each([
     ["a counter that runs across pages", '<p style="COUNTER-INCREMENT: page 3">one</p>'],
     ["a filter that may be defined on another page", '<p style="filter: url(#soft)">one</p>'],
+    ["line numbers that count on from the page before", '<pre class="shiki with-line-numbers" data-split-from="x">one</pre>'],
     ["a filter on a drawing", '<svg xmlns="http://www.w3.org/2000/svg" filter="url(#soft)"><text>one</text></svg>'],
   ])("copies every page when one uses %s", async (_name, content) => {
     const drawn = await copiesOf(content, "two");
