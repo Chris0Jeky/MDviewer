@@ -939,6 +939,24 @@ describe("rich notebook outputs", () => {
       expect(view.markdown).not.toContain("not shown");
     });
 
+    it("shows an attachment named through a reference, in every form, and says why one is not shown", () => {
+      const { root, view, warnings } = show([
+        cell("![one][Pic] and [![two][pic]](https://one.example) ![pic] ![pic][]\n\n![gone][none]\n\n[pic]: attachment:a.png 'its title'\n[pic]: attachment:none.png\n[none]: <attachment:no ne.png>",
+          { "a.png": { "image/png": PNG_B64 } }),
+        cell("![pic]", { "a.png": { "image/png": PNG_B64 } }), // the reference was the other cell's
+      ]);
+      expect(sources(root)).toEqual([png, png, png, png]);
+      expect([...root.querySelectorAll("img")].map(node => `${node.alt}|${node.title}`)).toEqual(["one|its title", "two|its title", "pic|its title", "pic|its title"]);
+      expect(root.querySelector("a img")?.closest("a")?.getAttribute("href")).toBe("https://one.example");
+      expect(textOf(root)).toContain("[Image attachment (no ne.png) not shown: not in the file.]");
+      expect(textOf(root)).toContain("![pic]");
+      expect(view.markdown.split(png)).toHaveLength(5); // in no definition
+      expect(warnings).toEqual([]);
+      const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
+      const many = toReadable(notebook([cell(`${"![x][a]\n".repeat(100)}\n[a]: attachment:a.png`, { "a.png": { "image/png": large } })]), "notebook", { fileName: "many.ipynb" });
+      expect(many.markdown.split(large)).toHaveLength(3);
+    });
+
     it("leaves code and links as written", () => {
       const { root, view } = show([cell(
         "`![a](attachment:image.png)` `<img src=\"attachment:image.png\">` \\![b](attachment:image.png)\n\n```\n![c](attachment:image.png)\n```\n\n    <img src='attachment:image.png'>",

@@ -742,7 +742,8 @@ const NO_ATTACHMENTS: (name: string) => Attachment = () => ({ omitted: "not in t
  * references become full references so their visible text stays unchanged.
  *
  * On the same scan, which knows code from text, an image that names one of the cell's attachments
- * (`![x](attachment:image.png)`) gets the image itself, or a note saying why not.
+ * (`![x](attachment:image.png)`, or `![x][i]` with `[i]: attachment:image.png`) gets the image itself,
+ * or a note saying why not.
  */
 function namespaceCellReferences(lines: readonly string[], prefix: string, attachment = NO_ATTACHMENTS): string[] {
   const source = lines.join("\n");
@@ -771,6 +772,9 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
   }
   const blocked: TextRange[] = [];
   const edits: TextEdit[] = [];
+  /** The attachments that definitions name, by label: each image gets its own, so the bound on repeats holds. */
+  const referenced = new Map<string, { name: string; title: string }>();
+  const named = new Set<string>();
   const tags: TextRange[] = [];
   for (const [index, token] of blockTokens.entries()) {
     if (!token.map) continue;
@@ -791,6 +795,13 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
           close += 1;
         }
         if (source[close] === "]") edits.push({ start: bracket + 1, end: close, text: synthetic });
+        const rest = source.slice(close, end);
+        const target = BOUNDARY_PARSER.helpers.parseLinkDestination(rest, /^\]:\s*/.exec(rest)?.[0].length ?? rest.length, rest.length);
+        const name = /^attachment:([^]*)$/i.exec(target.str)?.[1];
+        // The first definition of a label counts.
+        if (attached && target.ok && name !== undefined && !named.has(synthetic))
+          referenced.set(synthetic, { name, title: rest.slice(target.pos).split("\n", 1)[0]!.trimEnd() });
+        named.add(synthetic);
       }
     } else if (token.type === "fence" || token.type === "code_block" || token.type === "html_block" || token.type === "math_block") {
       let end = lineStarts[endLine] ?? source.length;
@@ -867,6 +878,14 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
     const synthetic = text.startsWith("^") ? footnotes.get(text.slice(1)) : undefined;
     if (synthetic && !/[ \n]/.test(text)) edits.push({ start: pair.open + 2, end: pair.close, text: synthetic });
   };
+  const referencedImage = (pair: BracketPair, end: number, synthetic: string): boolean => {
+    const file = pair.image ? referenced.get(synthetic) : undefined;
+    if (!file) return false;
+    const image = attachment(file.name);
+    edits.push("url" in image ? { start: pair.close + 1, end, text: `(${image.url}${file.title})` }
+      : { start: pair.open - 1, end, text: attachmentNote(file.name, image.omitted) });
+    return true;
+  };
   for (const pair of pairs) {
     skipped = skipped.filter(range => range.end >= pair.open);
     if (skipped.some(range => pair.open >= range.start)) continue;
@@ -889,21 +908,21 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
       if (rawLabel === "") {
         const synthetic = defined.get(referenceKey(text));
         if (synthetic) {
-          edits.push({ start: labelPair.open + 1, end: labelPair.close, text: synthetic });
+          if (!referencedImage(pair, labelPair.close + 1, synthetic)) edits.push({ start: labelPair.open + 1, end: labelPair.close, text: synthetic });
           skip(labelPair.open, labelPair.close);
         } else footnoteCall(pair);
         continue;
       }
       const synthetic = defined.get(referenceKey(rawLabel));
       if (synthetic) {
-        edits.push({ start: labelPair.open + 1, end: labelPair.close, text: synthetic });
+        if (!referencedImage(pair, labelPair.close + 1, synthetic)) edits.push({ start: labelPair.open + 1, end: labelPair.close, text: synthetic });
         skip(labelPair.open, labelPair.close);
       } else footnoteCall(pair);
       continue;
     }
     const synthetic = defined.get(referenceKey(text));
     if (synthetic) {
-      edits.push({ start: pair.close + 1, end: pair.close + 1, text: `[${synthetic}]` });
+      if (!referencedImage(pair, pair.close + 1, synthetic)) edits.push({ start: pair.close + 1, end: pair.close + 1, text: `[${synthetic}]` });
     } else footnoteCall(pair);
   }
   if (!edits.length) return lines.slice();
