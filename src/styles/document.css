@@ -188,7 +188,7 @@
  * -------------------------------------------------------------------------- */
 .doc ul,
 .doc ol {
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
 }
 
 .doc li {
@@ -200,20 +200,33 @@
   margin: 0.2em 0;
 }
 
+/* An item that runs against its list has its marker on the other side, where the list left no room.
+ * (Not `:dir()`: the build rewrites it to a guess by language.) */
+.doc [dir="rtl"] li[dir="ltr"],
+.doc :not([dir="rtl"]) > li[dir="rtl"] {
+  margin-inline-start: 1.5em;
+}
+
 .doc dt {
   font-weight: 700;
 }
 
 .doc dd {
-  margin: 0 0 0.4em 1.4em;
+  margin: 0 0 0.4em;
+  margin-inline-start: 1.4em;
 }
 
 /* Task lists (markdown-it-task-lists). The checkbox sits in the left gutter. */
 .doc .task-list-item {
   list-style: none;
-  margin-left: -1.5em;
-  padding-left: 1.5em;
+  margin-inline-start: -1.5em;
+  padding-inline-start: 1.5em;
   position: relative;
+}
+
+.doc [dir="rtl"] .task-list-item[dir="ltr"],
+.doc :not([dir="rtl"]) > .task-list-item[dir="rtl"] {
+  margin-inline-start: 0; /* its box already stands in its own padding */
 }
 
 /* sanitize.ts forces every surviving checkbox to `disabled` (a security decision that
@@ -233,7 +246,7 @@
   appearance: none;
   -webkit-appearance: none;
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0.3em;
   margin: 0;
   width: 0.95em;
@@ -270,7 +283,7 @@
 .doc .am-box,
 .doc .am-radio {
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0.3em;
   width: 0.95em;
   height: 0.95em;
@@ -339,6 +352,21 @@
   hyphens: none;
 }
 
+/* -----------------------------------------------------------------------------
+ * Right-to-left text. src/render/direction.ts puts `dir` on the blocks that need it; the
+ * rules above follow it with logical properties. Code, math and drawings stay left to right
+ * inside it, notes at the page foot (outside .doc) included.
+ * -------------------------------------------------------------------------- */
+:is(.doc, .pagedjs_footnote_area) [dir="rtl"] :is(pre, code, kbd, samp, svg, .katex, .katex-display, .katex-error, .reader-code):not([dir], pre[dir] *) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Spacing between the letters pulls joined Arabic letters apart. */
+.doc :is(h5[dir="rtl"], h6[dir="rtl"], [dir="rtl"] :is(h5, h6):not([dir="ltr"])) {
+  letter-spacing: normal;
+}
+
 /* code-figure wraps a captioned/numbered listing around a <pre>. */
 .doc figure.code-figure {
   margin: 0 0 var(--doc-space);
@@ -348,7 +376,7 @@
   font-size: 0.8em;
   color: var(--doc-fg-muted);
   margin-top: 0.4em;
-  text-align: left;
+  text-align: start;
 }
 
 /* -----------------------------------------------------------------------------
@@ -357,8 +385,9 @@
 .doc blockquote {
   margin-left: 0;
   margin-right: 0;
-  padding: 0.2em 0 0.2em 1.1em;
-  border-left: 4px solid var(--doc-quote-bar);
+  padding: 0.2em 0;
+  padding-inline-start: 1.1em;
+  border-inline-start: 4px solid var(--doc-quote-bar);
   color: var(--doc-quote-fg);
   font-style: italic;
 }
@@ -393,10 +422,17 @@
 .doc td {
   border: 1px solid var(--doc-border);
   padding: 0.4em 0.6em;
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* Columns stay lined up: a cell that runs against its table keeps the table's side and only
+ * orders its own words and punctuation. */
+.doc :is(th, td)[dir="rtl"],
+.doc [dir="rtl"] :is(th, td)[dir="ltr"] {
+  text-align: end;
 }
 
 .doc thead th {
@@ -447,7 +483,7 @@
   margin: 0 0 var(--doc-space);
   padding: 0.7em 1em 0.75em;
   border: 1px solid var(--doc-border);
-  border-left: 4px solid var(--callout-accent);
+  border-inline-start: 4px solid var(--callout-accent);
   border-radius: 6px;
   background: var(--callout-bg);
 }
@@ -558,7 +594,7 @@
 .doc .toc ul {
   list-style: none;
   margin: 0;
-  padding-left: 1.2em;
+  padding-inline-start: 1.2em;
 }
 
 .doc .toc li {
@@ -584,7 +620,7 @@
 .doc a.toc-link::after {
   content: leader(". ") attr(data-page);
   flex: 1 0 auto;
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
   color: var(--doc-fg-muted);
 }
@@ -613,7 +649,7 @@
     content: attr(data-page);
     order: 2;
     flex: 0 0 auto;
-    text-align: right;
+    text-align: end;
     font-variant-numeric: tabular-nums;
     color: var(--doc-fg-muted);
   }
@@ -641,12 +677,14 @@
   color: var(--doc-fg-muted);
 }
 
-.doc .footnotes hr {
-  display: none; /* the markdown-it-footnote separator; we draw our own border */
+/* The markdown-it-footnote separator, which stands before .footnotes, not in it. We draw our own border,
+ * and a document whose notes all moved to their pages needs none. */
+.doc .footnotes-sep {
+  display: none;
 }
 
 .doc .footnotes ol {
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
 }
 
 .doc .footnote-item {
@@ -658,10 +696,14 @@
   display: inline;
 }
 
+.doc .footnote-item > p + p {
+  display: block; /* only the first line of a note stands beside its number */
+}
+
 .doc .footnote-backref {
   text-decoration: none;
   color: var(--doc-link);
-  margin-left: 0.3em;
+  margin-inline-start: 0.3em;
 }
 
 /* The inline footnote span buildSource produces. Paged.js moves it to the page

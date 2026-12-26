@@ -16,6 +16,7 @@ import type { Settings } from "../app/settings";
 import { ATTRS, IDS, PAGEDJS } from "../app/dom";
 import { getDownloadDestination } from "./destination";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
+import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
 
 export interface FallbackPdfOptions {
@@ -377,6 +378,8 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         unzoomFittedMath(sheet);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
+        paintRtlListMarkers(sheet);
+        markLatinRuns(sheet);
         prepared = true;
       },
       // Progress is surfaced by onProgress, not per-element console chatter.

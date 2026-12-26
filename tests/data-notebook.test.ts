@@ -542,6 +542,47 @@ describe("Jupyter notebook readable view (D7)", () => {
     expect(textOf(rendered(cutCallout.markdown))).toContain("Showing 2 of 3 lines.");
   });
 
+  it("shows text after an equation, with its link labels, and leaves the next cells alone", () => {
+    const cells = JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: ["$$L=x^2$$.\n", "\n", "Next"] },
+        { cell_type: "markdown", source: "$$\ny[a]\n$$ from [a]\n\n[a]: https://one.example" },
+        { cell_type: "markdown", source: "# Head [a]\n\n[a]: https://two.example" },
+        { cell_type: "markdown", source: "```math\nz\n```" },
+      ],
+    });
+    const root = rendered(toReadable(cells, "notebook", { fileName: "math.ipynb" }).markdown);
+    expect(root.querySelectorAll(".katex-display")).toHaveLength(3);
+    expect(root.querySelector(".katex-error, pre")).toBeNull();
+    expect(textOf(root)).toMatch(/\.\s+Next/);
+    expect([...root.querySelectorAll("h1")].at(-1)?.textContent).toBe("Head a");
+    expect([...root.querySelectorAll("a[href^=https]")].map(node => [node.textContent, node.getAttribute("href")]))
+      .toEqual([["a", "https://one.example"], ["a", "https://two.example"]]);
+    expect(root.querySelector(".katex-display")?.parentElement?.textContent).not.toContain("mdviewer");
+  });
+
+  it("keeps a footnote that starts with an equation, a code block or HTML", () => {
+    const view = toReadable(JSON.stringify({
+      nbformat: 4, metadata: { language_info: { name: "python" } },
+      cells: [
+        { cell_type: "markdown", source: "One [^1] two [^b]\n\n[^1]: $$r$$ note\n\n[^b]: ```\n    code\n    ```" },
+        { cell_type: "markdown", source: "Three [^1]\n\n[^1]: plain" },
+        { cell_type: "markdown", source: "Four [^1]\n\n[^1]: <details>more</details>" },
+      ],
+    }), "notebook", { fileName: "notes.ipynb" });
+    const root = rendered(view.markdown);
+    expect(textOf(root)).not.toMatch(/mdviewer|\[\^/);
+    expect(root.querySelectorAll(".footnote-ref")).toHaveLength(4);
+    const notes = [...root.querySelectorAll(".footnote-item")];
+    expect(notes).toHaveLength(4);
+    expect(notes[0]!.querySelector(".katex-display")).not.toBeNull();
+    expect(notes[0]!.textContent).toContain("note");
+    expect(notes[1]!.querySelector("pre")?.textContent).toContain("code");
+    expect(notes[2]!.textContent).toContain("plain");
+    expect(notes[3]!.querySelector("details")?.textContent).toBe("more");
+  });
+
   it("does not mistake a closed math block containing fence or HTML markers for an open block", () => {
     const cells = JSON.stringify({
       nbformat: 4, metadata: { language_info: { name: "python" } },

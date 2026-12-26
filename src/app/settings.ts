@@ -42,6 +42,7 @@ export interface Settings {
   viewMode: ViewMode; // editor / split / preview (screen layout only)
   splitRatio: number; // editor pane fraction of the workspace in split mode
   layoutOpen: boolean; // website toolbar: "Document layout" shown (a phone always starts with it closed)
+  readerTextSize: number; // desktop reader: text size in px (Smaller text, Larger text), never the PDF's
   followSystemTheme: boolean; // desktop reader: follow Windows light/dark instead of screenTheme
 }
 
@@ -67,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   viewMode: "split",
   splitRatio: 0.42,
   layoutOpen: true,
+  readerTextSize: 17,
 };
 
 /** Margin preset → millimetres, consumed by the @page stylesheet builder. */
@@ -102,6 +104,12 @@ export function clampSplitRatio(value: unknown): number {
     return DEFAULT_SETTINGS.splitRatio;
   }
   return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, value));
+}
+
+/** The reader's text size in px, within what Smaller text and Larger text reach; anything but a number is the default. */
+export function clampReaderTextSize(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_SETTINGS.readerTextSize;
+  return Math.min(26, Math.max(13, Math.round(value)));
 }
 
 const SCREEN_THEMES: readonly ScreenTheme[] = ["light", "dark", "sepia"];
@@ -181,6 +189,7 @@ export function migrateSettings(raw: unknown): Settings {
       ? (r.viewMode as ViewMode)
       : DEFAULT_SETTINGS.viewMode,
     splitRatio: clampSplitRatio(r.splitRatio),
+    readerTextSize: clampReaderTextSize(r.readerTextSize),
     layoutOpen: typeof r.layoutOpen === "boolean" ? r.layoutOpen : DEFAULT_SETTINGS.layoutOpen,
   };
 }

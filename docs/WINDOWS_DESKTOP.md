@@ -39,7 +39,7 @@ Open a file with **Open** in the reader or **Open Markdown** in the editing work
 drop files into the window, or open a file from Explorer. Launching another file
 reuses the existing MDviewer window. A document selector keeps multiple files open.
 The reader includes a heading outline, text-size
-controls, and light, dark and sepia screen themes. Code highlighting, math,
+controls (`Ctrl+=` and `Ctrl+-`; the size is remembered), and light, dark and sepia screen themes. Code highlighting, math,
 diagrams, tables and footnotes use the same rendering modules as the web app.
 
 Choose **Edit** (`Ctrl+E`) to write in the source beside the document: the preview
@@ -84,9 +84,9 @@ view and the workspace. A new document, or one opened by drag and drop, asks whe
 save it. **Save As** (`Ctrl+Shift+S`) saves to a new file and keeps editing it there.
 
 Links between Markdown files open in MDviewer: a relative link (`other.md`, `../docs/x.md`) or
-an `@path` import resolves against the folder of the document you are reading. **Alt+Left** and
-**Alt+Right** go back and forward. Images stored next to a document show in the reader. Web
-links open in your browser as before.
+an `@path` import resolves against the folder of the document you are reading. A link to a section
+(`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward.
+Images stored next to a document show in the reader. Web links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again. It remembers
 only their paths. Turn this off with the command **Reopen last session on launch**.
@@ -185,7 +185,7 @@ The source scrolls to the selected match while your typing stays in the search f
 
 Choose **Replace…** or press **Ctrl+H** to reveal replacement controls. **Replace**
 changes the selected match; **Replace all** changes every result as one undoable
-edit. Replacement text is used exactly as typed; **Enter** in the replacement field
+edit, says how many it replaced and leaves you where you were. Replacement text is used exactly as typed; **Enter** in the replacement field
 replaces the selected match. **Escape** closes Find and returns to the source.
 In Preview-only mode, Ctrl+F keeps the normal browser/WebView Find.
 

@@ -68,6 +68,155 @@ async function openGuide(): Promise<void> {
   await vi.waitFor(() => expect(shown()).toContain("Guide"));
 }
 
+/** Renders `text` through the real reader renderer, so heading ids and links are the reader's own. */
+const reallyRender = async (): Promise<void> => {
+  const actual = await vi.importActual<typeof import("../src/desktop/render")>("../src/desktop/render");
+  boundary.render.mockImplementation(actual.renderReaderDocument);
+};
+describe("links to a section of another document", () => {
+  // jsdom has no layout: a section "is" at 100 px per element before it, and scrolling to it puts it at the top.
+  const place = (target: Element): number => 100 * [...document.querySelectorAll("#reader-document *")].indexOf(target);
+  const top = () => document.getElementById("reader-scroll")!.scrollTop;
+  const at = (selector: string): number => place(document.querySelector(`#reader-document ${selector}`)!);
+  const notice = () => document.getElementById("reader-notice")!.textContent;
+  const link = (text: string) => [...document.querySelectorAll<HTMLAnchorElement>("#reader-document a")].find(a => a.textContent === text)!;
+  const settled = () => vi.waitFor(() => expect(document.getElementById("reader-document")!.getAttribute("aria-busy")).toBe("false"));
+  const NEXT = "# Next\n\nIntro\n\n## Part two\n\nWords\n\n## 1. Café réglage\n\nMore\n\n<details><summary>More</summary>\n\n### Inside\n\nHidden\n\n</details>\n\nBack to [one](guide.md#one)\n";
+  const original = Element.prototype.scrollIntoView;
+
+  beforeEach(async () => {
+    window.location.hash = "";
+    await reallyRender();
+    Element.prototype.scrollIntoView = function () { if (this.closest("#reader-document")) document.getElementById("reader-scroll")!.scrollTop = place(this); }; // not a tab
+  });
+  afterEach(() => { Element.prototype.scrollIntoView = original; });
+
+  async function openLinks(...targets: string[]): Promise<void> {
+    const text = `# Guide\n\n${targets.map((target, i) => `[l${i}](${target})`).join(" ")}\n\n## One\n\nText\n`;
+    boundary.open.mockResolvedValueOnce(batch("guide.md", text, "a".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(shown()).toContain("Guide"));
+    await settled();
+  }
+  async function follow(text: string, opened: OpenBatch, title: string): Promise<void> {
+    boundary.openRelative.mockResolvedValueOnce(opened);
+    link(text).click();
+    await vi.waitFor(() => expect(document.title).toBe(`${title} — MDviewer`));
+    await settled();
+  }
+  const next = () => batch("next.md", NEXT, "b".repeat(32));
+
+  it.each([
+    ["next.md#part-two", "#part-two"],
+    ["next.md#Part-Two", "#part-two"],
+    ["next.md#1-caf%C3%A9-r%C3%A9glage", "h2:nth-of-type(2)"],
+    ["next.md#1-cafe%CC%81-re%CC%81glage", "h2:nth-of-type(2)"],
+  ])("%s opens at that section, with the address a link inside the document gives", async (href, heading) => {
+    await openLinks(href);
+    await follow("l0", next(), "next.md");
+    expect(at(heading)).toBeGreaterThan(0);
+    expect(top()).toBe(at(heading));
+    expect(decodeURIComponent(window.location.hash)).toBe(`#${document.querySelector(`#reader-document ${heading}`)!.id}`);
+    expect(notice()).toBe("");
+  });
+
+  it("opens the closed details that a section is in", async () => {
+    await openLinks("next.md#inside");
+    await follow("l0", next(), "next.md");
+    expect(document.querySelector<HTMLDetailsElement>("#reader-document details")!.open).toBe(true);
+    expect(top()).toBe(at("h3"));
+  });
+
+  it("goes to a section of its own document and of one already open, and Back and Forward return to each place", async () => {
+    await openLinks("next.md#part-two", "guide.md#one");
+    document.getElementById("reader-scroll")!.scrollTop = 30;
+    await follow("l0", next(), "next.md");
+    expect(top()).toBe(at("#part-two"));
+
+    // Guide is open in another tab: its section, not the 30 px it was left at.
+    await follow("one", batch("guide.md", "ignored", "c".repeat(32)), "guide.md");
+    expect(top()).toBe(at("#one"));
+
+    // The two steps back are next.md at its section, then the guide where the first link was followed.
+    alt("ArrowLeft");
+    await vi.waitFor(() => expect(document.title).toContain("next.md"));
+    await settled();
+    expect(top()).toBe(at("#part-two"));
+    alt("ArrowLeft");
+    await vi.waitFor(() => expect(document.title).toContain("guide.md"));
+    await settled();
+    expect(top()).toBe(30);
+    alt("ArrowRight");
+    await vi.waitFor(() => expect(document.title).toContain("next.md"));
+    await settled();
+    expect(top()).toBe(at("#part-two"));
+
+    alt("ArrowLeft");
+    await vi.waitFor(() => expect(document.title).toContain("guide.md"));
+    await settled();
+    await follow("l1", batch("guide.md", "ignored", "d".repeat(32)), "guide.md");
+    await vi.waitFor(() => expect(top()).toBe(at("#one")));
+    expect(tabTexts()).toEqual(["guide.md", "next.md"]);
+  });
+
+  it("says when the section is missing and shows the document from the top", async () => {
+    await openLinks("next.md#gone%20away", "next.md#L40", "guide.md#nowhere");
+    document.getElementById("reader-scroll")!.scrollTop = 30;
+    await follow("l0", next(), "next.md");
+    expect(top()).toBe(0);
+    expect(notice()).toBe("next.md has no section “gone away”.");
+    alt("ArrowLeft");
+    await vi.waitFor(() => expect(document.title).toContain("guide.md"));
+    await settled();
+    expect(notice()).toBe("");
+    await follow("l2", batch("guide.md", "ignored", "c".repeat(32)), "guide.md");
+    await vi.waitFor(() => expect(notice()).toBe("guide.md has no section “nowhere”."));
+    expect(top()).toBe(30); // nothing moved
+  });
+
+  it("forgets a section when the reader goes back before its document is shown", async () => {
+    await openLinks("next.md#part-two", "next.md");
+    boundary.openRelative.mockResolvedValueOnce(next());
+    const renders = boundary.render.mock.calls.length;
+    const render = boundary.render.getMockImplementation()!;
+    let finish = (): void => {};
+    boundary.render.mockImplementationOnce(async (...args) => { // still working when Back is pressed
+      await new Promise<void>(resolve => { finish = resolve; });
+      return render(...args);
+    });
+    link("l0").click();
+    await vi.waitFor(() => expect(boundary.render.mock.calls.length).toBe(renders + 1));
+    alt("ArrowLeft");
+    finish();
+    await settled();
+    expect(document.title).toContain("guide.md");
+    await follow("l1", next(), "next.md");
+    expect(top()).toBe(0);
+  });
+
+  it("a file that does not open does not move the document with the link", async () => {
+    await openLinks("next.md#one");
+    boundary.openRelative.mockResolvedValueOnce({ documents: [], errors: [{ name: "next.md", message: "This linked file does not exist." }], canceled: false });
+    link("l0").click();
+    await vi.waitFor(() => expect(notice()).toBe("next.md: This linked file does not exist."));
+    expect(top()).toBe(0);
+    expect(window.location.hash).toBe("");
+  });
+
+  it("finds a section whose Copy button was pressed", async () => {
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText: async () => {} } }));
+    boundary.open.mockResolvedValueOnce(batch("other.md", "[here](other.md#1-set-up)\n\n## 1. Set up\n", "e".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(shown()).toContain("Set up"));
+    await settled();
+    document.querySelector<HTMLButtonElement>('#reader-document h2 button')!.click();
+    await vi.waitFor(() => expect(document.querySelector("#reader-document h2")!.textContent).toContain("Copied"));
+    await follow("here", batch("other.md", "ignored", "f".repeat(32)), "other.md");
+    await vi.waitFor(() => expect(top()).toBe(at("h2")));
+    expect(notice()).toBe("");
+  });
+});
+
 describe("desktop relative links, images and history", () => {
   it("opens a relative link through the host, then goes back and forward", async () => {
     await openGuide();
@@ -90,6 +239,15 @@ describe("desktop relative links, images and history", () => {
     await vi.waitFor(() => expect(shown()).toContain("Guide"));
     document.querySelector<HTMLAnchorElement>('.doc a[href^="https:"]')!.click();
     expect(boundary.external).toHaveBeenCalledWith("https://example.com/");
+  });
+
+  it("lists a heading in the outline with the words of its links and without its footnote number", async () => {
+    const rendered = document.createElement("div");
+    rendered.innerHTML = '<h2 id="r"><a class="header-anchor" href="#r">Results of </a><a href="x.md">foo</a> now<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup></h2>';
+    boundary.render.mockResolvedValueOnce({ document: rendered, warnings: [] });
+    boundary.open.mockResolvedValueOnce(batch("note.md", "x", "a".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#reader-outline a")?.textContent).toBe("Results of foo now"));
   });
 
   it("loads a relative image through the host as a blob URL", async () => {
