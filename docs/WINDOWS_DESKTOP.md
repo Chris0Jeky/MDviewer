@@ -109,7 +109,7 @@ original file used. If copies exist when you uninstall MDviewer, the uninstaller
 whether to delete them; a silent uninstall keeps them.
 
 The library remembers recent files and lets you pin files and project folders. A pinned
-project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
+project lists its Markdown files newest first under **All Markdown**, groups agent files (CLAUDE.md, AGENTS.md,
 SKILL.md, agent definitions, memory files, ACTION_ITEMS.md and similar) and marks files that
 changed since you last opened them. Readable files (data such as JSON, YAML, TOML and CSV, HTML, source code, diffs, XML, subtitles, notebooks and config)
 inside a `.claude`, `.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files;
