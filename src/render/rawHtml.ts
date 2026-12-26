@@ -1,11 +1,15 @@
 import type { Token } from "markdown-it";
 
 /**
- * Raw tags whose content the HTML parser takes as text, or sets aside, up to the closing tag, and comments.
- * Left open, one of them takes in the rest of the document: `Fix the <title> tag.` hid everything after it.
+ * Comments, and raw tags that take the rest of the document with them when they are left open: the HTML parser
+ * takes what follows as text or sets it aside (`Fix the <title> tag.` hid everything after it), `<select>`
+ * drops the tags in it, and `<video>` and `<audio>` are removed with all that is in them.
  */
 const EVENT =
-  /<!--(-?>)?|--!?>|<(\/?)(title|textarea|style|script|xmp|iframe|noembed|noframes|plaintext|template)(?=[\s/>])/gi;
+  /<!--(-?>)?|--!?>|<(\/?)(title|textarea|style|script|xmp|iframe|noembed|noframes|plaintext|template|select|video|audio)(?=[\s/>])/gi;
+
+/** The ones with markup in them, which can hold each other and themselves. The others hold only text. */
+const LIVE = ["template", "select", "video", "audio"];
 
 interface RawEvent {
   token: Token;
@@ -52,13 +56,15 @@ export function settleRawHtml(tokens: Token[]): void {
     edit(token, { at, end, text: token.content.slice(at, end).replaceAll("<", "&lt;") });
   };
 
-  const templates: RawEvent[] = [];
+  const live = new Map(LIVE.map((kind): [string, RawEvent[]] => [kind, []])); // the open ones
   let token: Token | undefined;
   let from = 0; // where the parser reads markup again: the start of the token, or the end of a tag
   let nextTag = -1; // the first tag from there on
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!;
-    while (templates.at(-1)?.inline && templates.at(-1)!.unit !== event.unit) showAsText(templates.pop()!);
+    for (const open of live.values()) {
+      while (open.at(-1)?.inline && open.at(-1)!.unit !== event.unit) showAsText(open.pop()!);
+    }
     if (event.token !== token) {
       token = event.token;
       from = 0;
@@ -74,10 +80,10 @@ export function settleRawHtml(tokens: Token[]): void {
     }
     if (from > event.at) continue; // in an attribute's value, such as `<a title="<title>">`
 
-    if (event.kind === "template") {
-      // The only one with live content, so it can nest.
-      if (event.role === "close") templates.pop();
-      else templates.push(event);
+    const open = live.get(event.kind);
+    if (open) {
+      if (event.role === "close") open.pop();
+      else open.push(event);
     } else if (event.role === "both") {
       edit(token, { at: event.at, end: event.end, text: "" });
     } else if (event.role === "open") {
@@ -90,12 +96,13 @@ export function settleRawHtml(tokens: Token[]): void {
       const close = events[closing]!;
       if (event.kind === "comment" && close.token === token) edit(token, { at: event.at, end: close.end, text: "" });
       index = closing;
+      // Within one token the tag found last still counts: looking again after every comment is quadratic.
+      if (token !== close.token) nextTag = -1;
       token = close.token;
       from = close.end;
-      nextTag = -1;
     }
   }
-  templates.forEach(showAsText);
+  for (const open of live.values()) open.forEach(showAsText);
 
   for (const [target, list] of edits) {
     let done = 0;

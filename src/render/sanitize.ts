@@ -104,12 +104,15 @@ function keptHeadingId(attribute: Attr | null, from: Node): boolean {
  * security decision (the sanitized output itself is the security boundary).
  */
 function sanitizeHtml(html: string, allowSvgStyles: boolean): SanitizedHtml {
-  const fragment = DOMPurify.sanitize(html, {
+  // The <br> puts the parser in the body from the start, and comes out again below. Otherwise a <script> or
+  // <style> that opens the document goes to the head, which nobody counts, and a <frameset> replaces the body.
+  const fragment = DOMPurify.sanitize(`<br>${html}`, {
     RETURN_DOM_FRAGMENT: true,
     FORBID_TAGS: FORBID_TAGS.filter((tag) => !allowSvgStyles || tag !== "style"),
     FORBID_ATTR: [...FORBID_ATTR],
     ...(allowSvgStyles ? { ADD_TAGS: ["style"] } : {}),
   }) as DocumentFragment;
+  fragment.firstChild?.remove();
 
   let removedCount = 0;
   for (const item of DOMPurify.removed) {

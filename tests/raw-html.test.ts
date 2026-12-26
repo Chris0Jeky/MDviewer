@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { toReadable } from "../src/data";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { buildPaginationSource } from "../src/render/buildSource";
+import { settleRawHtml } from "../src/render/rawHtml";
 import { sanitizeRenderedHtml } from "../src/render/sanitize";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
 
@@ -95,6 +96,14 @@ describe("the notice about blocked HTML", () => {
     expect(render(toReadable(page, "html", { fileName: "a.html" }).markdown).root.querySelector("pre")?.textContent).toBe("if <x>\n\nelse");
   });
 
+  it("counts what opens the document like the same thing further down", () => {
+    for (const markup of ["<script>alert(1)</script>", "<style>p{}</style>", "<!-- a -->\n<script>alert(1)</script>"]) {
+      const { text, notices } = render(`${markup}\n\nText`);
+      expect(text.trim(), markup).toBe("Text");
+      expect(notices, markup).toEqual(["Blocked 1 unsafe HTML item or remote-resource reference."]);
+    }
+  });
+
   it("still counts what stands beside a comment", () => {
     expect(render("Text\n\n<!-- a --><script>alert(1)</script><!-- b -->\n\n<img src=\"https://evil.test/x.png\">\n\n<p onclick=x()>y</p>").notices)
       .toEqual(["Blocked 3 unsafe HTML items or remote-resource references."]);
@@ -102,7 +111,8 @@ describe("the notice about blocked HTML", () => {
 });
 
 describe("a raw tag that is never closed", () => {
-  const SWALLOWS = ["title", "textarea", "style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext", "template"];
+  const SWALLOWS = ["title", "textarea", "style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext", "template",
+    "select", "video", "audio"];
 
   it.each(SWALLOWS)("<%s> in prose is shown as text and hides nothing", (tag) => {
     const { root, text, notices } = render(`Fix the <${tag}> tag.\n\nNext *paragraph*\n\n- item <${tag.toUpperCase()} class="a"> here\n\n## Last`);
@@ -150,6 +160,14 @@ describe("a raw tag that is never closed", () => {
     expect(notices).toHaveLength(1);
   });
 
+  it("is found among other tags with live content, each closed by its own name only", () => {
+    const { root, text } = render("<video>\n\nOne\n\n<template>\n\n<audio>\n\n</template>\n\n</audio>\n\n## Last");
+    expect(text).toContain("<video>");
+    expect(text).toContain("One");
+    expect(text).not.toContain("<audio>");
+    expect(root.querySelector("h2")?.textContent).toBe("Last");
+  });
+
   it("is escaped once where it stands in an attribute or an image's alt text", () => {
     const { root } = render('<a title="<title>">k</a> ![the <title> tag](a.png)\n\nNext');
     expect(root.querySelector("a")?.getAttribute("title")).toBe("<title>");
@@ -167,6 +185,7 @@ describe("a raw tag that is closed", () => {
     ["with another tag's name in its text", "<style>/* <title> hidden */</style>\n\nNext"],
     ["as a comment with a tag in it", "<!-- the <title> hidden\n\nmore hidden -->\n\nNext"],
     ["as a comment across HTML blocks", "<div>\n<!--\n\n<p>hidden</p>\n-->\n</div>\n\nNext"],
+    ["a video with its fallback text", "<video controls>\n\nhidden\n\n</video>\n\nNext"],
     ["as an empty comment", "a <!--> b <!---> c\n\nNext"],
   ])("%s, is dropped as before", (_, source) => {
     const { root, text } = render(source);
@@ -181,4 +200,19 @@ describe("a raw tag that is closed", () => {
     expect(root.textContent).toContain("Next");
     expect(notices).toEqual([]);
   });
+});
+
+it.each(["<frameset>", "<frameset><frame src=a.html></frameset>", " <FRAMESET rows=1>"])("a document that opens with %s is shown", (markup) => {
+  const { root } = render(`${markup}\n\n## Next`);
+  expect(root.querySelector("h2")?.textContent).toBe("Next");
+  expect(root.querySelector("frameset, frame")).toBeNull();
+});
+
+it("many closed comments in one HTML block settle in linear time", { timeout: 120_000 }, () => {
+  // It rescanned the block after each comment: 28 s for these 80,000, now a small part of a second.
+  const block = createMarkdown(null, DEFAULT_SETTINGS).parse(`<div>\n${"<!-- -->".repeat(80_000)}`, {});
+  const start = performance.now();
+  settleRawHtml(block);
+  expect(performance.now() - start).toBeLessThan(5_000);
+  expect(block[0]!.content).toBe("<div>\n");
 });
