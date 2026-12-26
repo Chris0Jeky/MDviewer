@@ -17,7 +17,9 @@ export function mountRasterClone(page: HTMLElement, options: unknown) {
 
 export type RasterClone = ReturnType<typeof mountRasterClone>;
 
+/** No pixels to read, so the page takes jsPDF's own PNG path; `raster-page-image.test.ts` covers the packed one. */
 export const rasterCanvas = {
+  getContext: () => null,
   toDataURL: (_type?: string) => "data:image/png;base64,AAAA" as const,
   width: 800,
   height: 1131,

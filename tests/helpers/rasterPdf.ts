@@ -142,3 +142,32 @@ function chunk(type: string, data: Buffer): Buffer {
   checksum.writeUInt32BE(crc32(body));
   return Buffer.concat([length, body, checksum]);
 }
+
+/** The page's RGB pixels as every PDF reader sees them: rows inflated and their PNG filters undone. */
+export function rasterPixels({ width, height, png }: RasterPdfPage): Buffer {
+  // `readRasterPdf` wrapped the PDF's own stream: signature, IHDR, one IDAT, IEND.
+  const rows = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+  const line = width * 3;
+  const pixels = Buffer.alloc(line * height);
+  for (let y = 0; y < height; y++) {
+    const filter = rows[y * (line + 1)]!;
+    for (let x = 0; x < line; x++) {
+      const at = y * line + x;
+      const left = x >= 3 ? pixels[at - 3]! : 0;
+      const up = y ? pixels[at - line]! : 0;
+      const corner = y && x >= 3 ? pixels[at - line - 3]! : 0;
+      let guess = 0;
+      if (filter === 1) guess = left;
+      else if (filter === 2) guess = up;
+      else if (filter === 3) guess = (left + up) >> 1;
+      else if (filter === 4) {
+        const toLeft = Math.abs(up - corner);
+        const toUp = Math.abs(left - corner);
+        const toCorner = Math.abs(left + up - 2 * corner);
+        guess = toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
+      }
+      pixels[at] = rows[y * (line + 1) + 1 + x]! + guess;
+    }
+  }
+  return pixels;
+}

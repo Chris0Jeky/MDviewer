@@ -13,11 +13,12 @@
 
 import type Html2Canvas from "html2canvas-pro";
 import type { Settings } from "../app/settings";
-import { ATTRS, IDS, PAGEDJS } from "../app/dom";
+import { ATTRS, CLASSES, IDS, PAGEDJS } from "../app/dom";
 import { getDownloadDestination } from "./destination";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
 import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
+import { addPackedPage, packPage } from "./pageImage";
 
 export interface FallbackPdfOptions {
   scale?: number;
@@ -332,7 +333,29 @@ function unzoomFittedMath(sheet: HTMLElement): void {
   }
 }
 
-async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, scale: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
+/**
+ * html2canvas-pro copies the whole document for every capture: each of 137 pages copied, styled and laid
+ * out all 137. The copy needs only the page it draws. The other sheets stay as empty boxes of their fixed
+ * size, so every position, page number and sibling selector is as before, and so does the source pane.
+ */
+function leftOutOfCopy(element: Element, page: HTMLElement): boolean {
+  const box = element.parentElement;
+  return !!box && (box.classList.contains(PAGEDJS.pageClass) || box.classList.contains(CLASSES.editorScroll)) &&
+    !box.contains(page) && !page.contains(box);
+}
+
+/**
+ * Raw HTML can make one page's look depend on another's content: a CSS counter counted across pages, or a
+ * filter defined elsewhere. Only then is the whole document copied for each page. Footnotes set their
+ * number outright (`buildSource.ts`), so they are no such case.
+ */
+function dependsOnOtherPages(host: HTMLElement): boolean {
+  if (host.querySelector('svg[filter], [style*="url(" i]')) return true;
+  return Array.from(host.querySelectorAll('[style*="counter" i]')).some(element =>
+    /counter/i.test(element.getAttribute("style")!.replace(/counter-set:\s*footnote-marker\s+\d+/, "")));
+}
+
+async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, scale: number, signal: AbortSignal, whole: boolean): Promise<HTMLCanvasElement> {
   signal.throwIfAborted();
   const container = page.ownerDocument.createElement("div");
   container.setAttribute("data-html2canvas-ignore", "true");
@@ -350,7 +373,7 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
       backgroundColor: "#ffffff",
       useCORS: true,
       iframeContainer: rendererContainer,
-      ignoreElements: offline?.ignoreElements,
+      ignoreElements: element => !!offline?.ignoreElements(element) || (!whole && leftOutOfCopy(element, page)),
       // html2canvas-pro stops at the signal: its iframe-load, stylesheet, font, image, callback and
       // paint steps (2.6.8). Only synchronous layout/paint cannot be interrupted. It no longer waits
       // for `onclone` to finish, so every await in that callback must itself end at the signal.
@@ -446,14 +469,18 @@ export async function exportPaginatedToPdf(
       ? requestedScale
       : DEFAULT_SCALE;
 
+  const whole = dependsOnOtherPages(host);
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     if (!page) continue;
-    const canvas = await capturePage(html2canvas, page, scale, signal);
+    const canvas = await capturePage(html2canvas, page, scale, signal, whole);
     try {
       signal.throwIfAborted();
+      const packed = await packPage(canvas);
+      signal.throwIfAborted();
       if (i > 0) pdf.addPage(settings.paperSize, "portrait");
-      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, w, h, undefined, "FAST");
+      if (packed) addPackedPage(jsPDF, pdf, packed, `page-${i + 1}`, w, h);
+      else pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, w, h, undefined, "FAST");
     } finally {
       // The PDF owns the encoded page; drop the full-resolution bitmap now, not at GC.
       canvas.width = canvas.height = 0;
