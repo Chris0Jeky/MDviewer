@@ -167,7 +167,7 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Callouts** — `:::note`, `:::tip`, `:::warning`, `:::danger`, and GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` on a quote's first line).
 - **Footnotes** collected at the foot of the page that cites them (Paged.js `float: footnote`), with citation hrefs repaired after preview. A note with a list, table or code, or one cited only in a heading or another note, is listed at the end of the document.
 - **Table of contents** with real `target-counter` page numbers. An author-placed `[[toc]]` stays put; otherwise a TOC is synthesized after the first `h1`.
-- **Task lists**, block quotes, and markdown-it's typographer (quotes, dashes). Pipe tables in the sample and fixtures render as real `<table>`s and are treated as atomic blocks.
+- **Task lists**, block quotes, and typographic quotes, dashes and ellipses. Pipe tables in the sample and fixtures render as real `<table>`s and are treated as atomic blocks.
 - **Page furniture.** A4 or US Letter; narrow / normal / wide margins (12.7 / 20 / 30 mm); body font serif / sans / slab; 10–13 pt; optional running header, page numbers, title-page (blank header and folio on page 1), and code line numbers.
 - **Screen chrome only:** light / dark / sepia. Does not recolour the page sheets or the PDF.
 - **Preview zoom** — Fit / 100% / 50%. Paint-only (`transform: scale`); it never changes page breaks. A pinned page chip tracks which sheet you are on.

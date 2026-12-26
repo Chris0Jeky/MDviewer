@@ -28,8 +28,8 @@ import {
 import type { ShikiTransformer, BundledLanguage } from "shiki";
 import type { HighlighterCore } from "shiki/core";
 import type { Settings } from "../app/settings";
-import { CLASSES } from "../app/dom";
-import { CODE_THEME_PAIRS, isSupportedLanguage } from "./highlight";
+import { ATTRS, CLASSES } from "../app/dom";
+import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
 import { registerKatex, tagKatexErrors } from "./math";
 import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
@@ -67,6 +67,72 @@ export const SLUGIFY: (s: string) => string = (s: string): string => {
   // that throws mid-pagination. Prefix those — and empty slugs — to stay query-safe.
   return base && /^[\p{L}_]/u.test(base) ? base : `sec-${base}`;
 };
+
+/** One spelling for a fragment and GitHub's id: lower case, NFC, no emoji selectors (some writers drop them). */
+export const foldFragment = (s: string): string => s.toLowerCase().normalize("NFC").replace(/[\uFE0E\uFE0F\u20E3]/gu, "");
+
+/**
+ * The id GitHub gives a heading with this text, before it numbers repeats. Unlike `SLUGIFY` it keeps every
+ * space, a leading one too (`🚀 Features` is `-features`), and adds no prefix.
+ */
+export const githubSlug = (s: string): string =>
+  foldFragment(s).replace(/[^\p{L}\p{M}\p{Nd}\p{Pc} -]/gu, "").replace(/ /g, "-");
+
+const typedText = (tokens: Token[]): string =>
+  tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
+
+/**
+ * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
+ * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
+ * A heading keeps GitHub's id for what was typed (`Step -- two`), which the page no longer shows.
+ */
+function replacements(md: MarkdownIt): void {
+  md.core.ruler.at("replacements", ({ md: { options }, tokens }) => {
+    if (!options.typographer) return;
+    tokens.forEach((token, index) => {
+      if (token.type !== "inline" || !token.children) return;
+      const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
+      const typed = heading && githubSlug(typedText(token.children));
+      let autolink = false;
+      for (const child of token.children) {
+        if (child.info === "auto") autolink = child.type === "link_open";
+        if (child.type !== "text" || autolink) continue;
+        child.content = child.content
+          .replace(/\(tm\)/gi, "™")
+          .replace(/\+-/g, "±")
+          .replace(/\.{2,}/g, "…")
+          .replace(/([?!])…/g, "$1..")
+          .replace(/([?!]){4,}/g, "$1$1$1")
+          .replace(/,{2,}/g, ",")
+          .replace(/(^|[^-])---(?=[^-]|$)/gm, "$1—")
+          .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
+          .replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, "$1–");
+      }
+      if (typed === undefined) return;
+      // A formula or a footnote number is on the page in another form than its source.
+      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref)$/.test(t.type));
+      if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
+    });
+  });
+}
+
+/**
+ * `www.example.com` is a link, as on GitHub: after a space, `(`, `*` or `_`. The parser's own guess at bare
+ * addresses stays off, because it takes `setup.py` for one.
+ */
+function wwwLinks(md: MarkdownIt): void {
+  md.linkify.add("www.", {
+    validate: (text, at, linkify) => {
+      const start = at - "www.".length;
+      if (/[^\s(*_]/.test(text.slice(Math.max(start - 1, 0), start)) || !/^[\p{L}\p{N}]/u.test(text.slice(at, at + 2))) return 0;
+      const address = linkify.re.get_relative_proto_validator();
+      address.lastIndex = start;
+      const match = address.exec(text);
+      return match ? match[0].length - "www.".length : 0;
+    },
+    normalize: (match) => { match.url = `http://${match.url}`; },
+  });
+}
 
 /** Container-callout flavours; each becomes a `:::name` fenced block. */
 const CALLOUTS = ["note", "tip", "warning", "danger"] as const;
@@ -278,7 +344,9 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   };
   md.use(taskLists, { enabled: true, label: true })
     .use(actionableGlyphs)
-    .use(githubAlerts);
+    .use(githubAlerts)
+    .use(replacements)
+    .use(wwwLinks);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
@@ -351,8 +419,9 @@ export function installMarkdownHighlighter(
     }),
   );
 
-  const highlight = md.options.highlight;
-  if (!highlight) throw new Error("Markdown highlighter is unavailable");
+  const shiki = md.options.highlight;
+  if (!shiki) throw new Error("Markdown highlighter is unavailable");
+  const highlight: typeof shiki = (code, language, attrs) => shiki(code, shikiLanguage(language), attrs);
   // markdown-it already decoded and separated this label from its metadata.
   // Normalize case/prefix here, without decoding twice or changing alias classes.
   md.options.highlight = (code, language, attrs) =>

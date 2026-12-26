@@ -92,29 +92,72 @@ const WORKSPACE_LANGUAGE_IDS = [
   "rust", "go", "java", "c", "cpp", "sql", "yaml", "diff",
 ] as const satisfies readonly LanguageId[];
 
+/** Fence names Shiki does not know: it would show them as plain text, so `shikiLanguage` translates them. */
+const EXTRA_ALIASES: Readonly<Record<string, string>> = {
+  node: "javascript",
+  python3: "python",
+  console: "bash",
+  shellsession: "bash",
+  "shell-session": "bash",
+  "shell-script": "bash",
+  jsonc: "json",
+  jsonl: "json",
+  ndjson: "json",
+  htm: "html",
+  xhtml: "html",
+  svg: "xml",
+  golang: "go",
+  h: "c",
+  cc: "cpp",
+  cxx: "cpp",
+  hh: "cpp",
+  hpp: "cpp",
+  hxx: "cpp",
+  mysql: "sql",
+  postgres: "sql",
+  postgresql: "sql",
+  sqlite: "sql",
+  patch: "diff",
+  udiff: "diff",
+  containerfile: "dockerfile",
+  mk: "makefile",
+  hcl: "terraform",
+  cfg: "ini",
+  dosini: "ini",
+};
+
 const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+  ...EXTRA_ALIASES,
   ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
   js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
   py: "python",
   sh: "bash",
   shell: "bash",
+  shellscript: "bash",
+  zsh: "bash",
   md: "markdown",
   rs: "rust",
   yml: "yaml",
   "c++": "cpp",
-  cc: "cpp",
-  hpp: "cpp",
   cs: "csharp",
   "c#": "csharp",
   rb: "ruby",
   kt: "kotlin",
+  kts: "kotlin",
+  ps: "powershell",
   ps1: "powershell",
+  pwsh: "powershell",
   docker: "dockerfile",
   gql: "graphql",
-  tex: "latex",
+  tex: "latex", // Shiki colours it with the TeX grammar that LaTeX brings along
   make: "makefile",
   tf: "terraform",
-  hcl: "terraform",
+  tfvars: "terraform",
+  properties: "ini",
 };
 
 const SPECIAL_LANGUAGE_IDS = new Set(["mermaid", "math", "text", "plaintext", "txt", ""]);
@@ -123,6 +166,11 @@ function normalizeLanguageId(lang: string): string {
   const id = lang.toLowerCase().replace(/^language-/, "");
   // Fence labels are untrusted strings, never Object.prototype property names.
   return Object.hasOwn(LANGUAGE_ALIASES, id) ? LANGUAGE_ALIASES[id]! : id;
+}
+
+/** The name to give Shiki for a normalized fence label; the ones it knows keep their own class (`language-cs`). */
+export function shikiLanguage(label: string): string {
+  return Object.hasOwn(EXTRA_ALIASES, label) ? EXTRA_ALIASES[label]! : label;
 }
 
 export function isSupportedLanguage(lang: string): boolean {
