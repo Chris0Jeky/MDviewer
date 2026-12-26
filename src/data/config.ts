@@ -827,12 +827,14 @@ function valueCell(entry: Entry): string {
   return `<details><summary>Show value</summary>${escaped}</details>`;
 }
 
-const isCommentLine = (line: string): boolean => /^\s*(?:#|;.)/.test(line);
+const isCommentLine = (line: string): boolean => /^\s*(?:#|;[^])/.test(line);
 /** Where a comment starts after code: any `#` that starts a word, in quotes too, as the quotes may be the comment's. */
 const TRAILING_COMMENT = /[\s;{}]#/;
 const codePart = (line: string): string => line.slice(0, (TRAILING_COMMENT.exec(line)?.index ?? line.length) + 1).trimEnd();
 
 const NGINX_BLOCK = /^\s*(?:(?:http|server|events|stream|mail)\s*\{$|(?:location|upstream|map|geo)\s)/;
+/** A block's name with its `{` on the next line. */
+const NGINX_NAME = /^(?:http|server|events|stream|mail|types)$/;
 const APACHE_SECTION = /^\s*<(?:VirtualHost|(?:Directory|Files|Location|Proxy)(?:Match)?|If(?:Module|Define|Version)?|Limit(?:Except)?|Require(?:All|Any|None)|Macro)\b.*>$/i;
 
 /**
@@ -841,10 +843,13 @@ const APACHE_SECTION = /^\s*<(?:VirtualHost|(?:Directory|Files|Location|Proxy)(?
  */
 function blockLanguage(lines: readonly string[]): string | undefined {
   const code = lines.filter(line => !isCommentLine(line)).map(codePart).filter(Boolean);
+  if (/^\s*<(?:\?xml|!)/i.test(code[0] ?? "")) return undefined; // XML, such as D-Bus's session.conf with its <limit>
   if (code.some(line => APACHE_SECTION.test(line)) && code.some(line => /^\s*<\/\w+>$/.test(line))) return "";
-  const statements = code.filter(line => line.endsWith(";")).length;
-  const others = code.filter(line => !/[;{}]$/.test(line)).length;
-  return statements > others && code.some(line => line.endsWith("{") && NGINX_BLOCK.test(line)) ? "nginx" : undefined;
+  // In nginx, a `{` on a line of its own belongs to the open statement before it.
+  const joined = code.join("\n").replace(/([^;{}])\n\s*\{(?=\n|$)/g, "$1 {").split("\n");
+  const statements = joined.filter(line => line.endsWith(";")).length;
+  const others = joined.filter(line => !/[;{}]$/.test(line)).length;
+  return statements > others && joined.some(line => line.endsWith("{") && NGINX_BLOCK.test(line)) ? "nginx" : undefined;
 }
 
 /**
@@ -860,7 +865,7 @@ function blockLines(lines: readonly string[], nginx: boolean): { shown: string[]
   let quote: string | undefined; // the open quote of a secret
   let open = false; // the statement goes on from the line before,
   let secret = false; // which had a secret-looking word
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (!quote && isCommentLine(line)) { comments++; continue; }
     const code = codePart(line);
     const body = code.trim();
@@ -876,13 +881,16 @@ function blockLines(lines: readonly string[], nginx: boolean): { shown: string[]
       text = "<redacted>";
     } else if (secret) {
       text = "<redacted>";
-    } else if (!splitIniLine(body)?.keyRaw.trim() || (body.startsWith("[") && body.endsWith("]"))) {
-      if (!(open ? /^[;{}]+$/ : /^(?:[;{}()]+|<\/?[A-Za-z]+>|[a-z_]+[;{])$/).test(body)) text = "<redacted>";
+    } else if (!splitIniLine(body)?.keyRaw.trim() || (body.startsWith("[") && (body.endsWith("]") || line.trimEnd().endsWith("]")))) {
+      const block = nginx && !open && NGINX_NAME.test(body) && lines[index + 1]?.trim() === "{";
+      if (!block && !(open ? /^[;{}]+$/ : /^(?:[;{}()]+|<\/?[A-Za-z]+>|[a-z_]+[;{])$/).test(body)) text = "<redacted>";
     } else if (whole && hasValueSecret(whole.valueRaw)) {
       text = `${maskValueSecrets(whole.keyRaw)} <redacted>`;
       secret = true;
     } else {
       text = redactStructuredFallbackLine(front, "Conf");
+      // `redactSecretSegments` ends no key at a form feed; the table does.
+      if (!text.endsWith("<redacted>") && whole && isSecretKey(whole.keyRaw)) text = `${maskValueSecrets(whole.keyRaw)} <redacted>`;
       secret = text !== front;
       if (secret) quote = redactSecretSegments(front).quote;
     }

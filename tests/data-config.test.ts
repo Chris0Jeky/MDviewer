@@ -621,8 +621,19 @@ describe("an nginx or Apache .conf file is code", () => {
     expect(code(apache)).toBe(apache.trimEnd());
   });
 
+  it("reads an nginx file whose braces stand on their own lines", () => {
+    const nginx = "http\n{\n  server\n  {\n    listen 80;\n    location /\n    {\n      root /srv;\n      index a b;\n    }\n  }\n}\n";
+    expect(conf(nginx).markdown).toContain("```nginx\n");
+    expect(code(nginx)).toBe(nginx.trimEnd());
+    // Only a block's own name stands alone: any other word there may be a value.
+    expect(code(nginx.replace("index a b;", "index a b;\n      hunter2\n      {\n      }\n      server\n      x y;"))).toContain(
+      "index a b;\n      <redacted>\n      {\n      }\n      <redacted>\n");
+  });
+
   it("leaves every other format a table", () => {
-    for (const source of ["listen 8080\nmatch = a{\n", "a = <b>\nhost = x\n", "[s]\nk = {}\n",
+    for (const source of ['<!DOCTYPE busconfig PUBLIC "x">\n<busconfig>\n  <type>session</type>\n  <limit name="reply_timeout">5</limit>\n</busconfig>\n', // D-Bus
+      '\ufeff<?xml version="1.0"?>\n<!-- limits -->\n<x>\n  <limit name="a">\n  </limit>\n</x>\n',
+      "listen 8080\nmatch = a{\n", "a = <b>\nhost = x\n", "[s]\nk = {}\n",
       'http {\n  server {\n    password = """one\nhunter2"""\n    tokens = [\n      "hunter2"\n    ]\n  }\n}\n', // HOCON
       "client\nremote a.test 1194\n<key>\n-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----\n</key>\n<auth-user-pass>\nbob\nhunter2\n</auth-user-pass>\n", // OpenVPN
       'key "k" {\n  algorithm hmac-sha256;\n  secret\n    "hunter2";\n};\n']) { // BIND
@@ -635,7 +646,7 @@ describe("an nginx or Apache .conf file is code", () => {
   it("masks everything the table masks", () => {
     const lines = ["password hunter2;", "\tssl_certificate_key /etc/hunter2.pem;", "requirepass = hunter2;", "apiKey: hunter2;", "db_url postgres://u:hunter2@host/db;",
       "proxy_pass http://user:p/hunter2@up;", 'set $dsn "Server=x;Password=hunter2";', "x Password=hunter2;", "hook https://hooks.slack.com/services/hunter2;",
-      "auth_basic_user_file hunter2;", "\u00a0secret hunter2;", "session\\ id hunter2;", 'token "a; hunter2"; # b', "key hunter2 {", "sessionToken=hunter2;"];
+      "auth_basic_user_file hunter2;", "\u00a0secret hunter2;", "session\\ id hunter2;", 'token "a; hunter2"; # b', "key hunter2 {", "sessionToken=hunter2;", "!token\fhunter2;", "!token\f\"x\" http://u:p@hunter2/x;"];
     for (const line of lines) {
       // Its value sits behind a closed "Show value" in the table.
       const cell = rendered(toReadable(server(line), "config", { fileName: "site.ini" }).markdown).querySelector("details");
@@ -648,8 +659,8 @@ describe("an nginx or Apache .conf file is code", () => {
 
   it("masks a secret that the table never showed or only by chance hid", () => {
     for (const body of ['password\n  "hunter2";', "password\n  hunter2 x;", 'proxy_set_header Authorization\n  "Bearer hunter2";', 'password "one\n  two hunter2\n  three";',
-      "password one\n  hunter2;", "fastcgi_param DB_PASSWORD hunter2;", "hunter2;", "= hunter2;", "[hunter2 x]", "-----BEGIN KEY-----\nhunter2\n-----END KEY-----;", "proxy_set_header X-Key\n hunter;",
-      "# password hunter2", "  # old backend was hunter2", "\t#hunter2", "; hunter2 x", "location / { # hunter2", "key x { # hunter2", "set $x 1; # hunter2", "set $x 1;#hunter2", "set $x it's; # hunter2's", 'set $x "a # hunter2";', "rewrite ^/it's$ /x; # don't tell hunter2"]) {
+      "password one\n  hunter2;", "fastcgi_param DB_PASSWORD hunter2;", "hunter2;", "= hunter2;", "[hunter2 x]", "[hunter2 x # b]", "-----BEGIN KEY-----\nhunter2\n-----END KEY-----;", "proxy_set_header X-Key\n hunter;",
+      "# password hunter2", "  # old backend was hunter2", "\t#hunter2", "; hunter2 x", ";\u2028hunter2 x;", "location / { # hunter2", "key x { # hunter2", "set $x 1; # hunter2", "set $x 1;#hunter2", "set $x it's; # hunter2's", 'set $x "a # hunter2";', "rewrite ^/it's$ /x; # don't tell hunter2"]) {
       const shown = conf(server(body)).markdown;
       expect(shown, body).toContain("```nginx\n");
       expect(shown, body).not.toContain("hunter");
