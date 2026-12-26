@@ -579,7 +579,8 @@ that loads later loses the box and any alt text put there with it. Images that l
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. Any other link (one that starts with a slash, `mailto:`, `file:`, one with a user name
 or password) stays closed, and the notice says what it is and what to do instead. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
-reached by links or the picker, each at the place that step was left at. A relative link with a `#section` goes to
+reached by links or the picker, each at the place that step was left at, after the jumps made inside the PDF on screen
+([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Links and bookmarks"). A relative link with a `#section` goes to
 that section once its document is painted, also when the document is open already or is the one with the link
 (`goToSection`): the lookup is `retargetSectionLinks`, closed `<details>` around the section open, and a link to it is
 then followed so focus and the address move as for a link inside the document. A section that is not there is named in
@@ -1027,7 +1028,7 @@ class PdfDocument { pageCount; pageSize(i); render(i, scale); textRuns(i); pageT
 unloadEngine(): void; // drops the instance once no document is open or opening
 // src/pdf/index.ts (lazy chunk; re-exports unloadEngine)
 mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;
-// { pageCount, zoomBy, focusFind, showOutline, suspend, resume, destroy(keepDocument?) }
+// { pageCount, zoomBy, focusFind, go("back" | "forward"), showOutline, suspend, resume, destroy(keepDocument?) }
 ```
 
 Find searches this open PDF only: editing the input invalidates the previous results immediately,
@@ -1056,7 +1057,7 @@ with `createImageBitmap` first, because PDFium traps on some malformed images), 
 `save("incremental" | "full")`. `src/pdf/journal.ts`: `PdfEdit` (plain data), `Journal.record`
 (applies, then records; a failure records nothing), `undo`/`redo` (reopen the original bytes, replay),
 `removes` (a delete in the applied edits); caps 500 entries and 400 MB of inserted files. The view
-rebuilds after each edit (zoom, page, thumbnails and selection survive in a `PdfSession`, one per tab;
+rebuilds after each edit (zoom, page and place on it, thumbnails, selection and jumps survive in a `PdfSession`, one per tab;
 work that finishes late rebuilds through `session.refresh` and leaves a disposed session alone). Save a copy:
 unchanged → the original bytes; a removal → full rewrite; otherwise incremental (the original stays
 a byte prefix). The shell saves through the download destination (Windows dialog) or a download, opens

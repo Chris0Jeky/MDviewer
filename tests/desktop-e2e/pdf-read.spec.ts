@@ -223,3 +223,30 @@ test("a link inside a PDF brings the place it names to the top of the view and k
   const above = await second.evaluate(node => node.closest(".pdf-scroll")!.getBoundingClientRect().top - node.getBoundingClientRect().top);
   expect(Math.abs(above - 492 * 1.1)).toBeLessThan(3);
 });
+
+test("Back returns to where a PDF link was followed, then to the document before the PDF; Forward goes the same way", async ({ page }) => {
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nPlain." }]);
+  await readyReader(page, "Notes");
+  await openPdfFile(page, "places.pdf", placedDocument(["/XYZ 72 300 null"]));
+  const reader = view(page), scroller = reader.locator(".pdf-scroll");
+  await expect(reader.locator(".pdf-page")).toHaveCount(3);
+  await page.getByRole("tab", { name: "notes.md" }).click();
+  await readyReader(page, "Notes");
+  await page.getByRole("tab", { name: "places.pdf" }).click();
+  await scroller.evaluate(node => { node.scrollTop = 40; });
+  await reader.getByRole("link", { name: "Go to page 2" }).click();
+  const number = reader.getByRole("spinbutton", { name: "Page number" });
+  await expect(number).toHaveValue("2");
+  const place = await scroller.evaluate(node => node.scrollTop);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(number).toHaveValue("1");
+  expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(40, 0);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await readyReader(page, "Notes");
+  await expect(page.locator("#reader-pdf")).toBeHidden();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(page.locator("#reader-pdf")).toBeVisible();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(number).toHaveValue("2");
+  expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(place, 0);
+});

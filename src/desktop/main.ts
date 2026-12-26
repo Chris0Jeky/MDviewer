@@ -81,6 +81,8 @@ let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController; statu
 let pdfModule: Promise<typeof import("../pdf")> | null = null;
 /** A PDF is shown when one is active and no reader document is. */
 const pdfShown = (): boolean => !app && !!pdfs.active && !docs.reader.activeId;
+/** The open tab on screen: a text document, or else a PDF. */
+const shownId = (): string | null => docs.reader.activeId ?? (pdfShown() ? pdfs.activeId : null);
 const isPdfTab = (id: string): boolean => pdfs.tabs.some(tab => tab.id === id);
 let app: App | null = null;
 let detachWorkspace: (() => void) | null = null;
@@ -652,6 +654,7 @@ function showPdf(): void {
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
     onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
+    onJump: () => { forwardStack.length = 0; },
     status: text => { current.status = text; if (pdfView?.id === tab.id && pdfShown()) announce(text); },
   }));
   const current = { id: tab.id, view, abort, status: `Opening ${tab.name}…` };
@@ -1217,14 +1220,15 @@ function closeDocumentById(id: string): void {
 
 function activateDocument(id: string): void {
   if (isPdfTab(id)) {
-    if (changingMode || (pdfShown() && pdfs.activeId === id)) return;
-    focusPdf();
-    ++generation; pdfs.activeId = id; report(""); void render();
-    return;
-  }
-  if (changingMode || docs.reader.activeId === id || !docs.reader.documents.some(doc => doc.id === id)) return;
-  visit(id, docs.reader.activeId);
-  ++generation; docs.reader.activeId = id; report(""); void render();
+    if (changingMode || shownId() === id) return;
+  } else if (changingMode || docs.reader.activeId === id || !docs.reader.documents.some(doc => doc.id === id)) return;
+  visit(id, shownId());
+  showDocument(id);
+}
+
+function showDocument(id: string): void {
+  if (isPdfTab(id)) { focusPdf(); pdfs.activeId = id; } else docs.reader.activeId = id;
+  ++generation; report(""); void render();
 }
 
 function stepDocument(delta: number): void {
@@ -1568,10 +1572,8 @@ registerCommand({ id: "workspace.enter", title: "Export PDF…", keys: ["Mod+Shi
 registerCommand({ id: "workspace.return", title: "Return to reading", enabled: () => !!app && !changingMode, run: returnToReader });
 registerCommand({ id: "document.sample", title: "Open sample document", enabled: () => !app && !changingMode, run: openSample });
 registerCommand({ id: "view.textSmaller", title: "Smaller text", keys: ["Mod+-"], enabled: () => !app, run: () => resizeText(-1) });
-registerCommand({ id: "navigate.back", title: "Back", keys: ["Alt+ArrowLeft"], enabled: () => !app && backStack.length > 0,
-  run: () => step(backStack, forwardStack) });
-registerCommand({ id: "navigate.forward", title: "Forward", keys: ["Alt+ArrowRight"], enabled: () => !app && forwardStack.length > 0,
-  run: () => step(forwardStack, backStack) });
+registerCommand({ id: "navigate.back", title: "Back", keys: ["Alt+ArrowLeft"], enabled: () => canTravel("back"), run: () => travel("back") });
+registerCommand({ id: "navigate.forward", title: "Forward", keys: ["Alt+ArrowRight"], enabled: () => canTravel("forward"), run: () => travel("forward") });
 registerCommand({ id: "view.textLarger", title: "Larger text", keys: ["Mod+="], enabled: () => !app, run: () => resizeText(1) });
 const modalOpen = (): boolean => !!document.querySelector("dialog[open]");
 // Under the open palette, Ctrl+P and Ctrl+S do nothing rather than reach the webview's own print or save.
@@ -1842,10 +1844,12 @@ function isRelativeReference(reference: string): boolean {
 
 // Back/forward through documents reached by links (Alt+Left / Alt+Right). Each step keeps the place it
 // was left at: a link to a section can move a document that an earlier step still has to return to.
+// Inside a PDF the jumps made there come first (src/pdf/view.ts keeps them with the open document).
 interface Visit { id: string; reader?: { scrollTop: number; scrollLeft: number } | undefined }
 const backStack: Visit[] = [];
 const forwardStack: Visit[] = [];
 function leftAt(id: string): Visit {
+  if (isPdfTab(id)) return { id }; // it keeps its own place; the text document behind it is not on screen
   rememberReaderPosition();
   return { id, reader: docs.reader.positions.get(id)?.reader };
 }
@@ -1853,20 +1857,30 @@ function visit(id: string, from: string | null): void {
   if (!from || from === id) return;
   backStack.push(leftAt(from));
   forwardStack.length = 0;
+  const jumps = pdfSessions.get(from)?.jumps;
+  if (jumps) jumps.forward.length = 0;
   if (backStack.length > 100) backStack.shift();
+}
+type Direction = "back" | "forward";
+const pdfJumps = (direction: Direction): number => (pdfShown() && pdfSessions.get(pdfs.activeId!)?.jumps[direction].length) || 0;
+const canTravel = (direction: Direction): boolean =>
+  !app && (pdfJumps(direction) > 0 || (direction === "back" ? backStack : forwardStack).length > 0);
+async function travel(direction: Direction): Promise<void> {
+  if (pdfJumps(direction) && await pdfView?.view.then(view => view.go(direction), () => false)) return;
+  if (direction === "back") step(backStack, forwardStack); else step(forwardStack, backStack);
 }
 function step(stack: Visit[], other: Visit[]): void {
   if (app || changingMode) return;
-  const open = new Set(docs.reader.documents.map(doc => doc.id));
+  const open = new Set([...docs.reader.documents, ...pdfs.tabs].map(doc => doc.id));
   while (stack.length) {
     const { id, reader } = stack.pop()!;
-    if (!open.has(id) || id === docs.reader.activeId) continue;
-    if (docs.reader.activeId) other.push(leftAt(docs.reader.activeId));
+    const shown = shownId();
+    if (!open.has(id) || id === shown) continue;
+    if (shown) other.push(leftAt(shown));
     if (reader) docs.reader.positions.set(id, { reader });
-    ++generation;
-    docs.reader.activeId = id;
-    report("");
-    void render();
+    showDocument(id);
+    // Shown again from behind a PDF, the document first noted where it stood; its text paints after this.
+    if (reader) docs.reader.positions.set(id, { reader });
     return;
   }
 }

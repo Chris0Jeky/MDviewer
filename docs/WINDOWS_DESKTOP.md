@@ -85,7 +85,8 @@ save it. **Save As** (`Ctrl+Shift+S`) saves to a new file and keeps editing it t
 
 Links between Markdown files open in MDviewer: a relative link (`other.md`, `../docs/x.md`) or
 an `@path` import resolves against the folder of the document you are reading. A link to a section
-(`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward.
+(`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward,
+in a PDF first through the links, bookmarks and page numbers you followed in it.
 Images stored next to a document show in the reader. Web links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again. It remembers

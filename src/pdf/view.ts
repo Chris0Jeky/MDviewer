@@ -22,6 +22,8 @@ export interface PdfViewOptions {
   openPdf?(name: string, bytes: Uint8Array): void;
   /** The document has (or no longer has) unsaved changes. */
   onDirty?(dirty: boolean): void;
+  /** The reader followed a link or bookmark, or asked for a page: what lay ahead between documents is gone. */
+  onJump?(): void;
   /** A one-line status (page, count, zoom). */
   status(text: string): void;
   /** A kept edit session for this tab (its document, journal and view state), when it was opened before. */
@@ -34,6 +36,8 @@ export interface PdfView {
   readonly pageCount: number;
   zoomBy(step: number): void;
   focusFind(): void;
+  /** Back or forward through the jumps made in this PDF; false when there is none left to go to. */
+  go(direction: "back" | "forward"): boolean;
   /** Re-fill the shell outline (after the shell switched back to this PDF). */
   showOutline(): void;
   /** Release every drawn page (the tab is hidden); `resume` draws them again. */
@@ -44,6 +48,11 @@ export interface PdfView {
   destroy(keepDocument?: boolean): void;
 }
 
+/** Where the top left of the view is, in points from the top left corner of a page. */
+interface Offset { x: number; y: number }
+/** The same for a page named by its id (`Journal.pageIds`). */
+interface Place extends Offset { id: number }
+
 /**
  * What survives a rebuild of the view after an edit, undo or redo, and a tab switch: the open
  * document, its edit journal and the view state. The shell owns one per tab until the tab closes.
@@ -53,8 +62,12 @@ export interface PdfSession {
   journal: Journal;
   zoom: number;
   page: number;
+  /** The place on that page, once the reader has left its top. */
+  at?: Offset;
   thumbs: boolean;
   selected: Set<number>;
+  /** The places jumps left (Back) and the ones Back left (Forward), newest last. They go with the tab. */
+  jumps: { back: Place[]; forward: Place[] };
   /** The tab was closed; work that finishes later must leave the document alone. */
   disposed?: boolean;
   /** Rebuild whichever view shows this session now; unset while none is mounted. */
@@ -69,6 +82,8 @@ const MAX_LIVE_PIXELS = 100_000_000;
 const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const GAP = 16;
 const THUMB_SIDE = 120;
+/** As many steps back as between documents. */
+const MAX_JUMPS = 100;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -126,6 +141,7 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
     get pageCount() { return view?.pageCount ?? 0; },
     zoomBy: step => view?.zoomBy(step),
     focusFind: () => view?.focusFind(),
+    go: direction => view?.go(direction) ?? false,
     showOutline: () => view?.showOutline(),
     suspend: () => view?.suspend(),
     resume: () => view?.resume(),
@@ -166,7 +182,7 @@ export async function mountPdf(host: HTMLElement, options: PdfViewOptions): Prom
       const doc = await openPdf(options.bytes, password);
       if (destroyed || options.signal?.aborted) { doc.close(); root.remove(); return true; }
       const session: PdfSession = {
-        doc, journal: new Journal(options.bytes, password), zoom: 1, page: 0, thumbs: false, selected: new Set(),
+        doc, journal: new Journal(options.bytes, password), zoom: 1, page: 0, thumbs: false, selected: new Set(), jumps: { back: [], forward: [] },
         dispose: () => { session.disposed = true; session.doc.close(); },
       };
       mountSession(session);
@@ -218,6 +234,7 @@ function passwordPrompt(root: HTMLElement, options: PdfViewOptions, attempt: (pa
 
 function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions, session: PdfSession): PdfView {
   const sizes = Array.from({ length: doc.pageCount }, (_, i) => doc.pageSize(i));
+  const ids = session.journal.pageIds(doc);
   let zoom = session.zoom;
   let current = Math.min(session.page, doc.pageCount - 1);
   for (const index of [...session.selected]) if (index >= doc.pageCount) session.selected.delete(index);
@@ -525,14 +542,46 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const offsetOf = (i: number): number => pages[i]!.offsetTop - column.offsetTop;
   /** The page asked for, and where that left the scroll. It stays the current page until the reader scrolls. */
   let aimed: { page: number; top: number } | null = null;
+  let at = session.at;
   function goTo(i: number, within = 0): void {
     scroller.scrollTop = offsetOf(i) + within;
     aimed = { page: i, top: scroller.scrollTop };
     syncPage(); // no scroll event comes when every page is already in view
   }
   const leftOf = (i: number): number => pages[i]!.offsetLeft - column.offsetLeft;
-  /** Follow a link or a bookmark: the place it names comes to the top of the view, at the reader's zoom. */
+  const here = (i = currentPage()): Place =>
+    ({ id: ids[i]!, x: (scroller.scrollLeft - leftOf(i)) / zoom, y: (scroller.scrollTop - offsetOf(i)) / zoom });
+  /** Follow a link or a bookmark, or go to the page asked for, and keep the place left for Back. */
   const jump = (i: number, at?: Spot): void => {
+    const from = here();
+    show(i, at);
+    const to = here();
+    if (to.id === from.id && to.x === from.x && to.y === from.y) return;
+    session.jumps.back.push(from);
+    if (session.jumps.back.length > MAX_JUMPS) session.jumps.back.shift();
+    session.jumps.forward.length = 0;
+    options.onJump?.();
+  };
+  const settle = (i: number, { x, y }: Offset): void => {
+    // A page turned or replaced since can be shorter than the place kept on it: past its end is the next page.
+    goTo(i, y < sizes[i]!.height ? y * zoom : 0);
+    scroller.scrollLeft = leftOf(i) + x * zoom;
+  };
+  const go = (direction: "back" | "forward"): boolean => {
+    const { back, forward } = session.jumps;
+    const [from, onto] = direction === "back" ? [back, forward] : [forward, back];
+    while (from.length) {
+      const { id, x, y } = from.pop()!;
+      const i = ids.indexOf(id);
+      if (i < 0) continue; // its page was deleted since
+      onto.push(here());
+      settle(i, { x, y });
+      return true;
+    }
+    return false;
+  };
+  /** The place `at` names comes to the top of the view, at the reader's zoom. */
+  const show = (i: number, at?: Spot): void => {
     let place: { x: number | null; y: number | null } = { x: null, y: null };
     try { if (at) place = doc.viewPoint(i, at); } catch { /* the page view reports the error */ }
     goTo(i, (place.y ?? 0) * zoom);
@@ -554,7 +603,9 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     return low;
   };
   function syncPage(): void {
+    if (root.closest("[hidden]")) return; // a scroll event that arrives after a tab switch: nothing has a position
     const page = currentPage();
+    at = here(page);
     if (page === current && pageInput.value === String(page + 1)) return;
     if (page !== current) {
       thumbs.children[current]?.removeAttribute("aria-current");
@@ -569,7 +620,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   pageInput.addEventListener("change", () => {
     const n = Math.min(doc.pageCount, Math.max(1, Math.round(Number(pageInput.value)) || 1));
     pageInput.value = String(n);
-    goTo(n - 1);
+    jump(n - 1);
   });
 
   // Zoom keeps the current page and the offset within it.
@@ -703,6 +754,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const remember = (page: number): void => {
     session.zoom = zoom;
     session.page = Math.max(0, page);
+    if (at) session.at = at;
   };
   let busy = false;
   const edit = async (change: PdfEdit, focusPage = current): Promise<void> => {
@@ -911,7 +963,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   layout();
   for (const page of pages) observer.observe(page);
   if (!unplaced) showOutline(); // hidden: the panel belongs to what is on screen; the shell asks on return
-  if (current > 0) goTo(current); // before the thumbnails, which read the page back from the scroll position
+  if (session.at) settle(current, session.at); // before the thumbnails, which read the page back from the scroll position
   if (session.thumbs) setThumbs(true);
   showSelection();
   if (!session.journal.dirty) options.status(`${options.name} · page ${current + 1} of ${doc.pageCount} · PDF`);
@@ -920,6 +972,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     pageCount: doc.pageCount,
     zoomBy,
     focusFind: () => { find.focus(); find.select(); },
+    go,
     showOutline,
     suspend: () => {
       suspended = true;
@@ -932,7 +985,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     resume: () => {
       if (!suspended && !unplaced) return;
       suspended = false;
-      if (unplaced) { unplaced = false; goTo(current); }
+      if (unplaced) { unplaced = false; if (session.at) settle(current, session.at); }
       drawQueue();
     },
     destroy: (keepDocument = false) => {

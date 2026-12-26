@@ -1,45 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountPdf, type PdfSession, type PdfView, type PdfViewOptions } from "../src/pdf/view";
-import { engine, placedDocument } from "./helpers/pdfCorpus";
+import { engine, longDocument, placedDocument } from "./helpers/pdfCorpus";
+import { below, named, one, pageNumber as number, pane, pdfLayout, scrollPdf as scrollTo } from "./helpers/pdfLayout";
 
-/**
- * The real view over the real engine. jsdom has no layout, so the pages get the places their CSS gives
- * them (pdf.css: a column of pages with 16 px between and around them) in a pane of 800 x 600 px.
- */
-const GAP = 16, PANE = { width: 800, height: 600 };
+/** The real view over the real engine, in a pane of 800 x 600 px (helpers/pdfLayout.ts). */
 beforeAll(async () => { await engine(); });
 
-const px = (value: string): number => Number.parseFloat(value) || 0;
-const offsets = {
-  offsetTop(this: HTMLElement): number {
-    if (!this.matches(".pdf-page")) return 0;
-    let top = GAP;
-    for (let page = this.previousElementSibling as HTMLElement | null; page; page = page.previousElementSibling as HTMLElement | null) top += px(page.style.height) + GAP;
-    return top;
-  },
-  offsetLeft(this: HTMLElement): number { return this.matches(".pdf-page") ? Math.max(GAP, (PANE.width - px(this.style.width)) / 2) : 0; },
-  clientWidth(this: HTMLElement): number { return this.matches(".pdf-scroll") ? PANE.width : 0; },
-  clientHeight(this: HTMLElement): number { return this.matches(".pdf-scroll") ? PANE.height : 0; },
-};
-/** Every page and thumbnail is "in view" as soon as it is watched. */
-class Watch {
-  constructor(private readonly tell: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {}
-  observe(target: Element): void { queueMicrotask(() => this.tell([{ target, isIntersecting: true }])); }
-  disconnect(): void {}
-}
-
 const views: PdfView[] = [];
-beforeEach(() => {
-  for (const [name, get] of Object.entries(offsets)) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get });
-  vi.stubGlobal("IntersectionObserver", Watch);
-  vi.stubGlobal("ImageData", class {});
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-});
+let undo = (): void => {};
+beforeEach(() => { undo = pdfLayout(); });
 afterEach(() => {
   views.splice(0).forEach(view => view.destroy());
-  for (const name of Object.keys(offsets)) Reflect.deleteProperty(HTMLElement.prototype, name);
-  vi.unstubAllGlobals();
+  undo();
   document.body.replaceChildren();
 });
 
@@ -55,16 +28,6 @@ async function show(bytes: Uint8Array, options: Partial<PdfViewOptions> = {}): P
   views.push(view);
   return { view, outline, said, session: session! };
 }
-const one = <T extends HTMLElement>(selector: string): T => document.querySelector<T>(selector)!;
-const pane = (): HTMLElement => one(".pdf-scroll");
-const named = (name: string): HTMLButtonElement => one<HTMLButtonElement>(`.pdf-view button[aria-label^="${name}"]`);
-const number = (): string => one<HTMLInputElement>(".pdf-page-input").value;
-/** How far below the top of page `n` the top of the view is, in points. */
-const below = (n: number): number => {
-  const page = document.querySelectorAll<HTMLElement>(".pdf-page")[n - 1]!;
-  return Math.round((pane().scrollTop - page.offsetTop) / (px(one(".pdf-zoom-label").textContent!) / 100));
-};
-
 describe("a link or bookmark of a PDF", () => {
   it("brings the place it names to the top of the view, at the reader's zoom", async () => {
     const { outline } = await show(placedDocument(["/XYZ 72 300 4", "/Fit"]));
@@ -90,5 +53,69 @@ describe("a link or bookmark of a PDF", () => {
     marks[1]!.click();
     marks[2]!.click();
     expect([pane().scrollLeft, below(2)]).toEqual([400 * 3, 692]);
+  });
+});
+
+describe("Back and Forward inside a PDF", () => {
+  const marks = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(".pdf-outline-entry")];
+  const askFor = (n: number): void => { const field = one<HTMLInputElement>(".pdf-page-input"); field.value = String(n); field.dispatchEvent(new Event("change")); };
+  const pages = (): number => document.querySelectorAll(".pdf-page").length;
+
+  it("return to the page and the place on it, at any zoom, and a new jump ends Forward", async () => {
+    let jumps = 0;
+    const { view } = await show(placedDocument(["/XYZ 72 300 null", "/XYZ 72 100 null"]), { onJump: () => { jumps += 1; } });
+    expect([view.go("back"), view.go("forward")]).toEqual([false, false]);
+    scrollTo(16 + 250);
+    marks()[0]!.click();
+    marks()[0]!.click(); // already there: no step of its own
+    marks()[1]!.click();
+    expect([jumps, below(2)]).toEqual([2, 692]);
+    named("Zoom in").click();
+    expect([view.go("back"), number(), below(2)]).toEqual([true, "2", 492]);
+    expect([view.go("back"), number(), below(1)]).toEqual([true, "1", 250]);
+    expect(view.go("back")).toBe(false);
+    expect([view.go("forward"), number(), below(2)]).toEqual([true, "2", 492]);
+    askFor(3);
+    expect(view.go("forward")).toBe(false);
+    expect([view.go("back"), number(), below(2)]).toEqual([true, "2", 492]);
+  });
+
+  it("follow a page that moved, skip one that was deleted, and go with the document", async () => {
+    const { view, session } = await show(await longDocument(6, 1));
+    askFor(2); scrollTo(pane().scrollTop + 100);
+    askFor(4); scrollTo(pane().scrollTop + 50);
+    askFor(5);
+    // Page 2 moves to the front and page 4 goes; the view is on what was page 6 by then.
+    session.selected.add(1);
+    named("Move earlier").click();
+    session.selected.add(3);
+    named("Delete").click();
+    expect(pages()).toBe(5);
+    expect([view.go("back"), number(), below(1)]).toEqual([true, "1", 100]); // not page 4's place, nor page 2's old one
+    expect(view.go("back")).toBe(true); // where it all began: page 1, now second
+    expect([number(), below(2)]).toEqual(["2", -16]); // with the margin above it
+    expect(view.go("back")).toBe(false);
+  });
+
+  it("a page turned since is shown from its top, not the page after it", async () => {
+    const { view, session } = await show(await longDocument(4, 1));
+    for (let n = 0; n < 7; n++) named("Zoom in").click(); // 300%: page 2 is current even near its end
+    askFor(2); scrollTo(pane().scrollTop + 650 * 3);
+    askFor(4);
+    session.selected.add(1);
+    named("Rotate right").click();
+    expect([view.go("back"), number(), below(2)]).toEqual([true, "2", 0]);
+  });
+
+  it("a tab switch and an edit elsewhere keep the place and the steps", async () => {
+    const bytes = await longDocument(4, 1);
+    const first = await show(bytes);
+    askFor(3); scrollTo(pane().scrollTop + 120);
+    first.view.destroy(true);
+    const again = await show(bytes, { session: first.session });
+    expect([number(), below(3)]).toEqual(["3", 120]);
+    named("Rotate right").click();
+    expect([number(), below(3)]).toEqual(["3", 120]);
+    expect([again.view.go("back"), number(), below(1)]).toEqual([true, "1", -16]);
   });
 });
