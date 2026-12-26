@@ -483,6 +483,9 @@ interface TextEdit { start: number; end: number; text: string }
 interface BracketPair { open: number; close: number; image: boolean; inlineEnd: number }
 interface TextRange { start: number; end: number }
 
+/** A definition's title that can stand in an image's own brackets: complete, on one line, and nothing that ends a table cell or closes code. */
+const INLINE_TITLE = /^([ \t]+(?:"(?:\\[^|`]|[^"\\|`])*"|'(?:\\[^|`]|[^'\\|`])*'|\((?:\\[^|`]|[^()\\|`])*\)))[ \t]*$/;
+
 function referenceKey(raw: string): string {
   return raw.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase();
 }
@@ -800,7 +803,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
         const name = /^attachment:([^]*)$/i.exec(target.str)?.[1];
         // The first definition of a label counts.
         if (attached && target.ok && name !== undefined && !named.has(synthetic))
-          referenced.set(synthetic, { name, title: rest.slice(target.pos).split("\n", 1)[0]!.trimEnd() });
+          referenced.set(synthetic, { name, title: INLINE_TITLE.exec(rest.slice(target.pos).split("\n", 1)[0]!)?.[1] ?? "" });
         named.add(synthetic);
       }
     } else if (token.type === "fence" || token.type === "code_block" || token.type === "html_block" || token.type === "math_block") {

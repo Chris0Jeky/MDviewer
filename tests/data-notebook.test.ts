@@ -957,6 +957,16 @@ describe("rich notebook outputs", () => {
       expect(many.markdown.split(large)).toHaveLength(3);
     });
 
+    it("drops the title of a reference that the picture cannot take along, never the picture", () => {
+      for (const [title, kept] of [["'over\ntwo lines'", ""], ['"over\n\ttwo | lines"', ""], ["'a | b'", ""], ["(one line)", "one line"], ['"a \\" b"', 'a " b'], ["\n'below'", ""], ["'a ` b'", ""]] as const) {
+        const { root } = show([cell(`A \` tick ![x][i]\n\n| a | b |\n|---|---|\n| ![x][i] | c |\n\n[i]: attachment:a.png ${title}\n\nEnd`, { "a.png": { "image/png": PNG_B64 } })]);
+        expect(sources(root), title).toEqual([png, png]);
+        expect([...root.querySelectorAll("img")].map(node => node.title), title).toEqual([kept, kept]);
+        expect(textOf(root), title).not.toContain("base64");
+        expect([...root.querySelectorAll("td")].map(node => node.textContent), title).toEqual(["", "c"]);
+      }
+    });
+
     it("leaves code and links as written", () => {
       const { root, view } = show([cell(
         "`![a](attachment:image.png)` `<img src=\"attachment:image.png\">` \\![b](attachment:image.png)\n\n```\n![c](attachment:image.png)\n```\n\n    <img src='attachment:image.png'>",
