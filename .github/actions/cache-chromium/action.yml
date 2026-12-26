@@ -1,0 +1,13 @@
+name: Cache exact Chromium-only bundle
+description: Share the same locked Linux Chromium bundle between identical browser jobs.
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: node scripts/ci/playwright-chromium-cache.mjs >> "$GITHUB_OUTPUT"
+    - if: ${{ steps.key.outputs.key != '' }}
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.key.outputs.key }}

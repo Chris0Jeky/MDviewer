@@ -134,16 +134,8 @@ jobs:
       - run: npm ci
         env:
           npm_config_engine_strict: 'true'
-      - name: Resolve Playwright version
-        id: pw
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
-      # On a cache hit the browser binary is already present, so this only installs OS deps;
-      # on a miss it downloads Chromium too. Either way OS libs are ensured via --with-deps.
+      # Exact browser-only cache. Still run the pinned installer and its OS dependency checks.
+      - uses: ./.github/actions/cache-chromium
       - name: Install Playwright Chromium (+ OS deps)
         run: bash scripts/ci/install-playwright.sh chromium
       # Build the real artifact, then run e2e against `vite preview` so the no-slice guarantee
