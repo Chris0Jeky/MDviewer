@@ -281,6 +281,7 @@ parseCsv(text: string, delimiter?: string, keep?: number): CsvResult; // RFC 418
 
 // src/data/escape.ts: keep data from becoming Markdown or HTML
 escapeText(text: string): string; cellText(text: string): string; fence(text: string, language?: string): string;
+proseLines(text: string): string[];                      // prose shown as Markdown: `<`, entities, `{name}` and definitions of no link escaped outside code and maths
 
 // src/data/{code,diff,lines}.ts (D7): source code by extension and unified/git diffs
 splitLines(text: string): string[];                      // CRLF/LF/CR; a final break ends the last line; empty text: []

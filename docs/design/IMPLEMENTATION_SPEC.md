@@ -875,8 +875,9 @@ text, HTML, source code, diffs, XML and subtitles; READABLE_DATA.md D7) renders 
 "Show more" (doubles) and lifted by "Show all". The reader and the Edit preview (`main.ts`
 `render`) and the PDF workspace (`App.ts`, before front matter) all call it; the document keeps
 its raw text, which the editors show and Save writes (`markdownFilename` keeps a data
-extension). `renderReaderDocument(…, { data: true })` turns actionable controls and the front
-matter card off; caret follow is off (raw lines do not map to the derived view). The status
+extension). `renderReaderDocument(…, { data: true })` turns actionable controls, the front
+matter card and the parser's typographic replacements (`--`, quotes) off, and `App.ts` does the last for the
+pages; caret follow is off (raw lines do not map to the derived view). The status
 line names the format (`dataLabelOf`). D4: every render path (reader, Edit preview, workspace)
 first awaits `prepareRenderText(name)` (`prepare(kind)`: the YAML parser loads on demand), so a
 YAML file never reaches `toReadable` unprepared and a failed load is that render's error state

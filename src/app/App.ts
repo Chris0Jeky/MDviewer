@@ -686,6 +686,7 @@ export class App {
       // Parse once so grammar preparation sees the same decoded and nested fences
       // as rendering, without treating fence-shaped code examples as languages.
       const md = createMarkdown(null, settings);
+      if (view.data) md.set({ typographer: false }); // data is shown as written, as in the reader
       const env = {};
       const tokens = md.parse(src, env);
       for (const lang of parsedFenceLanguages(md, tokens)) await ensureLang(hl, lang);

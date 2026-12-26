@@ -38,6 +38,7 @@ export async function renderReaderDocument(
   } = {},
 ): Promise<{ document: HTMLElement; warnings: string[] }> {
   const md = createMarkdown(null, settings);
+  if (options.data) md.set({ typographer: false }); // data is shown as written: `--help`, "quotes"
   const env = {};
   const { body, frontMatter } = readFrontMatter(text);
   const tokens = md.parse(body, env);
