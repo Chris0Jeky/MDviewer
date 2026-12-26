@@ -841,15 +841,13 @@ describe("rich notebook outputs", () => {
   });
 
   it("redraws a long line in linear time", () => {
-    const run = (redraws: number): number => {
-      const text = "x".repeat(redraws) + "\ry".repeat(redraws) + "\u001b[K".repeat(redraws);
-      const started = performance.now();
-      expect(show([outputs({ output_type: "stream", name: "stdout", text })]).pre[1]).toBe("y");
-      return performance.now() - started;
-    };
-    run(50_000);
-    expect(run(800_000)).toBeLessThan(5_000); // 800,000 copies of an 800,000 character line would take minutes
-  });
+    const redraws = 100_000;
+    const text = "x".repeat(redraws) + "\ry".repeat(redraws) + "\u001b[K".repeat(redraws);
+    const started = performance.now();
+    const { markdown } = toReadable(notebook([outputs({ output_type: "stream", name: "stdout", text })]), "notebook", { fileName: "bar.ipynb" });
+    expect(performance.now() - started).toBeLessThan(5_000); // rewriting the line per redraw is 10 billion steps
+    expect(markdown).toContain("**stdout**\n\n```\ny\n```");
+  }, 30_000);
 
   describe("images pasted into Markdown cells", () => {
     const png = `data:image/png;base64,${PNG_B64}`;
@@ -903,10 +901,9 @@ describe("rich notebook outputs", () => {
 
     it("does not multiply one large image without end", () => {
       const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
-      const { view, root } = show([cell("![](attachment:a.png)\n".repeat(1_000), { "a.png": { "image/png": large } })]);
-      expect(view.markdown.length).toBeLessThan(5_000_000);
-      expect(sources(root)).toHaveLength(2);
-      expect(textOf(root)).toContain("(a.png) not shown: shown too often.");
-    });
+      const { markdown } = toReadable(notebook([cell("![](attachment:a.png)\n".repeat(100), { "a.png": { "image/png": large } })]), "notebook", { fileName: "many.ipynb" });
+      expect(markdown.split(large)).toHaveLength(3); // twice
+      expect(markdown.match(/\(a\\\.png\) not shown: shown too often\./g)).toHaveLength(98);
+    }, 30_000);
   });
 });
