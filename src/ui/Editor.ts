@@ -268,7 +268,7 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
       const pair = CODE_THEME_PAIRS[codeTheme];
       const result = hl.codeToTokens(text, {
         lang: "markdown",
-        themes: { light: pair.light, dark: pair.dark },
+        themes: { light: pair.sourceLight ?? pair.light, dark: pair.dark },
         defaultColor: "light",
         cssVariablePrefix: "--shiki-",
       });

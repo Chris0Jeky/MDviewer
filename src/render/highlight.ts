@@ -15,6 +15,11 @@ import type { CodeThemeId } from "../app/settings";
 export interface CodeThemePair {
   light: string;
   dark: string;
+  /**
+   * The light side of the Markdown source pane, for a family that has none of its own. A rendered block
+   * brings its dark background along; the source is drawn straight on the pale pane.
+   */
+  sourceLight?: string;
 }
 
 /**
@@ -25,7 +30,7 @@ export interface CodeThemePair {
 export const CODE_THEME_PAIRS: Record<CodeThemeId, CodeThemePair> = {
   github: { light: "github-light", dark: "github-dark" },
   vscode: { light: "light-plus", dark: "dark-plus" },
-  nord: { light: "nord", dark: "nord" },
+  nord: { light: "nord", dark: "nord", sourceLight: "light-plus" },
   min: { light: "min-light", dark: "min-dark" },
   one: { light: "one-light", dark: "one-dark-pro" },
   catppuccin: { light: "catppuccin-latte", dark: "catppuccin-mocha" },
