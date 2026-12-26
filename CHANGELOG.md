@@ -23,7 +23,7 @@ On the website now; in the Windows app with the next release.
   of being undone by that session's next change to the library [#506].
 - In the editor, Tab and Shift+Tab indent and outdent the selected lines instead of replacing them. Bold and
   Italic keep lists, headings, quotes and tables intact, Numbers counts nested lists level by level, and
-  Replace all says how many it replaced and leaves you where you were [#PRNUM].
+  Replace all says how many it replaced and leaves you where you were [#525].
 
 ## [1.0.0] — 2026-12-24
 
