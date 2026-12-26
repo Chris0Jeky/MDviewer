@@ -97,6 +97,7 @@ export const CLASSES = {
   headerAnchor: "header-anchor",
   katexDisplay: "katex-display",
   mermaidFigure: "mermaid-figure",
+  missingImage: "missing-image", // the words that stand in for a local image that did not load
   landscape: "landscape",
 } as const;
 
@@ -105,6 +106,7 @@ export const ATTRS = {
   appTheme: "data-app-theme", // on <html>: light | dark | sepia
   codeTheme: "data-code-theme", // on .doc: active Shiki theme family
   shrunk: "data-shrunk", // on a shrink-to-fit block: the applied scale
+  githubSlug: "data-github-slug", // on a heading whose text on the page no longer gives GitHub's id for it
   mathFit: "data-mdv-math-fit", // on display math zoomed to the column width: the applied scale
   atomicSourceHeight: "data-mdv-source-height", // pristine pre/table height before Paged.js splits it
   viewMode: "data-view-mode", // on #workspace: editor | split | preview

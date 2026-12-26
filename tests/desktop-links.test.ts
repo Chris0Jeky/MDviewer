@@ -92,6 +92,15 @@ describe("desktop relative links, images and history", () => {
     expect(boundary.external).toHaveBeenCalledWith("https://example.com/");
   });
 
+  it("lists a heading in the outline with the words of its links and without its footnote number", async () => {
+    const rendered = document.createElement("div");
+    rendered.innerHTML = '<h2 id="r"><a class="header-anchor" href="#r">Results of </a><a href="x.md">foo</a> now<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup></h2>';
+    boundary.render.mockResolvedValueOnce({ document: rendered, warnings: [] });
+    boundary.open.mockResolvedValueOnce(batch("note.md", "x", "a".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#reader-outline a")?.textContent).toBe("Results of foo now"));
+  });
+
   it("loads a relative image through the host as a blob URL", async () => {
     boundary.readAsset.mockResolvedValueOnce(new Uint8Array([137, 80, 78, 71]).buffer);
     boundary.open.mockResolvedValueOnce(batch("pic.md", "Pic ![](img/diagram.png)", "c".repeat(32)));
@@ -108,6 +117,7 @@ describe("desktop relative links, images and history", () => {
     const images = [...document.querySelectorAll<HTMLImageElement>(".doc img")];
     expect(images.map(image => image.alt)).toEqual(["img/missing.png could not be loaded", "img/also.webp could not be loaded"]);
     expect(images.map(image => image.getAttribute("src"))).toEqual([null, null]);
+    expect(shown()).toBe("Pic img/missing.png could not be loaded img/also.webp could not be loaded");
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     // `alt ||=`: an author's own description is never overwritten by the failure text.
     boundary.open.mockResolvedValueOnce(batch("described.md", "Described ![](img/described.png)", "d".repeat(32)));

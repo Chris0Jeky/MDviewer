@@ -22,6 +22,7 @@ import { ensureLang, getHighlighter } from "../render/highlight";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
 import type { RenderWarning } from "../render/markdown";
 import { renderAllMermaid } from "../render/mermaid";
+import { markUnloaded } from "../render/missingImage";
 import { readFrontMatter } from "../render/frontmatter";
 import {
   buildPaginationSource,
@@ -195,7 +196,7 @@ export class App {
 
     // Ingestion → store. The store's "change" event triggers a content render.
     if (options.inputHandlers !== false) app.detachInput = installInputHandlers(app.store, {
-      onReject: (names, tooLarge, unreadable) => app.onReject(names, tooLarge, unreadable),
+      onReject: (...lists) => app.onReject(...lists),
       onLargeFile: (bytes) => app.confirmLargeFile(bytes),
       onTooLarge: (name) => app.onTooLarge(name),
     });
@@ -686,6 +687,7 @@ export class App {
       // Parse once so grammar preparation sees the same decoded and nested fences
       // as rendering, without treating fence-shaped code examples as languages.
       const md = createMarkdown(null, settings);
+      if (view.data) md.set({ typographer: false }); // data is shown as written, as in the reader
       const env = {};
       const tokens = md.parse(src, env);
       for (const lang of parsedFenceLanguages(md, tokens)) await ensureLang(hl, lang);
@@ -713,6 +715,7 @@ export class App {
         await this.localImages(doc.id, source, stale);
         if (stale()) return;
       }
+      markUnloaded(source);
 
       // 5 — fonts + images settle so heights are final
       await awaitFontsAndImages(source);
@@ -810,8 +813,8 @@ export class App {
     }
   }
 
-  private onReject(names: string[], tooLarge: string[], unreadable: string[] = []): void {
-    this.banner.notice(skippedFileWarnings(names, tooLarge, unreadable));
+  private onReject(names: string[], tooLarge: string[], unreadable: string[] = [], undecodable: string[] = []): void {
+    this.banner.notice(skippedFileWarnings(names, tooLarge, unreadable, undecodable));
   }
 
   private async confirmLargeFile(bytes: number): Promise<boolean> {
@@ -909,20 +912,18 @@ export class App {
 }
 
 /**
- * One batch's skip notices: unsupported types, size refusals and local read errors.
+ * One batch's skip notices: unsupported types, size refusals, local read errors and unknown encodings.
  */
 export function skippedFileWarnings(
-  rejected: string[], tooLarge: string[], unreadable: string[] = [],
+  rejected: string[], tooLarge: string[], unreadable: string[] = [], undecodable: string[] = [],
 ): RenderWarning[] {
   const warnings: RenderWarning[] = [];
   if (rejected.length > 0) {
     const list = rejected.join(", ");
+    const subject = rejected.length === 1 ? `Skipped “${list}”` : `Skipped ${rejected.length} files (${list})`;
     warnings.push({
       kind: "lang",
-      message:
-        rejected.length === 1
-          ? `Skipped “${list}” — only .md and .markdown files are supported.`
-          : `Skipped ${rejected.length} files (${list}) — only .md and .markdown are supported.`,
+      message: `${subject}: MDviewer cannot edit this type of file. Open Markdown, plain text, JSON, CSV, HTML or source code instead.`,
     });
   }
   if (tooLarge.length > 0) {
@@ -938,6 +939,16 @@ export function skippedFileWarnings(
         ? `Skipped "${unreadable[0]}"`
         : `Skipped ${unreadable.length} files (${unreadable.join(", ")})`;
     warnings.push({ kind: "content", message: `${subject} — could not be read. Try opening the file again.` });
+  }
+  if (undecodable.length > 0) {
+    const subject =
+      undecodable.length === 1
+        ? `Skipped “${undecodable[0]}”`
+        : `Skipped ${undecodable.length} files (${undecodable.join(", ")})`;
+    warnings.push({
+      kind: "content",
+      message: `${subject}: damaged, or not UTF-8 or UTF-16 text. Save as UTF-8 in the program that made it (in Excel, “CSV UTF-8”), then open it again.`,
+    });
   }
   return warnings;
 }

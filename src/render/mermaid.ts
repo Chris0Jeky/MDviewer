@@ -5,8 +5,8 @@
  * heights or breaks would land in stale space. We render each block to a fixed-size SVG
  * (`useMaxWidth:false`) inside a `figure.mermaid-figure` (an atomic, break-inside:avoid
  * block). The library is lazy-imported on first use and initialized exactly once. A block
- * that fails to parse becomes a bordered placeholder that still shows its raw source, so a
- * single bad diagram never aborts the export.
+ * that fails to parse becomes a bordered placeholder with the parser's reason and the raw source,
+ * so a single bad diagram never aborts the export.
  */
 
 import { CLASSES } from "../app/dom";
@@ -23,6 +23,24 @@ function escapeHtml(s: string): string {
     if (c === "<") return "&lt;";
     return "&gt;";
   });
+}
+
+/** Diagrams whose grammar has no `title` line, so there it is a node or a commit called "title". */
+const UNTITLED = /^(?:flowchart|class|state|er$|mindmap|git|block|architecture|kanban)/;
+
+/** What a screen reader calls a diagram: its `accTitle`, its title, or its kind ("Flowchart diagram"). */
+function diagramName(code: string, type = "", accTitle?: string | null): string {
+  if (accTitle?.trim()) return accTitle.trim();
+  const front = /^\s*---[ \t]*\n([^]*?)\n[ \t]*---/.exec(code);
+  // YAML may also put the title on the lines below: `title: |`.
+  const below = /^title:[ \t]*[|>][-+\d]*[ \t]*((?:\n[ \t]+\S.*)*)/m.exec(front?.[1] ?? "");
+  const title = (below ? below[1]!.trim().replace(/\s+/g, " ") : /^title:[ \t]*(["']?)(\S.*?)\1[ \t]*$/m.exec(front?.[1] ?? "")?.[2])
+    || (UNTITLED.test(type) ? undefined
+      : /^[ \t]*(?:pie[ \t]+(?:showData[ \t]+)?)?title(?:[ \t]*:|[ \t])[ \t]*(\S.*)$/m.exec(code.slice(front?.[0].length ?? 0))?.[1]);
+  if (title) return title.trim();
+  const kind = type.replace(/-\w+$/, "").replace(/Diagram$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  if (!kind) return "Diagram";
+  return `${kind.length < 3 ? kind.toUpperCase() : kind[0]!.toUpperCase() + kind.slice(1)} diagram`;
 }
 
 /**
@@ -78,18 +96,24 @@ export async function renderAllMermaid(
     try {
       // Unique per page, not per run: block patching keeps earlier figures beside new ones, and
       // shared SVG ids would point their markers and gradients at the wrong diagram.
-      const { svg } = await mermaid.render(`mmd-${++diagramSerial}`, code);
+      const { svg, diagramType } = await mermaid.render(`mmd-${++diagramSerial}`, code);
       const figure = document.createElement("figure");
       figure.className = CLASSES.mermaidFigure;
       figure.innerHTML = sanitizeMermaidSvg(svg).html;
+      // Mermaid makes the SVG one image (role="img") but names it only from `accTitle`.
+      figure.querySelector("svg")?.setAttribute("aria-label",
+        diagramName(code, diagramType, figure.querySelector("svg > title")?.textContent));
       host.replaceWith(figure);
       rendered++;
-    } catch {
+    } catch (error) {
       const fig = document.createElement("figure");
       fig.className = CLASSES.mermaidFigure;
       fig.innerHTML = `<div class="diagram-error">⚠ Diagram failed to render</div><pre><code>${escapeHtml(
         code,
       )}</code></pre>`;
+      // The first line says what is wrong and where; the rest quotes the source and lists tokens.
+      const reason = (error instanceof Error ? error.message : String(error)).trim().split("\n", 1)[0]!;
+      if (reason) fig.firstElementChild!.append(`: ${reason.length > 300 ? `${reason.slice(0, 300)}…` : reason}`);
       host.replaceWith(fig);
       failed++;
     }
