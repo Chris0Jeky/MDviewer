@@ -129,7 +129,7 @@ describe("a raw tag that is never closed", () => {
     for (const part of ["Before", `<${tag}>`, "Next", "Last"]) expect(text).toContain(part);
   });
 
-  it.each(["video", "audio"])("a <%s> closed only from inside a paragraph hides nothing", (tag) => {
+  it.each(["video", "audio", "noscript"])("a <%s> closed only from inside a paragraph hides nothing", (tag) => {
     const { root, text } = render(`<${tag} controls>\n\nYour browser cannot play this.</${tag}>\n\n## Next`);
     expect(text).toContain("cannot play this");
     expect(root.querySelector("h2")?.textContent).toBe("Next");
