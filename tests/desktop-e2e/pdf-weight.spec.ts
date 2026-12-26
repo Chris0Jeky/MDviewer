@@ -217,3 +217,39 @@ test("closing the last PDF while an insert is reading files drops the insert and
   await expect.poll(() => wasmMemories(page)).toBe(before);
   await expect(view(page)).toHaveCount(0);
 });
+
+test("scrolling a long PDF keeps only nearby thumbnail bitmaps, not every page visited", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPdfFile(page, "thumbs.pdf", await longDocument(120, 1));
+  const reader = view(page);
+  await reader.getByRole("button", { name: "Page thumbnails" }).click();
+  const items = reader.locator(".pdf-thumb");
+  await expect(items).toHaveCount(120);
+  await expect(items.first().locator("canvas")).toBeVisible();
+  await items.first().click();
+  const firstCanvas = await items.first().locator("canvas").elementHandle();
+  const originalHeight = await reader.locator(".pdf-thumbs").evaluate(node => node.scrollHeight);
+
+  for (const i of [12, 24, 36, 48, 60, 72, 84, 96, 108, 119]) {
+    await items.nth(i).evaluate(node => node.scrollIntoView({ block: "center" }));
+    await expect(items.nth(i).locator("canvas")).toBeVisible();
+  }
+  const retained = await reader.evaluate(node => {
+    const canvases = [...node.querySelectorAll<HTMLCanvasElement>(".pdf-thumb canvas")];
+    return { count: canvases.length, rgbaBytes: canvases.reduce((sum, el) => sum + el.width * el.height * 4, 0) };
+  });
+  await test.info().attach("thumbnail-retention.json", { body: JSON.stringify(retained), contentType: "application/json" });
+  // This fixed viewport and its preload margin need fewer than 16 of the 120 thumbnails.
+  expect(retained.count, JSON.stringify(retained)).toBeLessThanOrEqual(16);
+  await expect(items.first().locator("canvas")).toHaveCount(0);
+  // A detached canvas can still own pixels. Hold the old object to prove its backing size was cleared.
+  expect(await firstCanvas!.evaluate(el => el instanceof HTMLCanvasElement && [el.width, el.height])).toEqual([0, 0]);
+  await firstCanvas!.dispose();
+  // Dropping a bitmap must neither move the list nor replace its selected/focusable button.
+  expect(await reader.locator(".pdf-thumbs").evaluate(node => node.scrollHeight)).toBe(originalHeight);
+  await expect(items.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(items.first()).toBeFocused();
+  await items.first().evaluate(node => node.scrollIntoView({ block: "center" }));
+  await expect(items.first().locator("canvas")).toBeVisible();
+  await expect(items.last().locator("canvas")).toHaveCount(0);
+});
