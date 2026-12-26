@@ -39,6 +39,8 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
   --doc-border: var(--reader-line); --doc-rule: var(--reader-line); --doc-code-bg: #f5f6f8; --doc-quote-fg: #41464d; --doc-quote-bar: #c7ccd3; }
 :root[data-app-theme="dark"] .reader-document .callout :not(pre) > code { color: #b3134a; }
 :root[data-app-theme="dark"] .reader-document .callout .shiki { --doc-fg-muted: #a3adbc; }
+/* The tick is white, so the done box keeps its colour here instead of taking the pale box behind it. */
+:root[data-app-theme="dark"] .reader-document .callout .am-box[data-mark="x"] { background-color: var(--doc-link); }
 .reader-document figure.mermaid-figure { background: white; border-radius: 6px; padding: 12px; }
 .reader-document tbody tr:nth-child(even) { background: transparent; }
 /* A wide table scrolls inside its own box (render.ts wrapTables); the card and the page never do.

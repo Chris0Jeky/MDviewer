@@ -100,6 +100,10 @@ describe("contrast: callouts in the reader", () => {
       const callout = article.querySelector(".callout")!;
       const box = callout.querySelector(".am-box, input[type=checkbox]")!;
       expect(contrast(getComputedStyle(box).borderTopColor, behind(callout))).toBeGreaterThanOrEqual(3);
+      for (const done of article.querySelectorAll('.callout .am-box[data-mark="x"]')) {
+        expect(contrast("#ffffff", getComputedStyle(done).backgroundColor), "the white tick").toBeGreaterThanOrEqual(3);
+      }
+      expect(article.querySelectorAll('.callout .am-box[data-mark="x"]').length).toBeGreaterThan(0);
       expect(contrast(getComputedStyle(callout).color, getComputedStyle(callout.querySelector(".reader-table")!).getPropertyValue("--reader-paper").replace(/^#fff$/, "#ffffff")))
         .toBeGreaterThanOrEqual(TEXT);
     }, 30_000);
@@ -110,8 +114,10 @@ describe("contrast: callouts in the reader", () => {
       <pre class="shiki with-line-numbers" style="--shiki-dark:#e1e4e8;--shiki-dark-bg:#24292e;background-color:#fff;color:#24292e"><code><span class="line"><span style="color:#d73a49;--shiki-dark:#f97583">let</span></span></code></pre></div></div></article>`);
     const token = document.querySelector(".line span")!;
     expect(contrast(getComputedStyle(token).color, "#24292e")).toBeGreaterThanOrEqual(TEXT);
-    const line = getComputedStyle(document.querySelector(".line")!).getPropertyValue("--doc-fg-muted");
-    expect(contrast(line, "#24292e")).toBeGreaterThanOrEqual(TEXT);
+    // shiki.css paints the number at 60%, over the block's own background.
+    const number = parse(getComputedStyle(document.querySelector(".line")!).getPropertyValue("--doc-fg-muted"));
+    const painted = parse("#24292e").map((under, i) => Math.round(under * 0.4 + number[i]! * 0.6));
+    expect(contrast(`rgb(${painted.slice(0, 3).join(",")})`, "#24292e")).toBeGreaterThanOrEqual(TOKEN);
   });
 });
 
