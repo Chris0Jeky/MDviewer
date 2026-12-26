@@ -21,6 +21,9 @@ On the website now; in the Windows app with the next release.
   count the pages that hold only footnotes [#503].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
+  PDFs and the source editor. List markers, quote bars and table columns start at the right, and
+  sentences end where they should. Code and math stay left to right [#533].
 
 ## [1.0.0] — 2026-12-24
 

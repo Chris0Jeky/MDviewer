@@ -2,6 +2,7 @@ import { getReaderHighlighter, isSupportedLanguage } from "../render/highlight";
 import type { MarkdownIt, Token } from "markdown-it";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
 import { retargetTocLinks } from "../render/buildSource";
+import { applyDirection } from "../render/direction";
 import { renderAllMermaid } from "../render/mermaid";
 import { sanitizeRenderedHtml } from "../render/sanitize";
 import type { Settings } from "../app/settings";
@@ -75,6 +76,7 @@ export async function renderReaderDocument(
   if (!options.data && (frontMatter || actionable.problems.length)) document.prepend(frontMatterCard(frontMatter, fileName, actionable.problems));
   const chips = chipRow(actionable);
   if (chips) document.prepend(chips);
+  applyDirection(document);
   // Before Mermaid: a diagram replaces its <pre> inside the stamped wrapper, keeping copy.
   if (options.copy !== false) decorateCopy(document, source, fileName);
   wrapTables(document);
@@ -128,6 +130,8 @@ function wrapTables(root: HTMLElement): void {
     wrapper.className = "reader-table";
     const range = table.getAttribute("data-src");
     if (range) wrapper.setAttribute("data-src", range);
+    // Its first column is on the right, so the box has to start there.
+    if (table.dir) wrapper.dir = table.dir;
     table.replaceWith(wrapper);
     wrapper.append(table);
   }
