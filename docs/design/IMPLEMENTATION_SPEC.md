@@ -560,7 +560,10 @@ inert `data-local-src` without counting it as blocked, so a kept local image rai
 warning; only scheme or leading-slash image references are removed and counted. The desktop
 reader fills those through `native.readAsset` as blob URLs (revoked on the next render), using the
 shared loader `src/desktop/localImages.ts` (`LocalImages`: typed images only, 100 images and
-200 MB held per owner, a failed read remembered until a folder grant).
+200 MB held per owner, a failed read remembered until a folder grant). A local image that is not
+loaded, for whatever reason, is hidden and followed by a boxed `.missing-image` text with its alt text,
+name and reason (`src/render/missingImage.ts`), in the reader and, before measuring, in the pages; in a
+heading only its alt text says so. Images that load are untouched.
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. Any other link (one that starts with a slash, `mailto:`, `file:`, one with a user name
 or password) stays closed, and the notice says what it is and what to do instead. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents

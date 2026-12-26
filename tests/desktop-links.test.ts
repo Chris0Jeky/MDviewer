@@ -117,6 +117,7 @@ describe("desktop relative links, images and history", () => {
     const images = [...document.querySelectorAll<HTMLImageElement>(".doc img")];
     expect(images.map(image => image.alt)).toEqual(["img/missing.png could not be loaded", "img/also.webp could not be loaded"]);
     expect(images.map(image => image.getAttribute("src"))).toEqual([null, null]);
+    expect(shown()).toBe("Pic img/missing.png could not be loaded img/also.webp could not be loaded");
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     // `alt ||=`: an author's own description is never overwritten by the failure text.
     boundary.open.mockResolvedValueOnce(batch("described.md", "Described ![](img/described.png)", "d".repeat(32)));

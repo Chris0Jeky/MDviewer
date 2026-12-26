@@ -100,6 +100,16 @@ describe("workspace fence grammar preparation", () => {
     }
   }, 30_000);
 
+  it("names a local image the pages cannot load, and leaves embedded ones alone", async () => {
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const t = await fixture(`![](img/plot.avif)\n\n![Map](<my map.png>)\n\n![x](${png})`);
+    await t.pipeline.runPipeline("content");
+    expect([...t.host.querySelectorAll("p")].map(p => p.textContent)).toEqual([
+      "img/plot.avif could not be loaded", "Map (my map.png could not be loaded)", "",
+    ]);
+    expect([...t.host.querySelectorAll("img")].map(image => [image.getAttribute("src"), image.hidden])).toEqual([[null, true], [null, true], [png, false]]);
+  }, 30_000);
+
   it("prints a data document's prose as written: no curly quotes, no joined dashes, no lost tags", async () => {
     const t = await fixture(JSON.stringify({ description: 'Run <tool>\n--out "x" ...' }), "a.json");
     await t.pipeline.runPipeline("content");
