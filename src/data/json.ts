@@ -14,6 +14,8 @@ class SyntaxProblem extends Error {
   constructor(readonly problem: Problem) { super(problem.message); }
 }
 
+const STRING_ESCAPES: Record<string, string> = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+
 /** A source-preserving JSON parser. Numbers never pass through a JS numeric value. */
 export function parseJson(text: string, comments = false, lineOffset = 0): ParseResult {
   let at = 0;
@@ -40,15 +42,28 @@ export function parseJson(text: string, comments = false, lineOffset = 0): Parse
       } else return;
     }
   }
+  // A matched delimiter is always one UTF-16 code unit. Ordinary runs cannot contain
+  // line breaks, so advance the source column by their length, not the decoded length.
+  // eslint-disable-next-line no-control-regex -- JSON forbids every literal C0 control in strings.
+  const stringDelimiter = /["\\\u0000-\u001f]/g;
   function string(): string {
     advance();
     let value = "";
     while (at < text.length) {
-      const c = text[at]!;
+      let c = text[at]!;
+      // Dense escaped text may have no ordinary units between successive backslashes.
+      if (c !== "\\" && c !== '"' && c.charCodeAt(0) >= 32) {
+        stringDelimiter.lastIndex = at;
+        const end = stringDelimiter.test(text) ? stringDelimiter.lastIndex - 1 : text.length;
+        value += text.slice(at, end);
+        column += end - at;
+        at = end;
+        if (at === text.length) break;
+        c = text[at]!;
+      }
       if (c === '"') { advance(); return value; }
-      if (c.charCodeAt(0) < 32) fail("Unescaped control character in a string");
+      if (c !== "\\") fail("Unescaped control character in a string");
       advance();
-      if (c !== "\\") { value += c; continue; }
       const escape = text[at];
       if (escape === "u") {
         advance();
@@ -59,9 +74,8 @@ export function parseJson(text: string, comments = false, lineOffset = 0): Parse
         }
         value += String.fromCharCode(parseInt(hex, 16));
       } else {
-        const escapes: Record<string, string> = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
-        if (escape === undefined || !Object.hasOwn(escapes, escape)) fail("Invalid string escape");
-        value += escapes[advance()];
+        if (escape === undefined || !Object.hasOwn(STRING_ESCAPES, escape)) fail("Invalid string escape");
+        value += STRING_ESCAPES[advance()];
       }
     }
     return fail("Unterminated string");
