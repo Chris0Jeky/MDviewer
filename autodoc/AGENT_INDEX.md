@@ -479,7 +479,7 @@ Contract: `docs/design/PDF_WORKBENCH.md`; signatures in `IMPLEMENTATION_SPEC.md`
   `commands/open.rs` (`kind: "pdf"`, no watcher), `main.rs` (`DesktopState::epoch`,
   `clear_documents_with`, `on_page_load` registry/watch clear). `Host.readPdf` / `Host.releasePdf`
   in `src/desktop/native.ts`, Tauri side in `src/desktop/hosts/tauri.ts`, `openNativePdfs` in `main.ts`.
-- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/pdf-unload.test.ts`, `tests/pdf-mount.test.ts`, `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
+- Tests: `tests/pdf-engine.test.ts`, `tests/pdf-pages.test.ts`, `tests/pdf-unload.test.ts`, `tests/pdf-mount.test.ts`, `tests/pdf-view.test.ts` (the view in jsdom, `tests/helpers/pdfLayout.ts`), `tests/desktop-pdf-shell.test.ts` (Back, Forward and shortcuts in the shell), `tests/helpers/pdfCorpus.ts`, `tests/desktop-e2e/pdf-read.spec.ts`,
   `tests/desktop-e2e/pdf-weight.spec.ts`,
   `tests/desktop-e2e/pdf-native.spec.ts`, `tests/desktop-e2e/pdf-pages.spec.ts` (fake host: `pdfs` seed, `read_pdf`), Rust tests in `commands/pdf.rs`.
 

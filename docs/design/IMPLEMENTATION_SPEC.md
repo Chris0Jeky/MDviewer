@@ -579,7 +579,8 @@ that loads later loses the box and any alt text put there with it. Images that l
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. Any other link (one that starts with a slash, `mailto:`, `file:`, one with a user name
 or password) stays closed, and the notice says what it is and what to do instead. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
-reached by links or the picker, each at the place that step was left at. A relative link with a `#section` goes to
+reached by links or the picker, each at the place that step was left at, after the jumps made inside the PDF on screen
+([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Links and bookmarks"). A relative link with a `#section` goes to
 that section once its document is painted, also when the document is open already or is the one with the link
 (`goToSection`): the lookup is `retargetSectionLinks`, closed `<details>` around the section open, and a link to it is
 then followed so focus and the address move as for a link inside the document. A section that is not there is named in
@@ -860,7 +861,8 @@ in a browser tab the hints leave out Ctrl+W and Ctrl+N ([WEB_HOST.md](WEB_HOST.m
 a tab's filled dot means unsaved changes, while the Library's hollow diamond means changed on
 disk since last viewed, each with a name and a tooltip. Ctrl+P runs the paginated Print / Save as
 PDF path (entering the workspace if needed); the webview's own print of the reading view never
-runs. The More menu offers Save only when there is something to save; Ctrl+S still explains
+runs. On a PDF tab it cannot print, since only the drawn pages exist on screen, and the notice says to
+save a copy and print that. Next, previous and choose document (Alt+Shift+N/P/D) count PDF tabs. The More menu offers Save only when there is something to save; Ctrl+S still explains
 why not. The status line itself is not a live region, since its size changes with every key typed
 in Edit: `announce` writes opening, failure and PDF messages to the hidden `#reader-announce` as
 well. Switching back to a kept document or PDF says so there too, though nothing renders. A palette command that moves focus keeps it there; otherwise closing the palette gives focus
@@ -1021,11 +1023,13 @@ while it is shown. `import("../pdf")` happens only in `showPdf()`; one view is m
 loadEngine(wasmBinary?: ArrayBuffer): Promise<WrappedPdfiumModule>;
 openPdf(bytes: Uint8Array, password?: string): Promise<PdfDocument>; // throws PdfOpenError{code}
 class PdfDocument { pageCount; pageSize(i); render(i, scale); textRuns(i); pageText(i); find(i, q);
-  outline(); links(i); releasePage(i); close() }
+  outline(); links(i); // a page target carries `at?: Spot`, the place it names in page space
+  viewPoint(i, at): { x: number | null; y: number | null }; // that place on the page as shown
+  releasePage(i); close() }
 unloadEngine(): void; // drops the instance once no document is open or opening
 // src/pdf/index.ts (lazy chunk; re-exports unloadEngine)
 mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;
-// { pageCount, zoomBy, focusFind, showOutline, suspend, resume, destroy(keepDocument?) }
+// { pageCount, zoomBy, focusFind, go("back" | "forward"), showOutline, suspend, resume, destroy(keepDocument?) }
 ```
 
 Find searches this open PDF only: editing the input invalidates the previous results immediately,
@@ -1054,11 +1058,17 @@ with `createImageBitmap` first, because PDFium traps on some malformed images), 
 `save("incremental" | "full")`. `src/pdf/journal.ts`: `PdfEdit` (plain data), `Journal.record`
 (applies, then records; a failure records nothing), `undo`/`redo` (reopen the original bytes, replay),
 `removes` (a delete in the applied edits); caps 500 entries and 400 MB of inserted files. The view
-rebuilds after each edit (zoom, page, thumbnails and selection survive in a `PdfSession`, one per tab;
+rebuilds after each edit (zoom, page and place on it, thumbnails and their scroll, selection and jumps survive in a `PdfSession`, one per tab;
 work that finishes late rebuilds through `session.refresh` and leaves a disposed session alone). Save a copy:
 unchanged → the original bytes; a removal → full rewrite; otherwise incremental (the original stays
 a byte prefix). The shell saves through the download destination (Windows dialog) or a download, opens
-Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them.
+Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them. A saved copy leaves the tab unsaved, as for
+any document ([FILE_LIFECYCLE.md](FILE_LIFECYCLE.md), "Save Copy").
+
+The keyboard focus survives the rebuild too, so Ctrl+Z works right after an edit: a toolbar control
+keeps it, a thumbnail keeps it with its page, and the neighbour takes it when that page is gone. The
+status line then says what the edit did. Delete on a thumbnail takes the selected pages, or the
+focused one when none is selected.
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the

@@ -85,7 +85,8 @@ save it. **Save As** (`Ctrl+Shift+S`) saves to a new file and keeps editing it t
 
 Links between Markdown files open in MDviewer: a relative link (`other.md`, `../docs/x.md`) or
 an `@path` import resolves against the folder of the document you are reading. A link to a section
-(`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward.
+(`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward,
+in a PDF first through the links, bookmarks and page numbers you followed in it.
 Images stored next to a document show in the reader. Web links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again. It remembers
@@ -168,8 +169,9 @@ keeps every layout setting and your Markdown unchanged.
 | `Ctrl+F` | Find source text | Edit, and the workspace with the source pane visible; reader and Preview-only keep WebView Find |
 | `Ctrl+H` | Open source replacement controls | Edit, and the workspace with the source pane visible |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` | Bold / Italic / Link | Source textarea |
-| `Alt+Shift+P` / `Alt+Shift+N` | Previous / next document | Reader and editing workspace |
-| `Alt+Shift+D` | Focus the document picker | Reader and editing workspace |
+| `Alt+Shift+P` / `Alt+Shift+N` | Previous / next document, PDFs included in the reader | Reader and editing workspace |
+| `Alt+Shift+D` | Focus the document tabs or picker | Reader and editing workspace |
+| `Alt+Left` / `Alt+Right` | Back / forward, inside a PDF first and then between documents | Reader |
 | `Ctrl+W` | Close the current document | Reader |
 
 Native window controls close the app. Workspace controls stay unavailable while a
