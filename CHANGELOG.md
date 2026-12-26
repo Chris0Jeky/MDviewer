@@ -57,6 +57,9 @@ On the website now; in the Windows app with the next release.
 - The Documents panel names a file by the `title:` in its front matter or by an underlined heading, no longer by a
   comment in front matter, and a search without accents (`cafe` for "café") shows the matching line. It reads
   every document once more after the update; until then the old names stay [#532].
+- Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
+  PDFs and the source editor. List markers, quote bars and table columns start at the right, and
+  sentences end where they should. Code and math stay left to right [#533].
 
 ## [1.0.0] — 2026-12-24
 

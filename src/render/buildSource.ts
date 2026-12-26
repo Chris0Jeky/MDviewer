@@ -16,6 +16,7 @@ import type { Settings } from "../app/settings";
 import { DOC_FONT_STACKS } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
 import { foldFragment, githubSlug, SLUGIFY } from "./markdown";
+import { applyDirection } from "./direction";
 
 /**
  * Outermost blocks whose identity must survive Paged.js cloning/splitting.
@@ -97,6 +98,8 @@ export function buildPaginationSource(html: string, settings: Settings): Documen
   retargetSectionLinks(doc);
   injectToc(doc, settings);
   transformFootnotesToInline(doc);
+  // Last, so the contents and the notes at the page foot get their direction too.
+  applyDirection(doc);
 
   return fragment;
 }

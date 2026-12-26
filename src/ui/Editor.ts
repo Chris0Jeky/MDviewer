@@ -29,6 +29,7 @@ import { ATTRS, CLASSES, IDS, el } from "../app/dom";
 import type { CodeThemeId } from "../app/settings";
 import { clampEditorPosition, type EditorPosition } from "../app/positions";
 import { CODE_THEME_PAIRS, getHighlighter } from "../render/highlight";
+import { RIGHT_TO_LEFT } from "../render/direction";
 import { mountEditorSearch } from "./EditorSearch";
 import { mountEditorFormatting } from "./EditorFormatting";
 import { indentLines, type MarkdownSelection } from "./MarkdownCommands";
@@ -252,6 +253,7 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
    * and the same reasoning, as the tokenizer.
    */
   function repaintNow(text: string): void {
+    pane.toggleAttribute("data-right-to-left", text.length <= HIGHLIGHT_MAX_CHARS && RIGHT_TO_LEFT.test(text));
     if (!text || text.length > HIGHLIGHT_MAX_CHARS) disableHighlight();
     else paintPlain(text);
   }
