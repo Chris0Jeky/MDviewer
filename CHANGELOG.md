@@ -83,7 +83,7 @@ On the website now; in the Windows app with the next release.
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
 - In the reader's dark theme, notes, tips and warnings are dark tinted boxes instead of bright ones, and highlighted
   text and math mistakes suit the dark page. Comments in code are easier to read in every code theme, also in the
-  source pane; on the pages and in the PDF only the faintest ones (Nord, Min, One) changed [#PRNUM].
+  source pane; on the pages and in the PDF only the faintest ones (Nord, Min, One) changed [#546].
 - In a PDF, links and bookmarks go to the place they name, and Back (`Alt+Left`) returns to where you were. Deleting a
   page keeps your place in the thumbnails, so `Ctrl+Z` works at once. `Alt+Shift+N/P/D` count PDF tabs, zoom steps go
   below 50%, and `Ctrl+P` says how to print a PDF [#543].
