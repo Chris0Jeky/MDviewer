@@ -62,7 +62,7 @@ On the website now; in the Windows app with the next release.
   sentences end where they should. Code and math stay left to right [#533].
 - Notebooks show Markdown and HTML outputs and images pasted into cells instead of an object's name or nothing, and
   progress bars only as they ended. In all documents, screen readers hear what a diagram is, a diagram that fails says
-  why, and an image that cannot be loaded leaves its name in its place [#PRNUM].
+  why, and an image that cannot be loaded leaves its name in its place [#540].
 - Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
   thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
 - CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
