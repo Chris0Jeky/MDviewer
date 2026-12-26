@@ -115,6 +115,39 @@ test("a keyboard-only walk reaches the bar, tabs, menu, panel and palette and re
   await expect(documentTabs(page)).toHaveText(["beta.md"]);
 });
 
+test("a palette command that moves focus keeps it, and the others give it back", async ({ page }) => {
+  await openFiles(page, DOCS);
+  await readyReader(page, "Alpha");
+  const run = async (title: string) => {
+    await page.keyboard.press("Control+k");
+    const input = page.getByRole("combobox", { name: "Search commands and files" });
+    await expect(input).toBeFocused();
+    await input.fill(title);
+    await input.press("Enter");
+    await expect(page.locator(".shell-palette")).toHaveCount(0); // the dialog's close event has run
+  };
+  await page.locator("#reader-document").focus();
+  await run("Larger text");
+  await expect(page.locator("#reader-document")).toBeFocused();
+  await run("Go to the document tabs");
+  await expect(documentTabs(page).first()).toBeFocused();
+  await page.locator("#reader-document").focus();
+  await run("Edit the source beside the document");
+  await expect(page.locator("#editor-input")).toBeFocused({ timeout: 20_000 });
+});
+
+test("a browser tab is not offered Ctrl+N and Ctrl+W, which it keeps; the Windows app is", async ({ page }) => {
+  const tab = onBrowserHost();
+  const create = page.getByRole("button", { name: "New document", exact: true });
+  await expect(create).toHaveAttribute("title", tab ? "New document" : "New document (Ctrl+N)");
+  await openFiles(page, DOCS);
+  await readyReader(page, "Alpha");
+  await expect(page.locator(".shell-tab-close").first()).toHaveAttribute("title", tab ? "Close alpha.md" : "Close alpha.md (Ctrl+W)");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.locator("#reader-open .shell-menu-keys")).toHaveText("Ctrl+O");
+  await expect(page.locator("#reader-close .shell-menu-keys")).toHaveCount(tab ? 0 : 1);
+});
+
 test("Ctrl+P prints the paginated document, never the reading view", async ({ page }) => {
   await openFiles(page, [{ name: "notes.md", text: RICH_MARKDOWN }]);
   await readyReader(page, "Desktop field notes");

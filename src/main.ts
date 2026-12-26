@@ -23,6 +23,7 @@ import { mountDocumentShortcuts } from "./ui/DocumentShortcuts";
 import { IDS } from "./app/dom";
 import { installErrorShield } from "./app/pulse";
 import { mountPageRecovery } from "./app/recovery";
+import { mountPageTitle } from "./app/pageTitle";
 
 // Before anything else: error messages can quote document text, so they never reach the
 // optional Pulseboard SDK (public/pulseboard.js), which loads after this module.
@@ -31,6 +32,7 @@ installErrorShield();
 const root = document.getElementById(IDS.app);
 if (!root) throw new Error(`Missing #${IDS.app} host element — check index.html.`);
 const app = App.init(root);
+mountPageTitle(app.store);
 const detachDocumentShortcuts = mountDocumentShortcuts(root);
 import.meta.hot?.dispose(detachDocumentShortcuts);
 

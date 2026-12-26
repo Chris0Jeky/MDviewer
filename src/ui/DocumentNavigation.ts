@@ -1,3 +1,5 @@
+import { shortcutKey } from "../app/shortcutKey";
+
 /** Disambiguate equal names without exposing paths or using names as identity. */
 export function documentLabels(docs: readonly { id: string; name: string }[]): Map<string, string> {
   const counts = new Map<string, number>();
@@ -47,7 +49,7 @@ export function mountDocumentNavigation(
   function onKeyDown(event: KeyboardEvent): void {
     if (!shortcuts || !available() || event.defaultPrevented || event.isComposing ||
       !event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
-    const key = event.key.toLowerCase();
+    const key = shortcutKey(event);
     if (key === "p" || key === "n") {
       if (select.options.length < 2) return;
       event.preventDefault();
