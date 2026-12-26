@@ -36,6 +36,9 @@ On the website now; in the Windows app with the next release.
 - In the editor, Tab and Shift+Tab indent and outdent the selected lines instead of replacing them. Bold and
   Italic keep lists, headings, quotes and tables intact, Numbers counts nested lists level by level, and
   Replace all says how many it replaced and leaves you where you were [#525].
+- Shortcuts work on Russian, Greek, Arabic and Hebrew keyboards wherever the key types a letter, such as Ctrl+S.
+  Palette commands keep the focus they set, screen readers hear every document switch but not the word count at each
+  key, and links or files that cannot open say why. A browser tab no longer offers Ctrl+N and Ctrl+W [#526].
 
 ## [1.0.0] — 2026-12-24
 

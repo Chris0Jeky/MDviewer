@@ -917,12 +917,10 @@ export function skippedFileWarnings(
   const warnings: RenderWarning[] = [];
   if (rejected.length > 0) {
     const list = rejected.join(", ");
+    const subject = rejected.length === 1 ? `Skipped “${list}”` : `Skipped ${rejected.length} files (${list})`;
     warnings.push({
       kind: "lang",
-      message:
-        rejected.length === 1
-          ? `Skipped “${list}” — only .md and .markdown files are supported.`
-          : `Skipped ${rejected.length} files (${list}) — only .md and .markdown are supported.`,
+      message: `${subject}: MDviewer cannot edit this type of file. Open Markdown, plain text, JSON, CSV, HTML or source code instead.`,
     });
   }
   if (tooLarge.length > 0) {
