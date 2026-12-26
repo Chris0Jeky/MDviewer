@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { prepare, toReadable } from "../src/data";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
+import { renderReaderDocument } from "../src/desktop/render";
 
 const md = createMarkdown(null, DEFAULT_SETTINGS);
-function html(text: string): HTMLElement {
+function html(text: string, parser = md): HTMLElement {
   const root = document.createElement("div");
   // renderMarkdown includes the app's DOMPurify sanitiser.
-  root.innerHTML = renderMarkdown(md, text).html;
+  root.innerHTML = renderMarkdown(parser, text).html;
   return root;
 }
 function tags(element: Element): string[] {
@@ -240,5 +241,138 @@ describe("generated text in YAML keys and tags, TOML strings and keys, CSV heade
   it("names a CSV column without a header as column N", () => {
     const view = html(toReadable(",b" + String.fromCharCode(10) + "1,2,3", "csv").markdown);
     expect(Array.from(view.querySelectorAll("thead th"), th => th.textContent)).toEqual(["column 1", "b", "column 3"]);
+  });
+});
+
+describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
+  // As the reader renders a data document: dashes and quotes stay as they are.
+  const exact = createMarkdown(null, DEFAULT_SETTINGS).set({ typographer: false });
+  const prose = (text: string): HTMLElement => html(toReadable(JSON.stringify([{ role: "user", content: text }, { role: "assistant", content: "ok" }]), "json").markdown, exact).querySelector("blockquote")!;
+  const shown = (text: string): string => prose(text).textContent!.trim();
+
+  it.each([
+    ["a generic type and a placeholder", "Expected Map<string, User> but got <null>\nat foo"],
+    ["command usage", "Usage: tool <file> [options]\n    --out <dir>"],
+    ["a line that is only a tag", "<task>\nFix the <title> tag\n</task>"],
+    ["a comment", "<!-- keep this -->\nhello"],
+    ["entities", "a &lt;b&gt; &copy; &#65; AT&T"],
+    ["a placeholder in braces", "Dear {name}"],
+    ["a shell variable", "cd ${HOME}"],
+    ["an object on its own line", 'The result:\n{"ok":true}'],
+    ["an object with spaces inside its braces", '{ "answer": 42 }'],
+    ["such an object after words", 'Result: { "x": 1 }'],
+    ["an object with an odd quote", '{"size":5","b":2}'],
+    ["a placeholder in a web address", "GET https://example.test/users/{id}"],
+    ["empty braces", "{ }"],
+    ["a log line that looks like a link definition", "[ERROR]: timeout"],
+    ["log lines that look like definitions", "[ERROR]: timeout\n[WARN]: slow (2)\n[INFO]:\ndone after [ERROR]"],
+    ["log lines that name a file", "[ERROR]: timeout\n[FILE]: config.yaml"],
+    ["a definition after text, with a tag in its address", "see [a]\n[a]: https://a.test/<b>x</b>?p=1&lt;2"],
+    ["a mail address in angle brackets", "By Ann <ann@example.test>, <b@c..>"],
+    ["a C++ name that looks like an autolink", "vector<std::string>"],
+    ["a tag right after a web address", "<loc>https://example.test/a?b=1</loc>"],
+    ["a tag after a tab", "Usage:\n\t<dir>"],
+    ["a dollar amount beside a placeholder", "costs $5 for <name> and $6"],
+    ["a backtick that opens nothing", "a ` <b>"],
+  ])("shows %s exactly", (_, text) => {
+    const lines = (s: string): string[] => s.split("\n").map(line => line.trim());
+    expect(lines(shown(text))).toEqual(lines(text));
+  });
+
+  it("does not escape code or maths a second time", () => {
+    const root = prose("Use `Vec<T>` and ``a ` <b>``.\n\n```html\n<p>&amp;</p>\n```\n\n- item\n\n  ~~~\n  <in list>\n  ~~~\n\n      <indented> {x}\n\n> ```\n> <quoted>\n> ```\n\n\t<tabbed>");
+    expect(Array.from(root.querySelectorAll("code"), e => e.textContent!.trim()))
+      .toEqual(["Vec<T>", "a ` <b>", "<p>&amp;</p>", "<in list>", "<indented> {x}", "<quoted>", "<tabbed>"]);
+    expect(root.querySelector("p")!.textContent).toBe("Use Vec<T> and a ` <b>.");
+    const maths = prose("So $x<y$ and\n\n$$\na<b\n$$");
+    expect(maths.querySelectorAll(".katex")).toHaveLength(2);
+    expect(maths.querySelector(".katex-error")).toBeNull();
+    expect(maths.textContent).not.toContain("&lt;");
+  });
+
+  it("keeps the Markdown: emphasis, lists, tables, links and used definitions", () => {
+    const root = prose("**Bold** [site](https://a.test/x?a=1&amp;b=2) <https://b.test> [ref][1]\n\n1. one\n2. two\n\n| `a|b` | c |\n| --- | --- |\n| <x> | `<y>` |\n\n[1]: https://c.test");
+    expect(root.querySelector("strong")?.textContent).toBe("Bold");
+    expect(root.querySelectorAll("ol li")).toHaveLength(2);
+    expect(Array.from(root.querySelectorAll("a"), a => a.getAttribute("href"))).toEqual(["https://a.test/x?a=1&b=2", "https://b.test", "https://c.test"]);
+    const table = prose("| k | v |\n| --- | --- |\n| <x> | `<y>` |\n| a ` b | <z> ` |");
+    expect(Array.from(table.querySelectorAll("td"), td => td.textContent)).toEqual(["<x>", "<y>", "a ` b", "<z> `"]);
+  });
+
+  it("shows lines such as [Host]: name after a blank line too, unless the text uses one as a link", () => {
+    const report = "[Host]: db.internal\n[User]: ann\n[Status]: failed";
+    expect(shown(`Crash report\n\n${report}`)).toBe(`Crash report\n${report}`);
+    expect(shown(`Crash report: [see](https://a.test)\n\n${report}`)).toContain(report);
+    expect(prose(`Crash on [Host].\n\n${report}`).querySelector("a")?.getAttribute("href")).toBe("db.internal");
+  });
+
+  it("reads the address of a definition as any document does", () => {
+    const root = prose("![editor][img], [badge] and [docs]\n\n[img]: https://img.test/b?style=flat&amp;logo=ts \"Editor\"\n[unused]: <https://u.test/?a=1&amp;b=2> 'x'\n[badge]: https://b.test/?a=1&amp;b=2\n[docs]: https://docs.test/a<b");
+    expect(Array.from(root.querySelectorAll("a"), a => a.getAttribute("href"))).toEqual(["https://b.test/?a=1&b=2", "https://docs.test/a%3Cb"]);
+    expect(root.querySelector("img")?.title).toBe("Editor");
+    expect(root.textContent!.trim()).toBe(", badge and docs");
+    // The text after the definitions is prose again.
+    expect(shown("[w]: https://w.test/a_(b)\n[a]: https://a.test/?x&amp;y\n&lt;tag> <b>[a]</b> {x}")).toBe("&lt;tag> <b>a</b> {x}");
+    // What only looks like a definition is text: a link the renderer refuses, no label, a word too many.
+    for (const line of ["[x]: javascript:<b>1</b>", "[ ]: <b>", "[x]: https://a.test/(<b>", "[x]: https://a.test/?a&lt;b <b>", "[x]: a.b '<b>' {c}"]) {
+      expect(shown(`[a]\n\n[a]: ./a.md\n${line}`), line).toBe(`a\n${line}`);
+    }
+  });
+
+  it("keeps reference links and badges, whatever stands beside their definitions", () => {
+    const links = (text: string): (string | null)[] => Array.from(prose(text).querySelectorAll("a, img"), e => e.getAttribute("href") ?? e.getAttribute("src"));
+    expect(links("See [a][a].\n\n[unused]: https://u.test\n[a]: https://a.test")).toEqual(["https://a.test"]);
+    expect(links("Read the [guide][guide]: it helps.\n\n[guide]: ./guide.md\n[b]: https://b.test\n\n[b]")).toEqual(["./guide.md", "https://b.test"]);
+    expect(links("[Big\n Label] and [MIT][license] and [c]\n\n[big label]: https://a.test\n[license]: license\n[c]: #part")).toEqual(["https://a.test", "license", "#part"]);
+    expect(links("[Build\nStatus] and [the docs][The\n docs]\n\n[build status]: https://ci.test\n\n[the docs]: docs")).toEqual(["https://ci.test", "docs"]);
+    const badges = "# pkg\n\n[![npm][npm-image]][npm-url] [![ci][ci-image]][ci-url]\n\n<!-- badges -->\n[npm-image]: https://img.test/npm.svg\n[npm-url]: https://npm.test/pkg\n[old-url]: https://old.test\n[ci-image]: https://img.test/ci.svg \"CI\"\n[ci-url]: https://ci.test/pkg\n<!-- end -->";
+    const root = prose(badges);
+    expect(Array.from(root.querySelectorAll("p > a"), a => a.getAttribute("href"))).toEqual(["https://npm.test/pkg", "https://ci.test/pkg"]);
+    expect(root.querySelectorAll("p > a > img")).toHaveLength(2);
+    expect(root.textContent).not.toContain("]:");
+  });
+
+  it("shows a callout's title as written, and its body as Markdown", () => {
+    const titles = (text: string): string[] => Array.from(prose(text).querySelectorAll(".callout-title"), e => e.textContent!);
+    expect(titles("::: warning Use <tool> &amp; {x} now\n<b> **y**\n:::")).toEqual(["Use <tool> &amp; {x} now"]);
+    expect(titles("Before\n:::note Fix {name}\ny\n:::")).toEqual(["Fix {name}"]);
+    expect(shown("::: warning Use <tool>\n<b> **y** {z}\n:::")).toContain("<b> y {z}");
+    expect(shown("::: other <x> {y}")).toBe("::: other <x> {y}");
+  });
+
+  it("creates no element from HTML in the text", () => {
+    const root = prose("<img src=x onerror=alert(1)> <b>x</b> <details><summary>s</summary>\n\n<style>p{}</style> [x](javascript:alert(1))");
+    expect(root.querySelectorAll("img, b, details, summary, style, a")).toHaveLength(0);
+    expect(root.textContent).toContain("<img src=x onerror=alert(1)> <b>x</b>");
+  });
+
+  it("loses no word of generated prose", () => {
+    let seed = 0x1eed;
+    const random = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed >>> 8) % n; };
+    const pieces = ["<W>", "</W>", "<!--W-->", "{W}", '{"W":1}', "[W]", "`", "``", "`W`", "\n```\n", "\\", "|", "\n", "\n", "\n\n", "    ", "  ", "\n- ", "\n1. ",
+      "\n> ", "\n# ", "\n\n[W]: W\n", '{ "W": 1 }', "\n::: tip <W> {W}\n", "W", " ", "&W;", "**", "**W**", "\n\n| W | <W> |\n|---|---|\n| <W> | W |\n\n", "\t", "https://W.test/x", "<https://W.test>", "<a href=W>"];
+    for (let i = 0; i < 1500; i++) {
+      const words: string[] = [];
+      let s = "";
+      for (let j = 0, length = 2 + random(10); j < length; j++) s += pieces[random(pieces.length)]!.replace(/W/g, () => { words.push(`w${words.length}q`); return words[words.length - 1]!; });
+      if (/`{3,}[ \t]*\S/.test(s)) continue; // words on a fence's own line are its language
+      const text = prose(`start ${s}`).textContent!;
+      expect(words.filter(word => !text.includes(word)), JSON.stringify(s)).toEqual([]);
+    }
+  }, 60_000);
+
+  it("takes time in proportion to the text", () => {
+    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "{ \"", "<a@", "[a]:\n", "][a", ":::note }\n", "<!-- -->\n[a]: #a\n", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n"]) {
+      const started = performance.now();
+      toReadable(JSON.stringify({ description: s.repeat(200_000 / s.length) }), "json");
+      toReadable(JSON.stringify({ description: `https://a.test/${s.repeat(200_000 / s.length)}<` }), "json");
+      expect(performance.now() - started, JSON.stringify(s)).toBeLessThan(5_000);
+    }
+  }, 60_000);
+
+  it("leaves dashes and quotes alone in the reader", async () => {
+    const view = toReadable(JSON.stringify({ description: 'Run:\n--out "x" ... (c)' }), "json").markdown;
+    const { document: shownDocument } = await renderReaderDocument(view, DEFAULT_SETTINGS, "a.json", undefined, { data: true });
+    expect(shownDocument.querySelector("blockquote")!.textContent!.trim()).toBe('Run:\n--out "x" ... (c)');
   });
 });

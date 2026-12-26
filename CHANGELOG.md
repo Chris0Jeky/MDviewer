@@ -39,6 +39,9 @@ On the website now; in the Windows app with the next release.
 - Shortcuts work on Russian, Greek, Arabic and Hebrew keyboards wherever the key types a letter, such as Ctrl+S.
   Palette commands keep the focus they set, screen readers hear every document switch but not the word count at each
   key, and links or files that cannot open say why. A browser tab no longer offers Ctrl+N and Ctrl+W [#526].
+- Data files show text such as `<name>`, `{name}`, `&lt;` and `--help` in messages, descriptions and chats exactly as
+  written, instead of dropping or changing it. Comments in scripts inside YAML and JSON are no longer shown as
+  headings [#527].
 
 ## [1.0.0] — 2026-12-24
 
