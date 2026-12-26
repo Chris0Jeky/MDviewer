@@ -61,6 +61,18 @@ describe("section links written for GitHub", () => {
     }
   });
 
+  it("gives no id twice when a heading ends in the number of another", async () => {
+    // The ids github-slugger allocates for these, in order.
+    const slugs = ["1-use", "1-use-1", "1-use-1-1", "1-use-1-2", "1-use-2", "2-go-1", "2-go", "2-go-2"];
+    const src = `${[...slugs, "1-use-3", "2-go-1-1"].map((slug) => `[x](#${slug})`).join(" ")}\n\n${
+      ["1. Use", "1. Use", "1. Use-1", "1. Use-1", "1. Use", "2. Go-1", "2. Go", "2. Go"].map((title) => `## ${title}`).join("\n\n")}`;
+    for (const [view, root] of Object.entries(await views(src))) {
+      const headings: Array<Element | null | undefined> = [...root.querySelectorAll("h2")];
+      const reached = [...root.querySelectorAll("p a")].map((link) => headings.indexOf(destination(root, link)?.closest("h2")));
+      expect(reached, view).toEqual([0, 1, 2, 3, 4, 5, 6, 7, -1, -1]);
+    }
+  });
+
   it("gives every heading it had to mark its own target and leaves existing ids alone", async () => {
     const src = "[a](#use) [b](#use-1)\n\n<h5>Use</h5>\n\n<h5>Use</h5>\n\n## Other {#use-2}";
     for (const root of Object.values(await views(src))) {
@@ -106,6 +118,12 @@ describe("section links written for GitHub", () => {
     const ids = new Set([...root.querySelectorAll("[id]")].map((el) => el.id));
     const broken = [...root.querySelectorAll("p a")].filter((link) => !ids.has(link.getAttribute("href")!.slice(1)));
     expect(broken.map((link) => link.getAttribute("href"))).toEqual(["#1-go-0"]); // the first one has no number
+    // Each number one text would take is taken already, by headings that end in it.
+    const taken = Array.from({ length: 2000 }, (_, i) => `##### 1. Go-${i + 1}`).join("\n\n");
+    const crowded = html(`[x](#1-go-3999)\n\n${taken}\n\n${"##### 1. Go\n\n".repeat(2000)}`);
+    const again = performance.now();
+    expect(buildPaginationSource(crowded, { ...DEFAULT_SETTINGS, showToc: false }).querySelector("h5:last-of-type span[id]")).not.toBeNull();
+    expect(performance.now() - again).toBeLessThan(10_000);
   }, 60_000);
 });
 

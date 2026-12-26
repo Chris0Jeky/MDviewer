@@ -337,16 +337,17 @@ function ownText(heading: Element): string {
   return copy.textContent ?? "";
 }
 
-/** Every heading by the id GitHub gives it; the first one wins, as in a browser. */
+/** Every heading by the id GitHub gives it: a repeated one counts on until the id is new, as github-slugger does. */
 function githubHeadings(root: ParentNode): Map<string, Element> {
   const bySlug = new Map<string, Element>();
-  const seen = new Map<string, number>();
+  const seen = new Map<string, number>(); // the last number each text got
   for (const heading of root.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
     const base = heading.getAttribute(ATTRS.githubSlug) ?? githubSlug(ownText(heading));
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    const slug = count ? `${base}-${count}` : base;
-    if (!bySlug.has(slug)) bySlug.set(slug, heading);
+    let slug = base;
+    let count = seen.get(base) ?? 0;
+    while (bySlug.has(slug)) slug = `${base}-${++count}`;
+    seen.set(base, count);
+    bySlug.set(slug, heading);
   }
   return bySlug;
 }
