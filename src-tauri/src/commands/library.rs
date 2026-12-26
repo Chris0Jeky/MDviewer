@@ -635,7 +635,7 @@ pub(crate) async fn session_record(
                 return;
             }
             library.store.record_session(&paths, at);
-            library.store.session_active = shown;
+            library.store.record_active(shown, !paths.is_empty());
             let _ = library.persist();
         });
     })

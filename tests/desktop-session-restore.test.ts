@@ -94,6 +94,13 @@ describe("desktop session restore", () => {
     expect(boundary.record.mock.calls).toEqual([[[token(1)]], [[]]]);
   });
 
+  it("records nothing while nothing was open", async () => {
+    await boot(empty, empty);
+    await vi.waitFor(() => expect(document.documentElement.dataset.session).toBe("ready"));
+    await new Promise(resolve => setTimeout(resolve, 700)); // past the coalescing
+    expect(boundary.record).not.toHaveBeenCalled();
+  });
+
   it("toggles the reopen-on-launch preference", async () => {
     await boot(empty, empty);
     boundary.setting.mockResolvedValueOnce({ restore: true, persisted: true }).mockResolvedValueOnce({ restore: false, persisted: true });

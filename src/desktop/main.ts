@@ -374,7 +374,7 @@ function sendSession(): Promise<void> {
   // The host shows the first one unless it is told another.
   const active = docs.saveTarget()?.binding?.token;
   const shown = active && active !== tokens[0] ? [active] as const : [] as const;
-  const key = [tokens, shown].join(";");
+  const key = [...tokens, ...shown].join(",");
   const sent = recording.then(async () => {
     if (key === lastSession) return;
     await native.session.record(tokens, ...shown);
