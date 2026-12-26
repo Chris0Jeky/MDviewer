@@ -31,6 +31,16 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 /* Long lines wrap so a code block never widens the page or scrolls sideways (reader only). */
 .reader-document pre, .reader-document pre > code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reader-document .callout, .reader-document .mermaid-figure, .reader-document .katex-error { color: #202a38; }
+/* The callout boxes stay pale in the dark theme, so what stands in them takes the light palette back: links, headings,
+   quotes, code chips, task boxes, table edges. A code block keeps its dark side, line numbers included. */
+:root[data-app-theme="dark"] .reader-document .callout {
+  --reader-paper: var(--callout-bg); --reader-fg: #202a38; --reader-muted: #5a6579; --reader-line: #dce2e9; --reader-accent: #3156a6; --reader-hover: #eceff3;
+  --doc-fg: var(--reader-fg); --doc-heading: var(--reader-fg); --doc-link: var(--reader-accent); --doc-fg-muted: var(--reader-muted);
+  --doc-border: var(--reader-line); --doc-rule: var(--reader-line); --doc-code-bg: #f5f6f8; --doc-quote-fg: #41464d; --doc-quote-bar: #c7ccd3; }
+:root[data-app-theme="dark"] .reader-document .callout :not(pre) > code { color: #b3134a; }
+:root[data-app-theme="dark"] .reader-document .callout .shiki { --doc-fg-muted: #a3adbc; }
+/* The tick is white, so the done box keeps its colour here instead of taking the pale box behind it. */
+:root[data-app-theme="dark"] .reader-document .callout .am-box[data-mark="x"] { background-color: var(--doc-link); }
 .reader-document figure.mermaid-figure { background: white; border-radius: 6px; padding: 12px; }
 .reader-document tbody tr:nth-child(even) { background: transparent; }
 /* A wide table scrolls inside its own box (render.ts wrapTables); the card and the page never do.

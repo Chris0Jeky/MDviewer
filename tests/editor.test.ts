@@ -347,9 +347,10 @@ describe("Editor: code theme", () => {
 
     editor.setCodeTheme("nord");
     await settleHighlight();
+    // Nord has no light side: on the pale pane its source borrows a light theme (contrast.test.ts).
     expect(codeToTokens).toHaveBeenCalledWith(
       "# Title",
-      expect.objectContaining({ themes: { light: "nord", dark: "nord" } }),
+      expect.objectContaining({ themes: { light: "light-plus", dark: "nord" } }),
     );
   });
 

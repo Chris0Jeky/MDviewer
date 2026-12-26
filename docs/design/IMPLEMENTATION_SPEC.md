@@ -836,6 +836,13 @@ coalesced. Native creation paints the system theme before the first frame. Cover
 `tests/desktop-e2e/shell.spec.ts`, `tests/desktop-e2e/startup.spec.ts`,
 `tests/helpers/desktopTabs.ts` for the jsdom suites.
 
+Callout boxes stay pale in the reader's dark theme, so `reader.css` gives everything inside one the light
+palette back (`--reader-*` and `--doc-*`); a code block in it keeps its dark side. Text must reach 4.5:1
+against what is behind it, in callouts and in the source pane's plain text, word count and placeholder.
+Other source tokens must reach 3:1, except the few colours that the bundled themes themselves draw fainter
+(listed in the test). Nord has no light side: `CodeThemePair.sourceLight` lends its source pane `light-plus`
+in Light and Sepia, while rendered blocks keep Nord's own dark background. Coverage: `tests/contrast.test.ts`.
+
 ## 15. Reader-only syntax-engine admission
 
 The continuous reader parses once with `createMarkdown(null, settings)`. It inspects actual
