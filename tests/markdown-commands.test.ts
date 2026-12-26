@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { markdownCommand } from "../src/ui/MarkdownCommands";
 import type { MarkdownCommand, MarkdownSelection } from "../src/ui/MarkdownCommands";
