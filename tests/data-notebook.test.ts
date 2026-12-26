@@ -821,6 +821,53 @@ describe("rich notebook outputs", () => {
     expect(root.querySelector("svg[onload]")).toBeNull();
   });
 
+  describe("widgets", () => {
+    const widget = (id: string, text: unknown, more: object = {}) =>
+      display({ "application/vnd.jupyter.widget-view+json": { model_id: id, version_major: 2, version_minor: 0 }, "text/plain": text, ...more });
+    const REPR = "HBox(children=(FloatProgress(value=0.0, max=3.0), HTML(value='')))";
+    const open = (state: object | undefined, ...list: object[]) => {
+      const view = toReadable(JSON.stringify({
+        nbformat: 4, cells: [outputs(...list)],
+        metadata: { language_info: { name: "python" }, ...state && { widgets: { "application/vnd.jupyter.widget-state+json": { state, version_major: 2, version_minor: 0 } } } },
+      }), "notebook", { fileName: "w.ipynb" });
+      const root = rendered(view.markdown);
+      return { view, root, pre: [...root.querySelectorAll("pre")].slice(1).map(node => (node.textContent ?? "").replace(/\n$/, "")) };
+    };
+    const model = (name: string, state: object) => ({ model_module: "@jupyter-widgets/controls", model_name: `${name}Model`, state });
+    const NOTE = "Interactive widget, such as a progress bar, not shown.";
+
+    it("say so instead of spelling out the object, and leave text that is no widget's, or says more", () => {
+      const { view, root, pre } = open(undefined,
+        widget("a", REPR), widget("b", "A Jupyter Widget", { "text/html": "<p>Failed to display Jupyter Widget of type <code>HBox</code>.</p>" }), widget("c", undefined),
+        widget("d", "<ipyleaflet.Map object>"), widget("e", "FigureWidget({'data': []})", { "text/html": "<p>Sales by <b>month</b></p>" }),
+        display({ "text/plain": REPR }), widget("f", "  0%|          | 0/3 [00:00<?, ?it/s]"),
+      );
+      expect(textOf(root).split(NOTE)).toHaveLength(5);
+      expect(view.markdown).toContain("4 other outputs not shown");
+      expect(pre).toEqual(["Sales by month", REPR, "  0%|          | 0/3 [00:00<?, ?it/s]"]);
+      expect(textOf(root)).not.toMatch(/Failed to display|FigureWidget|ipyleaflet/);
+    });
+
+    it("show how far a saved progress bar got, with its labels", () => {
+      const state = {
+        box: model("HBox", { children: ["IPY_MODEL_left", "IPY_MODEL_bar", "IPY_MODEL_right"] }),
+        left: model("HTML", { value: "Epoch: 100%" }),
+        bar: model("FloatProgress", { bar_style: "success", max: 3.0, value: 3.0 }),
+        right: model("HTML", { value: " 3/3 [00:01&lt;00:00,  2.10it/s]<img src=x onerror=alert(1)>" }),
+        alone: model("IntProgress", { description: "Loading <b>```", value: 7 }),
+        old: model("HBox", { children: ["IPY_MODEL_alone", "IPY_MODEL_empty"] }), empty: model("HTML", {}),
+        form: model("VBox", { children: ["IPY_MODEL_bar", "IPY_MODEL_text"] }), text: model("Text", { value: "x" }),
+        loop: model("HBox", { children: ["IPY_MODEL_loop"] }),
+      };
+      const { view, root, pre } = open(state, widget("box", "  0%|          | 0/3 [00:00<?, ?it/s]"), widget("alone", REPR), widget("old", REPR),
+        widget("form", REPR), widget("loop", REPR), widget("gone", REPR));
+      expect(pre).toEqual(["Progress bar: Epoch: 100% 3/3 [00:01<00:00, 2.10it/s]", "Progress bar: Loading <b>``` 7 of 100", "Progress bar: Loading <b>``` 7 of 100"]);
+      expect(textOf(root).split(NOTE)).toHaveLength(4);
+      expect(view.markdown).toContain("3 other outputs not shown");
+      expect(root.querySelectorAll("img, [onerror], pre b")).toHaveLength(0);
+    });
+  });
+
   it("counts Markdown outputs in the line budget and closes what the cut left open", () => {
     const { view, root } = show([outputs(display({ "text/markdown": "<details>\n<summary>S</summary>\none\ntwo\n</details>" }))], { maxLines: 4 });
     expect(view.truncated).toBe(true);

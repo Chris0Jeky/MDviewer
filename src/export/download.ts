@@ -355,6 +355,31 @@ function dependsOnOtherPages(host: HTMLElement): boolean {
     /counter/i.test(element.getAttribute("style")!.replace(/counter-set:\s*footnote-marker\s+\d+/, "")));
 }
 
+const TRIANGLES: Record<string, string> = { "disclosure-open": "▾", "disclosure-closed": "▸" };
+
+/**
+ * html2canvas draws the marker of whatever is a list item, a section's `<summary>` too, and writes one it
+ * does not know, such as the triangle, as a number: "1." beside the title. It also counts the summary among
+ * the items of the list around it. So in the clone the title is a plain block that starts with the triangle
+ * as text, as wide as the browser's own marker, so that the title wraps where the page does.
+ */
+function paintSectionMarkers(sheet: HTMLElement): void {
+  const doc = sheet.ownerDocument;
+  for (const title of sheet.querySelectorAll<HTMLElement>("summary")) {
+    const { display, listStyleType } = doc.defaultView!.getComputedStyle(title);
+    if (display !== "list-item") continue;
+    const triangle = TRIANGLES[listStyleType];
+    const marker = doc.createElement("span");
+    marker.setAttribute("aria-hidden", "true");
+    if (triangle) title.prepend(marker); // empty yet, it stands where the words start
+    const words = marker.getBoundingClientRect().left;
+    title.style.setProperty("display", "block", "important");
+    const width = Math.abs(words - marker.getBoundingClientRect().left);
+    marker.textContent = triangle ?? "";
+    marker.style.cssText = `display:inline-block;text-indent:0;${width ? `width:${width}px` : ""}`;
+  }
+}
+
 async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, scale: number, signal: AbortSignal, whole: boolean): Promise<HTMLCanvasElement> {
   signal.throwIfAborted();
   const container = page.ownerDocument.createElement("div");
@@ -402,6 +427,7 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
         paintRtlListMarkers(sheet);
+        paintSectionMarkers(sheet);
         markLatinRuns(sheet);
         prepared = true;
       },
