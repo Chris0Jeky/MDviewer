@@ -453,9 +453,11 @@ const LOG_START = /^commit ([0-9a-f]{7,64})( \(.*\))?$/;
 /**
  * A commit starts at this line. No line of a hunk or a binary patch starts with a word and a space, and
  * the header must name the subject or the author. The look ahead ends at the next start: linear.
+ * In a mail's message only another mail starts: a `commit` there is a quote.
  */
-function startsCommit(lines: readonly string[], at: number): boolean {
+function startsCommit(lines: readonly string[], at: number, inMail = false): boolean {
   const mail = lines[at]!.startsWith("From ") && MAIL_START.test(lines[at]!);
+  if (!mail && inMail) return false;
   if (!mail && !(lines[at]!.startsWith("commit ") && LOG_START.test(lines[at]!))) return false;
   for (let i = at + 1; i < lines.length && lines[i]; i++) {
     const line = lines[i]!;
@@ -466,14 +468,14 @@ function startsCommit(lines: readonly string[], at: number): boolean {
 }
 
 /** Where the lines from `at` stop belonging to the same file: the next `diff --git`, commit or end. */
-function spanEnd(lines: readonly string[], at: number): number {
-  while (at < lines.length && !lines[at]!.startsWith("diff --git ") && !startsCommit(lines, at)) at += 1;
+function spanEnd(lines: readonly string[], at: number, inMail = false): number {
+  while (at < lines.length && !lines[at]!.startsWith("diff --git ") && !startsCommit(lines, at, inMail)) at += 1;
   return at;
 }
 
 /** The end of a commit's own lines: its first file, in any of the forms a patch can start one. */
 function commitEnd(lines: readonly string[], at: number): number {
-  const end = spanEnd(lines, at);
+  const end = spanEnd(lines, at, lines[at - 1]!.startsWith("From "));
   for (let i = at; i < end; i++) {
     if (/^diff --(?:cc|combined) /.test(lines[i]!) || (lines[i]!.startsWith("--- ") && lines[i + 1]?.startsWith("+++ "))) return i;
   }
@@ -498,12 +500,12 @@ function commitView(lines: readonly string[], lens: Lens): void {
   const headers: Array<[name: string, value: string]> = [];
   let at = 1;
   for (; at < lines.length && lines[at]; at++) {
-    const header = /^([\w-]+):?\s+(.*)$/.exec(lines[at]!);
+    const header = (mail ? /^([\w-]+):[ \t]*(.*)$/ : /^([\w-]+):?\s+(.*)$/).exec(lines[at]!);
     const last = headers[headers.length - 1];
     if (mail && /^[ \t]/.test(lines[at]!) && last) last[1] += ` ${lines[at]!.trim()}`;
     else if (header) headers.push([header[1]!, header[2]!]);
   }
-  const value = (name: RegExp): string => headers.find(([header]) => name.test(header))?.[1] ?? "";
+  const value = (name: RegExp): string => headers.find(([header]) => name.test(header))?.[1].trim() ?? "";
   const body = lines.slice(at + 1);
   // `git log` indents the message; a mail ends it with `---`.
   const after = body.findIndex(line => mail ? line === "---" : line && !line.startsWith("    "));

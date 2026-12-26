@@ -90,7 +90,8 @@ in a PDF first through the links, bookmarks and page numbers you followed in it.
 Images stored next to a document show in the reader. Web links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again, and shows the one you
-looked at last. It remembers only their paths. Turn this off with the command **Reopen last session on launch**.
+looked at last. If that was a PDF or a note you had not saved, it shows the first tab. It remembers
+only their paths. Turn this off with the command **Reopen last session on launch**.
 
 **Recovery copies of unsaved edits** are on by default. MDviewer will save copies of your unsaved
 edits to this Windows account so you can get them back after a crash. Anyone or anything that can

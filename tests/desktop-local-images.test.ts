@@ -147,26 +147,31 @@ describe("LocalImages", () => {
   });
 
   it("reads its images again on reload: only what changed on disk gets another URL", async () => {
-    const files: Record<string, string | undefined> = { "same.png": "same", "new.png": "old", "gone.png": "here", "back.png": undefined };
+    const files: Record<string, string | undefined> = { "same.png": "same", "new.png": "old", "gone.png": "here", "back.png": undefined, "held.png": "good", "never.png": "!" };
     const read = vi.fn(async (_token: string, src: string) => {
-      if (files[src] === undefined) throw new Error("not-found");
+      if (files[src] === undefined) throw new Error("missing");
+      if (files[src] === "!") throw "unreadable"; // the Windows host rejects with the code itself
       return new TextEncoder().encode(files[src]).buffer as ArrayBuffer;
     });
     const loader = new LocalImages(read);
-    const root = page("same.png", "new.png", "gone.png", "back.png");
+    const root = page("same.png", "new.png", "gone.png", "back.png", "held.png", "never.png");
     const sources = () => images(root).map(image => image.getAttribute("src"));
     await loader.fill(root, "doc");
-    expect(sources()).toEqual(["blob:image-1", "blob:image-2", "blob:image-3", null]);
-    expect(await loader.reload("doc"), "nothing changed").toBe(false);
-    expect(await loader.reload("other"), "another document's images").toBe(false);
-    Object.assign(files, { "new.png": "new", "gone.png": undefined, "back.png": "back" });
-    expect(await loader.reload("doc")).toBe(true);
+    expect(sources()).toEqual(["blob:image-1", "blob:image-2", "blob:image-3", null, "blob:image-4", null]);
+    expect(await loader.reload("doc"), "nothing changed").toEqual({ changed: false, unread: [] });
+    expect(await loader.reload("other"), "another document's images").toEqual({ changed: false, unread: [] });
+    Object.assign(files, { "new.png": "new", "gone.png": undefined, "back.png": "back", "held.png": "!" });
+    // A picture that a program is writing or that is out of reach for now stays; only a deleted one goes.
+    expect(await loader.reload("doc")).toEqual({ changed: true, unread: ["held.png"] });
     await loader.fill(root, "doc");
-    expect(sources()).toEqual(["blob:image-1", "blob:image-4", null, "blob:image-5"]);
-    expect([...root.querySelectorAll(".missing-image")].map(mark => mark.textContent)).toEqual(["gone.png could not be loaded"]);
-    expect(images(root).map(image => image.hidden)).toEqual([false, false, true, false]);
+    expect(sources()).toEqual(["blob:image-1", "blob:image-5", null, "blob:image-6", "blob:image-4", null]);
+    expect([...root.querySelectorAll(".missing-image")].map(mark => mark.textContent)).toEqual(["gone.png could not be loaded", "never.png could not be loaded"]);
+    expect(images(root).map(image => image.hidden)).toEqual([false, false, true, false, false, true]);
+    files["held.png"] = "good";
+    expect(await loader.reload("doc"), "read again, and it is the same").toEqual({ changed: false, unread: [] });
+    expect([...revoked].sort(), "only what no reload replaced is still held").toEqual(["blob:image-2", "blob:image-3"]);
     loader.release();
-    expect([...revoked].sort()).toEqual([1, 2, 3, 4, 5].map(n => `blob:image-${n}`));
+    expect([...revoked].sort()).toEqual([1, 2, 3, 4, 5, 6].map(n => `blob:image-${n}`));
   });
 
   it("holds no more bytes after reloads than one owner may", async () => {
@@ -174,9 +179,9 @@ describe("LocalImages", () => {
     const loader = new LocalImages(async () => new ArrayBuffer(size), 100, 10);
     const root = page("1.png");
     await loader.fill(root, "doc");
-    for (size of [8, 4, 9]) expect(await loader.reload("doc")).toBe(true); // each replaces the last
+    for (size of [8, 4, 9]) expect((await loader.reload("doc")).changed).toBe(true); // each replaces the last
     size = 11;
-    expect(await loader.reload("doc")).toBe(true);
+    expect((await loader.reload("doc")).changed).toBe(true);
     await loader.fill(root, "doc");
     expect(images(root)[0]!.getAttribute("src")).toBeNull();
     expect(images(root)[0]!.alt).toBe("1.png was not loaded: this document shows too many local images");
@@ -190,7 +195,7 @@ describe("LocalImages", () => {
     const reloading = loader.reload("doc");
     loader.release();
     finish();
-    expect(await reloading).toBe(false);
+    expect((await reloading).changed).toBe(false);
     expect(created).toBe(1);
   });
 

@@ -76,8 +76,8 @@ On the website now; in the Windows app with the next release.
   turning light, scroll bars follow the chosen theme, dark `[/]`, `[!]` and `[?]` task marks stand out, and the
   embedded reader has readable text in its dark theme and the app's own font and size [#537].
 - A pinned project lists all its Markdown, also what you have seen. Reload from disk shows a picture that changed. A
-  restart shows the document you looked at last. A `.patch` file shows each commit's subject, author and message above
-  its files, and notebooks show pasted images that a cell names through a reference [#544].
+  restart shows the document you looked at last (after a PDF or an unsaved note: the first tab). A `.patch` file shows
+  each commit's subject, author and message above its files, and notebooks show images named through a reference [#544].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].

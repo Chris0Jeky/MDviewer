@@ -293,6 +293,16 @@ describe("desktop relative links, images and history", () => {
     await vi.waitFor(() => expect(images().map(image => image.getAttribute("src"))).toEqual(["blob:image-1", "blob:image-3"]));
     expect(images(), "the page itself was not drawn again").toEqual(before);
     expect(images()[0]).toBe(before[0]);
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls.flat(), "the replaced picture is let go once nothing shows it").toEqual(["blob:image-2"]);
+    // One that cannot be read now, such as a chart that is just being written, stays and is named.
+    boundary.readAsset.mockImplementation(async (_token: string, src: string) => { if (src === "b.png") throw "unreadable"; return new Uint8Array([9]).buffer; });
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("Reloaded the pictures in pic.md from disk. Could not read b.png again; the page keeps what it showed."));
+    await vi.waitFor(() => expect(images().map(image => image.getAttribute("src"))).toEqual(["blob:image-4", "blob:image-3"]));
+    boundary.readAsset.mockRejectedValue("unreadable");
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("pic.md already matches the file on disk. Could not read a.png, b.png again; the page keeps what it showed."));
+    expect(images().map(image => image.getAttribute("src"))).toEqual(["blob:image-4", "blob:image-3"]);
   });
 
   it("a failed readAsset leaves the image inert with alt text naming the source, and keeps an authored alt", async () => {
