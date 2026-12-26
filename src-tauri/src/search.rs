@@ -20,8 +20,11 @@ use sha2::{Digest, Sha256};
 use crate::library::{is_markdown, now_ms, seen_key};
 
 /// Bump on any change to the tables or to how text becomes words: the index is then rebuilt.
-/// An index of the two versions before is migrated instead (`migrate`), keeping what was read.
-const SCHEMA: i64 = 4;
+/// An index of the three versions before is migrated instead (`migrate`), keeping what was read.
+const SCHEMA: i64 = 5;
+/// Version 4 took titles and headings from `#` lines only, also those in front matter: every
+/// document is read again at the next walk.
+const TITLED_BY_MARKS: i64 = 4;
 /// Version 3 did not know which texts were read, only (in `library.json`) which paths.
 const READ_BY_PATH: i64 = 3;
 /// Version 2 hashed only the first `MAX_TEXT` bytes, so its hashes of longer files differ from
@@ -83,7 +86,7 @@ pub fn open(file: &Path) -> Result<Connection> {
     };
     let mut db = match connect() {
         Ok((db, SCHEMA)) => return Ok(db),
-        Ok((mut db, PREFIX_HASHED | READ_BY_PATH)) => {
+        Ok((mut db, PREFIX_HASHED | READ_BY_PATH | TITLED_BY_MARKS)) => {
             migrate(&mut db)?;
             return Ok(db);
         }
@@ -144,7 +147,7 @@ const OLDER_READ: i64 = 1;
 /// `docs.read`: this very text was read.
 const THIS_READ: i64 = 2;
 
-/// Bring an index of one of the two versions before up to this one. Whoever opens it first does,
+/// Bring an index of one of the three versions before up to this one. Whoever opens it first does,
 /// the indexer or the panel.
 fn migrate(db: &mut Connection) -> Result<()> {
     let tx = write(db)?;
@@ -170,6 +173,14 @@ fn migrate(db: &mut Connection) -> Result<()> {
         tx.execute("UPDATE files SET since=min(since, ?)", [now])?;
         tx.execute("UPDATE state SET leftover=1, walked=?", [-now])?;
         tx.execute_batch(GONE)?;
+    }
+    if [PREFIX_HASHED, READ_BY_PATH, TITLED_BY_MARKS].contains(&version) {
+        // The file that stands for a document gives the title and the words (`store`). Until the
+        // indexer has read it, the old ones stay.
+        tx.execute(
+            "UPDATE files SET modified=? WHERE key IN (SELECT key FROM docs)",
+            [READ_AGAIN],
+        )?;
         tx.pragma_update(None, "user_version", SCHEMA)?;
     }
     tx.commit()
@@ -198,7 +209,7 @@ pub fn open_reader(file: &Path) -> Result<Connection> {
     )?;
     db.busy_timeout(Duration::from_secs(5))?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if [PREFIX_HASHED, READ_BY_PATH].contains(&version) {
+    if [PREFIX_HASHED, READ_BY_PATH, TITLED_BY_MARKS].contains(&version) {
         migrate(&mut db)?;
     }
     db.execute_batch("PRAGMA cache_size=-8192;")?;
@@ -1299,43 +1310,231 @@ fn read_hashed(path: &Path) -> Option<(Vec<u8>, [u8; 32])> {
 fn read(path: &Path) -> Option<Page> {
     let (bytes, hash) = read_hashed(path)?;
     let text = decode(&bytes);
-    let (mut title, mut heads, mut body) = (String::new(), String::new(), String::new());
-    for (line, heading) in lines(&text) {
-        match heading {
-            Some(heading) if title.is_empty() => title = heading.chars().take(200).collect(),
-            Some(heading) => {
-                heads.push_str(heading);
-                heads.push('\n');
-            }
-            None => {}
-        }
-        // An embedded picture is one endless meaningless word.
-        if !line.contains(";base64,") {
-            body.push_str(line);
-            body.push('\n');
-        }
+    let mut headings = headings(&text).into_iter().map(|heading| heading.text);
+    let title = headings.next().unwrap_or_default();
+    let mut body = String::new();
+    // An embedded picture is one endless meaningless word.
+    for line in text.lines().filter(|line| !line.contains(";base64,")) {
+        body.push_str(line);
+        body.push('\n');
     }
     Some(Page {
         hash,
-        title,
-        heads,
+        title: title.chars().take(200).collect(),
+        heads: headings.map(|heading| heading + "\n").collect(),
         body,
     })
 }
 
-/// Every line, with its heading text when it is a `#` heading outside a code fence.
-fn lines(text: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
-    let mut fenced = false;
-    text.lines().map(move |line| {
-        let start = line.trim_start();
-        if start.starts_with("```") || start.starts_with("~~~") {
-            fenced = !fenced;
+/// A heading and the lines it takes.
+struct Heading {
+    lines: std::ops::RangeInclusive<usize>,
+    text: String,
+}
+
+/// The document's title from its front matter, then its headings, as the reader shows them: `#` and
+/// underlined ones, not those in front matter or a code fence. The title is the first of all.
+/// `tests/fixtures/document-titles.json` holds both sides to the same answers.
+fn headings(text: &str) -> Vec<Heading> {
+    /// The lines since the last blank one.
+    enum Block {
+        None,
+        /// Starts at this line and byte: a line of `=` or `-` after it makes it a heading.
+        Paragraph(usize, usize),
+        /// A list, a quote, a table or raw HTML: after it such a line is a rule, or text.
+        Other,
+    }
+    let (skipped, title) = front_matter(text);
+    let mut found: Vec<Heading> = title.into_iter().collect();
+    let mut block = Block::None;
+    let mut fence: Option<(char, usize)> = None;
+    for (n, line) in text.lines().enumerate().skip(skipped) {
+        let start = line.trim_start_matches([' ', '\t']);
+        let indent = &line[..line.len() - start.len()];
+        let start = start.trim_end();
+        let run = |mark: char| start.len() - start.trim_start_matches(mark).len();
+        if let Some((mark, least)) = fence {
+            if run(mark) >= least && run(mark) == start.len() {
+                fence = None;
+            }
+            continue;
         }
-        let marks = line.bytes().take_while(|b| *b == b'#').count();
-        let heading = (!fenced && (1..=6).contains(&marks) && line[marks..].starts_with(' '))
-            .then(|| line[marks..].trim().trim_end_matches('#').trim_end());
-        (line, heading.filter(|heading| !heading.is_empty()))
-    })
+        fence = opened_fence(list_item(start).unwrap_or(start));
+        if fence.is_some() {
+            block = Block::None;
+            continue;
+        }
+        if start.is_empty() {
+            block = Block::None;
+            continue;
+        }
+        // Indented code, or more of the block above.
+        if indent.len() > 3 || indent.contains('\t') {
+            continue;
+        }
+        let rest = &start[run('#')..];
+        if (1..=6).contains(&run('#')) && (rest.is_empty() || rest.starts_with([' ', '\t'])) {
+            // Marks at the end close the heading, but not those of "C#".
+            let open = rest.trim_end_matches('#');
+            let words = if open.ends_with([' ', '\t']) {
+                open
+            } else {
+                rest
+            }
+            .trim();
+            if !words.is_empty() && !open.is_empty() {
+                let (lines, text) = (n..=n, words.to_string());
+                found.push(Heading { lines, text });
+            }
+            block = Block::None;
+            continue;
+        }
+        let underline = [run('='), run('-')].contains(&start.len());
+        if let (true, Block::Paragraph(first, from)) = (underline, &block) {
+            let until = line.as_ptr() as usize - text.as_ptr() as usize;
+            let words: Vec<&str> = text[*from..until].split_whitespace().collect();
+            let (lines, text) = (*first..=n, words.join(" "));
+            found.push(Heading { lines, text });
+            block = Block::None;
+        } else if is_rule(start) {
+            block = Block::None;
+        } else if starts_other(start) {
+            block = Block::Other;
+        } else if matches!(block, Block::None) {
+            block = Block::Paragraph(n, line.as_ptr() as usize - text.as_ptr() as usize);
+        }
+    }
+    found
+}
+
+/// The mark of the code fence this line opens, and how many of them must close it.
+fn opened_fence(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|c| ['`', '~'].contains(c))?;
+    let info = line.trim_start_matches(mark);
+    let marks = line.len() - info.len();
+    // Backticks further on make it inline code.
+    (marks >= 3 && (mark == '~' || !info.contains('`'))).then_some((mark, marks))
+}
+
+/// What a list item holds on its first line, without the bullet or number.
+fn list_item(line: &str) -> Option<&str> {
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = match line.strip_prefix(['-', '*', '+']) {
+        None if number.len() < line.len() => number.strip_prefix(['.', ')'])?,
+        rest => rest?,
+    };
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then(|| rest.trim_start())
+}
+
+/// Three or more of `*`, `-` or `_`, with spaces between them or not.
+fn is_rule(line: &str) -> bool {
+    let marks = line.chars().filter(|c| !c.is_whitespace());
+    ['*', '-', '_']
+        .into_iter()
+        .any(|mark| marks.clone().count() >= 3 && marks.clone().all(|c| c == mark))
+}
+
+/// Does this line start or turn its block into something other than a paragraph?
+fn starts_other(line: &str) -> bool {
+    // The line under a table's first one.
+    let table = line.contains('-')
+        && line.contains(['|', ':'])
+        && line.chars().all(|c| "|:- \t".contains(c));
+    let html = line
+        .strip_prefix('<')
+        .is_some_and(|tag| tag.starts_with(|c: char| "/!?".contains(c) || c.is_ascii_alphabetic()));
+    let defines = line.starts_with('[') && line.contains("]:");
+    list_item(line).is_some()
+        || table
+        || html
+        || defines
+        || line.starts_with(['>', '|'])
+        || line.starts_with(":::")
+        || line.starts_with("$$")
+}
+
+/// How many lines of front matter the text starts with, and the title in them. By the rules of
+/// `readFrontMatter` in `src/render/frontmatter.ts`, so that the reader and the list agree.
+fn front_matter(text: &str) -> (usize, Option<Heading>) {
+    let fence = |line: &str, marks: &[&str]| marks.contains(&line.trim_end_matches([' ', '\t']));
+    let none = (0, None);
+    let mut lines = text.lines();
+    if !lines.next().is_some_and(|line| fence(line, &["---"])) {
+        return none;
+    }
+    let Some(count) = lines.position(|line| fence(line, &["---", "..."])) else {
+        return none;
+    };
+    let inner: Vec<&str> = text.lines().skip(1).take(count).collect();
+    // Between two rules can stand anything; front matter opens with a `key:` line.
+    let first = inner
+        .iter()
+        .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+    if first.is_none_or(|line| key_line(line).is_none()) {
+        return none;
+    }
+    let title = inner.iter().enumerate().find_map(|(at, line)| {
+        let (_, value) = key_line(line).filter(|(key, _)| *key == "title")?;
+        let text = yaml_text(value, &inner[at + 1..])?;
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lines = at + 1..=at + 1;
+        (!text.is_empty()).then_some(Heading { lines, text })
+    });
+    (count + 2, title)
+}
+
+/// The key and the value of a `key: value` line at the top level.
+fn key_line(line: &str) -> Option<(&str, &str)> {
+    let quote = line.chars().next().filter(|c| ['"', '\''].contains(c));
+    let (key, rest) = match quote {
+        Some(quote) => line[1..].split_once(quote)?,
+        None => {
+            let part = |c: char| c.is_alphanumeric() || "_.-".contains(c);
+            let end = line.find(|c| !part(c)).unwrap_or(line.len());
+            line.split_at(end)
+        }
+    };
+    let named = quote.is_some() || !(key.is_empty() || key.starts_with(['.', '-']));
+    let value = rest.trim_start_matches([' ', '\t']).strip_prefix(':')?;
+    let ends = value.is_empty() || value.starts_with([' ', '\t']);
+    (named && ends).then(|| (key, value.trim()))
+}
+
+/// A YAML value that is text; `next` are the lines after it.
+fn yaml_text(value: &str, next: &[&str]) -> Option<String> {
+    let mut chars = value.chars();
+    match chars.next()? {
+        '|' | '>' if chars.all(|c| "+-".contains(c) || c.is_ascii_digit()) => {
+            let block = next
+                .iter()
+                .take_while(|line| line.trim().is_empty() || line.starts_with(' '));
+            Some(block.copied().collect::<Vec<_>>().join(" "))
+        }
+        quote @ ('"' | '\'') => {
+            let mut text = String::new();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if quote == '"' => match chars.next()? {
+                        'n' | 't' => text.push(' '),
+                        c => text.push(c),
+                    },
+                    c if c == quote => {
+                        if quote == '"' || !chars.as_str().starts_with(quote) {
+                            return Some(text);
+                        }
+                        text.push(chars.next()?);
+                    }
+                    c => text.push(c),
+                }
+            }
+            None
+        }
+        '#' | '[' | '{' | '&' | '*' | '!' | '%' | '@' | '`' => None,
+        _ => {
+            let comment = value.find(" #").or_else(|| value.find("\t#"));
+            Some(value[..comment.unwrap_or(value.len())].to_string())
+        }
+    }
 }
 
 /// When the text of this copy was written, to choose among clones: for a file git wrote and
@@ -1545,6 +1744,9 @@ fn describe(db: &Connection, doc: i64, path: &Path, page: Option<&Page>) -> Resu
         .map(|part| part.as_os_str().to_string_lossy())
         .collect();
     let place = folders[folders.len().saturating_sub(5)..].join(" ");
+    // The same text can have another title than an earlier version of MDviewer gave it.
+    db.prepare_cached("UPDATE docs SET title=?2 WHERE id=?1")?
+        .execute(params![doc, page.title])?;
     db.prepare_cached("INSERT INTO words(rowid,name,title,heads,place,body) VALUES(?,?,?,?,?,?)")?
         .execute(params![doc, name, page.title, page.heads, place, page.body])?;
     Ok(())
@@ -1727,6 +1929,47 @@ pub fn newest(
 /// Words too common to look for, unless nothing else was typed.
 const STOP: &str = " a an and are as at be but by can did do does for from had has have how i if in into is it its just me my not of on or our so than that the their them then there these they this to up was we were what when where which who why will with would you your about ";
 
+/// Accents and other marks that stand after their letter, as text from a Mac has them.
+fn is_mark(c: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&c)
+}
+
+/// Part of a word, to the index too.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || is_mark(c)
+}
+
+/// The word in lower case and without accents, as the index has it: "Café" is "cafe".
+fn fold(word: &str) -> String {
+    /// What SQLite makes of each accented Latin letter, asked once: "é" is "e", but "ø" stays.
+    fn plain() -> Result<HashMap<char, char>> {
+        let mut db = Connection::open_in_memory()?;
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "CREATE VIRTUAL TABLE letters USING fts5(letter, tokenize='unicode61 remove_diacritics 2');
+             CREATE VIRTUAL TABLE plain USING fts5vocab(letters, instance);",
+        )?;
+        for letter in ('\u{c0}'..='\u{24f}').chain('\u{1e00}'..='\u{1eff}') {
+            tx.prepare_cached("INSERT INTO letters(rowid, letter) VALUES(?, ?)")?
+                .execute(params![letter as u32, letter.to_string()])?;
+        }
+        let mut terms = tx.prepare("SELECT doc, term FROM plain")?;
+        let pairs = terms.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+        let pairs: Vec<(u32, String)> = pairs.collect::<Result<_>>()?;
+        let pair =
+            |(letter, term): (u32, String)| Some((char::from_u32(letter)?, term.chars().next()?));
+        Ok(pairs.into_iter().filter_map(pair).collect())
+    }
+    static PLAIN: OnceLock<HashMap<char, char>> = OnceLock::new();
+    let lower = word.to_lowercase();
+    if lower.is_ascii() {
+        return lower;
+    }
+    let plain = PLAIN.get_or_init(|| plain().unwrap_or_default());
+    let letters = lower.chars().filter(|c| !is_mark(*c));
+    letters.map(|c| *plain.get(&c).unwrap_or(&c)).collect()
+}
+
 /// The typed text as terms: `"quoted words"` stay together, the last word may be unfinished.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Query {
@@ -1739,7 +1982,7 @@ impl Query {
         let mut terms: Vec<(String, bool)> = Vec::new();
         for (n, part) in text.split('"').enumerate() {
             let words: Vec<String> = part
-                .split(|c: char| !c.is_alphanumeric())
+                .split(|c: char| !in_word(c))
                 .filter(|word| !word.is_empty())
                 .map(str::to_lowercase)
                 .collect();
@@ -1749,7 +1992,7 @@ impl Query {
                 terms.extend(words.into_iter().map(|word| (word, false)));
             }
         }
-        let mut open_ended = text.ends_with(char::is_alphanumeric)
+        let mut open_ended = text.ends_with(in_word)
             && terms
                 .last()
                 .is_some_and(|(term, quoted)| !quoted && term.chars().count() >= 2);
@@ -1890,22 +2133,25 @@ pub fn snippet(path: &Path, query: &Query) -> Option<Snippet> {
     const SHOWN: usize = 180;
     const LEAD: usize = 60;
     let text = decode(&read_bytes(path)?);
-    let terms: Vec<&str> = query.terms.iter().flat_map(|t| t.split(' ')).collect();
+    let terms = query.terms.iter().flat_map(|t| t.split(' '));
+    let terms: Vec<String> = terms.map(fold).collect();
     let matched = |word: &str| {
-        let word = word.to_lowercase();
+        let word = fold(word);
         terms.iter().enumerate().position(|(n, term)| {
             let unfinished = query.open_ended && n + 1 == terms.len();
-            (unfinished && word.starts_with(term)) || stem(&word) == stem(term)
+            (unfinished && word.starts_with(term.as_str())) || stem(&word) == stem(term)
         })
     };
     let mut best: Option<(usize, &str)> = None;
-    let mut titled = false;
-    for (line, heading) in lines(&text) {
-        // The title is shown above the snippet already.
-        if heading.is_some() && !std::mem::replace(&mut titled, true) {
+    // The title is shown above the snippet already, also when front matter and a heading have it.
+    let all = headings(&text);
+    let titles = all.iter().take_while(|heading| heading.text == all[0].text);
+    let titles: Vec<&Heading> = titles.collect();
+    for (n, line) in text.lines().enumerate() {
+        if titles.iter().any(|title| title.lines.contains(&n)) {
             continue;
         }
-        let words = line.split(|c: char| !c.is_alphanumeric());
+        let words = line.split(|c: char| !in_word(c));
         let score = words.filter_map(matched).collect::<HashSet<_>>().len();
         if score > best.map_or(0, |(score, _)| score) {
             best = Some((score, line));
@@ -1920,9 +2166,9 @@ pub fn snippet(path: &Path, query: &Query) -> Option<Snippet> {
         .trim_end();
     // Each piece is a word and the one character after it.
     let pieces = |text: &str| -> Vec<(String, String, bool)> {
-        text.split_inclusive(|c: char| !c.is_alphanumeric())
+        text.split_inclusive(|c: char| !in_word(c))
             .map(|piece| {
-                let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
+                let word = piece.trim_end_matches(|c: char| !in_word(c));
                 let hit = !word.is_empty() && matched(word).is_some();
                 (word.to_string(), piece[word.len()..].to_string(), hit)
             })
