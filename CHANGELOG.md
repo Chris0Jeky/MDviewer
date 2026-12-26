@@ -67,7 +67,7 @@ On the website now; in the Windows app with the next release.
   The file itself stays as it was [#535].
 - Two tabs of the website no longer undo each other's settings. A first visit on a dark system stays dark instead of
   turning light, scroll bars follow the chosen theme, dark `[/]`, `[!]` and `[?]` task marks stand out, and the
-  embedded reader has readable text in its dark theme and the app's own font and size [#PRNUM].
+  embedded reader has readable text in its dark theme and the app's own font and size [#537].
 
 ## [1.0.0] — 2026-12-24
 
