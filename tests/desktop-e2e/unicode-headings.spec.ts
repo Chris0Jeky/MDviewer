@@ -50,7 +50,7 @@ test("section links written for GitHub reach numbered, emoji and deep headings",
   await openFiles(page, [{ name: "github-links.md", text }]);
   await readyReader(page, "GitHub links");
   const doc = page.locator("#reader-document");
-  for (const [name, heading] of [["one", "h2"], ["two", "h2 >> nth=1"], ["three", "h5"]] as const) {
+  for (const [name, heading] of [["one", "h2 >> nth=0"], ["two", "h2 >> nth=1"], ["three", "h5"]] as const) {
     await doc.getByRole("link", { name, exact: true }).click();
     await expect(doc.locator(heading)).toBeInViewport();
     await page.locator("#reader-scroll").evaluate(el => el.scrollTo({ top: 0, behavior: "instant" }));

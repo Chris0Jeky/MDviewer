@@ -112,7 +112,7 @@ Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-pro
 
 An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h1, or starts the document when no h1 exists.
 
-**Typography and bare links.** The typographer makes curly quotes, dashes, ellipses, `±` and `™`. `(c)` and `(r)` stay as typed: they are list letters and clause numbers far more often than signs (`replacements` in `src/render/markdown.ts` stands in for markdown-it's rule). Of addresses without a scheme only `www.` ones become links, as `http://`, like on GitHub; linkify's `fuzzyLink` stays off because it takes `setup.py` for a site.
+**Typography and bare links.** The typographer makes curly quotes, dashes, ellipses, `±` and `™`. `(c)` and `(r)` stay as typed: they are list letters and clause numbers far more often than signs (`replacements` in `src/render/markdown.ts` stands in for markdown-it's rule). Of addresses without a scheme only `www.` ones become links, as `http://`; linkify's `fuzzyLink` stays off because it takes `setup.py` for a site.
 
 **Heading ID and fragment contract (#204).** One `SLUGIFY` (`src/render/markdown.ts`) feeds `markdown-it-anchor`, `markdown-it-toc-done-right` and the synthesized TOC, so a heading id, its permalink and every TOC entry are the same string.
 
