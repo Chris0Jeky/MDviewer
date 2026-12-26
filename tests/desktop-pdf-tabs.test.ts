@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { hasPdfSignature, MAX_PDF_TABS, PdfTabs } from "../src/desktop/pdfs";
 

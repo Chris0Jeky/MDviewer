@@ -155,7 +155,8 @@ content (the common chat-message shape), or agent transcript records that wrap s
   (the rest are counted, not read or checked, and the overview says so; once only those unread
   documents remain the view is not cut short and no Show more/Show all offer is shown), and CSV
   and TSV keep cells only for the rows the values budget can hold, while still counting every row
-  and column.
+  and column. Fields outside those retained rows are scanned for delimiters, line positions and
+  malformed quoting without constructing discarded cell values.
 - **Large view.** The large-document confirmation (`SIZE_SOFT_BYTES`, about 250 KB, "Pagination
   may briefly freeze the page") today measures the file's bytes at open. For a data document it
   also counts the readable view, which can be larger than the file (listed under Boundaries).
