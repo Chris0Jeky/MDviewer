@@ -23,6 +23,7 @@
 
 import { ATTRS, CLASSES, IDS, PAGEDJS, PREVIEW_ZOOM_VAR, el } from "../app/dom";
 import type { Settings } from "../app/settings";
+import { findById } from "../paginate/handler";
 
 /** A restorable reading position: a 1-based page plus a fraction into it. */
 export interface CanvasPosition {
@@ -56,6 +57,8 @@ export interface CanvasController {
 export interface CanvasOptions {
   /** Called when the user picks a zoom option; the App owns persisting it. */
   onZoom(zoom: Settings["zoom"]): void;
+  /** A link to a file beside the document was activated; the pages hold no address for it. */
+  onLocalLink?(href: string): void;
 }
 
 const ZOOM_OPTIONS: ReadonlyArray<[value: string, label: string, title: string]> = [
@@ -111,10 +114,36 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
 
   host.addEventListener("click", (event) => {
     const at = event.target as Element;
-    if (at.closest("a")) return;
+    const link = at.closest("a");
+    if (link) { followLink(event, link); return; }
     // Print takes the pages as they stand: a section closed here would be missing on paper.
     if (at.closest("summary")?.parentElement?.hasAttribute(ATTRS.unfolded)) event.preventDefault();
   });
+
+  host.addEventListener("keydown", (event) => {
+    const link = event.target as Element;
+    if (event.key === "Enter" && link.matches(`a[${ATTRS.localHref}]:not([href])`)) (link as HTMLElement).click();
+  });
+
+  /** The browser follows web links (a new tab) and section links, except where it would go wrong. */
+  function followLink(event: Event, link: HTMLAnchorElement): void {
+    const href = link.getAttribute("href");
+    if (href === null) {
+      const local = link.getAttribute(ATTRS.localHref);
+      if (local !== null) options.onLocalLink?.(local);
+      return;
+    }
+    if (!href.startsWith("#")) return;
+    let id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch { /* an id with a stray % is looked up as written */ }
+    const first = document.getElementById(id);
+    // A heading may share its id with a part of the app that comes first ("Toolbar"), and `#top` is the
+    // top of the window, which does not scroll.
+    if (first ? first !== host && host.contains(first) : id && id.toLowerCase() !== "top") return;
+    event.preventDefault();
+    if (first) findById(host, id)?.scrollIntoView();
+    else canvas.scrollTop = 0;
+  }
 
   // ---- Page chip: "Page n / N" ----
   const pageChipLabel = el("span", { class: CLASSES.pageChipLabel }, "Page 0 / 0");

@@ -92,6 +92,19 @@ describe("desktop relative links, images and history", () => {
     expect(boundary.external).toHaveBeenCalledWith("https://example.com/");
   });
 
+  it("follows the links of the printed pages: to a file, which has no href there, and in a note at the foot", async () => {
+    await openGuide();
+    const pages = document.createElement("div");
+    pages.id = "paged-output";
+    pages.innerHTML = '<div class="doc"><a data-local-href="../docs/next.md" role="link">x</a></div><div class="pagedjs_footnote_area"><a href="https://example.org/n" target="_blank">n</a></div>';
+    document.body.append(pages);
+    boundary.openRelative.mockResolvedValueOnce(batch("next.md", "Next page", "b".repeat(32)));
+    const click = (selector: string): boolean => pages.querySelector(selector)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect([click("[data-local-href]"), click("[target]")]).toEqual([false, false]);
+    expect(boundary.openRelative).toHaveBeenCalledWith("a".repeat(32), "../docs/next.md");
+    expect(boundary.external).toHaveBeenCalledWith("https://example.org/n");
+  });
+
   it("lists a heading in the outline with the words of its links and without its footnote number", async () => {
     const rendered = document.createElement("div");
     rendered.innerHTML = '<h2 id="r"><a class="header-anchor" href="#r">Results of </a><a href="x.md">foo</a> now<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup></h2>';

@@ -98,6 +98,7 @@ export function buildPaginationSource(html: string, settings: Settings, keepFold
   // Order matters: point section links at their headings, synthesize/normalise the TOC against the freshly-parsed heading ids
   // first, then relocate footnotes (which removes the end-of-doc section).
   retargetSectionLinks(doc);
+  settleLinks(doc);
   injectToc(doc, settings);
   transformFootnotesToInline(doc);
   // Last, so the contents and the notes at the page foot get their direction too.
@@ -112,6 +113,31 @@ function unfold(root: ParentNode): void {
     section.open = true;
     section.removeAttribute("name"); // of a group with one name, a browser keeps only one open
     section.setAttribute(ATTRS.unfolded, "");
+  }
+}
+
+/** An address of its own, not one the browser would complete with the app's (`docs/a.md`, `/a`, `https:a`). */
+const FULL_ADDRESS = /^(?:(?!https?:(?!\/\/))[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+/**
+ * The preview is part of the app, so a link to elsewhere opens a new tab. A link to a file beside the
+ * document would lead to that path on MDviewer's own website, in the saved PDF too: it keeps its address
+ * in `data-local-href`, for the host that can open it or the message that says why not (`Canvas.ts`).
+ */
+function settleLinks(root: ParentNode): void {
+  for (const link of root.querySelectorAll("a[href], area[href]")) {
+    const href = link.getAttribute("href")!.trim();
+    if (href.startsWith("#")) continue;
+    if (FULL_ADDRESS.test(href)) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+      continue;
+    }
+    link.removeAttribute("href");
+    link.setAttribute(ATTRS.localHref, href);
+    // What an address gave it: a place in the tab order and its role.
+    link.setAttribute("tabindex", "0");
+    link.setAttribute("role", "link");
   }
 }
 

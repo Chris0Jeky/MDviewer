@@ -269,7 +269,7 @@ export function fillTocPageNumbers(host: HTMLElement): void {
 }
 
 /** Find an element by id within a host, tolerating ids that aren't valid selectors. */
-function findById(host: HTMLElement, id: string): HTMLElement | null {
+export function findById(host: HTMLElement, id: string): HTMLElement | null {
   const cssEscape = (globalThis as { CSS?: { escape?: (s: string) => string } }).CSS?.escape;
   if (cssEscape) {
     return host.querySelector<HTMLElement>(`#${cssEscape(id)}`);

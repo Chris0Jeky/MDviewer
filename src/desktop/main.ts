@@ -1780,9 +1780,11 @@ const moreMenu: MenuEntry[] = [
 ];
 mountMenu(element<HTMLButtonElement>("shell-more"), element("shell-more-menu"), moreMenu);
 document.addEventListener("click", event => {
-  const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
-  if (!anchor || !anchor.closest(".doc, #reader-outline")) return;
-  const href = anchor.getAttribute("href") ?? "";
+  const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href], a[data-local-href]");
+  // The notes at the foot of a printed page stand outside its .doc.
+  if (!anchor || !anchor.closest(".doc, #paged-output, #reader-outline")) return;
+  // The pages keep a link to a file under this name (`settleLinks`), or it would print as an app address.
+  const href = anchor.getAttribute("href") ?? anchor.dataset.localHref ?? "";
   if (href.startsWith("#")) return;
   event.preventDefault();
   if (isRelativeReference(href)) { void followRelativeLink(href); return; }
