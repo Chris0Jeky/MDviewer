@@ -71,7 +71,7 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
     const strict = parseJson(text);
     const parsed = strict.value ? strict : parseJson(text, true);
     if (parsed.value) {
-      lens.line(`JSON · ${size(text)} · ${shape(parsed.value)}`); lens.line();
+      lens.line(`JSON · ${size(text)} · ${shape(parsed.value)}${leftOut(parsed.comments)}`); lens.line();
       if (!strict.value) { lens.line("Parsed as JSON with comments and trailing commas."); lens.line(); }
       lens.total = lens.count(parsed.value);
       const conversation = conversationList(parsed.value);
@@ -162,6 +162,9 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
   return { markdown: lens.finish(), problems, truncated: lens.truncated, map: lens.map };
 }
 
+/** The view has no place for comments, so the overview says how many it leaves out and where they are. */
+function leftOut(comments = 0): string { return comments ? ` · ${count(comments, "comment")} not shown (see Edit)` : ""; }
+
 /** At most 100 problems are listed; the rest are counted (the full list stays in `problems`). */
 function problemLines(problems: readonly Problem[]): string[] {
   const lines = problems.slice(0, 100).map(p => `Line ${p.line}, column ${p.column}: ${cellText(p.message)}`);
@@ -202,7 +205,7 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
   } else {
     const result = kind === "yaml" ? parseYaml(text) : (() => {
       const parsed = parseToml(text);
-      return { values: parsed.value ? [parsed.value] : [], problems: parsed.problem ? [parsed.problem] : [], invalid: !parsed.value, unread: 0 };
+      return { values: parsed.value ? [parsed.value] : [], problems: parsed.problem ? [parsed.problem] : [], invalid: !parsed.value, unread: 0, comments: parsed.comments ?? 0 };
     })();
     problems = result.problems;
     invalid = result.invalid;
@@ -211,7 +214,7 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
     const unchecked = result.unread
       ? `, documents after ${MAX_YAML_DOCUMENTS.toLocaleString("en-US")} are not checked`
       : "";
-    lens.line(`${format} · ${size(text)} · ${invalid ? "invalid document" : documents > 1 ? count(documents, "document") : cellText(shape(values[0]!))}${unchecked}`); lens.line();
+    lens.line(`${format} · ${size(text)} · ${invalid ? "invalid document" : documents > 1 ? count(documents, "document") : cellText(shape(values[0]!))}${unchecked}${invalid ? "" : leftOut(result.comments)}`); lens.line();
     if (invalid) {
       for (const line of problemLines(problems)) { lens.line(line); lens.line(); }
       lens.line(fence(text));

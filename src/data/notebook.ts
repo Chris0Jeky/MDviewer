@@ -627,7 +627,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
   }
   const blocked: TextRange[] = [];
   const edits: TextEdit[] = [];
-  for (const token of blockTokens) {
+  for (const [index, token] of blockTokens.entries()) {
     if (!token.map) continue;
     const [startLine, endLine] = token.map;
     if (token.type === "reference_definition") {
@@ -648,7 +648,13 @@ function namespaceCellReferences(lines: readonly string[], prefix: string): stri
         if (source[close] === "]") edits.push({ start: bracket + 1, end: close, text: synthetic });
       }
     } else if (token.type === "fence" || token.type === "code_block" || token.type === "html_block" || token.type === "math_block") {
-      blocked.push({ start: lineStarts[startLine]!, end: lineStarts[endLine] ?? source.length });
+      let end = lineStarts[endLine] ?? source.length;
+      // Text after a closing `$$` is a paragraph that starts on the equation's last line.
+      const rest = token.type === "math_block" && blockTokens[index + 1]?.map?.[0] === endLine - 1 ? blockTokens[index + 2] : null;
+      if (rest) end = source.lastIndexOf(rest.content.split("\n", 1)[0]!, end - 1);
+      // Skip what stands before the block's own first characters: a footnote's label, `[^1]: $$x$$`.
+      const first = token.markup || token.content.trimStart().split("\n", 1)[0]!;
+      blocked.push({ start: Math.max(source.indexOf(first, lineStarts[startLine]), lineStarts[startLine]!), end });
     }
   }
   blocked.sort((a, b) => a.start - b.start || a.end - b.end);
