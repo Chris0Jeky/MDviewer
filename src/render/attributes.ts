@@ -35,8 +35,8 @@ export function attributeLists(md: MarkdownIt): void {
     const mark = (text: string): string => text.includes("{") ? text.replace(ANYWHERE, `${OPEN}$1${CLOSE}`) : text;
     const markLine = (text: string): string => text.replace(WHOLE, `$1${OPEN}$2${CLOSE}`);
     for (const token of tokens) {
-      // `js{1,3}`: the lines are not part of the language.
-      if (token.type === "fence") token.info = token.info.replace(/^(\s*[^\s{]+)(?=\{[\d,-]+\})/, "$1 ");
+      // `js{1,3}`, `r{echo=FALSE}`: what is in the braces is not part of the language.
+      if (token.type === "fence") token.info = token.info.replace(/^(\s*[^\s{]+)(?=\{)/, "$1 ");
       token.info = mark(token.info);
       if (token.type !== "inline") continue;
       token.content = markLine(token.content);
