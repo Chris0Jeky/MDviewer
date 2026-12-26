@@ -132,16 +132,17 @@ The same generic layout applies inside YAML multi-document and conversation view
    `# heading`, `- [ ]` or HTML shows as that text. Strings rendered as Markdown pass the same
    sanitiser as any document. Actionable controls are off in data documents.
 5. In a string rendered as Markdown, only Markdown is read. HTML, entities (`&lt;`) and `{name}` show as
-   typed; dashes and quotes are not replaced. A block of link definitions stays one when a target in it
-   is a web address, a path or a file name, or `[words][label]` uses a label; otherwise `[ERROR]: timeout`
-   shows as typed, and so does a footnote nothing refers to. A link written `<https://…>` keeps its angle
+   typed; dashes and quotes are not replaced. A block of link definitions stays one when the text uses a
+   label in it as `[words][label]`, or as `[label]` where some target in the block is a web address, a path
+   or a file name; its addresses are read as they are. Otherwise `[ERROR]: timeout` and `[FILE]: config.yaml`
+   show as typed, and so does a footnote nothing refers to. A link written `<https://…>` keeps its angle
    brackets and still opens. A callout's title (`::: warning Use <tool>`) shows as typed. Code and maths are
-   literal as in any document. A notebook's Markdown cells are documents of their own, so
-   their HTML is read; only the dashes and quotes rule covers them. Still lost, as in any Markdown: words
-   after the language on a code fence's opening line, table cells beyond the header's columns, link
-   definitions no text uses, a backslash before punctuation (`C:\_tmp` shows as `C:_tmp`, `\d+\.\d+` as
-   `\d+.\d+`), and the marks of emphasis (`__init__` shows as a bold `init`). Prose cannot tell those from
-   Markdown that means it; in code spans and blocks they stay.
+   literal as in any document. A notebook's Markdown cells are documents of their own, so their HTML is read;
+   only the dashes and quotes rule covers them. Still lost, as in any Markdown: words after the language on a
+   code fence's opening line, table cells beyond the header's columns, link definitions no text uses beside
+   one that is used, a backslash before punctuation (`C:\_tmp` shows as `C:_tmp`, `\d+\.\d+` as `\d+.\d+`),
+   and the marks of emphasis (`__init__` shows as a bold `init`). Prose cannot tell those from Markdown that
+   means it; in code spans and blocks they stay.
 
 ## The conversation lens
 

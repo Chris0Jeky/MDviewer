@@ -266,6 +266,8 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     ["empty braces", "{ }"],
     ["a log line that looks like a link definition", "[ERROR]: timeout"],
     ["log lines that look like definitions", "[ERROR]: timeout\n[WARN]: slow (2)\n[INFO]:\ndone after [ERROR]"],
+    ["log lines that name a file", "[ERROR]: timeout\n[FILE]: config.yaml"],
+    ["a definition after text, with a tag in its address", "see [a]\n[a]: https://a.test/<b>x</b>?p=1&lt;2"],
     ["a mail address in angle brackets", "By Ann <ann@example.test>, <b@c..>"],
     ["a C++ name that looks like an autolink", "vector<std::string>"],
     ["a tag right after a web address", "<loc>https://example.test/a?b=1</loc>"],
@@ -297,11 +299,32 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     expect(Array.from(table.querySelectorAll("td"), td => td.textContent)).toEqual(["<x>", "<y>", "a ` b", "<z> `"]);
   });
 
+  it("shows lines such as [Host]: name after a blank line too, unless the text uses one as a link", () => {
+    const report = "[Host]: db.internal\n[User]: ann\n[Status]: failed";
+    expect(shown(`Crash report\n\n${report}`)).toBe(`Crash report\n${report}`);
+    expect(shown(`Crash report: [see](https://a.test)\n\n${report}`)).toContain(report);
+    expect(prose(`Crash on [Host].\n\n${report}`).querySelector("a")?.getAttribute("href")).toBe("db.internal");
+  });
+
+  it("reads the address of a definition as any document does", () => {
+    const root = prose("![editor][img], [badge] and [docs]\n\n[img]: https://img.test/b?style=flat&amp;logo=ts \"Editor\"\n[unused]: <https://u.test/?a=1&amp;b=2> 'x'\n[badge]: https://b.test/?a=1&amp;b=2\n[docs]: https://docs.test/a<b");
+    expect(Array.from(root.querySelectorAll("a"), a => a.getAttribute("href"))).toEqual(["https://b.test/?a=1&b=2", "https://docs.test/a%3Cb"]);
+    expect(root.querySelector("img")?.title).toBe("Editor");
+    expect(root.textContent!.trim()).toBe(", badge and docs");
+    // The text after the definitions is prose again.
+    expect(shown("[w]: https://w.test/a_(b)\n[a]: https://a.test/?x&amp;y\n&lt;tag> <b>[a]</b> {x}")).toBe("&lt;tag> <b>a</b> {x}");
+    // What only looks like a definition is text: a link the renderer refuses, no label, a word too many.
+    for (const line of ["[x]: javascript:<b>1</b>", "[ ]: <b>", "[x]: https://a.test/(<b>", "[x]: https://a.test/?a&lt;b <b>", "[x]: a.b '<b>' {c}"]) {
+      expect(shown(`[a]\n\n[a]: ./a.md\n${line}`), line).toBe(`a\n${line}`);
+    }
+  });
+
   it("keeps reference links and badges, whatever stands beside their definitions", () => {
     const links = (text: string): (string | null)[] => Array.from(prose(text).querySelectorAll("a, img"), e => e.getAttribute("href") ?? e.getAttribute("src"));
     expect(links("See [a][a].\n\n[unused]: https://u.test\n[a]: https://a.test")).toEqual(["https://a.test"]);
     expect(links("Read the [guide][guide]: it helps.\n\n[guide]: ./guide.md\n[b]: https://b.test\n\n[b]")).toEqual(["./guide.md", "https://b.test"]);
     expect(links("[Big\n Label] and [MIT][license] and [c]\n\n[big label]: https://a.test\n[license]: license\n[c]: #part")).toEqual(["https://a.test", "license", "#part"]);
+    expect(links("[Build\nStatus] and [the docs][The\n docs]\n\n[build status]: https://ci.test\n\n[the docs]: docs")).toEqual(["https://ci.test", "docs"]);
     const badges = "# pkg\n\n[![npm][npm-image]][npm-url] [![ci][ci-image]][ci-url]\n\n<!-- badges -->\n[npm-image]: https://img.test/npm.svg\n[npm-url]: https://npm.test/pkg\n[old-url]: https://old.test\n[ci-image]: https://img.test/ci.svg \"CI\"\n[ci-url]: https://ci.test/pkg\n<!-- end -->";
     const root = prose(badges);
     expect(Array.from(root.querySelectorAll("p > a"), a => a.getAttribute("href"))).toEqual(["https://npm.test/pkg", "https://ci.test/pkg"]);

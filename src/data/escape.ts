@@ -30,6 +30,10 @@ const QUOTE = /^ {0,3}> ?/;
 const CALLOUT = /^ {0,3}:{3,}\s*(?:note|tip|warning|danger)(?: |$)/;
 /** `[label]: target`, after any quote and list markers. */
 const DEFINITION = /^((?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))*)\[([^[\]]+)\]:\s*(\S*)/gm;
+/** The definitions a block starts with, each on its line with an optional title: only what the renderer surely takes for one. */
+const DEFINITIONS = /^(?:(?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))*\[(?!\^|\s*\])[^[\]]+\]:\s*(?:<https?:[^<>\n\\]*>|(?:https?:|mailto:|\.{0,2}\/|#)(?:[^\s()\\]|\([^\s()\\]*\))*|[^\s()\\<&{:]+)(?:\s+(?:"[^"\n\\]*"|'[^'\n\\]*'|\([^()\n\\]*\)))?[ \t]*(?:\n|$))+/;
+/** A label as the renderer compares it: a wrapped `[Build\nStatus]` is `[build status]:`. */
+const labelKey = (label: string): string => label.trim().replace(/\s+/g, " ").toLowerCase();
 /** A web address, a path or a file name, unlike the `timeout` of `[ERROR]: timeout`. */
 const LINK_TARGET = /^<?(?:[a-z][\w+.-]*:\/\/|mailto:|\.{0,2}\/|#|[^\s:]+\/|[^\s:]*\.[a-z]\w*(?:[#?]\S*)?>?$)/i;
 
@@ -41,7 +45,8 @@ const LINK_TARGET = /^<?(?:[a-z][\w+.-]*:\/\/|mailto:|\.{0,2}\/|#|[^\s:]+\/|[^\s
  */
 export function proseLines(text: string): string[] {
   const lines = text.split(/\r\n|\r|\n/);
-  const linked = new Set(Array.from(text.matchAll(/\]\[([^[\]]+)\]/g), m => m[1]!.toLowerCase())); // [words][label]
+  const linked = new Set(Array.from(text.matchAll(/\]\[([^[\]]+)\]/g), m => labelKey(m[1]!))); // [words][label]
+  const named = new Set(Array.from(text.matchAll(/\[([^[\]]+)\](?![:(])/g), m => labelKey(m[1]!))); // and [label] alone
   const used = new Set(Array.from(text.matchAll(/(?<=[^\s>])\[(\^[^\s[\]]+)\]|\[(\^[^\s[\]]+)\](?!:)/g), m => m[1] ?? m[2]!));
   let boxes: number[] = []; // open containers: 0 for a quote, else a list item's indent
   let literal: ((line: string) => boolean) | undefined; // finds the end of the open fence or maths block
@@ -50,12 +55,15 @@ export function proseLines(text: string): string[] {
     const rule = paragraph.findIndex((at, i) => i > 0 && /^[\s>|:-]*$/.test(lines[at]!) && /-/.test(lines[at]!) && /[|:]/.test(lines[at]!));
     const table = rule < 0 ? paragraph.length : rule - 1;
     // Markdown shows a definition nowhere. Escaping one would end its block's definitions, so they are kept
-    // where any is a link's; `[ERROR]: timeout` is not.
+    // where any is a link's and the text uses one; `[ERROR]: timeout` and `[FILE]: config.yaml` are not.
     const block = paragraph.map(at => lines[at]!).join("\n");
-    const links = Array.from(block.matchAll(DEFINITION)).some(m => LINK_TARGET.test(m[3]!) || linked.has(m[2]!.toLowerCase()));
+    const defined = Array.from(block.matchAll(DEFINITION), m => ({ label: labelKey(m[2]!), link: LINK_TARGET.test(m[3]!) }));
+    const links = defined.some(d => linked.has(d.label)) || (defined.some(d => d.link) && defined.some(d => named.has(d.label)));
     for (const at of paragraph) lines[at] = lines[at]!.replace(DEFINITION, (all, before: string, label: string) =>
       (label.startsWith("^") ? used.has(label) : links) ? all : `${before}\\${all.slice(before.length)}`);
-    const prose = escapeProse(paragraph.slice(0, table).map(at => lines[at]!).join("\n"), paragraph[0] === 0).split("\n");
+    const source = paragraph.slice(0, table).map(at => lines[at]!).join("\n");
+    const kept = DEFINITIONS.exec(source)?.[0] ?? ""; // an escape in an address would end the block's definitions
+    const prose = (kept + escapeProse(source.slice(kept.length), paragraph[0] === 0 && !kept)).split("\n");
     // A table cell is read on its own: a backtick in one cannot pair with one in the next.
     paragraph.forEach((at, i) => { lines[at] = i < table ? prose[i]! : lines[at]!.split(/(?<!\\)\|/).map(cell => escapeProse(cell)).join("|"); });
     // A comment line ended its block; now that it is text, a blank line keeps the definitions after it working.
