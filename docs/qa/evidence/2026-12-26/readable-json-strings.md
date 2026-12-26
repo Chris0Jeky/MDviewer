@@ -57,3 +57,11 @@ For correctness, `tests/json-string-spans.test.ts` exercises keys and values,
 astral and lone-surrogate data, escapes and every literal C0 control, EOF,
 JSONL line offsets and display-budgeted tail errors. The existing data fixtures
 exercise additional formats, duplicate keys and invalid inputs.
+
+Local acceptance: the complete unit suite passed (2,280 tests / 145 files),
+TypeScript and changed-source ESLint checks passed, and the production web build
+completed. Three production-preview Chromium file-drop tests passed: raw JSON
+source plus its paginated view, showing omitted JSONL records and retaining
+literal plain text, and loading YAML. The local browser executable override
+selected Chromium 151; the lockfile's preferred browser was unavailable on this
+machine. No hosted tests or native Windows package were run for this candidate.
