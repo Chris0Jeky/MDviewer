@@ -289,11 +289,17 @@ describe("actionable parser robustness", () => {
     const { createMarkdown } = await import("../src/render/markdown");
     const { DEFAULT_SETTINGS } = await import("../src/app/settings");
     const { readFrontMatter } = await import("../src/render/frontmatter");
-    for (const text of [...names.map(name => read(`${name}.md`)), "$$\nkey:: x\n$$\n\nreal:: y\n"]) {
+    for (const text of [...names.map(name => read(`${name}.md`)), "$$\nkey:: x\n$$\n\nreal:: y\n",
+      "$$a$$.\n\n- [ ] b\n\n$$\nx\n$$ where\nreal:: y\n"]) {
       const tokens = createMarkdown(null, DEFAULT_SETTINGS).parse(readFrontMatter(text).body, {});
       expect(parseActionable(text, tokens).controls.map(item)).toEqual(parseActionable(text).controls.map(item));
     }
     expect(parseActionable("$$\nkey:: x\n$$\n").controls).toEqual([]);
+  });
+
+  it("finds controls after an equation with text behind it, and none on its closing line", () => {
+    expect(parseActionable("$$a$$.\n\n- [ ] b\n").controls.map(control => control.line)).toEqual([3]);
+    expect(parseActionable("$$\nkey:: x$$ where\nreal:: y\n").controls.map(control => control.line)).toEqual([3]);
   });
 
   it("quotes a chip value that ends in a colon", () => {

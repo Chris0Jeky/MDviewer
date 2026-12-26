@@ -49,7 +49,7 @@ export async function renderReaderDocument(
   const actionable = options.data ? parseActionable("") : parseActionable(text, tokens);
   if (tokens[0] && !options.data) markFields(tokens, actionable, tokens[0].constructor as Parameters<typeof markFields>[2]);
   const languages = parsedFenceLanguages(md, tokens).filter(language =>
-    !["text", "plaintext", "txt", "mermaid"].includes(language) && isSupportedLanguage(language));
+    !["text", "plaintext", "txt", "mermaid", "math"].includes(language) && isSupportedLanguage(language));
   // Explicit line numbers, notation directives and metadata highlighting still
   // use the existing transformers even when the fence has no syntax grammar.
   // A data view keeps fence text literal: notation directives never trigger a transformer.
@@ -165,7 +165,7 @@ function needsCodeTransformers(md: MarkdownIt, tokens: Token[], lineNumbers: boo
   return tokens.some(token => {
     const info = md.utils.unescapeAll(token.info).trim();
     const language = info.split(/\s+/, 1)[0]?.toLowerCase().replace(/^language-/, "");
-    return (token.type === "fence" && language !== "mermaid"
+    return (token.type === "fence" && language !== "mermaid" && language !== "math"
       && (lineNumbers || /\[!code/i.test(token.content) || /\S\s+\S/.test(info)))
       || !!(token.children && needsCodeTransformers(md, token.children, lineNumbers));
   });

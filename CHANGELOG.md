@@ -11,6 +11,9 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 On the website now; in the Windows app with the next release.
 
+- Text or a space after an equation on its closing `$$`, as in `$$E=mc^2$$.`, no longer turns the rest of
+  the document into one red error, and text after a closing `$$` line is no longer dropped. A code block
+  marked `math` now shows as an equation, as on GitHub [#521].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
