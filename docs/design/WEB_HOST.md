@@ -166,7 +166,8 @@ the File System Access API: [WEB_RECOVERY.md](WEB_RECOVERY.md). The store is sep
 - **Session restore and permission.** `session.record` writes this tab's open bound tokens first,
   then files carried from the last session that were not reopened, then entries another tab
   recorded (up to 32, deduplicated by handle), so two tabs' sessions merge instead of replacing
-  each other. Session entries carry the owner-tab ids of the tabs that have them open: each page
+  each other. The entry that was shown, when it is not this tab's first, is kept by id as
+  `sessionActive`; the tab that recorded last decides. Session entries carry the owner-tab ids of the tabs that have them open: each page
   holds a Web Lock `mdviewer-tab:<id>` for its lifetime, and recording prunes owner ids whose
   locks are gone (a browser without Web Locks treats stored owners as live). Closing a file
   releases only this tab's ownership, so a file another live tab still has open stays; closing

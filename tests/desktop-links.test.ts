@@ -7,12 +7,12 @@ import { activeTab, tabTexts } from "./helpers/desktopTabs";
 // The real desktop entry; the host and the layout-dependent render are stubbed.
 const boundary = vi.hoisted(() => ({
   open: vi.fn(), pending: vi.fn(), render: vi.fn(), openRelative: vi.fn(), readAsset: vi.fn(), external: vi.fn(), addProject: vi.fn(),
-  saveDocumentAs: vi.fn(),
+  saveDocumentAs: vi.fn(), readDocument: vi.fn(),
 }));
 vi.mock("../src/desktop/native", () => ({ native: {
   available: true, open: boundary.open, takePending: boundary.pending, external: boundary.external,
   openRelative: boundary.openRelative, readAsset: boundary.readAsset, releaseDocument: vi.fn(async () => {}),
-  saveDocumentAs: boundary.saveDocumentAs,
+  saveDocumentAs: boundary.saveDocumentAs, readDocument: boundary.readDocument,
   library: { addProject: boundary.addProject },
   onPending: vi.fn(async () => () => {}), onClose: vi.fn(async () => () => {}), onFilesChanged: vi.fn(async () => () => {}),
 } }));
@@ -34,6 +34,7 @@ beforeEach(async () => {
   for (const mock of Object.values(boundary)) mock.mockReset();
   boundary.pending.mockResolvedValue({ documents: [], errors: [], canceled: false });
   boundary.external.mockResolvedValue(undefined);
+  boundary.readDocument.mockRejectedValue(new Error("not asked for"));
   // Render the Markdown text as-is, but make "[x](y)" a link and "![](z)" an image like the reader would.
   boundary.render.mockImplementation(async (text: string) => {
     const rendered = document.createElement("div");
@@ -269,6 +270,29 @@ describe("desktop relative links, images and history", () => {
     document.getElementById("reader-open")!.click();
     await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>(".doc img")?.getAttribute("src")).toBe("blob:local-image"));
     expect(boundary.readAsset).toHaveBeenCalledWith("c".repeat(32), "img/diagram.png");
+  });
+
+  it("Reload from disk shows a picture that changed while its document did not", async () => {
+    const { runCommand } = await import("../src/desktop/commands");
+    const said = () => document.getElementById("reader-notice")!.textContent;
+    let urls = 0;
+    vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:image-${++urls}`);
+    const files: Record<string, number> = { "a.png": 1, "b.png": 1 };
+    boundary.readAsset.mockImplementation(async (_token: string, src: string) => new Uint8Array([files[src]!]).buffer);
+    boundary.readDocument.mockResolvedValue({ outcome: "unchanged" });
+    boundary.open.mockResolvedValueOnce(batch("pic.md", "Pic ![](a.png) ![](b.png)", "c".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    const images = () => [...document.querySelectorAll<HTMLImageElement>(".doc img")];
+    await vi.waitFor(() => expect(images().map(image => image.getAttribute("src"))).toEqual(["blob:image-1", "blob:image-2"]));
+    const before = images();
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("pic.md already matches the file on disk."));
+    files["b.png"] = 2;
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("Reloaded the pictures in pic.md from disk."));
+    await vi.waitFor(() => expect(images().map(image => image.getAttribute("src"))).toEqual(["blob:image-1", "blob:image-3"]));
+    expect(images(), "the page itself was not drawn again").toEqual(before);
+    expect(images()[0]).toBe(before[0]);
   });
 
   it("a failed readAsset leaves the image inert with alt text naming the source, and keeps an authored alt", async () => {

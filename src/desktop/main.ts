@@ -365,17 +365,21 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Remember which bound files are open (tokens -> paths natively), coalesced.
+// Remember which bound files are open and which is shown (tokens -> paths natively), coalesced.
 let sessionReady = false;
 let sessionTimer: ReturnType<typeof setTimeout> | undefined;
 let lastSession = "";
 // Records run one after another, so a flush at close can never be overtaken by an older list (#250).
 let recording: Promise<void> = Promise.resolve();
-function sendSession(tokens: string[]): Promise<void> {
-  const key = tokens.join(",");
+function sendSession(): Promise<void> {
+  const tokens = docs.boundTokens();
+  // The host shows the first one unless it is told another.
+  const active = docs.saveTarget()?.binding?.token;
+  const shown = active && active !== tokens[0] ? [active] as const : [] as const;
+  const key = [...tokens, ...shown].join(",");
   const sent = recording.then(async () => {
     if (key === lastSession) return;
-    await native.session.record(tokens);
+    await native.session.record(tokens, ...shown);
     lastSession = key;
   });
   return recording = sent.catch(() => undefined);
@@ -387,7 +391,7 @@ function recordSession(): void {
   clearTimeout(sessionTimer);
   sessionTimer = setTimeout(() => {
     if (changingMode) return; // finishMode syncs and schedules again.
-    void sendSession(docs.boundTokens());
+    void sendSession();
   }, 500);
 }
 
@@ -401,7 +405,7 @@ async function flushSession(): Promise<void> {
   if (!native.available) return;
   clearTimeout(sessionTimer);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([sendSession(docs.boundTokens()), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
+  await Promise.race([sendSession(), new Promise<void>(resolve => { timer = setTimeout(resolve, FLUSH_WAIT_MS); })]);
   clearTimeout(timer);
 }
 
@@ -769,7 +773,7 @@ function commitBatch(batch: OpenBatch, request: number, retainedErrors: readonly
   const errors = [...retainedErrors, ...batch.errors.map(error => `${error.name}: ${error.message}`)];
   const previousActiveId = docs.reader.activeId;
   const keepPdf = pdfShown() && request !== generation;
-  errors.push(...docs.addBatch(batch.documents, request === generation));
+  errors.push(...docs.addBatch(batch.documents, request === generation, batch.active));
   if (keepPdf) docs.reader.activeId = null;
   syncDocuments(); // The workspace's addBatch emits before the imported clean baselines are recorded.
   if (errors.length) report(errors.join(" "));
@@ -1480,6 +1484,19 @@ async function followChange(token: string): Promise<void> {
   syncDocuments();
 }
 
+/**
+ * An explicit Reload reads the pictures of a document again too: a chart can change while the text that
+ * shows it does not. True when one did.
+ */
+async function reloadImages(doc: SaveTarget, token: string): Promise<boolean> {
+  const images = doc.owner === "workspace" ? workspaceImages : renderedReaderId === doc.id ? readerImages : null;
+  if (!images || !await images.reload(token)) return false;
+  if (doc.owner === "workspace") {
+    if (workspaceImages === images && !changingMode) app?.invalidateRender(); // the pages measure them
+  } else if (renderedReaderId === doc.id) void loadLocalImages(content, token, renderGeneration);
+  return true;
+}
+
 // Tokens with an explicit Reload in flight: a second click waits for the first.
 const reloading = new Set<string>();
 async function reloadFromDisk(): Promise<void> {
@@ -1507,7 +1524,8 @@ async function reloadFromDisk(): Promise<void> {
     report(`You edited ${target.name} while it reloaded. Your edits are kept; choose Reload again to replace them.`);
   } else if (result?.outcome === "changed" && result.text !== null && docs.applyReload(now, { ...result, text: result.text })) {
     refollowed.delete(token);
-    if (now.owner === "reader" && docs.reader.activeId === now.id) void render();
+    if (now.owner === "workspace") void reloadImages(now, token);
+    else if (docs.reader.activeId === now.id) void render(); // a full render reads the pictures again
     report(`Reloaded ${target.name} from disk.`);
   } else if (result?.outcome === "appended" && !now.dirty && docs.applyAppend(now, result)) {
     refollowed.delete(token);
@@ -1515,7 +1533,11 @@ async function reloadFromDisk(): Promise<void> {
     report(`Reloaded ${target.name} from disk.`);
   } else if (result?.outcome === "unchanged") {
     docs.markDisk(token, "synced");
-    report(`${target.name} already matches the file on disk.`);
+    syncDocuments();
+    const before = noticeGeneration;
+    const pictures = await reloadImages(now, token);
+    // Reading them takes a moment: a newer notice stays.
+    if (before === noticeGeneration) report(pictures ? `Reloaded the pictures in ${target.name} from disk.` : `${target.name} already matches the file on disk.`);
   } else if (result?.outcome === "missing") {
     docs.markDisk(token, "missing");
     report(`${target.name} was moved or deleted. Your text is still open. ${SAVE_AS_HINT}`);

@@ -608,7 +608,7 @@ export const browserHost: Host = {
     pdfBindings.delete(token);
   },
   session: {
-    record: async tokens => { if (browserHost.available) await library.session.record(tokens); },
+    record: async (tokens, active) => { if (browserHost.available) await library.session.record(tokens, active); },
     restore: async () => browserHost.available ? library.session.restore() : { documents: [], errors: [], canceled: false },
     setting: async restore => browserHost.available ? library.session.setting(restore) : { restore: false, persisted: false },
   },

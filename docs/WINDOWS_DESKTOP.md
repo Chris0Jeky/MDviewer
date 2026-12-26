@@ -89,8 +89,8 @@ an `@path` import resolves against the folder of the document you are reading. A
 in a PDF first through the links, bookmarks and page numbers you followed in it.
 Images stored next to a document show in the reader. Web links open in your browser as before.
 
-MDviewer reopens the files you had open (from disk) when you start it again. It remembers
-only their paths. Turn this off with the command **Reopen last session on launch**.
+MDviewer reopens the files you had open (from disk) when you start it again, and shows the one you
+looked at last. It remembers only their paths. Turn this off with the command **Reopen last session on launch**.
 
 **Recovery copies of unsaved edits** are on by default. MDviewer will save copies of your unsaved
 edits to this Windows account so you can get them back after a crash. Anyone or anything that can
@@ -110,7 +110,7 @@ original file used. If copies exist when you uninstall MDviewer, the uninstaller
 whether to delete them; a silent uninstall keeps them.
 
 The library remembers recent files and lets you pin files and project folders. A pinned
-project lists its Markdown files newest first, groups agent files (CLAUDE.md, AGENTS.md,
+project lists its Markdown files newest first under **All Markdown**, groups agent files (CLAUDE.md, AGENTS.md,
 SKILL.md, agent definitions, memory files, ACTION_ITEMS.md and similar) and marks files that
 changed since you last opened them. Readable files (data such as JSON, YAML, TOML and CSV, HTML, source code, diffs, XML, subtitles, notebooks and config)
 inside a `.claude`, `.codex` or `.agent-harness` folder anywhere in a project, and its root `.mcp.json`, are listed with the agent files;

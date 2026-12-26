@@ -599,7 +599,9 @@ export use the new folder's images. Proof: `tests/desktop-e2e/workspace-images.s
 Session restore (S7): after the first launch drain, `native.session.restore()` reopens the last
 session's bound files (focus stays with launch files; unreopenable files are summarised in one
 notice). `recordSession()` sends the open bound tokens, coalesced (500 ms, deduplicated) and never
-during a mode transition. Command `session.toggleRestore`. Sessions keep paths only.
+during a mode transition. When the shown document is not the first of them it goes along as `active`; the restored
+batch names it again (`OpenBatch.active`), and it is shown where no launch file or newer action has the view. Command
+`session.toggleRestore`. Sessions keep paths only.
 
 Crash recovery (#197, R3; `docs/design/RECOVERY.md`): `src/desktop/recovery/writer.ts`
 `RecoveryWriter` drives the R2 policy (`policy.ts`) against `docs.list()`, reconciled from
@@ -634,10 +636,11 @@ Library (S4 native half): `native.library.*` lists, scans and opens entries by o
 batch/admission/notice path (`openFromLibrary` in `main.ts`). Palette commands:
 `library.pinDocument`, `library.addProject`, `library.clear` (confirms first). The panel
 (`src/desktop/shell/library-panel.ts`, S4 panel half) shows Pinned (Unpin), Recent (Pin, Remove
-from Recent), Projects (expand to Agent files and "Changed since you looked", Mark all as seen,
-Remove) and Activity, which scans every project only while shown and lists changed files newest
-first (20 at most). Every action sends an opaque id. Proof: `tests/desktop-e2e/library.spec.ts`
-against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
+from Recent), Projects (expand to Agent files, "Changed since you looked", Mark all as seen, and a closed
+"All Markdown (N)" that lists every Markdown file of the scan newest first, 200 rows at a time;
+the rows on show stay until a new scan is there; Remove) and Activity, which scans every project
+only while shown and lists changed files newest first (20 at most). Every action sends an opaque id. Proof: `tests/library-panel.test.ts` and
+`tests/desktop-e2e/library.spec.ts` against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
 rules over the IndexedDB handle store (`handle-store.ts`: handles and display metadata only; caps
 500 recent, 64 pins, 64 projects, 5,000 seen, 32 session; CAS revision and clear epoch; lazy open).
 `session.restore` there queries permission only (never prompts), and browsers without File System
@@ -660,7 +663,10 @@ re-renders; S2c's block patching and change flash will replace the full re-rende
 dirty document re-reads with `adopt: false`, is marked `disk: "changed"` and shows the
 `.file-conflict` bar (Reload / Keep mine / Save As) next to the notice line; Keep mine
 hides it for that token until the next change. Explicit Reload always sends
-`adopt: true, tail: false` and replaces the whole text. `missing` keeps the text and
+`adopt: true, tail: false` and replaces the whole text. It also reads the document's local images again
+(`LocalImages.reload`): one whose bytes changed gets a new URL (the workspace then draws its pages again), the others
+keep theirs, and the notice says that the pictures were reloaded when only they changed. The live path does not look
+at images. `missing` keeps the text and
 reports it.
 
 `desktop.html` and `vite.desktop.config.ts` build a separate `dist-desktop` entry.

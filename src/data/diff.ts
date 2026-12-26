@@ -15,6 +15,9 @@ import type { Readable, ReadableOptions } from "./types";
  * hostile input cannot allocate a section per line. Malformed input is shown, never dropped or
  * allowed to escape the fence; headings and paths pass through the same cell escaping as
  * every other data value.
+ *
+ * `git format-patch`, `git show` and `git log -p` put commits around the patches. Each one becomes a
+ * heading with its subject, who wrote it and when, and its message, before the files it changed.
  */
 
 interface Hunk {
@@ -38,6 +41,8 @@ interface FileSection {
   oldIsNull: boolean;
   newIsNull: boolean;
   unrecognized: boolean;
+  /** A commit's own lines, up to its first file; no file section. */
+  commit?: true;
   gitOld?: string;
   gitNew?: string;
   headerOld?: string;
@@ -440,9 +445,89 @@ function parsePlainRange(lines: readonly string[], start: number, end: number, f
   close();
 }
 
+/** The line `git format-patch` starts a commit with; its date is always the same. */
+const MAIL_START = /^From (\S+) +[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4}/;
+/** The line `git show` and `git log` start one with. */
+const LOG_START = /^commit ([0-9a-f]{7,64})( \(.*\))?$/;
+
+/**
+ * A commit starts at this line. No line of a hunk or a binary patch starts with a word and a space, and
+ * the header must name the subject or the author. The look ahead ends at the next start: linear.
+ */
+function startsCommit(lines: readonly string[], at: number): boolean {
+  const mail = lines[at]!.startsWith("From ") && MAIL_START.test(lines[at]!);
+  if (!mail && !(lines[at]!.startsWith("commit ") && LOG_START.test(lines[at]!))) return false;
+  for (let i = at + 1; i < lines.length && lines[i]; i++) {
+    const line = lines[i]!;
+    if (mail ? /^Subject:/i.test(line) : /^author:? /i.test(line)) return true;
+    if (mail ? !/^(?:[\w-]+:|[ \t])/.test(line) : LOG_START.test(line)) return false;
+  }
+  return false;
+}
+
+/** Where the lines from `at` stop belonging to the same file: the next `diff --git`, commit or end. */
+function spanEnd(lines: readonly string[], at: number): number {
+  while (at < lines.length && !lines[at]!.startsWith("diff --git ") && !startsCommit(lines, at)) at += 1;
+  return at;
+}
+
+/** The end of a commit's own lines: its first file, in any of the forms a patch can start one. */
+function commitEnd(lines: readonly string[], at: number): number {
+  const end = spanEnd(lines, at);
+  for (let i = at; i < end; i++) {
+    if (/^diff --(?:cc|combined) /.test(lines[i]!) || (lines[i]!.startsWith("--- ") && lines[i + 1]?.startsWith("+++ "))) return i;
+  }
+  return end;
+}
+
+/** A mail header as written before git encoded its letters: `=?UTF-8?q?caf=C3=A9?=` is `café`. */
+function mailText(text: string): string {
+  return text.replace(/=\?([\w-]+)\?([bq])\?([^?\s]*)\?=(?:\s+(?==\?[\w-]+\?[bq]\?))?/gi, (all, charset: string, kind: string, value: string) => {
+    try {
+      const raw = kind.toLowerCase() === "b" ? atob(value)
+        : value.replace(/_/g, " ").replace(/=([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      return new TextDecoder(charset, { fatal: true }).decode(Uint8Array.from(raw, c => c.charCodeAt(0)));
+    } catch { return all; } // an unknown character set or broken bytes
+  });
+}
+
+/** One commit's lines: heading, who, when and which, the message, and what stands after it (the list of files) as it is. */
+function commitView(lines: readonly string[], lens: Lens): void {
+  const mail = MAIL_START.exec(lines[0]!);
+  const start = LOG_START.exec(lines[0]!);
+  const headers: Array<[name: string, value: string]> = [];
+  let at = 1;
+  for (; at < lines.length && lines[at]; at++) {
+    const header = /^([\w-]+):?\s+(.*)$/.exec(lines[at]!);
+    const last = headers[headers.length - 1];
+    if (mail && /^[ \t]/.test(lines[at]!) && last) last[1] += ` ${lines[at]!.trim()}`;
+    else if (header) headers.push([header[1]!, header[2]!]);
+  }
+  const value = (name: RegExp): string => headers.find(([header]) => name.test(header))?.[1] ?? "";
+  const body = lines.slice(at + 1);
+  // `git log` indents the message; a mail ends it with `---`.
+  const after = body.findIndex(line => mail ? line === "---" : line && !line.startsWith("    "));
+  const message = (after < 0 ? body : body.slice(0, after)).map(line => mail ? line : line.slice(4));
+  const rest = after < 0 ? [] : body.slice(after + (body[after] === "---" ? 1 : 0));
+  const subject = mail ? mailText(value(/^subject$/i)) : message.splice(0, message.findIndex(line => line.trim()) + 1).pop() ?? "";
+  const hash = mail ? (/^[\da-f]{40,}$/.exec(mail[1]!)?.[0] ?? "").slice(0, 12) : `${start![1]!.slice(0, 12)}${start![2] ?? ""}`;
+  // A mail's other headers are for mail programs; a log's (`Merge:`, `Commit:`) are about the commit.
+  const others = mail ? [] : headers.filter(([name]) => !/^(?:author|date)$/i.test(name)).map(([name, text]) => `${name}: ${text}`);
+  const facts = [mailText(value(mail ? /^from$/i : /^author$/i)), value(/^date$/i), hash, ...others].filter(Boolean);
+  lens.line(`## ${cellText(subject.trim() || "Commit")}`); lens.line();
+  if (facts.length) { lens.line(facts.map(cellText).join(" · ")); lens.line(); }
+  for (const paragraph of message.join("\n").split(/\n(?:[ \t]*\n)+/)) {
+    const text = paragraph.replace(/^\n+/, "").trimEnd();
+    if (text) { lens.line(cellText(text)); lens.line(); }
+  }
+  const files = rest.join("\n").replace(/^\n+/, "").trimEnd();
+  if (files) { lens.line(fence(files)); lens.line(); }
+}
+
 /** A parsed patch: the sections kept for display plus whole-file totals for sections beyond the cap. */
 interface ParsedDiff {
   sections: FileSection[];
+  commits: number;
   extraFiles: number;
   extraAdded: number;
   extraRemoved: number;
@@ -462,6 +547,7 @@ const GIT_SUBSTANTIVE = [
 
 /** True for a content-free stub section (bare git header, plain header-only or junk lines). */
 function isBareSection(section: FileSection): boolean {
+  if (section.commit) return false;
   if (section.unrecognized) return true;
   if (section.git) {
     if (section.hasHunk || section.hunk || section.binary || section.binaryPatch || section.newFile || section.deleted
@@ -480,7 +566,7 @@ function isBareSection(section: FileSection): boolean {
 }
 
 function parseSections(lines: readonly string[]): ParsedDiff {
-  const result: ParsedDiff = { sections: [], extraFiles: 0, extraAdded: 0, extraRemoved: 0, extraBinary: 0, extraLines: 0 };
+  const result: ParsedDiff = { sections: [], commits: 0, extraFiles: 0, extraAdded: 0, extraRemoved: 0, extraBinary: 0, extraLines: 0 };
   /** Last kept section when it is a content-free stub: further stubs fold their lines into it. */
   let bareLast: FileSection | null = null;
   const emit = (section: FileSection): void => {
@@ -497,7 +583,7 @@ function parseSections(lines: readonly string[]): ParsedDiff {
     }
     // Beyond the display cap: count the section and its lines without keeping either.
     result.extraLines += section.lines.length;
-    if (!section.unrecognized) {
+    if (!section.unrecognized && !section.commit) {
       result.extraFiles += 1;
       result.extraAdded += section.added;
       result.extraRemoved += section.removed;
@@ -507,16 +593,18 @@ function parseSections(lines: readonly string[]): ParsedDiff {
   };
   let i = 0;
   while (i < lines.length) {
-    if (lines[i]!.startsWith("diff --git ")) {
-      let end = i + 1;
-      while (end < lines.length && !lines[end]!.startsWith("diff --git ")) end += 1;
-      emit(parseGitSpan(lines, i, end));
+    if (startsCommit(lines, i)) {
+      const end = commitEnd(lines, i + 1);
+      emit({ ...newSection(false), commit: true, lines: lines.slice(i, end) });
+      result.commits += 1;
       i = end;
-      continue;
+      if (i === lines.length || lines[i]!.startsWith("diff --git ") || startsCommit(lines, i)) continue;
     }
-    let end = i + 1;
-    while (end < lines.length && !lines[end]!.startsWith("diff --git ")) end += 1;
-    parsePlainRange(lines, i, end, emit);
+    const end = spanEnd(lines, i + 1);
+    // The blank line git puts before the next commit is not the file's.
+    const last = end < lines.length && end > i + 1 && lines[end - 1] === "" && !lines[end]!.startsWith("diff ") ? end - 1 : end;
+    if (lines[i]!.startsWith("diff --git ")) emit(parseGitSpan(lines, i, last));
+    else parsePlainRange(lines, i, last, emit);
     i = end;
   }
   return result;
@@ -577,22 +665,29 @@ export function diffView(text: string, size: string, lens: Lens, options: Readab
   const parsed = parseSections(splitLines(text));
   const sections = parsed.sections;
   const totalLines = sections.reduce((total, section) => total + section.lines.length, 0) + parsed.extraLines;
-  const fileSections = sections.filter(section => !section.unrecognized);
+  const fileSections = sections.filter(section => !section.unrecognized && !section.commit);
   const fileCount = fileSections.length + parsed.extraFiles;
   const binaryFiles = fileSections.filter(section => section.binary).length + parsed.extraBinary;
   const added = sections.reduce((total, section) => total + section.added, 0) + parsed.extraAdded;
   const removed = sections.reduce((total, section) => total + section.removed, 0) + parsed.extraRemoved;
-  const overview = ["Diff", size, count(fileCount, "file"), `+${added} −${removed} lines`];
+  const overview = ["Diff", size, ...(parsed.commits ? [count(parsed.commits, "commit")] : []), count(fileCount, "file"), `+${added} −${removed} lines`];
   if (binaryFiles) overview.push(count(binaryFiles, "binary file"));
   lens.line(overview.join(" · ")); lens.line();
 
   const max = budget(options.maxLines, 20000);
   let shown = 0;
+  let level = "##"; // a commit's files stand under it
   for (const section of sections) {
     if (shown >= max) break;
     const take = Math.min(section.lines.length, max - shown);
     if (take <= 0) break;
-    lens.line(`## ${cellText(displayPath(section))}`); lens.line();
+    if (section.commit) {
+      commitView(section.lines.slice(0, take), lens);
+      shown += take;
+      level = "###";
+      continue;
+    }
+    lens.line(`${level} ${cellText(displayPath(section))}`); lens.line();
     lens.line(sectionMeta(section)); lens.line();
     lens.line(fence(section.lines.slice(0, take).join("\n"), "diff")); lens.line();
     shown += take;
