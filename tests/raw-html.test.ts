@@ -166,6 +166,17 @@ describe("a raw tag that is never closed", () => {
     expect(notices).toHaveLength(1);
   });
 
+  it("stops at a notebook's cell mark, which gives a document nothing the sanitizer would not", () => {
+    const source = (mark: string) => `<template>\n\n${mark}\n\n<p onclick=alert(1)>x</p>\n\n<script>alert(1)</script>\n\n<img src="https://evil.test/x.png" onerror=alert(1)>\n\n</template>`;
+    const { root, text, notices } = render(source("<!-- mdviewer-cell-boundary -->"));
+    expect(root.querySelector("template")).toBeNull();
+    expect(text).toMatch(/<template>\s+x\s+<\/template>/);
+    expect(root.innerHTML).not.toMatch(/onclick|onerror|script|alert/);
+    expect(notices).toEqual(render(source("<b></b>").replaceAll(/<\/?template>/g, "")).notices);
+    // Without one, a document's stray closing tag is passed over, as ever.
+    expect(render("a </template> b").text.trim()).toBe("a  b");
+  });
+
   it("is found among other tags with live content, each closed by its own name only", () => {
     const { root, text } = render("<video>\n\nOne\n\n<template>\n\n<audio>\n\n</template>\n\n</audio>\n\n## Last");
     expect(text).toContain("<video>");

@@ -1,7 +1,7 @@
 import type { Token } from "markdown-it";
 import { DEFAULT_SETTINGS } from "../app/settings";
 import { createMarkdown } from "../render/markdown";
-import { LIVE, tagEnd } from "../render/rawHtml";
+import { CELL_BOUNDARY, LIVE, tagEnd } from "../render/rawHtml";
 import { cellText, fence } from "./escape";
 import { parseJson, type JsonValue } from "./json";
 import { budget, count, type Lens } from "./lens";
@@ -469,10 +469,6 @@ function cellLineCount(cell: Cell): number {
 // plugins) so a cell that closes one of those blocks is not mistaken for an unclosed one.
 const BOUNDARY_PARSER = createMarkdown(null, DEFAULT_SETTINGS);
 const BOUNDARY_PROBE = "mdviewer-cell-boundary-probe-9f3c2";
-// A column-0 HTML comment between cells ends any open list, footnote definition, blockquote
-// or indented context before the next cell, without visible output (markdown-it-footnote's
-// definitions and lists otherwise absorb an indented following cell).
-const CELL_BOUNDARY = "<!-- mdviewer-cell-boundary -->";
 const ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 const HTML_VOID = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
@@ -1303,9 +1299,10 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
     }
     cellsShown += 1;
     const take = Math.min(need, remaining);
-    // A column-0 HTML comment ends any open list, footnote definition, blockquote or
-    // indented context from the previous cell before this cell starts.
-    if (cellsShown > 1) { lens.line(CELL_BOUNDARY); lens.line(); }
+    // A column-0 HTML comment ends any open list, footnote definition, blockquote or indented context
+    // from the previous cell before this cell starts, without visible output (markdown-it-footnote's
+    // definitions and lists otherwise absorb an indented cell). No raw tag reaches over it (rawHtml.ts).
+    lens.line(CELL_BOUNDARY); lens.line();
 
     if (cell.kind === "markdown") {
       if (take > 0) {

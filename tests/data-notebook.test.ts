@@ -874,6 +874,30 @@ describe("rich notebook outputs", () => {
     }
   });
 
+  it("never closes a tag of one cell from another, and hides no cell between them", () => {
+    const cell = (source: string) => ({ cell_type: "markdown", source });
+    const between = [cell("It's *here*"), outputs({ output_type: "stream", name: "stdout", text: "out\n" })];
+    for (const tag of ["video", "audio", "select", "template", "noscript"]) {
+      for (const [opens, closes] of [[`<${tag}>\nfirst`, `last\n\n</${tag}>`], [`<div>\n<${tag}>`, `last </${tag}>.`], ["first", `</${tag}>\n\nlast`]] as const) {
+        for (const cells of [[cell(opens), ...between, cell(closes)], [cell(closes)], [outputs(display({ "text/markdown": opens })), ...between, outputs(display({ "text/markdown": closes }))]]) {
+          const { root, pre } = show(cells);
+          expect(textOf(root), closes).toContain("last");
+          expect(textOf(root), closes).toContain(`</${tag}>`);
+          if (cells.length === 1) continue;
+          if (opens !== "first") expect(textOf(root), opens).toContain(`<${tag}>`);
+          expect(root.querySelector("em")?.textContent, opens).toBe("here");
+          expect(pre, opens).toContain("out");
+        }
+      }
+      // Its own closing tag still counts, and only what stands between is left out.
+      const { root } = show([cell(`<${tag}>\n\n<p>held back</p>\n\n</${tag}>\n\nafter`), ...between]);
+      root.querySelectorAll("template").forEach((element) => element.remove());
+      expect(textOf(root)).not.toMatch(/&lt;|<\/?[a-z]/);
+      expect(textOf(root)).toContain("after");
+      if (tag !== "select") expect(textOf(root)).not.toContain("held back");
+    }
+  });
+
   it("prefers Markdown to plain text, as Jupyter does: R stores both for a table", () => {
     const { root, pre } = show([outputs(display({
       "text/plain": "  x\n1 5", "text/markdown": "\nA data.frame: 1 x 1\n\n| x |\n|---|\n| 5 |\n", "text/html": "<table><tr><td>5</td></tr></table>",

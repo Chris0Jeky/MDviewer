@@ -10,6 +10,11 @@ const EVENT =
 
 /** The ones with markup in them, which can hold each other and themselves. The others hold only text. */
 export const LIVE = ["template", "select", "video", "audio", "noscript"];
+/**
+ * A notebook view writes this comment before each cell. No tag may reach over it: `<video>` in one cell and
+ * `</video>` in another hid every cell between. Any document can hold it, where it only shows more tags as text.
+ */
+export const CELL_BOUNDARY = "<!-- mdviewer-cell-boundary -->";
 /** The parser passes over these closing tags inside a paragraph that began within them. */
 const NOT_FROM_PROSE = ["video", "audio", "noscript"];
 
@@ -38,6 +43,8 @@ interface Edit {
  * - A tag or comment that is never closed is shown as text. In prose it must be closed in the same paragraph.
  *   In an HTML block it may also be closed further down (blank lines split a block), unless the same tag opens
  *   again first: then the closing tag belongs to that later one.
+ * - Between the cells of a notebook view nothing is closed from another cell, and a closing tag that a cell never
+ *   opened is shown as text as well.
  * - A closed comment is taken out. The sanitizer drops comments too, but as a guard against markup that changes
  *   when it is parsed again it also drops the whole paragraph or `<pre>` when its text holds something like `<b>`.
  *
@@ -58,6 +65,7 @@ export function settleRawHtml(tokens: Token[]): void {
     edit(token, { at, end, text: token.content.slice(at, end).replaceAll("<", "&lt;") });
   };
 
+  const cells = events.some((event) => event.kind === "cell");
   const live = new Map(LIVE.map((kind): [string, RawEvent[]] => [kind, []])); // the open ones
   let token: Token | undefined;
   let from = 0; // where the parser reads markup again: the start of the token, or the end of a tag
@@ -65,7 +73,7 @@ export function settleRawHtml(tokens: Token[]): void {
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!;
     for (const open of live.values()) {
-      while (open.at(-1)?.inline && open.at(-1)!.unit !== event.unit) showAsText(open.pop()!);
+      while (open.length && (event.kind === "cell" || (open.at(-1)!.inline && open.at(-1)!.unit !== event.unit))) showAsText(open.pop()!);
     }
     if (event.token !== token) {
       token = event.token;
@@ -86,7 +94,10 @@ export function settleRawHtml(tokens: Token[]): void {
     if (open) {
       const opening = open.at(-1);
       if (event.role === "open") open.push(event);
-      else if (!event.inline || opening?.unit === event.unit || !NOT_FROM_PROSE.includes(event.kind)) open.pop();
+      else {
+        const closes = !event.inline || opening?.unit === event.unit || !NOT_FROM_PROSE.includes(event.kind);
+        if (!(closes && open.pop()) && cells) showAsText(event);
+      }
     } else if (event.role === "both") {
       edit(token, { at: event.at, end: event.end, text: "" });
     } else if (event.role === "open") {
@@ -126,6 +137,10 @@ function rawEvents(tokens: Token[]): RawEvent[] {
     // Not deeper than the direct children: an image's own children become its escaped alt text.
     for (const token of inline ? (block.children ?? []) : [block]) {
       if (token.type !== (inline ? "html_inline" : "html_block")) continue;
+      if (!inline && token.content.trim() === CELL_BOUNDARY) {
+        events.push({ token, at: 0, end: token.content.length, kind: "cell", role: "both", unit, inline });
+        continue;
+      }
       for (const match of token.content.matchAll(EVENT)) {
         const [found, wholeComment, slash, tag] = match;
         const role = wholeComment ? "both" : slash || found.endsWith(">") ? "close" : "open";
