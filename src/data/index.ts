@@ -2,7 +2,7 @@ import { cellText, fence } from "./escape";
 import { conversationList, conversationOverview, conversationRecord, isConversation, renderConversation } from "./conversation";
 import { parseJson, type ParseResult } from "./json";
 import { budget, count, Lens, shape, type TableRow } from "./lens";
-import { parseCsv } from "./csv";
+import { csvDelimiter, parseCsv } from "./csv";
 import { parseToml } from "./toml";
 import { MAX_YAML_DOCUMENTS, parseYaml, prepareYaml } from "./yaml";
 import { htmlView } from "./html";
@@ -183,7 +183,7 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
   };
   if (kind === "csv") {
     lens.csv = true;
-    const csv = parseCsv(text, format === "TSV" ? "\t" : ",", budget(options.maxValues, 20000));
+    const csv = parseCsv(text, csvDelimiter(text, options.fileName), budget(options.maxValues, 20000));
     problems = csv.problems;
     lens.line(`${format} · ${size(text)} · ${count(csv.rows, "row")}, ${count(csv.columns, "column")}`); lens.line();
     // A header with no rows (a template) still names its columns.

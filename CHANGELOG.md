@@ -62,6 +62,9 @@ On the website now; in the Windows app with the next release.
   sentences end where they should. Code and math stay left to right [#533].
 - Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
   thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
+- CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
+  do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
+  The file itself stays as it was [#535].
 
 ## [1.0.0] — 2026-12-24
 

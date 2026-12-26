@@ -106,6 +106,13 @@ The same generic layout applies inside YAML multi-document and conversation view
 - **Typed-looking strings** are double-quoted: JSON numbers, `true`, `false`, `null`, or text with
   leading or trailing whitespace in a string with no line break. Empty strings keep
   `"" (empty string)`. CSV and TSV cells stay plain text, including empty cells.
+- **CSV delimiter.** Excel's first line `sep=;` names it (any one character) and is not shown. Else a
+  `.tsv` name means tabs, and a `.csv` file uses the comma, semicolon or tab its header holds outside
+  quotes. If the header holds several, the one most records repeat as often wins; a delimiter before a
+  space counts less, a decimal comma (`1,20`) not at all, and a tie goes to the comma. Only the first
+  65,536 characters are looked at. A header with none of them, such as a title line, means commas.
+- **Empty lines** in CSV and TSV are not rows. A line of empty fields (`,,`), of spaces or with a quoted
+  empty field (`""`) is. Line numbers stay those of the file.
 - **Hints are appended, never substituted.** An epoch or ISO time under a time-like key gains a
   local date in muted text. Time-like keys include camelCase endings such as `createdAt`,
   `startTime` and `lastSeenTs`; numeric epochs must fall between 2000-01-01 and 2100-01-01 UTC.
