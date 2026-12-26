@@ -1,10 +1,11 @@
 import { native, type LibraryEntry, type ProjectFile } from "../native";
+import { isMarkdownName } from "../hosts/paths";
 import { expandedProjects, openLibraryEntry } from "../library";
 
 /**
  * The Library panel body (S4 panel): Pinned, Recent, Projects and Activity from the native
  * library. A project expands to its Agent files first, then other Markdown files changed
- * since you last looked. Paths are display text only; opening goes through opaque ids.
+ * since you last looked, then a closed list of all its Markdown. Paths are display text only; opening goes through opaque ids.
  *
  * Two different marks, never colour alone: a tab's filled dot means unsaved changes; here a
  * hollow diamond means the file changed on disk since you last viewed it.
@@ -19,6 +20,10 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 const CHANGED = "Changed on disk since you last viewed it";
 /** Bound each expanded project group so a large agent tree cannot flood the panel. */
 const GROUP_LIMIT = 50;
+/** All Markdown shows this many rows at a time: a scan lists up to 5,000 files. */
+const ALL_STEP = 200;
+/** Rows asked for in each open All Markdown list, by project: like `expandedProjects`, it outlives a re-read. */
+const allShown = new Map<string, number>();
 
 function fileButton(label: string, detail: string, open: () => void, changed = false): HTMLElement {
   const item = node("li", "shell-library-item");
@@ -141,14 +146,58 @@ export function mountLibrary(host: HTMLElement): () => void {
     if (truncated) activity.list.append(node("li", "shell-library-note", "A project is large; only its first files were scanned."));
   }
 
-  async function expand(project: LibraryEntry, item: HTMLElement, toggle: HTMLButtonElement, keep = false): Promise<void> {
-    const expanded = toggle.getAttribute("aria-expanded") === "true";
-    if (!keep) toggle.setAttribute("aria-expanded", String(!expanded));
-    item.querySelector(".shell-library-files")?.remove();
-    if (expanded && !keep) { expandedProjects.delete(project.id); return; }
+  /** Every Markdown file of a project, newest first as the scan gives them; its rows are made when asked for. */
+  function allMarkdown(project: LibraryEntry, markdown: readonly ProjectFile[]): HTMLElement {
+    const group = node("div", "shell-library-all");
+    const label = `All Markdown (${markdown.length.toLocaleString("en-US")})`;
+    const toggle = node("button", "shell-library-toggle shell-library-subtoggle", label);
+    const more = node("button", "shell-library-action");
+    toggle.type = more.type = "button";
+    const list = node("ul", "shell-library-list");
+    list.setAttribute("aria-label", label);
+    const draw = (): void => {
+      const shown = Math.min(allShown.get(project.id) ?? 0, markdown.length);
+      toggle.setAttribute("aria-expanded", String(shown > 0));
+      if (!shown) { list.replaceChildren(); list.remove(); more.remove(); return; }
+      for (const file of markdown.slice(list.childElementCount, shown)) list.append(fileRow(file));
+      group.append(list);
+      more.textContent = `Show ${Math.min(ALL_STEP, markdown.length - shown)} more`;
+      if (shown < markdown.length) group.append(more); else more.remove();
+    };
+    toggle.addEventListener("click", () => {
+      if (!allShown.delete(project.id)) allShown.set(project.id, ALL_STEP);
+      draw();
+    });
+    more.addEventListener("click", () => {
+      const next = list.childElementCount;
+      allShown.set(project.id, next + ALL_STEP);
+      draw();
+      list.children[next]?.querySelector("button")?.focus();
+    });
+    group.append(toggle);
+    draw();
+    return group;
+  }
+  const fileRow = (file: ProjectFile): HTMLElement =>
+    fileButton(file.name, file.relative.replace(/[\\/]?[^\\/]*$/, ""), open(file.id), file.unseen);
+
+  /** The row on show for each project, and its newest scan: a re-read replaces the one and overtakes the other. */
+  const rows = new Map<string, { item: HTMLElement; toggle: HTMLButtonElement }>();
+  const scans = new Map<string, object>();
+  async function expand(project: LibraryEntry, keep = false): Promise<void> {
+    const row = rows.get(project.id);
+    if (!row) return;
+    const expanded = row.toggle.getAttribute("aria-expanded") === "true";
+    if (!keep) row.toggle.setAttribute("aria-expanded", String(!expanded));
+    const run = {};
+    scans.set(project.id, run);
+    if (expanded && !keep) {
+      row.item.querySelector(".shell-library-files")?.remove();
+      expandedProjects.delete(project.id);
+      return;
+    }
     expandedProjects.add(project.id);
     const files = node("div", "shell-library-files");
-    item.append(files);
     try {
       const scan = await native.library.scan(project.id);
       const agent = scan.files.filter(file => file.agent);
@@ -161,7 +210,7 @@ export function mountLibrary(host: HTMLElement): () => void {
         if (!list.length) continue;
         files.append(node("h3", "shell-library-subheading", title));
         const ul = node("ul", "shell-library-list");
-        for (const file of list) ul.append(fileButton(file.name, file.relative.replace(/[\\/]?[^\\/]*$/, ""), open(file.id), file.unseen));
+        for (const file of list) ul.append(fileRow(file));
         files.append(ul);
       }
       if (agent.length > GROUP_LIMIT) files.append(node("p", "shell-library-note", `Only the first ${GROUP_LIMIT} of ${agent.length} agent files are listed.`));
@@ -174,20 +223,35 @@ export function mountLibrary(host: HTMLElement): () => void {
         seen.type = "button";
         seen.addEventListener("click", () => {
           void native.library.markSeenMany(unseen.map(file => file.id))
-            .then(() => expand(project, item, toggle, true))
+            .then(() => expand(project, true))
             .then(() => {
               status.textContent = `Marked ${unseen.length} ${unseen.length === 1 ? "file" : "files"} in ${project.name} as seen.`;
-              if (!host.contains(document.activeElement)) toggle.focus();
+              if (!host.contains(document.activeElement)) rows.get(project.id)?.toggle.focus();
               return showActivity.getAttribute("aria-expanded") === "true" ? loadActivity() : undefined;
             }, fail);
         });
         files.append(seen);
       }
-      if (!files.querySelector("li")) files.append(node("p", "shell-library-note", "No agent files or recently changed Markdown here."));
+      const markdown = scan.files.filter(file => isMarkdownName(file.name));
+      if (markdown.length) files.append(allMarkdown(project, markdown));
+      if (!scan.files.length) files.append(node("p", "shell-library-note", "No Markdown or agent files here."));
       if (scan.truncated) files.append(node("p", "shell-library-note", "This folder is large; only the first files were scanned."));
     } catch (error) {
-      files.append(node("p", "shell-library-note", error instanceof Error ? error.message : String(error)));
+      files.replaceChildren(node("p", "shell-library-note", error instanceof Error ? error.message : String(error)));
     }
+    const item = rows.get(project.id)?.item;
+    if (!item || scans.get(project.id) !== run) return;
+    // The last list stays until this one is there, or the panel would lose its place in a long one.
+    const last = item.querySelector(".shell-library-files");
+    const held = last?.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+    last?.remove();
+    item.append(files);
+    if (!held) return;
+    // Focus stays on the same file, in the same one of the two lists that can show it.
+    const inAll = (button: Element): boolean => !!button.closest(".shell-library-all");
+    const all = inAll(held);
+    const same = [...files.querySelectorAll("button")].find(button => button.title === held.title && button.className === held.className && inAll(button) === all);
+    (same ?? rows.get(project.id)!.toggle).focus({ preventScroll: true });
   }
 
   /** Re-read the library; false when it could not be listed (the error is shown instead). */
@@ -220,6 +284,8 @@ export function mountLibrary(host: HTMLElement): () => void {
     }));
     const known = new Set(view.projects.map(project => project.id));
     for (const id of expandedProjects) if (!known.has(id)) expandedProjects.delete(id);
+    const before = new Map([...rows].map(([id, { item }]) => [id, item.querySelector(".shell-library-files")]));
+    rows.clear();
     projects.list.replaceChildren(...view.projects.map(project => {
       const item = node("li", "shell-library-project");
       const row = node("div", "shell-library-item");
@@ -227,16 +293,19 @@ export function mountLibrary(host: HTMLElement): () => void {
       toggle.type = "button";
       toggle.setAttribute("aria-expanded", "false");
       toggle.title = project.path;
-      toggle.addEventListener("click", () => { void expand(project, item, toggle); });
+      toggle.addEventListener("click", () => { void expand(project); });
       row.append(toggle, mini("Remove", `project ${project.name}`, projects.heading, async () => {
         await native.library.unpin(project.id);
         announceChange();
         return `Removed the project ${project.name}. No file was deleted.`;
       }));
       item.append(row);
+      rows.set(project.id, { item, toggle });
       if (expandedProjects.has(project.id)) {
         toggle.setAttribute("aria-expanded", "true");
-        void expand(project, item, toggle, true);
+        const files = before.get(project.id);
+        if (files) item.append(files);
+        void expand(project, true);
       }
       return item;
     }));
