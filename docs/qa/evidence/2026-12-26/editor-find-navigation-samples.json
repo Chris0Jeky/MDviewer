@@ -1,0 +1,31 @@
+{
+  "unit": "milliseconds per synchronous action",
+  "sourceBase": "6895724417e84e12532edba1765246f5eba58e37",
+  "sourceCandidate": "1ed078f83a1a1a6b9427940aa3525f28fe056f1e",
+  "runs": [
+    {"browser": "151.0.7922.34", "report": [
+      {"count":10,"mode":"off-match-refresh","beforeMsPerAction":0.013,"afterMsPerAction":0.007,"pairs":[[0.011,0.01],[0.006,0.005],[0.013,0.009],[0.02,0.011],[0.017,0.005],[0.03,0.005],[0.013,0.007]]},
+      {"count":10,"mode":"last-match-refresh","beforeMsPerAction":0.237,"afterMsPerAction":0.345,"pairs":[[0.277,0.675],[0.237,0.405],[0.231,0.345],[0.234,0.259],[0.2,0.191],[0.31,0.234],[0.354,0.899]]},
+      {"count":10,"mode":"navigation","beforeMsPerAction":0.443333,"afterMsPerAction":0.58,"pairs":[[0.416667,0.57],[0.583333,0.853333],[0.36,0.603333],[0.443333,0.39],[0.94,0.58],[0.493333,0.36],[0.363333,0.59]]},
+      {"count":10000,"mode":"off-match-refresh","beforeMsPerAction":0.891,"afterMsPerAction":0.013,"pairs":[[0.984,0.026],[0.833,0.015],[0.891,0.013],[0.94,0.013],[1.045,0.048],[0.749,0.011],[0.679,0.012]]},
+      {"count":10000,"mode":"last-match-refresh","beforeMsPerAction":1.289,"afterMsPerAction":0.293,"pairs":[[1.094,0.293],[2.262,0.379],[1.057,0.342],[1.577,0.101],[1.289,0.591],[1.159,0.231],[1.369,0.252]]},
+      {"count":10000,"mode":"navigation","beforeMsPerAction":1.593333,"afterMsPerAction":0.476667,"pairs":[[1.593333,0.633333],[2.113333,0.796667],[1.546667,0.476667],[2.166667,0.473333],[1.473333,0.43],[1.913333,0.446667],[1.27,0.476667]]}
+    ]},
+    {"browser": "151.0.7922.34", "report": [
+      {"count":10,"mode":"off-match-refresh","beforeMsPerAction":0.009,"afterMsPerAction":0.007,"pairs":[[0.009,0.009],[0.009,0.007],[0.039,0.007],[0.019,0.008],[0.009,0.01],[0.007,0.006],[0.007,0.005]]},
+      {"count":10,"mode":"last-match-refresh","beforeMsPerAction":0.231,"afterMsPerAction":0.25,"pairs":[[0.204,0.25],[0.206,0.24],[0.231,0.543],[0.319,0.209],[0.217,0.307],[0.438,0.403],[0.395,0.209]]},
+      {"count":10,"mode":"navigation","beforeMsPerAction":0.443333,"afterMsPerAction":0.46,"pairs":[[0.596667,1.316667],[0.863333,0.686667],[0.34,0.413333],[0.443333,0.413333],[0.413333,0.466667],[0.683333,0.416667],[0.376667,0.46]]},
+      {"count":10000,"mode":"off-match-refresh","beforeMsPerAction":0.785,"afterMsPerAction":0.01,"pairs":[[0.586,0.01],[0.542,0.006],[0.675,0.008],[0.811,0.01],[0.785,0.011],[0.825,0.011],[0.864,0.008]]},
+      {"count":10000,"mode":"last-match-refresh","beforeMsPerAction":0.904,"afterMsPerAction":0.163,"pairs":[[0.904,0.225],[0.732,0.175],[0.982,0.162],[0.915,0.163],[0.826,0.138],[0.88,0.125],[1.067,0.218]]},
+      {"count":10000,"mode":"navigation","beforeMsPerAction":1.383333,"afterMsPerAction":0.476667,"pairs":[[1.36,0.476667],[1.103333,0.486667],[1.383333,0.446667],[1.52,0.276667],[1.426667,0.556667],[1.356667,0.486667],[1.42,0.466667]]}
+    ]},
+    {"browser": "151.0.7922.34", "report": [
+      {"count":10,"mode":"off-match-refresh","beforeMsPerAction":0.011,"afterMsPerAction":0.013,"pairs":[[0.009,0.013],[0.011,0.09],[0.032,0.011],[0.025,0.008],[0.011,0.071],[0.006,0.242],[0.013,0.007]]},
+      {"count":10,"mode":"last-match-refresh","beforeMsPerAction":0.331,"afterMsPerAction":0.401,"pairs":[[0.265,0.451],[0.358,0.243],[0.241,0.254],[0.331,0.401],[0.563,0.531],[0.442,0.379],[0.331,1.056]]},
+      {"count":10,"mode":"navigation","beforeMsPerAction":0.75,"afterMsPerAction":0.4,"pairs":[[3.46,1.063333],[2.856667,0.696667],[0.376667,1.393333],[0.41,0.393333],[0.413333,0.39],[0.86,0.4],[0.75,0.3]]},
+      {"count":10000,"mode":"off-match-refresh","beforeMsPerAction":0.884,"afterMsPerAction":0.014,"pairs":[[1.004,0.047],[0.988,0.013],[0.647,0.026],[0.694,0.014],[0.884,0.014],[0.894,0.012],[0.865,0.044]]},
+      {"count":10000,"mode":"last-match-refresh","beforeMsPerAction":1.28,"afterMsPerAction":0.195,"pairs":[[3.053,1.175],[1.338,0.095],[1.529,0.239],[0.995,0.19],[1.194,0.231],[1.28,0.16],[1.032,0.195]]},
+      {"count":10000,"mode":"navigation","beforeMsPerAction":1.49,"afterMsPerAction":0.616667,"pairs":[[1.746667,0.816667],[1.306667,0.39],[1.49,0.76],[3.523333,0.616667],[1.443333,0.423333],[2.113333,0.476667],[1.19,0.76]]}
+    ]}
+  ]
+}
