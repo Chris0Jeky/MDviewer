@@ -68,6 +68,7 @@ const MAX_LIVE = 12;
 const MAX_LIVE_PIXELS = 100_000_000;
 const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const GAP = 16;
+const THUMB_SIDE = 120;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -584,21 +585,31 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     setZoom((scroller.clientWidth - 2 * GAP) / widest);
   });
 
-  // Thumbnails draw lazily while the strip is open.
+  // The button and its slot keep their geometry, selection and keyboard focus. Only
+  // thumbnail bitmaps enter and leave with the strip viewport (plus its preload margin).
   const thumbObserver = new IntersectionObserver(entries => {
+    if (closed) return;
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
       const item = entry.target as HTMLElement;
-      thumbObserver.unobserve(item);
+      const slot = item.querySelector<HTMLElement>(".pdf-thumb-preview")!;
+      const previous = slot.querySelector("canvas");
+      if (!entry.isIntersecting) {
+        if (previous) {
+          previous.width = previous.height = 0; // release the backing store, not just the DOM node
+          previous.remove();
+        }
+        continue;
+      }
+      if (previous) continue;
       const i = Number(item.dataset.page);
       try {
-        const image = doc.render(i, 120 / Math.max(sizes[i]!.width, sizes[i]!.height));
+        const image = doc.render(i, THUMB_SIDE / Math.max(sizes[i]!.width, sizes[i]!.height));
         const canvas = el("canvas");
         canvas.width = image.width;
         canvas.height = image.height;
         canvas.getContext("2d")?.putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
         canvas.setAttribute("aria-hidden", "true");
-        item.prepend(canvas);
+        slot.append(canvas);
       } catch { /* the label stays; the page view reports the error */ }
       if (!live.has(i)) doc.releasePage(i); // thumbnails keep no engine handles
     }
@@ -616,11 +627,17 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const buildThumbs = (): void => {
     if (thumbsBuilt) return;
     thumbsBuilt = true;
-    thumbs.replaceChildren(...sizes.map((_, i) => {
+    thumbs.replaceChildren(...sizes.map(({ width, height }, i) => {
       const item = button("", `Page ${i + 1}`, "pdf-thumb");
       item.dataset.page = String(i);
       item.draggable = true;
-      item.append(el("span", undefined, String(i + 1)));
+      const slot = el("span", "pdf-thumb-preview");
+      const scale = THUMB_SIDE / Math.max(width, height);
+      const w = Math.max(1, Math.floor(width * scale)), h = Math.max(1, Math.floor(height * scale));
+      slot.style.width = `${w}px`;
+      slot.style.height = `${h}px`;
+      slot.setAttribute("aria-hidden", "true");
+      item.append(slot, el("span", undefined, String(i + 1)));
       item.addEventListener("click", event => {
         if (event.shiftKey) {
           const [from, to] = [Math.min(anchor, i), Math.max(anchor, i)];
