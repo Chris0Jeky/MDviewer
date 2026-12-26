@@ -23,7 +23,7 @@ On the website now; in the Windows app with the next release.
   of being undone by that session's next change to the library [#506].
 - Easier to read: with the Nord code theme, the Markdown source in Light and Sepia is no longer nearly
   invisible; in the reader's dark theme, links, headings, quotes and tables inside callouts stand out
-  from their pale box; the word count and the hint in an empty source pane are darker [#PRNUM].
+  from their pale box; the word count and the hint in an empty source pane are darker [#529].
 
 ## [1.0.0] — 2026-12-24
 
