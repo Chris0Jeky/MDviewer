@@ -861,7 +861,8 @@ in a browser tab the hints leave out Ctrl+W and Ctrl+N ([WEB_HOST.md](WEB_HOST.m
 a tab's filled dot means unsaved changes, while the Library's hollow diamond means changed on
 disk since last viewed, each with a name and a tooltip. Ctrl+P runs the paginated Print / Save as
 PDF path (entering the workspace if needed); the webview's own print of the reading view never
-runs. The More menu offers Save only when there is something to save; Ctrl+S still explains
+runs. On a PDF tab it cannot print, since only the drawn pages exist on screen, and the notice says to
+save a copy and print that. Next, previous and choose document (Alt+Shift+N/P/D) count PDF tabs. The More menu offers Save only when there is something to save; Ctrl+S still explains
 why not. The status line itself is not a live region, since its size changes with every key typed
 in Edit: `announce` writes opening, failure and PDF messages to the hidden `#reader-announce` as
 well. Switching back to a kept document or PDF says so there too, though nothing renders. A palette command that moves focus keeps it there; otherwise closing the palette gives focus

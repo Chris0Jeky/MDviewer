@@ -195,3 +195,27 @@ describe("after an edit", () => {
     expect(document.activeElement).toBe(other);
   });
 });
+
+it("zoom steps go to the next one below or above, from any zoom, down to 25% and up to 400%", async () => {
+  const { view } = await show(await longDocument(1, 1));
+  const label = (): string => one(".pdf-zoom-label").textContent!;
+  const steps = (direction: number): string[] => {
+    const seen = [label()];
+    for (;;) { view.zoomBy(direction); if (label() === seen.at(-1)) return seen; seen.push(label()); }
+  };
+  expect(steps(-1)).toEqual(["100%", "90%", "75%", "67%", "50%", "33%", "25%"]);
+  expect(steps(1)).toEqual(["25%", "33%", "50%", "67%", "75%", "90%", "100%", "110%", "125%", "150%", "175%", "200%", "250%", "300%", "400%"]);
+  const fit = (width: number): void => {
+    Object.defineProperty(pane(), "clientWidth", { configurable: true, value: width });
+    named("Fit").click();
+  };
+  for (const [width, at, below, above] of [[271, "39%", "33%", "50%"], [338, "50%", "33%", "67%"], [336.5, "50%", "33%", "67%"], [1200, "191%", "175%", "200%"]] as const) {
+    fit(width);
+    expect(label()).toBe(at);
+    view.zoomBy(-1);
+    expect(label()).toBe(below);
+    fit(width);
+    view.zoomBy(1);
+    expect(label()).toBe(above);
+  }
+});

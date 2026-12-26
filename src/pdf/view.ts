@@ -81,7 +81,7 @@ export interface PdfSession {
 const MAX_LIVE = 12;
 /** About 400 MB of RGBA across the drawn pages (PDF_WORKBENCH.md, "Caps"). */
 const MAX_LIVE_PIXELS = 100_000_000;
-const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const GAP = 16;
 const THUMB_SIDE = 120;
 /** As many steps back as between documents. */
@@ -666,9 +666,10 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     drawQueue();
   };
   const zoomBy = (step: number): void => {
-    const at = ZOOMS.findIndex(z => z >= zoom - 1e-6);
-    const index = step > 0 ? (ZOOMS[at] !== undefined && ZOOMS[at]! > zoom + 1e-6 ? at : at + 1) : at - 1;
-    setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, index))]!);
+    // From any zoom (Fit gives odd ones) to the nearest step on that side, as the label shows it.
+    const shown = (z: number): number => Math.round(z * 100);
+    const next = step > 0 ? ZOOMS.find(z => shown(z) > shown(zoom)) : ZOOMS.findLast(z => shown(z) < shown(zoom));
+    if (next) setZoom(next);
   };
   zoomIn.addEventListener("click", () => zoomBy(1));
   zoomOut.addEventListener("click", () => zoomBy(-1));

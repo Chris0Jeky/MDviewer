@@ -133,3 +133,33 @@ it("a closed PDF takes its steps with it", async () => {
   await forward();
   expect([activeTab(), pageNumber()]).toEqual(["q.pdf", "1"]);
 });
+
+it("the document shortcuts count PDF tabs, and Ctrl+P on a PDF says how to print it", async () => {
+  await open({ "a.md": "first", "p.pdf": await longDocument(1, 1), "q.pdf": await longDocument(1, 1) });
+  await choose("a.md");
+  const altShift = (key: string) => press(key, { altKey: true, shiftKey: true });
+  for (const [key, name] of [["N", "p.pdf"], ["N", "q.pdf"], ["N", "a.md"], ["P", "q.pdf"], ["P", "p.pdf"]] as const) {
+    await altShift(key);
+    await shown(name);
+    expect(document.activeElement).toBe(tab(name));
+  }
+  tab("p.pdf").blur();
+  await altShift("D");
+  expect(document.activeElement).toBe(tab("p.pdf"));
+
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  await press("p", { ctrlKey: true });
+  expect(node("reader-notice").textContent).toMatch(/cannot print a PDF.*Save a copy….*print that file/);
+  expect(print).not.toHaveBeenCalled();
+  expect(activeTab()).toBe("p.pdf");
+  node("shell-more").click();
+  expect(document.querySelector('[data-command="export.pdf"]')!.matches('[aria-disabled="true"], :disabled')).toBe(true);
+  node("shell-more").click();
+});
+
+it("one PDF beside one text document is enough to step between them", async () => {
+  await open({ "a.md": "first", "p.pdf": await longDocument(1, 1) });
+  await choose("p.pdf");
+  await press("N", { altKey: true, shiftKey: true });
+  await shown("a.md");
+});

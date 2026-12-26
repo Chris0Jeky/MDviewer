@@ -268,6 +268,7 @@ extended `tests/desktop-csp.test.ts`; it is not assumed now.
 | Concurrent native PDF reads | 2 (further calls wait asynchronously) | `commands/pdf.rs` read slots |
 | Open PDF tabs / host PDF tokens | 16, released on page (re)load | `PdfTabs`; native PDF registry |
 | Saved PDF size | 200 MB; an incremental save that would pass it is offered as a full rewrite (which drops earlier revisions) or refused | native `save_pdf`; web before download |
+| Zoom | 25% to 400%; a step goes to the next one below or above the zoom shown, also from the odd zooms Fit gives | P1 view |
 | One page bitmap | 16,384 px per side and 32 million pixels; the zoom clamps to fit | `src/pdf` engine |
 | Pages rendered at once | visible pages plus one screen ahead, at most 12 live bitmaps; others released. A hidden PDF releases them after 10 s ("Weight") | P1 view |
 | Pages | no hard cap; 1,000 pages must stay responsive (P1 proof) | — |

@@ -169,8 +169,9 @@ keeps every layout setting and your Markdown unchanged.
 | `Ctrl+F` | Find source text | Edit, and the workspace with the source pane visible; reader and Preview-only keep WebView Find |
 | `Ctrl+H` | Open source replacement controls | Edit, and the workspace with the source pane visible |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` | Bold / Italic / Link | Source textarea |
-| `Alt+Shift+P` / `Alt+Shift+N` | Previous / next document | Reader and editing workspace |
-| `Alt+Shift+D` | Focus the document picker | Reader and editing workspace |
+| `Alt+Shift+P` / `Alt+Shift+N` | Previous / next document, PDFs included in the reader | Reader and editing workspace |
+| `Alt+Shift+D` | Focus the document tabs or picker | Reader and editing workspace |
+| `Alt+Left` / `Alt+Right` | Back / forward, inside a PDF first and then between documents | Reader |
 | `Ctrl+W` | Close the current document | Reader |
 
 Native window controls close the app. Workspace controls stay unavailable while a

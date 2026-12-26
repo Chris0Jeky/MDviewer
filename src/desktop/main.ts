@@ -1231,11 +1231,13 @@ function showDocument(id: string): void {
   ++generation; report(""); void render();
 }
 
+/** Every open tab, in the order of the row. */
+const openIds = (): string[] => [...docs.reader.documents, ...pdfs.tabs].map(doc => doc.id);
 function stepDocument(delta: number): void {
-  const open = docs.reader.documents;
+  const open = openIds();
   if (app || changingMode || open.length < 2) return;
-  const at = open.findIndex(doc => doc.id === docs.reader.activeId);
-  activateDocument(open[(at + delta + open.length) % open.length]!.id);
+  const at = open.findIndex(id => id === shownId());
+  activateDocument(open[(at + delta + open.length) % open.length]!);
   tabs.focusActive();
 }
 
@@ -1596,9 +1598,9 @@ installShortcuts(window, command => native.available && !modalOpen() && command.
 installShortcuts(window, command => !native.available && !app && !modalOpen() && command.id === "document.saveCopy");
 
 // ---- Shell (S3): tabs, More menu, panel, palette, print. -------------------------------
-registerCommand({ id: "document.next", title: "Next document", keys: ["Alt+Shift+N"], enabled: () => !app && docs.reader.documents.length > 1, run: () => stepDocument(1) });
-registerCommand({ id: "document.previous", title: "Previous document", keys: ["Alt+Shift+P"], enabled: () => !app && docs.reader.documents.length > 1, run: () => stepDocument(-1) });
-registerCommand({ id: "document.choose", title: "Go to the document tabs", keys: ["Alt+Shift+D"], enabled: () => !app && !!docs.reader.active, run: () => tabs.focusActive() });
+registerCommand({ id: "document.next", title: "Next document", keys: ["Alt+Shift+N"], enabled: () => !app && openIds().length > 1, run: () => stepDocument(1) });
+registerCommand({ id: "document.previous", title: "Previous document", keys: ["Alt+Shift+P"], enabled: () => !app && openIds().length > 1, run: () => stepDocument(-1) });
+registerCommand({ id: "document.choose", title: "Go to the document tabs", keys: ["Alt+Shift+D"], enabled: () => !app && !!shownId(), run: () => tabs.focusActive() });
 
 // The left panel and the palette load on first use, after the first document has painted.
 let panelHost: { show(id: string): void } | null = null;
@@ -1685,6 +1687,11 @@ registerCommand({ id: "palette.open", title: "All commands and files…", keys: 
 /** Ctrl+P: the paginated print/PDF path. The webview's own print of the reading view must never run. */
 async function printOrExport(): Promise<void> {
   if (changingMode || nativeSaveBusy) return;
+  if (pdfShown()) {
+    // The page on screen holds only the drawn part of the file, so a print of it would lose pages.
+    report("MDviewer cannot print a PDF. Choose Save a copy… and print that file from your browser or PDF app.");
+    return;
+  }
   if (!app) {
     if (!docs.reader.active) return;
     await enterWorkspace();
@@ -1692,7 +1699,7 @@ async function printOrExport(): Promise<void> {
   await app?.exportPrint();
 }
 registerCommand({ id: "export.pdf", title: "Print…", keys: ["Mod+P"],
-  enabled: () => !changingMode && !nativeSaveBusy && !!(app ? app.store.active : docs.reader.active), run: printOrExport });
+  enabled: () => !changingMode && !nativeSaveBusy && !!(app ? app.store.active : shownId()), run: printOrExport });
 for (const [choice, title] of [["light", "Light theme"], ["dark", "Dark theme"], ["sepia", "Sepia theme"], ["system", inBrowser ? "Follow the system theme" : "Follow Windows theme"]] as const) {
   registerCommand({ id: `view.theme.${choice}`, title, run: () => setTheme(choice) });
 }
@@ -1779,7 +1786,7 @@ const moreMenu: MenuEntry[] = [
   { command: "document.saveReadable", id: "reader-save-readable", hidden: () => !savingReadable() },
   ...DATA_COPY.map(([kind]): MenuEntry => ({ command: `data.copy.${kind}`, id: `reader-copy-${kind}`, hidden: () => !hasData() })),
   { command: "workspace.enter", id: "reader-workspace" },
-  { command: "export.pdf" },
+  { command: "export.pdf", disabled: () => pdfShown() }, // Ctrl+P says why
   "separator",
   { command: "view.theme.light", role: "menuitemradio", checked: themeChecked("light") },
   { command: "view.theme.dark", role: "menuitemradio", checked: themeChecked("dark") },
@@ -1871,7 +1878,7 @@ async function travel(direction: Direction): Promise<void> {
 }
 function step(stack: Visit[], other: Visit[]): void {
   if (app || changingMode) return;
-  const open = new Set([...docs.reader.documents, ...pdfs.tabs].map(doc => doc.id));
+  const open = new Set(openIds());
   while (stack.length) {
     const { id, reader } = stack.pop()!;
     const shown = shownId();

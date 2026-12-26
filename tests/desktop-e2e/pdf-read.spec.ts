@@ -129,7 +129,7 @@ test("a 1,000-page PDF stays responsive and keeps few pages drawn", async ({ pag
   await expect(view(page).locator(".pdf-page").last().locator(".pdf-text")).toContainText("Page 1000 line 1 ");
   expect(await view(page).locator(".pdf-page canvas").count()).toBeLessThanOrEqual(12);
   // Zoomed far out, more than 12 pages are on screen: still at most 12 bitmaps.
-  for (let i = 0; i < 6; i++) await view(page).getByRole("button", { name: "Zoom out (Ctrl+-)" }).click();
+  for (let i = 0; i < 4; i++) await view(page).getByRole("button", { name: "Zoom out (Ctrl+-)" }).click();
   await expect(view(page).locator(".pdf-zoom-label")).toHaveText("50%");
   await page.waitForTimeout(1500);
   expect(await view(page).locator(".pdf-page canvas").count()).toBeLessThanOrEqual(12);
