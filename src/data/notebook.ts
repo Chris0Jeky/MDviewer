@@ -403,7 +403,7 @@ function progressBar(widgets: ReadonlyMap<string, JsonValue>, id: string): strin
   };
   let counted = false; // tqdm's labels give the count, also of a loop whose length it does not know
   const words = parts.map(part => {
-    if (part === bars[0]) return plainText(member(part.state, "description"));
+    if (part === bars[0]) return plainText(member(part.state, "description")).slice(0, 1000);
     const label = htmlText(plainText(member(part.state, "value")).slice(0, 1000));
     counted ||= /\d/.test(label);
     return label;
