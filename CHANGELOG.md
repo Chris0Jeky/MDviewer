@@ -29,8 +29,9 @@ On the website now; in the Windows app with the next release.
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
 - Headings such as "Links", "Title" or "Method" are back in the outline and the contents, and links to them
-  work. A tag you mention but never close (`<title>`, `<script>`, `<!--`) is shown as text instead of hiding
-  the rest of the document, and HTML comments no longer raise the notice about blocked HTML [#523].
+  work. A tag you mention but never close (`<title>`, `<script>`, `<!--`) or cut off in the middle is shown as
+  text instead of hiding the rest of the document, and HTML comments no longer raise the notice about blocked
+  HTML [#523].
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
@@ -61,8 +62,8 @@ On the website now; in the Windows app with the next release.
   PDFs and the source editor. List markers, quote bars and table columns start at the right, and
   sentences end where they should. Code and math stay left to right [#533].
 - Notebooks show Markdown and HTML outputs and pasted images, not an object's name or nothing, progress bars as they
-  ended, and all cells after a cut-off HTML tag. In all documents, screen readers hear what a diagram is, a failed
-  diagram says why, and an image that cannot be loaded leaves its name [#540].
+  ended, and all cells after an HTML tag that is cut off or never closed. In all documents, screen readers hear what
+  a diagram is, a failed diagram says why, and an image that cannot be loaded leaves its name [#540].
 - Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
   thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
 - A link to a section of another document (`other.md#set-up`) opens it at that section, and says so when it has none;

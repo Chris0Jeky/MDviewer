@@ -45,6 +45,8 @@ interface Edit {
  *   again first: then the closing tag belongs to that later one.
  * - Between the cells of a notebook view nothing is closed from another cell, and a closing tag that a cell never
  *   opened is shown as text as well.
+ * - A tag cut off in the middle (`<div class='card`, then a blank line) is shown as text, with the opening tags
+ *   after it in its block: the parser took all that follows, up to a next quote or `>`, for the rest of that tag.
  * - A closed comment is taken out. The sanitizer drops comments too, but as a guard against markup that changes
  *   when it is parsed again it also drops the whole paragraph or `<pre>` when its text holds something like `<b>`.
  *
@@ -88,6 +90,11 @@ export function settleRawHtml(tokens: Token[]): void {
       if (nextTag >= event.at) break;
       from = tagEnd(token.content, nextTag);
     }
+    if (event.kind === "end") {
+      if (from < Infinity) continue;
+      const text = token.content.slice(nextTag).replace(/<(?!\/[a-z][^<>"']*>)/gi, "&lt;");
+      edit(token, { at: nextTag, end: token.content.length, text });
+    }
     if (from > event.at) continue; // in an attribute's value, such as `<a title="<title>">`
 
     const open = live.get(event.kind);
@@ -122,6 +129,7 @@ export function settleRawHtml(tokens: Token[]): void {
     let done = 0;
     let settled = "";
     for (const { at, end, text } of list.sort((a, b) => a.at - b.at)) {
+      if (at < done) continue; // a cut tag that nothing closes either
       settled += target.content.slice(done, at) + text;
       done = end;
     }
@@ -147,6 +155,8 @@ function rawEvents(tokens: Token[]): RawEvent[] {
         const at = match.index;
         events.push({ token, at, end: at + found.length, kind: tag?.toLowerCase() ?? "comment", role, unit, inline });
       }
+      const at = token.content.length;
+      if (!inline) events.push({ token, at, end: at, kind: "end", role: "both", unit, inline }); // inline tags are whole
     }
   });
   return events;

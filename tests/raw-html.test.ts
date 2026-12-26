@@ -192,6 +192,45 @@ describe("a raw tag that is never closed", () => {
   });
 });
 
+describe("a tag cut off in the middle", () => {
+  it.each(["<div class='card", '<div class="card', "<div class", "</div class='card", "<table>\n<tr><td class='card", "<!-- a --><p>\n<b class='card",
+    "<div title=\"<title>\">\n<img alt='card", "<style>a<b{}</style><div class='card", "<video>\n<p class='card", "- item\n\n  <div class='card",
+    "<video class='card", "<title class='card", "<div>\n<template class='card"])("%s is shown as text and hides nothing", (cut) => {
+    const { root, text, notices } = render(`Here is\n\n${cut}\n\nIt's *next*, a > b\n\n<p title='x'>raw</p>\n\n## Last "one"`);
+    expect(text.split(cut.slice(cut.lastIndexOf("<")))).toHaveLength(2);
+    expect(root.querySelector("em")?.closest("p")?.textContent).toBe("It’s next, a > b");
+    expect(root.querySelector("p[title=x]")?.textContent).toBe("raw");
+    expect(root.querySelector("h2")?.textContent).toBe("Last “one”");
+    expect(root.querySelector(".card, img, b")).toBeNull();
+    expect(notices).toEqual(cut.includes("style") ? [expect.stringContaining("Blocked 1 ")] : []);
+  });
+
+  it("lets nothing through that it had taken in", () => {
+    const { root, text, notices } = render("<div class='card>\n<p>Hello</p>\n<img src=x onerror=alert(1)>\n<!-- c --><script>alert(1)</script>\n</div>\n\n<b onclick=alert(1)>next</b>");
+    expect(text).toContain("<div class='card>");
+    expect(text).toContain("<p>Hello");
+    expect(root.querySelector("img, script, [onerror], [onclick]")).toBeNull();
+    expect(root.querySelector("b")?.textContent).toBe("next");
+    expect(notices).toHaveLength(1);
+  });
+
+  it.each([
+    "<div\n  class='a'\n  title=\"it's > that\"\n>\n<p title=it's>x</p>\n</div>",
+    "<p title='a\n<b class=\"c'>x</p>",
+    "<pre title='a'>\nif x &lt;y='z\n\n</pre>",
+    "<style>\n.a::before{content:'<b class=\"'}\n</style>\n<p>x</p>",
+    "<!-- <div class='a -->\n<p>x</p>",
+  ])("is not what a whole tag over several lines is: %s", (source) => {
+    const root = document.createElement("div");
+    const whole = source.replace(/<!--.*?-->/g, "");
+    root.innerHTML = sanitizeRenderedHtml(whole).html;
+    const shown = render(`${source}\n\nNext`);
+    expect(shown.root.lastElementChild?.textContent).toBe("Next");
+    expect([...shown.root.querySelectorAll("*")].slice(0, -1).map((el) => el.cloneNode(false))).toEqual([...root.querySelectorAll("*")].map((el) => el.cloneNode(false)));
+    expect(shown.text).not.toMatch(/<(?!y)/);
+  });
+});
+
 describe("a raw tag that is closed", () => {
   it.each([
     ["in one paragraph", "a <textarea>x</textarea> b <title>hidden</title> c\n\nNext"],
