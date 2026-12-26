@@ -129,6 +129,22 @@ test.describe("a split table repeats its header (#498)", () => {
     expect(stalls).toEqual([]);
   });
 
+  // Firefox keeps a table in one piece over columns on screen, so it ran out of the page or left its heading alone.
+  test("a long table starts under its heading and never runs out of a page", async ({ page }) => {
+    const stalls = watchStalls(page);
+    await page.goto("/");
+    const pages = await paginateTable(page, [
+      "# Report", "", "Some words before the results. ".repeat(12), "", "## Results", "", "| Run | Time | Result |", "| --- | ---: | --- |",
+      ...numbered(60).map((name, index) => `| ${name} | ${index * 7} ms | passed |`), "", "After the table.", "",
+    ].join("\n"));
+    expect(pages.flatMap((one) => one.rows)).toEqual(numbered(60));
+    for (const one of pages) expect(one.past, `page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
+    const headingPage = await page.locator("#paged-output .pagedjs_page").evaluateAll((sheets) =>
+      sheets.findIndex((sheet) => Array.from(sheet.querySelectorAll(".pagedjs_page_content h2")).some((h2) => /Results/.test(h2.textContent!))) + 1);
+    expect(pages[0]!.page, "the first rows are on the heading's page").toBe(headingPage);
+    expect(stalls).toEqual([]);
+  });
+
   test("a header taller than a quarter of the page is not repeated", async ({ page }) => {
     await page.goto("/");
     const header = Array.from({ length: 16 }, (_, line) => `part ${line + 1}`).join("<br>");
