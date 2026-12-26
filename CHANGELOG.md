@@ -86,7 +86,7 @@ On the website now; in the Windows app with the next release.
   below 50%, and `Ctrl+P` says how to print a PDF [#543].
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
-  section's title has its triangle again instead of a stray "1." [#PRNUM].
+  section's title has its triangle again instead of a stray "1." [#548].
 
 ## [1.0.0] — 2026-12-24
 
