@@ -53,6 +53,10 @@ describe("a link or bookmark of a PDF", () => {
     marks[1]!.click();
     marks[2]!.click();
     expect([pane().scrollLeft, below(2)]).toEqual([400 * 3, 692]);
+    // One whose first letters only just show at the right edge is not in view yet.
+    pane().scrollLeft = 420 * 3 + 16 - 790;
+    marks[1]!.click();
+    expect(pane().scrollLeft).toBe(420 * 3);
   });
 });
 
@@ -78,6 +82,30 @@ describe("Back and Forward inside a PDF", () => {
     askFor(3);
     expect(view.go("forward")).toBe(false);
     expect([view.go("back"), number(), below(2)]).toEqual([true, "2", 492]);
+  });
+
+  it("a place at the very bottom of a page comes back, also when the browser rounds the scroll", async () => {
+    const { view } = await show(placedDocument(["/XYZ 0 0 null"]));
+    for (const zoom of ["100%", "90%"]) { // 792 pt at 90% are 712.8 px
+      expect(one(".pdf-zoom-label").textContent).toBe(zoom);
+      marks()[0]!.click();
+      scrollTo(Math.round(pane().scrollTop));
+      const left = pane().scrollTop;
+      askFor(1);
+      view.go("back");
+      expect(pane().scrollTop).toBe(left);
+      named("Zoom out").click();
+    }
+  });
+
+  it("say the page they went to in the number field, also while it has the focus", async () => {
+    const { view } = await show(await longDocument(4, 1));
+    one(".pdf-page-input").focus();
+    askFor(3);
+    view.go("back");
+    expect(number()).toBe("1");
+    view.go("forward");
+    expect(number()).toBe("3");
   });
 
   it("follow a page that moved, skip one that was deleted, and go with the document", async () => {
@@ -159,6 +187,21 @@ describe("after an edit", () => {
     press("Delete");
     expect(text(session.doc)).toEqual([1, 4, 5, 6]);
     expect(document.activeElement).toBe(thumb(2));
+  });
+
+  it("holding Delete down deletes once", async () => {
+    await show(await longDocument(5, 1));
+    named("Page thumbnails").click();
+    choose(2);
+    press("Delete");
+    for (let n = 0; n < 3; n++) {
+      const held = new KeyboardEvent("keydown", { key: "Delete", repeat: true, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(held);
+      expect(held.defaultPrevented).toBe(true);
+    }
+    expect(count()).toBe(4);
+    press("Delete"); // a new press is a new delete
+    expect(count()).toBe(3);
   });
 
   it("the focus follows a moved page, and stays on a button of the bar while it can be pressed", async () => {

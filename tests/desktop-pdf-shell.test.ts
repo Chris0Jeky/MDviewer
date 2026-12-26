@@ -103,6 +103,35 @@ it("Back and Forward take the steps inside a PDF first, then those between docum
   await shown("b.md");
 });
 
+it("a step or a jump elsewhere ends Forward in every open PDF", async () => {
+  await open({ "a.md": "first", "b.md": "second", "p.pdf": placedDocument(["/XYZ 72 300 null"]), "q.pdf": placedDocument(["/XYZ 72 300 null"]) });
+  const forwardInP = async (): Promise<void> => { // p.pdf has a step to go forward to, and is left by Back
+    await choose("a.md");
+    await choose("p.pdf");
+    mark(0);
+    await back();
+    expect(pageNumber()).toBe("1");
+    await back();
+    await shown("a.md");
+  };
+  await forwardInP();
+  await choose("b.md"); // a tab
+  await back();
+  await shown("a.md");
+  await choose("p.pdf");
+  await forward();
+  expect([activeTab(), pageNumber()]).toEqual(["p.pdf", "1"]);
+
+  await choose("q.pdf");
+  await forwardInP();
+  await back(); // a.md was reached from q.pdf
+  await shown("q.pdf");
+  mark(0); // a jump inside another PDF
+  await choose("p.pdf");
+  await forward();
+  expect([activeTab(), pageNumber()]).toEqual(["p.pdf", "1"]);
+});
+
 it("the text document behind a PDF comes back at the place its step was left at", async () => {
   await open({ "a.md": "first", "p.pdf": await longDocument(2, 1) });
   await choose("a.md");

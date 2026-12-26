@@ -1068,7 +1068,7 @@ any document ([FILE_LIFECYCLE.md](FILE_LIFECYCLE.md), "Save Copy").
 The keyboard focus survives the rebuild too, so Ctrl+Z works right after an edit: a toolbar control
 keeps it, a thumbnail keeps it with its page, and the neighbour takes it when that page is gone. The
 status line then says what the edit did. Delete on a thumbnail takes the selected pages, or the
-focused one when none is selected.
+focused one when none is selected; held down, it deletes once.
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the

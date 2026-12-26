@@ -83,6 +83,8 @@ const MAX_LIVE = 12;
 const MAX_LIVE_PIXELS = 100_000_000;
 const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const GAP = 16;
+/** A place this close to the right edge shows too little of what it names to count as in view. */
+const EDGE = 40;
 const THUMB_SIDE = 120;
 /** As many steps back as between documents. */
 const MAX_JUMPS = 100;
@@ -593,7 +595,8 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   };
   const settle = (i: number, { x, y }: Offset): void => {
     // A page turned or replaced since can be shorter than the place kept on it: past its end is the next page.
-    goTo(i, y < sizes[i]!.height ? y * zoom : 0);
+    // The end itself is a place, give or take the pixel a browser rounds the scroll by.
+    goTo(i, (y - sizes[i]!.height) * zoom <= 1 ? y * zoom : 0);
     scroller.scrollLeft = leftOf(i) + x * zoom;
   };
   const go = (direction: "back" | "forward"): boolean => {
@@ -605,6 +608,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       if (i < 0) continue; // its page was deleted since
       onto.push(here());
       settle(i, { x, y });
+      pageInput.value = String(i + 1); // the field keeps what is typed in it only while the reader scrolls
       return true;
     }
     return false;
@@ -617,7 +621,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     if (place.x === null) return;
     // Zoomed in, the place can be beside the view: only then does the view move sideways.
     const x = leftOf(i) + place.x * zoom;
-    if (x < scroller.scrollLeft || x > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x - GAP;
+    if (x < scroller.scrollLeft || x > scroller.scrollLeft + scroller.clientWidth - EDGE) scroller.scrollLeft = x - GAP;
   };
   const currentPage = (): number => {
     // Zoomed out, the middle of the pane can be on a later page than the one just asked for.
@@ -749,6 +753,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       item.addEventListener("keydown", event => {
         if (event.key !== "Delete") return;
         event.preventDefault();
+        if (event.repeat) return; // the focus moves on to the next page: held down, the key would take them all
         if (!session.selected.size) session.selected.add(i); // the page under the focus, not the one being read
         remove.click();
       });

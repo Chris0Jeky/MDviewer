@@ -654,7 +654,7 @@ function showPdf(): void {
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
     onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
-    onJump: () => { forwardStack.length = 0; },
+    onJump: endForward,
     status: text => { current.status = text; if (pdfView?.id === tab.id && pdfShown()) announce(text); },
   }));
   const current = { id: tab.id, view, abort, status: `Opening ${tab.name}…` };
@@ -1860,12 +1860,15 @@ function leftAt(id: string): Visit {
   rememberReaderPosition();
   return { id, reader: docs.reader.positions.get(id)?.reader };
 }
+/** A new step or jump, wherever it is made, leaves nothing to go forward to: not in a PDF left by Back either. */
+function endForward(): void {
+  forwardStack.length = 0;
+  for (const { jumps } of pdfSessions.values()) jumps.forward.length = 0;
+}
 function visit(id: string, from: string | null): void {
   if (!from || from === id) return;
   backStack.push(leftAt(from));
-  forwardStack.length = 0;
-  const jumps = pdfSessions.get(from)?.jumps;
-  if (jumps) jumps.forward.length = 0;
+  endForward();
   if (backStack.length > 100) backStack.shift();
 }
 type Direction = "back" | "forward";
