@@ -21,6 +21,9 @@ On the website now; in the Windows app with the next release.
   count the pages that hold only footnotes [#503].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- The website's writing page opens UTF-16 files, such as those Windows PowerShell writes with `>`, as text
+  instead of garbage. A file in an older encoding, such as a plain CSV from Excel, is refused with what to
+  do, so saving can no longer keep damaged letters [#530].
 
 ## [1.0.0] — 2026-12-24
 
