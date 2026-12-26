@@ -178,7 +178,7 @@ progress budget (`PDF_PAGE_STALL_MS`) stops a stalled capture and points to Prin
 `RASTER_OFFLINE_CAPTURE.md` "Bounded cancellation", `EXPORT_STATUS.md`,
 `tests/e2e/export-status.spec.ts` and `tests/e2e/export-cancel.spec.ts`.
 
-Vector `exportViaPrint` remains primary. Raster `exportPaginatedToPdf` remains a best-effort fallback, one canvas per existing page. Keep print sheets dark-on-white, html2canvas logging disabled, and task checkbox pseudo-elements off form controls. Foundation section 5's rendering constraints still apply.
+On the web page the document title is the open document's name and the app's (`src/app/pageTitle.ts`), and between `beforeprint` and `afterprint` the name alone, without its extension, because browsers suggest the title as the PDF's file name. Vector `exportViaPrint` remains primary. Raster `exportPaginatedToPdf` remains a best-effort fallback, one canvas per existing page. Keep print sheets dark-on-white, html2canvas logging disabled, and task checkbox pseudo-elements off form controls. Foundation section 5's rendering constraints still apply.
 
 Raster normalization changes only html2canvas's disposable clone. Remove the preview's ancestor scale/envelope and reveal the copied sheet. Restore authored SVG visibility declarations after the cloner has inlined computed hiding from Markdown-only mode; explicit author hiding must remain hidden. Materialized TOC leaders retain an automatic flex width so copied used widths cannot wrap titles and reflow the page. Capture styled task checkboxes as static spans with their computed paint, bypassing the renderer's native-control painter. The embedded tick SVG has intrinsic dimensions for canvas resizing. The live sheet, controls, transforms and document source remain untouched.
 
