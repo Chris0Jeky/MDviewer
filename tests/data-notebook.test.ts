@@ -829,6 +829,59 @@ describe("rich notebook outputs", () => {
     expect(textOf(root)).toContain("Showing 4 of 6 lines.");
   });
 
+  it("shows a tag that is cut off as text, and every cell after it", () => {
+    const cell = (source: string) => ({ cell_type: "markdown", source });
+    const after = [cell("# Heading \"one\""), cell("It's *here*"), outputs({ output_type: "stream", name: "stdout", text: "last\n" })];
+    for (const cut of ["<div class='card", '<div class="card', "<div class", "<pre class='card", "<pre class", "- item\n\n  <div class='card",
+      "> <div>\n> <p class='card", "<table>\n<tr><td class='card", "<details>\n<summary>More</summary>\n<p class", "<pre>\n<b class='card", "</div class='card"]) {
+      for (const first of [cell(`Here is the page:\n\n${cut}`), outputs(display({ "text/markdown": `Here is the page:\n\n${cut}` }))]) {
+        const { root } = show([first, ...after]);
+        const tag = cut.slice(cut.lastIndexOf("<"));
+        expect(textOf(root), cut).toContain(tag);
+        expect(textOf(root), cut).not.toContain("<div>");
+        const heading = [...root.querySelectorAll("h1")].at(-1)!;
+        expect(textOf(heading), cut).toBe('Heading "one"');
+        expect(heading.closest("div[class], pre, details, table, li, blockquote, b"), cut).toBeNull();
+        expect(root.querySelector("em")?.textContent, cut).toBe("here");
+        expect(root.querySelector("em")!.closest("details, pre"), cut).toBeNull();
+        expect([...root.querySelectorAll("pre")].at(-1)!.textContent, cut).toBe("last\n");
+      }
+    }
+  });
+
+  it("loses no words behind a cut tag, and lets nothing through that was held back", () => {
+    const { root } = show([{ cell_type: "markdown", source: [
+      "<div class='card>\n<p>Hello <b>there</b></p>\n<img src=x onerror=alert(1)>\n</div>\n\n[r] again\n\n[r]: https://one.example",
+      "<div title=it's><p title=\"a > b\">fine</p></div>", // whole tags, however they are written, stay tags
+    ].join("\n\n") }, { cell_type: "markdown", source: "[r]\n\n[r]: https://two.example" }]);
+    expect(textOf(root)).toContain("<div class='card>");
+    expect(textOf(root)).toContain("Hello <b>there");
+    expect(root.querySelectorAll("img, [onerror], script")).toHaveLength(0);
+    expect(root.querySelector('div[title="it\'s"] > p[title="a > b"]')?.textContent).toBe("fine");
+    expect([...root.querySelectorAll('a[href^="https:"]')].map(node => node.getAttribute("href"))).toEqual(["https://one.example", "https://two.example"]);
+    const byLines = show([{ cell_type: "markdown", source: "Start\n\n<div\nclass='a'\nid='b'>\nin\n</div>" }], { maxLines: 4 });
+    expect(textOf(byLines.root)).toContain("Showing 4 of 7 lines.");
+    expect(textOf(byLines.root)).toContain("<div\nclass='a'");
+  });
+
+  it("keeps the words after a tag that a cell only mentions", () => {
+    for (const tag of ["video", "audio", "select", "template", "noscript"]) {
+      for (const source of [`Fix the <${tag}> tag.`, `<div>\nFix the <${tag}> tag.`]) {
+        const { root } = show([{ cell_type: "markdown", source }, { cell_type: "markdown", source: "next" }]);
+        expect(textOf(root), source).toContain(`Fix the <${tag}> tag.`);
+        expect([...root.querySelectorAll("p")].at(-1)!.textContent, source).toBe("next");
+      }
+    }
+  });
+
+  it("prefers Markdown to plain text, as Jupyter does: R stores both for a table", () => {
+    const { root, pre } = show([outputs(display({
+      "text/plain": "  x\n1 5", "text/markdown": "\nA data.frame: 1 x 1\n\n| x |\n|---|\n| 5 |\n", "text/html": "<table><tr><td>5</td></tr></table>",
+    }))]);
+    expect(root.querySelector("table td")?.textContent).toBe("5");
+    expect(pre).toEqual(["x"]);
+  });
+
   it("shows a progress bar's last state, as a terminal does", () => {
     const stream = (text: string | string[]) => ({ output_type: "stream", name: "stderr", text });
     const { pre } = show([outputs(
@@ -840,6 +893,18 @@ describe("rich notebook outputs", () => {
     expect(pre).toEqual(["x", "100%|###| 3/3\ndone\nnext", "Doneloading", "Done\nnew", "2/2 [===]\nab\n100%"]);
   });
 
+  it("shows both of two nested progress bars as they ended", () => {
+    const stream = (text: string | string[]) => ({ output_type: "stream", name: "stderr", text });
+    const up = "\u001b[A";
+    const { pre } = show([outputs(
+      stream(["\router 0/2", "\n\rinner 0/9", up, "\n\rinner 9/9", `${up}\router 1/2`, "\n\rinner 3/9", up, `\n\rinner 9/9${up}\router 2/2`]),
+      stream(`a 1\nb 1\nc 1\u001b[2A\ra 2\u001b[1B\rb 2\u001b[9B\rc 2\n`), // no line below the last
+      stream(`${up}\u001b[99999999999Atop\nlong line\n\n${up}${up}\u001b[2K\rshort`), // nor above the first
+      stream(`long line\nx${up}!\u001b[Bend`), // past a line's end is its end
+    )]);
+    expect(pre).toEqual(["x", "outer 2/2\ninner 9/9", "a 2\nb 2\nc 2", "top\nshort", "l!ng line\nxend"]);
+  });
+
   it("redraws a long line in linear time", () => {
     const redraws = 100_000;
     const text = "x".repeat(redraws) + "\ry".repeat(redraws) + "\u001b[K".repeat(redraws);
@@ -847,6 +912,11 @@ describe("rich notebook outputs", () => {
     const { markdown } = toReadable(notebook([outputs({ output_type: "stream", name: "stdout", text })]), "notebook", { fileName: "bar.ipynb" });
     expect(performance.now() - started).toBeLessThan(5_000); // rewriting the line per redraw is 10 billion steps
     expect(markdown).toContain("**stdout**\n\n```\ny\n```");
+    // Nor is a line as wide as the widest one, or read again, each time the cursor comes by.
+    const moves = `${"x".repeat(redraws)}\n${"-\n".repeat(redraws)}${"\u001b[999999Ay\u001b[999999Bz".repeat(redraws)}`;
+    const moved = toReadable(notebook([outputs({ output_type: "stream", name: "stdout", text: moves })]), "notebook", { fileName: "bar.ipynb", maxLines: 1e6 });
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(moved.markdown.length).toBeLessThan(6 * redraws);
   }, 30_000);
 
   describe("images pasted into Markdown cells", () => {
@@ -899,11 +969,44 @@ describe("rich notebook outputs", () => {
       expect(view.markdown).toContain("3 attachments not shown");
     });
 
+    it("reads an <img> tag as HTML does", () => {
+      const { root, warnings } = show([cell([
+        '<img alt="a>b" src="attachment:a.png">', '<img src="attachment:R&amp;D.png" title="x">', "<p><img alt=it's data-src=\"attachment:no.png\" SRC = attachment:a.png></p>",
+        'in text <img title="src=\'attachment:no.png\'"\nsrc="attachment:a.png"> **more**', "<a title=\"<img src='attachment:a.png'>\">link</a>",
+        "<!-- it's <b c=' --> <img src='attachment:a.png'>",
+      ].join("\n\n"), { "a.png": { "image/png": PNG_B64 }, "R&D.png": { "image/png": PNG_B64 } })]);
+      expect(sources(root)).toEqual([png, png, png, png, png]);
+      expect(root.querySelector("img")!.alt).toBe("a>b");
+      expect(root.querySelector("strong")?.textContent).toBe("more");
+      expect(root.querySelector("a[title]")?.getAttribute("title")).toBe("<img src='attachment:a.png'>");
+      expect(textOf(root)).not.toContain("not shown");
+      expect(warnings).toEqual([]);
+    });
+
+    it("says why an <img> is not shown, and says it as formatted text inside a word too", () => {
+      const { root, view, warnings } = show([
+        cell('<img src="attachment:gone.png">\n\n<p align="center"><img alt="d" src=\'attachment:big_*<b>*_`.png\'></p>\n\nsee <img src=attachment:a&amp;b.svg> here\n\n'
+          + "see![x](attachment:my_*gone*_`.png)here", { "big_*<b>*_`.png": { "image/png": "A".repeat(2_000_004) }, "a&b.svg": { "image/svg+xml": "PHN2Zy8+" } }),
+        cell("<div><img src='attachment:a.png' alt='cut", { "a.png": { "image/png": PNG_B64 } }),
+      ]);
+      expect(sources(root)).toEqual([]);
+      expect([...root.querySelectorAll("em")].map(node => node.textContent)).toEqual([
+        "[Image attachment (gone.png) not shown: not in the file.]", "[Image attachment (big_*<b>*_`.png) not shown: larger than 2 MB.]",
+        "[Image attachment (a&b.svg) not shown: not a PNG, JPEG, GIF or WebP image.]", "[Image attachment (my_*gone*_`.png) not shown: not in the file.]",
+      ]);
+      expect(root.querySelector('p[align="center"] > em')).not.toBeNull();
+      expect(textOf(root)).toContain("see[Image");
+      expect(textOf(root)).toContain(".]here");
+      expect(root.querySelectorAll("b, code")).toHaveLength(0);
+      expect(view.markdown).not.toContain("base64"); // an image in a cut tag would be text
+      expect(warnings).toEqual([]);
+    });
+
     it("does not multiply one large image without end", () => {
       const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
       const { markdown } = toReadable(notebook([cell("![](attachment:a.png)\n".repeat(100), { "a.png": { "image/png": large } })]), "notebook", { fileName: "many.ipynb" });
       expect(markdown.split(large)).toHaveLength(3); // twice
-      expect(markdown.match(/\(a\\\.png\) not shown: shown too often\./g)).toHaveLength(98);
+      expect(markdown.match(/\(a&#46;png\) not shown: shown too often\./g)).toHaveLength(98);
     }, 30_000);
   });
 });

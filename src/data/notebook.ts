@@ -1,6 +1,7 @@
 import type { Token } from "markdown-it";
 import { DEFAULT_SETTINGS } from "../app/settings";
 import { createMarkdown } from "../render/markdown";
+import { LIVE, tagEnd } from "../render/rawHtml";
 import { cellText, fence } from "./escape";
 import { parseJson, type JsonValue } from "./json";
 import { budget, count, type Lens } from "./lens";
@@ -224,22 +225,47 @@ function stripTerminalEscapes(text: string): string {
 /**
  * Printed text as a terminal leaves it: a progress bar goes back to the start of its line (`\r`),
  * steps back (`\b`) or erases (`ESC[K`, kept as NUL past the escape removal), then writes over what
- * stood there. One write per character, so it is linear however often a line is redrawn.
+ * stood there, and nested bars go up and down between their lines (`ESC[2A` and `ESC[B`, kept as `\x012A`
+ * and `\x01B`). One write per character, so it is linear however often a line is redrawn.
  */
 function streamOutput(text: string): string {
-  const erases = text.replaceAll("\u001b[K", "\0").replaceAll("\u001b[0K", "\0").replaceAll("\u001b[2K", "\r\0");
-  return stripTerminalEscapes(erases).replaceAll("\r\n", "\n").split("\n").map(line => {
-    if (!/[\r\0\b]/.test(line)) return line;
-    const shown: string[] = [];
-    let at = 0;
-    for (const char of line) {
+  const controls = text.replaceAll("\u001b[K", "\0").replaceAll("\u001b[0K", "\0").replaceAll("\u001b[2K", "\r\0")
+    // eslint-disable-next-line no-control-regex -- the terminal's own escape
+    .replace(/\u001b\[(\d*[AB])/g, "\u0001$1");
+  const lines: Array<string | string[]> = [""]; // characters only where something is written over
+  let row = 0;
+  let at = 0;
+  // eslint-disable-next-line no-control-regex -- as marked above
+  for (const part of stripTerminalEscapes(controls).replaceAll("\r\n", "\n").split(/(\n|\u0001\d*[AB])/)) {
+    if (part === "\n") {
+      row += 1;
+      at = 0;
+      if (row === lines.length) lines.push("");
+      continue;
+    }
+    if (part[0] === "\u0001") {
+      const by = (Number(part.slice(1, -1)) || 1) * (part.endsWith("A") ? -1 : 1);
+      row = Math.min(Math.max(row + by, 0), lines.length - 1);
+      at = Math.min(at, lines[row]!.length); // not past the line's end, or two characters could make a long line
+      continue;
+    }
+    if (!part) continue;
+    if (lines[row] === "" && !/[\r\0\b]/.test(part)) {
+      lines[row] = part;
+      at = part.length;
+      continue;
+    }
+    const line = lines[row]!;
+    const shown = typeof line === "string" ? (lines[row] = Array.from(line)) : line;
+    if (typeof line === "string") at = Math.min(at, shown.length);
+    for (const char of part) {
       if (char === "\r") at = 0;
       else if (char === "\b") at = Math.max(0, at - 1);
       else if (char === "\0") shown.length = at;
       else shown[at++] = char;
     }
-    return shown.join("");
-  }).join("\n");
+  }
+  return lines.map(line => typeof line === "string" ? line : line.join("")).join("\n");
 }
 
 /** Raster content check on the decoded base64 prefix, so a wrong MIME or text payload is not embedded. */
@@ -688,8 +714,25 @@ function scanBracketPairs(segment: string, base: number, pairs: BracketPair[], t
   }
 }
 
-/** The `src` of an `<img>` that names an attachment, in each way HTML quotes it. */
-const ATTACHED_IMG = /(<img\b[^<>]*?\ssrc\s*=\s*)(?:"attachment:([^"<>]*)"|'attachment:([^'<>]*)'|attachment:([^\s"'<>]+))/gi;
+/** Where the value of an `<img>` tag's `src` stands, and what it says: the first one counts, as in a browser. */
+function imageSource(tag: string): { start: number; end: number; value: string } | undefined {
+  const attribute = /[\s/]*([^\s/>=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gy;
+  attribute.lastIndex = "<img".length;
+  for (let match = attribute.exec(tag); match; match = attribute.exec(tag)) {
+    if (match[1]!.toLowerCase() !== "src") continue;
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    const end = attribute.lastIndex;
+    // Entities are read as in HTML, where a backslash is only a backslash.
+    return { start: end - value.length - (match[4] === undefined ? 2 : 0), end, value: BOUNDARY_PARSER.utils.unescapeAll(value.replaceAll("\\", "\\\\")) };
+  }
+  return undefined;
+}
+
+/** The sentence in place of an attachment, as HTML with nothing else in it, so it reads the same in a paragraph and in raw HTML. */
+function attachmentNote(name: string, omitted: string): string {
+  const shown = name.slice(0, 60).replace(/[^\p{L}\p{N} ]/gu, char => `&#${char.codePointAt(0)};`);
+  return `<em>[Image attachment (${shown}) not shown: ${omitted}.]</em>`;
+}
 const NO_ATTACHMENTS: (name: string) => Attachment = () => ({ omitted: "not in the file" });
 
 /**
@@ -799,11 +842,16 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
   }
 
   for (const tag of attached ? tags : []) {
-    for (const match of source.slice(tag.start, tag.end).matchAll(ATTACHED_IMG)) {
-      const image = attachment(match[2] ?? match[3] ?? match[4]!);
-      const at = tag.start + match.index;
-      if ("url" in image) edits.push({ start: at + match[1]!.length, end: at + match[0].length, text: `"${image.url}"` });
-    }
+    const html = source.slice(tag.start, tag.end);
+    scanHtmlTags(html, { stack: [], rawTag: null }, (name, start, end) => {
+      const src = name === "img" ? imageSource(html.slice(start, end)) : undefined;
+      const file = /^attachment:([^]*)$/i.exec(src?.value.trim() ?? "")?.[1];
+      if (!src || file === undefined) return;
+      const image = attachment(file);
+      const at = tag.start + start;
+      edits.push("url" in image ? { start: at + src.start, end: at + src.end, text: `"${image.url}"` }
+        : { start: at, end: tag.start + end, text: attachmentNote(file, image.omitted) });
+    });
   }
 
   pairs.sort((a, b) => a.open - b.open || a.close - b.close);
@@ -831,7 +879,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
       if (!target.ok || name === undefined) continue;
       const image = attachment(name);
       if ("url" in image) edits.push({ start, end: target.pos, text: image.url });
-      else edits.push({ start: pair.open - 1, end: pair.inlineEnd, text: `*[Image attachment (${cellText(name.slice(0, 60))}) not shown: ${image.omitted}.]*` });
+      else edits.push({ start: pair.open - 1, end: pair.inlineEnd, text: attachmentNote(name, image.omitted) });
       continue;
     }
     const text = source.slice(pair.open + 1, pair.close);
@@ -874,7 +922,8 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
 interface CellCloser { tag?: string; text: string; container?: boolean }
 interface HtmlScanState { stack: CellCloser[]; rawTag: string | null }
 
-function scanHtmlTags(fragment: string, state: HtmlScanState): void {
+/** Follow the tags of raw HTML, telling `opened` each opening one; returns where a tag without an end starts, or -1. */
+function scanHtmlTags(fragment: string, state: HtmlScanState, opened?: (name: string, start: number, end: number) => void): number {
   let at = 0;
   while (at < fragment.length) {
     if (state.rawTag) {
@@ -890,34 +939,34 @@ function scanHtmlTags(fragment: string, state: HtmlScanState): void {
         if (after === undefined || /[\s/>]/.test(after)) { found = index; break; }
         from = index + 1;
       }
-      if (found < 0) return;
+      if (found < 0) return -1;
       at = found;
       state.rawTag = null;
     }
     const lt = fragment.indexOf("<", at);
-    if (lt < 0) return;
+    if (lt < 0) return -1;
     at = lt;
     if (fragment.startsWith("<!--", at)) {
       const end = fragment.indexOf("-->", at + 4);
-      if (end < 0) return;
+      if (end < 0) return -1;
       at = end + 3;
       continue;
     }
     if (fragment.startsWith("<![CDATA[", at)) {
       const end = fragment.indexOf("]]>", at + 9);
-      if (end < 0) return;
+      if (end < 0) return -1;
       at = end + 3;
       continue;
     }
     if (fragment.startsWith("<?", at)) {
       const end = fragment.indexOf("?>", at + 2);
-      if (end < 0) return;
+      if (end < 0) return -1;
       at = end + 2;
       continue;
     }
     if (fragment.startsWith("<!", at)) {
       const end = fragment.indexOf(">", at + 2);
-      if (end < 0) return;
+      if (end < 0) return -1;
       at = end + 1;
       continue;
     }
@@ -929,39 +978,52 @@ function scanHtmlTags(fragment: string, state: HtmlScanState): void {
     tagAt += 1;
     while (tagAt < fragment.length && /[A-Za-z0-9:-]/.test(fragment[tagAt]!)) tagAt += 1;
     const name = fragment.slice(nameStart, tagAt).toLowerCase();
-    let quote = "";
-    let gt = -1;
-    let selfClosing = false;
-    while (tagAt < fragment.length) {
-      const ch = fragment[tagAt]!;
-      if (quote) {
-        if (ch === quote) quote = "";
-        tagAt += 1;
-        continue;
-      }
-      if (ch === '"' || ch === "'") { quote = ch; tagAt += 1; continue; }
-      if (ch === ">") {
-        gt = tagAt;
-        let before = gt - 1;
-        while (before > at && /\s/.test(fragment[before]!)) before -= 1;
-        selfClosing = fragment[before] === "/";
-        break;
-      }
-      if (ch === "<") break;
-      tagAt += 1;
-    }
-    if (gt < 0) { at += 1; continue; }
+    const end = tagEnd(fragment, at);
+    if (end === Infinity) return at;
+    const selfClosing = fragment.slice(tagAt, end - 1).trimEnd().endsWith("/");
     if (closing) {
       if (state.rawTag === name) state.rawTag = null;
       for (let index = state.stack.length - 1; index >= 0; index--) {
         if (state.stack[index]!.tag === name) { state.stack.length = index; break; }
       }
-    } else if (!HTML_VOID.has(name) && !selfClosing) {
-      state.stack.push({ tag: name, text: `</${name}>` });
-      if (HTML_RAW_TEXT.has(name)) state.rawTag = name;
+    } else {
+      opened?.(name, at, end);
+      // One of LIVE that a cell leaves open is a word (`Fix the <video> tag.`), and shown as one if nothing closes it.
+      if (!HTML_VOID.has(name) && !LIVE.includes(name) && !selfClosing) {
+        state.stack.push({ tag: name, text: `</${name}>` });
+        if (HTML_RAW_TEXT.has(name)) state.rawTag = name;
+      }
     }
-    at = gt + 1;
+    at = end;
   }
+  return -1;
+}
+
+/**
+ * Raw HTML cut off inside a tag (`<div class='card`) would take what follows, all later cells too, for the
+ * rest of that tag. So it is shown as text, with the opening tags after it in its block, which it had taken in.
+ */
+function showCutTags(lines: readonly string[]): readonly string[] {
+  const source = lines.join("\n");
+  if (!/<\/?[a-z]/i.test(source)) return lines;
+  const tokens: Token[] = [];
+  BOUNDARY_PARSER.block.parse(source, BOUNDARY_PARSER, {}, tokens);
+  const shown = lines.slice();
+  for (const token of tokens) {
+    if (token.type !== "html_block" || !token.map) continue;
+    const cut = scanHtmlTags(token.content, { stack: [], rawTag: null });
+    if (cut < 0) continue;
+    const before = token.content.slice(0, cut).split("\n");
+    // The block's lines are the ends of the source's: without the marks of a quote or list around it.
+    token.content.slice(cut).split("\n").forEach((text, index) => {
+      const at = token.map![0] + before.length - 1 + index;
+      const line = shown[at];
+      if (line === undefined) return;
+      const start = Math.max(0, line.length - text.length);
+      shown[at] = line.slice(0, start) + line.slice(start).replace(/<(?!\/[a-z][^<>"']*>)/gi, "&lt;");
+    });
+  }
+  return shown;
 }
 
 /**
@@ -1223,7 +1285,7 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
     return image;
   };
   const markdownBlock = (shown: readonly string[], path: string, images?: Map<string, Attachment>): void => {
-    const namespaced = namespaceCellReferences(shown, `${markdownBlocks}-`, images && attachmentIn(images));
+    const namespaced = namespaceCellReferences(showCutTags(shown), `${markdownBlocks}-`, images && attachmentIn(images));
     const closers = cellClosers(namespaced);
     // A cell's unclosed block (or one cut by maxLines) must end here so it cannot swallow
     // later cells, labels or the truncation notice.

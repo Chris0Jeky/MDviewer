@@ -32,8 +32,10 @@ const UNTITLED = /^(?:flowchart|class|state|er$|mindmap|git|block|architecture|k
 function diagramName(code: string, type = "", accTitle?: string | null): string {
   if (accTitle?.trim()) return accTitle.trim();
   const front = /^\s*---[ \t]*\n([^]*?)\n[ \t]*---/.exec(code);
-  const title = /^title:[ \t]*(["']?)(\S.*?)\1[ \t]*$/m.exec(front?.[1] ?? "")?.[2]
-    ?? (UNTITLED.test(type) ? undefined
+  // YAML may also put the title on the lines below: `title: |`.
+  const below = /^title:[ \t]*[|>][-+\d]*[ \t]*((?:\n[ \t]+\S.*)*)/m.exec(front?.[1] ?? "");
+  const title = (below ? below[1]!.trim().replace(/\s+/g, " ") : /^title:[ \t]*(["']?)(\S.*?)\1[ \t]*$/m.exec(front?.[1] ?? "")?.[2])
+    || (UNTITLED.test(type) ? undefined
       : /^[ \t]*(?:pie[ \t]+(?:showData[ \t]+)?)?title(?:[ \t]*:|[ \t])[ \t]*(\S.*)$/m.exec(code.slice(front?.[0].length ?? 0))?.[1]);
   if (title) return title.trim();
   const kind = type.replace(/-\w+$/, "").replace(/Diagram$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();

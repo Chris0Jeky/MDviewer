@@ -1,5 +1,16 @@
 import { CLASSES } from "../app/dom";
 
+const MAX_NAME = 100;
+/** Images whose alt text is the sentence given here, not the document's. */
+const named = new WeakSet<HTMLImageElement>();
+
+/** The path as the document gives it, or of a long one the file name, which can be cut too. */
+function shownName(path: string): string {
+  if (path.length <= MAX_NAME) return path;
+  const file = path.replace(/[?#][^]*$/, "").split(/[\\/]/).pop() || path;
+  return file.length > MAX_NAME ? `${file.slice(0, MAX_NAME)}…` : file;
+}
+
 /**
  * Say in the document's own text which local image is missing and why. The alt text alone cannot: it is
  * often empty, and a browser that laid an image out with none does not draw one it gets later. In a
@@ -8,9 +19,12 @@ import { CLASSES } from "../app/dom";
 export function markMissing(image: HTMLImageElement, reason = "could not be loaded"): void {
   let name = image.dataset.localSrc!;
   try { name = decodeURIComponent(name); } catch { /* a bare `%`: the name as written */ }
-  const why = `${name} ${reason}`;
+  const why = `${shownName(name)} ${reason}`;
   const words = image.alt && image.alt !== why ? `${image.alt} (${why})` : why;
-  image.alt ||= why;
+  if (!image.alt) {
+    image.alt = why;
+    named.add(image);
+  }
   if (marker(image) || image.closest("h1,h2,h3,h4,h5,h6")) return;
   const mark = document.createElement("span");
   mark.className = CLASSES.missingImage;
@@ -26,6 +40,7 @@ export function markUnloaded(root: ParentNode): void {
 
 /** The image loaded after all. */
 export function unmarkMissing(image: HTMLImageElement): void {
+  if (named.delete(image)) image.alt = "";
   const mark = marker(image);
   if (!mark) return;
   mark.remove();

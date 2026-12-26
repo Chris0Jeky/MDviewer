@@ -460,6 +460,11 @@
   height: auto;
 }
 
+/* Its name stands in for it, whatever display the document gave the image itself. */
+.doc img[hidden] {
+  display: none !important;
+}
+
 .doc .missing-image {
   padding: 0.1em 0.4em;
   border: 1px dashed currentcolor;
