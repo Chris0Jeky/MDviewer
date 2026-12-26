@@ -250,3 +250,35 @@ test("Back returns to where a PDF link was followed, then to the document before
   await expect(number).toHaveValue("2");
   expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(place, 0);
 });
+
+test("on a phone a bookmark closes the panel over the page, and a button goes back", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await openPdfFile(page, "linked.pdf", linkedDocument());
+  const reader = view(page), number = reader.getByRole("spinbutton", { name: "Page number" });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  const back = reader.getByRole("button", { name: /^Back to page/ });
+  await expect(back).toHaveCount(0);
+  await page.locator("#shell-panel-toggle").click();
+  const panel = page.locator("#shell-panel");
+  if (onBrowserHost()) await panel.getByRole("tab", { name: "Outline", exact: true }).click();
+  await panel.getByRole("button", { name: "Second page" }).click();
+  await expect(panel).toBeHidden();
+  await expect(number).toHaveValue("2");
+  await expect(back).toHaveAccessibleName("Back to page 1 (Alt+Left)");
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await back.click();
+  await expect(number).toHaveValue("1");
+  await expect(back).toHaveCount(0);
+});
+
+test("Enter held down on Delete takes one page of a PDF", async ({ page }) => {
+  await openPdfFile(page, "long.pdf", await longDocument(6, 1));
+  const pages = view(page).locator(".pdf-page");
+  await expect(pages).toHaveCount(6);
+  await view(page).getByRole("button", { name: /^Delete/ }).focus();
+  await page.keyboard.down("Enter");
+  await expect(pages).toHaveCount(5);
+  for (let n = 0; n < 3; n++) await page.keyboard.down("Enter"); // the key repeats
+  await page.keyboard.up("Enter");
+  await expect(pages).toHaveCount(5);
+});

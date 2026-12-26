@@ -102,6 +102,7 @@ const ICONS: Record<string, string> = {
   plus: '<path d="M3.5 8h9M8 3.5v9"/>',
   up: '<path d="M4 10l4-4 4 4"/>',
   down: '<path d="M4 6l4 4 4-4"/>',
+  back: '<path d="M9.5 3.5L5 8l4.5 4.5"/>',
   fit: '<path d="M2.5 8h11M5 5.5L2.5 8 5 10.5M11 5.5l2.5 2.5-2.5 2.5"/>',
   rotl: '<path d="M3 6.5A5 5 0 1 1 4.5 11.5"/><path d="M3 3v3.5h3.5"/>',
   rotr: '<path d="M13 6.5A5 5 0 1 0 11.5 11.5"/><path d="M13 3v3.5H9.5"/>',
@@ -227,7 +228,7 @@ function keepFocus(root: HTMLElement, before: readonly number[]): (after: readon
   return after => {
     const page = after.indexOf([...before.slice(at), ...before.slice(0, at).reverse()].find(id => after.includes(id)) ?? -1);
     const next = thumb ? root.querySelector<HTMLElement>(`.pdf-thumb[data-page="${page}"]`) : controls()[at];
-    (next && !next.matches(":disabled") ? next : root.querySelector<HTMLElement>(".pdf-scroll"))?.focus();
+    (next && !next.matches(":disabled, [hidden]") ? next : root.querySelector<HTMLElement>(".pdf-scroll"))?.focus();
   };
 }
 
@@ -283,6 +284,10 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   pageInput.value = String(current + 1);
   pageInput.setAttribute("aria-label", "Page number");
   const pageOf = el("span", "pdf-page-of", `of ${doc.pageCount}`);
+  /** Shown while there is a place to go back to: a phone has no Alt+Left. */
+  const backTo = button(icon("back"), "Back", "pdf-button pdf-back");
+  const backPage = el("span");
+  backTo.append(backPage);
   const zoomOut = button(icon("minus"), "Zoom out (Ctrl+-)");
   const zoomLabel = el("output", "pdf-zoom-label", "100%");
   const zoomIn = button(icon("plus"), "Zoom in (Ctrl+=)");
@@ -299,7 +304,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const group = (...children: HTMLElement[]): HTMLElement => { const g = el("div", "pdf-group"); g.append(...children); return g; };
   toolbar.append(
     group(thumbsToggle),
-    group(pageInput, pageOf),
+    group(pageInput, pageOf, backTo),
     group(zoomOut, zoomLabel, zoomIn, fitWidth),
     group(find, findPrev, findNext, findCount),
   );
@@ -591,8 +596,21 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     session.jumps.back.push(from);
     if (session.jumps.back.length > MAX_JUMPS) session.jumps.back.shift();
     session.jumps.forward.length = 0;
+    showBack();
     options.onJump?.();
   };
+  /** Name the page Back goes to; a page deleted since is passed over, as `go` does. */
+  function showBack(): void {
+    const place = session.jumps.back.findLast(({ id }) => ids.includes(id));
+    if (!place && document.activeElement === backTo) scroller.focus();
+    backTo.hidden = !place;
+    if (!place) return;
+    const page = `page ${ids.indexOf(place.id) + 1}`;
+    backPage.textContent = `P${page.slice(1)}`;
+    backTo.title = `Back to ${page} (Alt+Left)`;
+    backTo.setAttribute("aria-label", backTo.title);
+  }
+  backTo.addEventListener("click", () => go("back"));
   const settle = (i: number, { x, y }: Offset): void => {
     // A page turned or replaced since can be shorter than the place kept on it: past its end is the next page.
     // The end itself is a place, give or take the pixel a browser rounds the scroll by.
@@ -609,6 +627,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
       onto.push(here());
       settle(i, { x, y });
       pageInput.value = String(i + 1); // the field keeps what is typed in it only while the reader scrolls
+      showBack();
       return true;
     }
     return false;
@@ -840,6 +859,8 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
     const pages = targets();
     void edit({ op: "delete", pages }, Math.max(0, pages[0]! - 1));
   });
+  // It keeps the focus after an edit: held down, Enter would take page after page.
+  remove.addEventListener("keydown", event => { if (event.repeat && event.key === "Enter") event.preventDefault(); });
   moveEarlier.addEventListener("click", () => {
     const pages = targets();
     if (pages[0]! > 0) void edit({ op: "move", pages, to: pages[0]! - 1 }, pages[0]! - 1);
@@ -1006,6 +1027,7 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   if (session.thumbs) setThumbs(true);
   thumbs.scrollTop = session.strip;
   showSelection();
+  showBack();
 
   return {
     pageCount: doc.pageCount,

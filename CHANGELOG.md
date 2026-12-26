@@ -89,6 +89,9 @@ On the website now; in the Windows app with the next release.
 - In a PDF, links and bookmarks go to the place they name, and Back (`Alt+Left`) returns to where you were. Deleting a
   page keeps your place in the thumbnails, so `Ctrl+Z` works at once. `Alt+Shift+N/P/D` count PDF tabs, zoom steps go
   below 50%, and `Ctrl+P` says how to print a PDF [#543].
+- After a link, bookmark or page number in a PDF, a button beside the page number goes back and names the page, so a
+  phone has a way back too. In a narrow window a bookmark closes the panel that covered its page, and holding Enter on
+  Delete takes one page, not one after another [#PRNUM].
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
   section's title has its triangle again instead of a stray "1." [#548].

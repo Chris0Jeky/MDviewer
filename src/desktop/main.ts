@@ -1659,7 +1659,7 @@ panel.addEventListener("focusout", event => {
   if (narrow() && next && !panel.contains(next) && next !== panelToggle) closePanel();
 });
 panel.addEventListener("click", event => {
-  if (narrow() && (event.target as Element | null)?.closest("#reader-outline a, .shell-library-open")) closePanel();
+  if (narrow() && (event.target as Element | null)?.closest("#reader-outline :is(a, .pdf-outline-entry), .shell-library-open")) closePanel();
 });
 window.addEventListener("keydown", event => {
   if (event.key === "Escape" && !event.defaultPrevented && narrow() && !panel.hidden && !modalOpen()) { event.preventDefault(); closePanel(); }
