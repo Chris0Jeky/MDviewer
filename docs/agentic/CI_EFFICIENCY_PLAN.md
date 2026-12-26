@@ -29,7 +29,8 @@ reader downloaded Chromium/FFmpeg/headless shell from 23:52:13.54 to 23:52:21.79
 the web-host job downloaded those engines plus Firefox from 23:52:33.04 to 23:52:43.40.
 Windows authoring downloaded Firefox and support tools from 23:52:30.58 to 23:52:37.31.
 These are much smaller opportunities than removing the duplicated qualification. The Linux Chromium
-cache restored ~308 MiB in about one second on the sampled CI job; package installation and
+cache (~308 MiB) took 3.6 s to look up, download and unpack on the sampled CI job
+(23:52:03.46 to 23:52:07.09), against 8.25 s of downloads without it; package installation and
 fonts/OS dependencies still ran. Broader cache keys are not a reason to skip that installation.
 
 ## P0: one exact tested web artifact per main push (owner-controlled migration)
@@ -48,8 +49,9 @@ Proposed shape for an implementation, not an approved deployment topology:
    cross-run artifact discovery, cached `dist/`, head-SHA guessing, or polling another
    job on a billed runner.
 3. Preserve all deployment static checks: current CI verification already performs
-   typecheck, lint, unit tests, Observatory guard and build; add the currently
-   deploy-only `test:serve` step to the Node 24 qualification before sharing evidence.
+   typecheck, lint, unit tests, Observatory guard and build. At the baseline commit only
+   Deploy ran `test:serve`; confirm that the Node 24 CI job runs it too (#514 adds it)
+   before sharing evidence.
    If the future publication job depends on matrix success, verify the consequence:
    a Node 22 failure can now hold back deployment, which is stricter than today's
    independent Node 24 deploy gate. Decide required dependencies explicitly rather
@@ -70,8 +72,10 @@ Proposed shape for an implementation, not an approved deployment topology:
 
 ### Required-check inventory and decision
 
-Observed job names below are **not verified branch-protection settings**. The linked repository
-rules and protection must be read by an authorized maintainer before any change. Preserve
+GitHub's public branch data for `main`, read on 2026-12-26, lists three required checks, all from
+GitHub Actions (app 15368): `Typecheck · Lint · Unit · Build (22)`, `Typecheck · Lint · Unit · Build (24)`
+and `E2E (Playwright · Chromium · production build)`. The other names below are observed jobs, not
+required checks. An authorized maintainer must read the settings again before any change. Preserve
 the existing required-check names/app IDs and actual jobs, not merely successful skipped jobs:
 
 - CI: `Typecheck · Lint · Unit · Build (22)`, `Typecheck · Lint · Unit · Build (24)`;
@@ -123,6 +127,9 @@ environment, deployment or external credentials. Keep existing CI/Deploy active 
       check differs unexpectedly, revert the workflow change rather than bypass the gate.
 
 ## P1: local and small pipeline improvements (independent of P0)
+
+The first three have their own pull requests (#510, #512, #513); check whether each is on `main`
+before starting work on it.
 
 - Unit environment-only reduction: test-only Node opt-ins (#510) preserve isolation,
   every assertion and DOM coverage. Use measured CPU as well as elapsed wall time.
