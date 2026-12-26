@@ -116,7 +116,7 @@ describe("a code block's info string", () => {
     expect(lines((await renderReaderDocument(src, DEFAULT_SETTINGS)).document)).toEqual(["let a;", "let c;"]);
   });
 
-  it.each(["js{1, 3}", "js{ 1 }", "js{foo: true}", "r{echo=FALSE}"])("keeps the colours of %j", (info) => {
+  it.each(["js{1, 3}", "js{ 1 }", "js{foo: true}", "ts{echo=FALSE}"])("keeps the colours of %j", (info) => {
     const { root, warnings } = render("```" + info + "\nlet a = 1;\n```");
     expect(root.querySelectorAll("pre.shiki span[style]").length).toBeGreaterThan(1);
     expect(warnings).toEqual([]);
