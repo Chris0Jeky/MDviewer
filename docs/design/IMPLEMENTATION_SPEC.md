@@ -258,8 +258,10 @@ export function themeColorFor(theme: ScreenTheme): string;
 export function syncThemeColor(theme: ScreenTheme): void;
 
 // Replacement for the foundation's input rejection callback: one call per batch.
+// Files are decoded as the reader does it (`decodeText`, src/desktop/hosts/codec.ts): UTF-8 and UTF-16 with a
+// byte order mark. Anything else is refused as `undecodable`, never opened with letters lost.
 export function installInputHandlers(store: DocStore, opts: {
-  onReject(names: string[], tooLarge: string[], unreadable: string[]): void;
+  onReject(names: string[], tooLarge: string[], unreadable: string[], undecodable: string[]): void;
   onLargeFile(bytes: number): Promise<boolean>;
   onTooLarge?(name: string): void;
 }): () => void;
@@ -275,7 +277,7 @@ export interface BannerController {
 
 // src/app/App.ts: category-specific messages for one skipped-file batch.
 export function skippedFileWarnings(
-  rejected: string[], tooLarge: string[], unreadable?: string[],
+  rejected: string[], tooLarge: string[], unreadable?: string[], undecodable?: string[],
 ): RenderWarning[];
 
 // src/app/App.ts: additional public method; other public signatures unchanged
