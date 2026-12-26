@@ -7,10 +7,15 @@ import { init, type WrappedPdfiumModule } from "@embedpdf/pdfium";
 
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface TextRun extends Rect { text: string }
-export interface OutlineItem { title: string; page: number | null; children: OutlineItem[] }
+/**
+ * The place on its page that a destination names, in the page's own space (points, origin bottom left,
+ * not turned): finding where it shows needs the page loaded, so `viewPoint` does that when it is followed.
+ */
+export interface Spot { left?: number; top?: number }
+export interface OutlineItem { title: string; page: number | null; at?: Spot; children: OutlineItem[] }
 /** Only `page` and http(s) `uri` targets act (design, security rule 2); every other kind is shown, never followed. */
 export type LinkTarget =
-  | { kind: "page"; page: number }
+  | { kind: "page"; page: number; at?: Spot }
   | { kind: "uri"; uri: string }
   | { kind: "blocked"; reason: string };
 export interface PageLink { rect: Rect; target: LinkTarget }
@@ -37,6 +42,10 @@ export const MAX_BITMAP_SIDE = 16_384;
 export const MAX_BITMAP_PIXELS = 32_000_000;
 const URI_SCHEMES = /^https?:/i;
 const ACTION_NAMES: Record<number, string> = { 2: "a link to another file", 4: "a launch action", 5: "an embedded-file link" };
+/** `FPDFDest_GetView` kinds: XYZ carries a left and a top; FitH and FitBH a top; FitR a left, bottom, right and top. */
+const XYZ = 1;
+const FIT_WIDTH = new Set([3, 7]);
+const FIT_RECT = 5;
 const FPDF_ANNOT = 0x01;
 const FPDF_REVERSE_BYTE_ORDER = 0x10;
 
@@ -251,8 +260,7 @@ export class PdfDocument {
           const action = P.FPDFBookmark_GetAction(mark);
           if (action && P.FPDFAction_GetType(action) === 1) dest = P.FPDFAction_GetDest(this.doc, action);
         }
-        const page = dest ? P.FPDFDest_GetDestPageIndex(this.doc, dest) : -1;
-        items.push({ title, page: page >= 0 && page < this.pageCount ? page : null, children: depth < 16 ? walk(mark, depth + 1) : [] });
+        items.push({ title, page: null, ...this.destination(dest), children: depth < 16 ? walk(mark, depth + 1) : [] });
       }
       return items;
     };
@@ -464,21 +472,63 @@ export class PdfDocument {
     // Decide by the action's type first: remote and embedded GoTo actions also carry a /D that
     // FPDFLink_GetDest would resolve against this document.
     if (!action) {
-      const dest = P.FPDFLink_GetDest(this.doc, link);
-      const page = dest ? P.FPDFDest_GetDestPageIndex(this.doc, dest) : -1;
-      return page >= 0 && page < this.pageCount ? { kind: "page", page } : { kind: "blocked", reason: "a link with no action" };
+      const place = this.destination(P.FPDFLink_GetDest(this.doc, link));
+      return place ? { kind: "page", ...place } : { kind: "blocked", reason: "a link with no action" };
     }
     const type = P.FPDFAction_GetType(action);
     if (type === 1) {
-      const target = P.FPDFAction_GetDest(this.doc, action);
-      const page = target ? P.FPDFDest_GetDestPageIndex(this.doc, target) : -1;
-      return page >= 0 && page < this.pageCount ? { kind: "page", page } : { kind: "blocked", reason: "a link to a missing page" };
+      const place = this.destination(P.FPDFAction_GetDest(this.doc, action));
+      return place ? { kind: "page", ...place } : { kind: "blocked", reason: "a link to a missing page" };
     }
     if (type === 3) {
       const uri = this.ascii((buf, len) => P.FPDFAction_GetURIPath(this.doc, action, buf, len)).trim();
       return URI_SCHEMES.test(uri) ? { kind: "uri", uri } : { kind: "blocked", reason: "a link with an unsupported address" };
     }
     return { kind: "blocked", reason: ACTION_NAMES[type] ?? "an unsupported action" };
+  }
+
+  /** The page a destination names, and the place on it when it names one; null when there is no such page. */
+  private destination(dest: number): { page: number; at?: Spot } | null {
+    const P = this.P, M = P.pdfium;
+    const page = dest ? P.FPDFDest_GetDestPageIndex(this.doc, dest) : -1;
+    if (page < 0 || page >= this.pageCount) return null;
+    const out = this.scratch(24);
+    const float = (i: number): number => M.getValue(out + 4 * i, "float");
+    const at: Spot = {};
+    try {
+      if (P.FPDFDest_GetLocationInPage(dest, out, out + 4, out + 8, out + 12, out + 16, out + 20)) {
+        // The zoom it may carry is left out on purpose: the reader keeps theirs.
+        if (M.getValue(out, "i32")) at.left = float(3);
+        if (M.getValue(out + 4, "i32")) at.top = float(4);
+      } else {
+        // The kinds that fit a width or a rectangle name a place too, and so does /XYZ written without its
+        // zoom. PDFium reports an absent number as 0.
+        const kind = P.FPDFDest_GetView(dest, out, out + 4);
+        const [left, top] = kind === FIT_RECT ? [float(1), float(4)] : kind === XYZ ? [float(1), float(2)]
+          : [0, FIT_WIDTH.has(kind) ? float(1) : 0];
+        if (left) at.left = left;
+        if (top) at.top = top;
+      }
+    } finally { this.free(out); }
+    return at.left === undefined && at.top === undefined ? { page } : { page, at };
+  }
+
+  /** Where `at` shows on the displayed page (turned and cropped as drawn), kept on the page; null for a side it does not name. */
+  viewPoint(index: number, at: Spot): { x: number | null; y: number | null } {
+    const held = this.pages.has(index);
+    try {
+      const { width, height } = this.pageSize(index);
+      // The engine counts in whole device units: a senseless number must not wrap round to the other side.
+      const [left, top] = [at.left ?? 0, at.top ?? 0].map(n => Math.min(1e6, Math.max(-1e6, n))) as [number, number];
+      const point = this.toView(index, left, top, left, top);
+      // On a page turned on its side, how far down a place shows is how far from the left it was written.
+      const sideways = this.P.FPDFPage_GetRotation(this.page(index)) % 2 === 1;
+      const [across, down] = sideways ? [at.top, at.left] : [at.left, at.top];
+      return {
+        x: across === undefined ? null : Math.min(width, Math.max(0, point.x)),
+        y: down === undefined ? null : Math.min(height, Math.max(0, point.y)),
+      };
+    } finally { if (!held) this.releasePage(index); }
   }
 
   /** Page space (points, bottom-left origin) to view space (top-left origin, rotation applied). */

@@ -8,12 +8,12 @@ import { activeTab } from "./helpers/desktopTabs";
 // the layout-dependent workspace/render boundaries are stubbed.
 const boundary = vi.hoisted(() => ({
   open: vi.fn(), pending: vi.fn(), start: vi.fn(), render: vi.fn(), read: vi.fn(),
-  saveDocument: vi.fn(), saveDocumentAs: vi.fn(), release: vi.fn(),
+  saveDocument: vi.fn(), saveDocumentAs: vi.fn(), release: vi.fn(), readAsset: vi.fn(),
   changed: null as ((tokens: string[]) => void) | null,
 }));
 vi.mock("../src/desktop/native", () => ({ native: {
   available: true, open: boundary.open, takePending: boundary.pending, readDocument: boundary.read,
-  saveDocument: boundary.saveDocument, saveDocumentAs: boundary.saveDocumentAs, releaseDocument: boundary.release,
+  saveDocument: boundary.saveDocument, saveDocumentAs: boundary.saveDocumentAs, releaseDocument: boundary.release, readAsset: boundary.readAsset,
   onPending: vi.fn(async () => () => {}), onClose: vi.fn(async () => () => {}),
   onFilesChanged: vi.fn(async (callback: (tokens: string[]) => void) => { boundary.changed = callback; return () => {}; }),
 } }));
@@ -56,7 +56,7 @@ async function mountWorkspace(batch: OpenBatch, open: (batch: OpenBatch) => Prom
   await open(batch);
   const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
     flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-    focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+    focusEditor: vi.fn(), invalidateRender: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
     onSettingsChange: vi.fn(() => () => {}) };
   boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
   document.getElementById("reader-workspace")!.click();
@@ -73,7 +73,7 @@ async function workspaceDocument(batch: OpenBatch) {
 beforeEach(async () => {
   vi.resetModules();
   for (const mock of [boundary.open, boundary.pending, boundary.start, boundary.render, boundary.read,
-    boundary.saveDocument, boundary.saveDocumentAs, boundary.release]) mock.mockReset();
+    boundary.saveDocument, boundary.saveDocumentAs, boundary.release, boundary.readAsset]) mock.mockReset();
   boundary.changed = null;
   boundary.pending.mockResolvedValue({ documents: [], errors: [], canceled: false });
   boundary.render.mockImplementation(async (text: string) => {
@@ -110,6 +110,39 @@ describe("desktop live reload", () => {
     expect(option(), "a reload is a clean state, not an edit").toBe("notes.md");
     expect(scroll.scrollTop).toBe(140);
     expect(bars().every(bar => bar.hidden)).toBe(true);
+  });
+
+  it("keeps the details the reader opened open, also when a second change overtakes the first", async () => {
+    const actual = await vi.importActual<typeof import("../src/desktop/render")>("../src/desktop/render");
+    boundary.render.mockImplementation(actual.renderReaderDocument);
+    const text = (body: string, end: string): string => `# Quiz\n\n<details>\n<summary>Answer</summary>\n\n${body}\n\n</details>\n\n${end}\n\n<details>\n<summary>Other</summary>\n\nOther\n\n</details>\n`;
+    const open = () => [...document.querySelectorAll<HTMLDetailsElement>("#reader-document details")].map(item => item.open);
+    await openDocument(bound("notes.md", text("forty", "End")));
+    await vi.waitFor(() => expect(open()).toEqual([false, false]));
+    document.querySelector<HTMLDetailsElement>("#reader-document details")!.open = true;
+
+    boundary.read.mockResolvedValueOnce(changed(text("forty", "End, longer")));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(shown()).toContain("End, longer"));
+    expect(open()).toEqual([true, false]);
+
+    // The second change comes while the first has emptied the page and painted nothing yet.
+    let paint!: () => void;
+    const gate = new Promise<void>(resolve => { paint = resolve; });
+    const calls = boundary.render.mock.calls.length;
+    boundary.render.mockImplementationOnce(async (...args: Parameters<typeof actual.renderReaderDocument>) => { await gate; return actual.renderReaderDocument(...args); });
+    boundary.read.mockResolvedValueOnce(changed(text("forty-two", "End, longer"), 2));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(boundary.render.mock.calls.length).toBe(calls + 1));
+    expect(shown()).toBe("");
+    boundary.read.mockResolvedValueOnce(changed(text("forty-two", "The end"), 3));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 2, true));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    paint();
+    await vi.waitFor(() => expect(shown()).toContain("The end"));
+    expect(shown()).toContain("forty-two");
+    expect(open()).toEqual([true, false]);
   });
 
   it("#329: a clean busy log appends only the new tail and advances its generation", async () => {
@@ -270,6 +303,42 @@ describe("desktop live reload", () => {
     expect(boundary.saveDocument, "Keep mine still never overwrites in place").not.toHaveBeenCalled();
   });
 
+  it("Reload in the PDF workspace draws the pages again when a picture changed, with or without the text", async () => {
+    let urls = 0;
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:image-${++urls}`, revokeObjectURL: vi.fn() }));
+    let picture = 1;
+    boundary.readAsset.mockImplementation(async () => new Uint8Array([picture]).buffer);
+    const app = await workspace(bound("notes.md", "# One"));
+    const fill = boundary.start.mock.calls[0]!.at(-1) as (id: string, root: ParentNode, stale: () => boolean) => Promise<void>;
+    /** What the pipeline of the workspace does with the pages' images. */
+    const drawn = async (): Promise<string | null> => {
+      const pages = document.createElement("div");
+      pages.innerHTML = '<img data-local-src="chart.png">';
+      await fill(app.store.active!.id, pages, () => false);
+      return pages.firstElementChild!.getAttribute("src");
+    };
+    const { runCommand } = await import("../src/desktop/commands");
+    const said = () => document.getElementById("workspace-notice")!.textContent;
+    expect(await drawn()).toBe("blob:image-1");
+    boundary.read.mockResolvedValue({ outcome: "unchanged" });
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("notes.md already matches the file on disk."));
+    expect(app.invalidateRender).not.toHaveBeenCalled();
+    expect(await drawn()).toBe("blob:image-1");
+    picture = 2;
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("Reloaded the pictures in notes.md from disk."));
+    expect(app.invalidateRender).toHaveBeenCalledOnce();
+    expect(await drawn()).toBe("blob:image-2");
+    picture = 3;
+    boundary.read.mockResolvedValue(changed("# Two"));
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(app.invalidateRender).toHaveBeenCalledTimes(2));
+    expect(app.store.active!.text).toBe("# Two");
+    expect(await drawn()).toBe("blob:image-3");
+    vi.unstubAllGlobals();
+  });
+
   it("Save As from the bar keeps the edits in another file", async () => {
     const app = await workspace(bound("notes.md", "# One"));
     app.store.updateText(app.store.active!.id, "# Mine");
@@ -329,7 +398,7 @@ describe("desktop live reload", () => {
     await openReader(bound("notes.md", "# One"));
     const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
       flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-      focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+      focusEditor: vi.fn(), invalidateRender: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
     onSettingsChange: vi.fn(() => () => {}) };
     boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
     let finish!: (result: ReadResult) => void;
@@ -367,7 +436,7 @@ describe("desktop live reload", () => {
     await openReader(second);
     const app = { store: new DocStore(), settings: { viewMode: "split" }, exportState: { busy: false },
       flushRender: vi.fn(async () => {}), captureDocumentPosition: vi.fn(), restoreDocumentPosition: vi.fn(),
-      focusEditor: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
+      focusEditor: vi.fn(), invalidateRender: vi.fn(), destroy: vi.fn(), updateSettings: vi.fn(), onExportStateChange: vi.fn(() => () => {}),
     onSettingsChange: vi.fn(() => () => {}) };
     boundary.start.mockReturnValueOnce({ app, detachShortcuts: vi.fn() });
     document.getElementById("reader-workspace")!.click();

@@ -57,6 +57,62 @@ describe("readFrontMatter: recognition and blanking", () => {
   });
 });
 
+describe("readFrontMatter: keys with a space or a sign, empty lines first, TOML", () => {
+  const keys = (text: string): string[] | undefined => read(text).frontMatter.entries?.map(entry => entry.key);
+
+  it("reads keys as Obsidian, Notion and JSON schemas write them", () => {
+    expect(read("---\ndate created: Monday\ntags: [a, b]\n---\n\n# T\n")).toMatchObject({
+      body: "\n\n\n\n\n# T\n", frontMatter: { entries: [{ key: "date created", value: "Monday" }, { key: "tags", value: ["a", "b"] }], lineCount: 4 },
+    });
+    expect(keys("---\nCreated time: 1 May 2026 10:00\nRelated notes:\n  - a\n  - b\n---\n")).toEqual(["Created time", "Related notes"]);
+    expect(keys("---\ntitle: x\nLast edited by: me\n---\n")).toEqual(["title", "Last edited by"]);
+    for (const key of ["$schema", "a/b", "📅", "✅"]) expect(keys(`---\n${key}: x\n---\n`)).toEqual([key]);
+    expect(keys("---\n📅 due: x\n🏷️ kind: y\n---\n")).toEqual(["📅 due", "🏷️ kind"]);
+  });
+
+  it("finds the block below empty lines, and numbers its lines from the top of the file", () => {
+    const { body, frontMatter } = read("\n \r\n---\ntitle: a: b\ntags: y\n---\nHi");
+    expect(body).toBe("\n\n\n\n\n\nHi");
+    expect(frontMatter.lineCount).toBe(6);
+    expect(frontMatter.problems.map(problem => problem.line)).toEqual([4]);
+  });
+
+  it("takes a TOML block away and shows it as written", () => {
+    const { body, frontMatter } = read('+++\r\ntitle = "Hi"\r\n\r\n[params]\r\nx = 1\r\n+++\r\n# T\r\n');
+    expect(body).toBe("\n\n\n\n\n\n# T\r\n");
+    expect(frontMatter).toMatchObject({ entries: null, raw: 'title = "Hi"\n\n[params]\nx = 1', problems: [] });
+    expect(frontMatterCard(frontMatter, "x.md").querySelector("pre")?.textContent).toContain('title = "Hi"');
+    expect(read("\n+++\n# by hand\n[a.b] # c\n+++\n").frontMatter.lineCount).toBe(5);
+  });
+
+  it("leaves text between two rules alone where it could be the author's", () => {
+    for (const text of [
+      // One such line is as likely a heading underlined with ---.
+      "---\nPart one: the start\n---\nText", "\n---\nNote: see below\n---\nText", "\n---\ntitle: x\n---\nText",
+      "---\nThings to do:\n- a\n- b\n---\n",
+      // Prose, Markdown and empty lines are no fields.
+      "---\nDear reader: hello\nThis is a letter.\n---\n", "---\nFirst point: a\n\nSecond point: b\n---\n",
+      "---\nIn the end, we saw: a\nMuch later: b\n---\n", "---\nThe one thing we all saw: a\nMuch later: b\n---\n",
+      "---\n1. Step: a\n2. Step: b\n---\n", "---\n**Who**: me\n**When**: now\n---\n", "---\n• One: a\n• Two: b\n---\n",
+      "---\nSee `x`: a\nSee [y](z): b\n---\n", "\n---\nname: x\n# Heading\nrole: y\n---\n",
+      "+++\nJust words\n+++\n", "+++\n[a link](b.md)\n+++\n", "+++\ntitle = 1\n\nText", "a\n+++\nb = 1\n+++\n",
+      "---\nPart one: the start\n\nNo second rule",
+    ]) {
+      expect(readFrontMatter(text), text).toEqual({ body: text, frontMatter: null });
+    }
+  });
+
+  it("still takes a first plain key at its word (`Note:` on line 1 is a field to every tool)", () => {
+    expect(keys("---\nNote: see below\n---\nText")).toEqual(["Note"]);
+  });
+
+  it("stays fast on a line of many words", () => {
+    const started = performance.now();
+    for (const line of ["a ".repeat(100_000), `a${" ".repeat(200_000)}b`, `a ${"b".repeat(200_000)}`, " ".repeat(200_000)]) readFrontMatter(`---\n${line}\n---\n`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
 describe("readFrontMatter: tolerant YAML reader", () => {
   it("reads a real skill", () => {
     const { frontMatter } = read(fixture("skill.md"));

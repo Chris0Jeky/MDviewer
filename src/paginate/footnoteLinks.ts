@@ -5,7 +5,8 @@ export function repairFootnoteLinks(host: ParentNode): void {
     const original = note.dataset.id;
     if (original && !destinations.has(original)) destinations.set(original, note.id);
   }
-  for (const link of host.querySelectorAll<HTMLAnchorElement>("sup.footnote-ref a[href^='#'], a.footnote-ref[href^='#']")) {
+  // The last form is a citation the parser took out of its `<sup>`: one in a heading or inside another link.
+  for (const link of host.querySelectorAll<HTMLAnchorElement>("sup.footnote-ref a[href^='#'], a.footnote-ref[href^='#'], a[id^='fnref'][href^='#fn']")) {
     const original = link.getAttribute("href")!.slice(1);
     const destination = destinations.get(original);
     if (destination) link.setAttribute("href", `#${destination}`);

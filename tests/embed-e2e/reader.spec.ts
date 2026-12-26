@@ -116,11 +116,14 @@ test("data-app-theme on the element selects the dark and sepia palettes (Codex o
   const article = page.locator("#a article");
   await expect(article.locator("h1")).toHaveText("Plan");
   const paper = (): Promise<string> => article.evaluate(node => getComputedStyle(node).backgroundColor);
+  const ink = (): Promise<string> => article.locator("h1").evaluate(node => getComputedStyle(node).color);
   expect(await paper()).toBe("rgb(255, 255, 255)");
   await page.evaluate(() => document.getElementById("a")!.setAttribute("data-app-theme", "dark"));
   expect(await paper()).toBe("rgb(32, 38, 48)");
+  expect(await ink()).toBe("rgb(225, 230, 238)");
   await page.evaluate(() => document.getElementById("a")!.setAttribute("data-app-theme", "sepia"));
   expect(await paper()).toBe("rgb(250, 245, 233)");
+  expect(await ink()).toBe("rgb(67, 59, 45)");
 });
 
 test("a script cannot write: an untrusted click gives no event", async ({ page }) => {

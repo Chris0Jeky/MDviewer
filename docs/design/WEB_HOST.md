@@ -91,6 +91,12 @@ the editor in a small window (it now stays one line, with the session-status lin
 rather than hiding — it carries Save Markdown failures), and a dropped item with no file handle
 failed the drop (it now opens as a copy).
 
+A browser tab keeps Ctrl+W and Ctrl+N for itself, so there the menu, the palette, the tabs and the
+New button do not show them (`leaveToBrowserTab`, `src/app/shortcutKey.ts`). Close is the tab's ×,
+Delete on a focused tab, or the command; New is its button or the command. An installed app runs in
+its own window, where the page does get both keys: the hints show, as in the Windows app. The
+commands keep both keys in either case.
+
 PDF via Open is available on the browser host since `readPdf` landed (P1b, on main after this
 branch was cut): the picker offers PDFs and the shell reads them by handle, so the suite's PDF
 cases open through the picker on both hosts rather than by drop.
@@ -160,7 +166,8 @@ the File System Access API: [WEB_RECOVERY.md](WEB_RECOVERY.md). The store is sep
 - **Session restore and permission.** `session.record` writes this tab's open bound tokens first,
   then files carried from the last session that were not reopened, then entries another tab
   recorded (up to 32, deduplicated by handle), so two tabs' sessions merge instead of replacing
-  each other. Session entries carry the owner-tab ids of the tabs that have them open: each page
+  each other. The entry that was shown, when it is not this tab's first, is kept by id as
+  `sessionActive`; the tab that recorded last decides. Session entries carry the owner-tab ids of the tabs that have them open: each page
   holds a Web Lock `mdviewer-tab:<id>` for its lifetime, and recording prunes owner ids whose
   locks are gone (a browser without Web Locks treats stored owners as live). Closing a file
   releases only this tab's ownership, so a file another live tab still has open stays; closing
