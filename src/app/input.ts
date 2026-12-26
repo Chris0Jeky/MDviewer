@@ -5,7 +5,7 @@
  * size guarding, and producing `Doc`s in the `DocStore`. The actual render pipeline
  * is driven by `App` via the store's "change" event; we never paginate here.
  *
- * Everything is local-first: files are read with `FileReader`/`File.text()` in the
+ * Everything is local-first: files are read with `File.arrayBuffer()` in the
  * browser. Nothing is uploaded or stored here; copies of unsaved text are `recovery.ts`.
  */
 
@@ -13,6 +13,7 @@ import type { Doc, DocStore } from "./state";
 import { IDS } from "./dom";
 import { pulseDocOpened } from "./pulse";
 import { dataDocumentKind, prepareRenderText, renderTextOf } from "./renderText";
+import { decodeText } from "../desktop/hosts/codec";
 
 /** Extensions we accept. Lower-case, dot-prefixed. */
 export const MD_EXTENSIONS: readonly string[] = [".md", ".markdown"];
@@ -121,6 +122,8 @@ interface ReadBatch {
   tooLarge: string[];
   /** Accepted Markdown whose local file read failed. */
   unreadable: string[];
+  /** Neither UTF-8 nor UTF-16: opened anyway, its letters would be lost, and saving would keep the loss. */
+  undecodable: string[];
 }
 
 /**
@@ -139,6 +142,7 @@ async function readFiles(
   const rejected = [...reject];
   const tooLarge: string[] = [];
   const unreadable: string[] = [];
+  const undecodable: string[] = [];
 
   for (const file of accept) {
     if (signal.aborted) break;
@@ -150,11 +154,18 @@ async function readFiles(
       const proceed = await onLargeFile(file.size);
       if (!proceed || signal.aborted) continue;
     }
-    let text: string;
+    let bytes: Uint8Array;
     try {
-      text = await file.text();
+      bytes = new Uint8Array(await file.arrayBuffer());
     } catch {
       unreadable.push(file.name);
+      continue;
+    }
+    let text: string;
+    try {
+      ({ text } = decodeText(bytes));
+    } catch {
+      undecodable.push(file.name);
       continue;
     }
     // A data document's readable view can be larger than its file: the large-document
@@ -166,7 +177,7 @@ async function readFiles(
     }
     opened.push(await openMarkdown(text, file.name));
   }
-  return { opened, rejected, tooLarge, unreadable };
+  return { opened, rejected, tooLarge, unreadable, undecodable };
 }
 
 /**
@@ -185,9 +196,10 @@ export function installInputHandlers(
     /**
      * Files skipped from one pick or drop, reported together so the host can show
      * one notice: `names` were not Markdown, `tooLarge` were over the hard cap,
-     * and `unreadable` failed to read. Called once when any list is non-empty.
+     * `unreadable` failed to read and `undecodable` are not UTF-8 or UTF-16 text.
+     * Called once when any list is non-empty.
      */
-    onReject(names: string[], tooLarge: string[], unreadable: string[]): void;
+    onReject(names: string[], tooLarge: string[], unreadable: string[], undecodable: string[]): void;
     onLargeFile(bytes: number): Promise<boolean>;
     /** Size refusal feedback for pastes (a file-type rejection would mislabel it). */
     onTooLarge?(name: string): void;
@@ -226,9 +238,10 @@ export function installInputHandlers(
       pulseDocOpened("file", doc.text.length);
     }
     // One call per batch: the banner holds a single message, so separate calls
-    // for type, size and read refusals would overwrite each other.
-    if (batch.rejected.length > 0 || batch.tooLarge.length > 0 || batch.unreadable.length > 0) {
-      opts.onReject(batch.rejected, batch.tooLarge, batch.unreadable);
+    // for type, size, read and encoding refusals would overwrite each other.
+    const { rejected, tooLarge, unreadable, undecodable } = batch;
+    if (rejected.length + tooLarge.length + unreadable.length + undecodable.length > 0) {
+      opts.onReject(rejected, tooLarge, unreadable, undecodable);
     }
   };
 
