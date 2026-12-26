@@ -127,8 +127,8 @@ Cover: `tests/heading-ids.test.ts` (slug matrix, duplicates, TOC and permalink a
 - **What decides.** Code, math and drawings are skipped, so a sentence that starts with a command follows its words (`dir="auto"` would count the command). A callout goes by its text, not by its title, and the title the app adds ("Note") follows the callout. The contents run one way as a whole; an entry only orders its own words. A `dir` in the document wins for everything inside it.
 - **Containers stay left to right.** Paged.js finds overflow in columns that follow each other to the right (`left >= bounds.right + gap`), and compares words in reading order, so `dir` goes on blocks inside the page content, never on a page, `.doc` or the notes area. Paged.js moves a note to the page foot, where it inherits nothing, so a right-to-left note always carries its own `dir`.
 - **CSS.** `document.css` and `reader.css` use logical properties for what follows direction (list and quote indents, bars, task boxes), which paint exactly as before in left-to-right text. Do not use `:dir()`: the production build rewrites it to a list of `:lang()` guesses. Code, math and SVG are held left to right inside such blocks. A table cell that runs against its table keeps the table's side, so columns stay lined up.
-- **Download PDF.** html2canvas-pro draws list markers at the left of every item, so `paintRtlListMarkers` (`src/export/listMarkers.ts`) writes disc, circle, square and decimal markers into the clone where the browser has them; other kinds (`type="a"` in raw HTML) still come out at the left.
-- **Editor.** The textarea and its backdrop both take `unicode-bidi: plaintext`, so each source line runs by its first letter in both, and the search cue's mirror copies it.
+- **Download PDF.** html2canvas-pro draws list markers at the left of every item, so `paintRtlListMarkers` (`src/export/rightToLeft.ts`) writes disc, circle, square and decimal markers into the clone where the browser has them; other kinds (`type="a"` in raw HTML) still come out at the left. It also mirrors brackets drawn as words of their own, so `markLatinRuns` marks runs such as `Windows (x64)` as left to right there.
+- **Editor.** The textarea and its backdrop both take `unicode-bidi: plaintext`, so each source line runs by its first letter in both, and the search cue's mirror copies it. `Editor.ts` turns this on only while the source has a right-to-left letter and is short enough to be coloured (`HIGHLIGHT_MAX_CHARS`): on a 12 MB line it made the layout take over a minute.
 
 Cover: `tests/direction.test.ts`, `tests/e2e/right-to-left.spec.ts`, `tests/desktop-e2e/right-to-left.spec.ts`.
 
@@ -186,7 +186,7 @@ The foundation section 6 tree remains the map for unchanged modules. These curre
 | --- | --- |
 | `src/paginate/footnoteLinks.ts` | Generated destination repair, called only after preview resolves |
 | `src/export/footnoteMarkers.ts` | Clone-only default footnote numeral paint and baseline/layout preservation |
-| `src/export/listMarkers.ts` | Clone-only markers of right-to-left lists |
+| `src/export/rightToLeft.ts` | Clone-only list markers and Latin runs of right-to-left text |
 | `src/render/direction.ts` | `dir` on the blocks that need it, once per render |
 | `src/export/offlineCapture.ts` | Offline controller predicate, owned `srcdoc` destination, source CSS-order plan and clone adoption |
 | `src/export/markdown.ts` | Exact source download and portable filename |

@@ -363,7 +363,7 @@
 }
 
 /* Spacing between the letters pulls joined Arabic letters apart. */
-.doc :is(h5, h6)[dir="rtl"] {
+.doc :is(h5[dir="rtl"], h6[dir="rtl"], [dir="rtl"] :is(h5, h6):not([dir="ltr"])) {
   letter-spacing: normal;
 }
 

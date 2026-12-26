@@ -517,6 +517,20 @@ describe("Editor: large-insert gate", () => {
   });
 });
 
+describe("right-to-left source", () => {
+  it("lets lines run their own way only where such letters are, and never in a huge source", () => {
+    const on = (): boolean => pane().hasAttribute("data-right-to-left");
+    type("Plain text");
+    expect(on()).toBe(false);
+    type("Plain text\nنص");
+    expect(on()).toBe(true);
+    type(`نص${"a".repeat(HIGHLIGHT_MAX_CHARS)}`);
+    expect(on()).toBe(false);
+    editor.setDocument({ name: "a.md", text: "نص" });
+    expect(on()).toBe(true);
+  });
+});
+
 describe("Editor: header helpers", () => {
   it("countWords counts whitespace-separated runs", () => {
     expect(countWords("")).toBe(0);

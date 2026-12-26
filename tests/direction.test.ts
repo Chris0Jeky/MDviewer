@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, type Settings } from "../src/app/settings";
 import { renderReaderDocument } from "../src/desktop/render";
-import { paintRtlListMarkers } from "../src/export/listMarkers";
+import { markLatinRuns, paintRtlListMarkers } from "../src/export/rightToLeft";
 import { buildPaginationSource } from "../src/render/buildSource";
 import { applyDirection } from "../src/render/direction";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
@@ -29,6 +29,10 @@ describe("right-to-left text", () => {
     const expected = ["h1 rtl: دليل", "p rtl: الكتاب", "p rtl: (2024)"];
     expect(directions(pages(markdown))).toEqual(expected);
     expect(directions(await reader(markdown))).toEqual(expected);
+  });
+
+  it("writes the answer for an author's dir=auto, so the style rules can follow it", () => {
+    expect(directions(pages('<div dir="auto">\n\nالكتاب `code`\n\n</div>\n\n<div dir="auto">\n\nA book\n\n</div>\n'))).toEqual(["div rtl: الكتاب", "div ltr: A"]);
   });
 
   it("does not let code or math decide for the sentence it stands in", () => {
@@ -118,5 +122,29 @@ describe("list markers in Download PDF", () => {
     expect([...sheet.querySelectorAll("[data-raster-list-marker]")].map((marker) => marker.textContent)).toEqual(["4. ", "9. ", "• "]);
     expect([...sheet.querySelectorAll("li")].map((item) => item.style.listStyleType)).toEqual(["", "none", "none", "none", "none"]);
     document.body.replaceChildren();
+  });
+});
+
+describe("Latin words in a right-to-left sentence, for Download PDF", () => {
+  const runs = (text: string, direction = "rtl"): string[] => {
+    const sheet = document.createElement("div");
+    sheet.innerHTML = `<p style="direction:${direction}"></p>`;
+    sheet.firstElementChild!.textContent = text;
+    document.body.replaceChildren(sheet);
+    markLatinRuns(sheet);
+    expect(sheet.textContent).toBe(text);
+    return Array.from(sheet.querySelectorAll("span"), (span) => span.textContent!);
+  };
+
+  it("marks a run whose brackets the browser reads from left to right", () => {
+    expect(runs("يعمل على Windows (x64) فقط")).toEqual(["Windows (x64)"]);
+    expect(runs("انظر foo(bar[0]) ثم baz<T> هنا.")).toEqual(["foo(bar[0])", "baz<T>"]);
+  });
+
+  it("leaves the brackets of the sentence itself, and text without brackets", () => {
+    expect(runs("النظام (Windows) جديد")).toEqual([]);
+    expect(runs("النظام (على Windows) جديد")).toEqual([]);
+    expect(runs("على Windows و Linux")).toEqual([]);
+    expect(runs("On Windows (x64)", "ltr")).toEqual([]);
   });
 });

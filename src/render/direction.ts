@@ -8,7 +8,7 @@ import { CLASSES } from "../app/dom";
 
 type Direction = "ltr" | "rtl";
 
-const RTL = /[\u0590-\u08FF\u200F\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+export const RIGHT_TO_LEFT = /[\u0590-\u08FF\u200F\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 /** The first letter, or an invisible direction mark typed in front of it. */
 const STRONG = /[\p{L}\u200E\u200F\u061C]/u;
 const BLOCKS = "p,h1,h2,h3,h4,h5,h6,ul,ol,li,dl,dt,dd,blockquote,table,caption,th,td,figcaption,details,summary,div,nav,.footnote";
@@ -23,7 +23,7 @@ const DEFAULT_TITLE = /^\s*(?:note|tip|important|warning|caution|danger)\s*$/i;
 
 /** Set `dir` on the blocks in `root` that need it. A `dir` in the document always wins, for everything inside it. */
 export function applyDirection(root: Element): void {
-  if (!RTL.test(root.textContent ?? "")) return;
+  if (!RIGHT_TO_LEFT.test(root.textContent ?? "")) return;
 
   // The first letter's direction, for each element: a text's letter climbs until an ancestor has one.
   const first = new Map<Element, Direction>();
@@ -37,7 +37,7 @@ export function applyDirection(root: Element): void {
     }
     const letter = literal.has(parent) ? undefined : STRONG.exec(node.nodeValue ?? "")?.[0];
     if (!letter) continue;
-    const direction = RTL.test(letter) ? "rtl" : "ltr";
+    const direction = RIGHT_TO_LEFT.test(letter) ? "rtl" : "ltr";
     for (let at = parent; at !== root && !first.has(at); at = at.parentElement!) {
       first.set(at, direction);
       if (at.matches(ISOLATED)) break;
@@ -57,6 +57,7 @@ export function applyDirection(root: Element): void {
       authored = true;
     } else if (typed === "auto") {
       direction = own ?? "ltr";
+      element.setAttribute("dir", direction); // the style rules look for the answer
     } else if (own && (own !== direction || (note && own === "rtl")) && (note || !authored)
       && !literal.has(element) && element.matches(around.toc ? TOC_TITLES : BLOCKS)
       && !(element.matches(`.${CLASSES.calloutTitle}`) && DEFAULT_TITLE.test(element.textContent ?? ""))) {
