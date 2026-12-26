@@ -15,6 +15,7 @@
 import type { Settings } from "../app/settings";
 import { DOC_FONT_STACKS } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
+import { foldFragment, githubSlug, SLUGIFY } from "./markdown";
 
 /**
  * Outermost blocks whose identity must survive Paged.js cloning/splitting.
@@ -91,8 +92,9 @@ export function buildPaginationSource(html: string, settings: Settings): Documen
   doc.innerHTML = html;
   fragment.appendChild(doc);
 
-  // Order matters: synthesize/normalise the TOC against the freshly-parsed heading ids
+  // Order matters: point section links at their headings, synthesize/normalise the TOC against the freshly-parsed heading ids
   // first, then relocate footnotes (which removes the end-of-doc section).
+  retargetSectionLinks(doc);
   injectToc(doc, settings);
   transformFootnotesToInline(doc);
 
@@ -226,6 +228,63 @@ export function injectToc(root: ParentNode, settings: Settings): void {
 /** Locate the toc-done-right output: a `nav.toc`, or a bare list carrying the `.toc` class. */
 function findTocElement(root: ParentNode): Element | null {
   return root.querySelector(`nav.${CLASSES.toc}, .${CLASSES.toc}`);
+}
+
+/**
+ * Point a `#x` link that leads nowhere at the heading GitHub gives the id `x`: `#1-set-up` for `## 1. Set up`,
+ * `#-features` for `## 🚀 Features`. GitHub numbers all six levels and raw HTML headings in one count. A
+ * link whose target exists is never changed. A heading without an id of its own gets an empty `<span id>`
+ * instead of one, so the contents list and the outline stay as they were.
+ *
+ * Linear in links and headings; `suffix` only ever grows, so finding free ids is too.
+ */
+export function retargetSectionLinks(root: ParentNode): void {
+  const links = root.querySelectorAll<HTMLAnchorElement>("a[href^='#']:not(.header-anchor)");
+  if (links.length === 0) return;
+  const taken = new Set(Array.from(root.querySelectorAll("[id]"), (el) => el.id));
+  for (const el of root.querySelectorAll("a[name]")) taken.add(el.getAttribute("name")!);
+
+  let headings: Map<string, Element> | undefined;
+  let suffix = 0;
+  for (const link of links) {
+    const raw = link.getAttribute("href")!.slice(1);
+    let fragment: string;
+    try {
+      fragment = decodeURIComponent(raw);
+    } catch {
+      continue; // undecodable: leave it as authored
+    }
+    // `#top` is the start of the page to a browser when nothing has that id.
+    if (!fragment || taken.has(fragment) || taken.has(raw) || fragment.toLowerCase() === "top") continue;
+    headings ??= githubHeadings(root);
+    const heading = headings.get(foldFragment(fragment));
+    if (!heading) continue;
+    let id = heading.id || heading.querySelector(`:scope > span[${ATTRS.githubSlug}]`)?.id;
+    if (!id) {
+      const base = SLUGIFY(fragment);
+      for (id = base; taken.has(id); ) id = `${base}-${++suffix}`;
+      taken.add(id);
+      const target = document.createElement("span");
+      target.id = id;
+      target.setAttribute(ATTRS.githubSlug, "");
+      heading.prepend(target);
+    }
+    link.setAttribute("href", `#${id}`);
+  }
+}
+
+/** Every heading by the id GitHub gives it; the first one wins, as in a browser. */
+function githubHeadings(root: ParentNode): Map<string, Element> {
+  const bySlug = new Map<string, Element>();
+  const seen = new Map<string, number>();
+  for (const heading of root.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    const base = heading.getAttribute(ATTRS.githubSlug) ?? githubSlug(heading.textContent ?? "");
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    const slug = count ? `${base}-${count}` : base;
+    if (!bySlug.has(slug)) bySlug.set(slug, heading);
+  }
+  return bySlug;
 }
 
 /**
