@@ -21,6 +21,9 @@ On the website now; in the Windows app with the next release.
   count the pages that hold only footnotes [#503].
 - On Windows, turning crash recovery off now holds in a second Windows session of the same account, instead
   of being undone by that session's next change to the library [#506].
+- CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
+  do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
+  The file itself stays as it was [#PRNUM].
 
 ## [1.0.0] — 2026-12-24
 
