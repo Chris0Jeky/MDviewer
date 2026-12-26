@@ -42,12 +42,19 @@ test("the paginated workspace shows the local images the reader shows, through t
   await readyReader(page, "Pictures");
   const readerImage = page.locator('#reader-document img[alt="A tall swatch"]');
   await expect(readerImage).toHaveAttribute("src", /^blob:/);
+  // In place of the image that did not load, both views show its description, name and reason.
+  const missing = "Gone (img/missing.png could not be loaded)";
+  await expect(page.locator("#reader-document .missing-image")).toHaveText([missing]);
+  await expect(page.locator("#reader-document .missing-image")).toBeVisible();
 
   await openPdf(page);
   await readyWorkspace(page, TEXT);
   const pages = page.locator("#paged-output");
   const image = pages.locator('img[alt="A tall swatch"]');
   await expect(image).toHaveAttribute("src", /^blob:/);
+  await expect(image).toBeVisible();
+  await expect(pages.locator(".missing-image")).toHaveText([missing]);
+  await expect(pages.locator(".missing-image")).toBeVisible();
   // Loaded before pagination measured it: the decoded image fills its box on the page.
   const size = await image.evaluate((img: HTMLImageElement) => ({
     natural: img.naturalHeight, complete: img.complete, height: img.getBoundingClientRect().height,

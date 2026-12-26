@@ -151,14 +151,25 @@ describe("desktop owned Save", () => {
   });
 
   it("Save As from .csv to .tsv re-renders the readable view (the delimiter follows the extension)", async () => {
-    boundary.open.mockResolvedValueOnce(bound("people.csv", "name\tauto\nAda\tyes\n"));
+    boundary.open.mockResolvedValueOnce(bound("people.csv", "name,first\tauto\nLovelace,Ada\tyes\n")); // commas, unless the name says tabs
     document.getElementById("reader-open")!.click();
     await vi.waitFor(() => expect(boundary.render).toHaveBeenCalled());
     const before = boundary.render.mock.calls.at(-1)![0] as string;
     boundary.saveDocumentAs.mockResolvedValueOnce(saved("people.tsv", 1));
     press({ shiftKey: true, key: "S" });
     await vi.waitFor(() => expect(boundary.render.mock.calls.at(-1)![2]).toBe("people.tsv"));
-    expect(boundary.render.mock.calls.at(-1)![0]).not.toBe(before); // read again with tabs as the delimiter
+    expect(before).toContain("| Lovelace |");
+    expect(boundary.render.mock.calls.at(-1)![0]).toContain("| Lovelace\\,Ada | yes |"); // read again with tabs as the delimiter
+  });
+
+  it("saves a semicolon CSV exactly as written, its sep= line and blank lines included", async () => {
+    const text = "sep=;\nName;Price\n\nApple;1,20\n\n";
+    boundary.open.mockResolvedValueOnce(bound("prices.csv", text));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(boundary.render.mock.calls.at(-1)?.[0]).toContain("| Apple | 1\\,20 |"));
+    boundary.saveDocumentAs.mockResolvedValueOnce(saved("copy.csv", 1));
+    press({ shiftKey: true, key: "S" });
+    expect(boundary.saveDocumentAs.mock.calls.at(-1)![2]).toBe(text);
   });
 
   it("asks before normalising mixed line endings", async () => {
