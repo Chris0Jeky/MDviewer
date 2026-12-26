@@ -668,7 +668,8 @@ hides it for that token until the next change. Explicit Reload always sends
 `adopt: true, tail: false` and replaces the whole text. It also reads the document's local images again
 (`LocalImages.reload`): one whose bytes changed gets a new URL (the workspace then draws its pages again), the others
 keep theirs, and the notice says that the pictures were reloaded when only they changed. One that cannot be read then
-(any code but `missing`) keeps the old picture, and the notice names it. The live path does not look
+(any code but `missing`) keeps the old picture, and the notice names it. When the text changed too, the reader draws
+the document anew, and such a picture gets the mark of a missing one. The live path does not look
 at images. `missing` keeps the text and
 reports it.
 

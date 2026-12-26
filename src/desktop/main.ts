@@ -23,7 +23,7 @@ import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { expandedProjects, setLibraryOpener } from "./library";
 import { headingText, retargetSectionLinks } from "../render/buildSource";
-import { markUnloaded } from "../render/missingImage";
+import { imageName, markUnloaded } from "../render/missingImage";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -1496,7 +1496,7 @@ async function reloadImages(doc: SaveTarget, token: string): Promise<{ changed: 
   } else if (changed && renderedReaderId === doc.id) {
     void loadLocalImages(content, token, renderGeneration).then(() => { readerImages.dropReplaced(); });
   }
-  const names = unread.slice(0, 3).join(", ") + (unread.length > 3 ? ` and ${unread.length - 3} more` : "");
+  const names = unread.slice(0, 3).map(imageName).join(", ") + (unread.length > 3 ? ` and ${unread.length - 3} more` : "");
   return { changed, note: names && ` Could not read ${names} again; the page keeps what it showed.` };
 }
 
