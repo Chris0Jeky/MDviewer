@@ -13,6 +13,9 @@ On the website now; in the Windows app with the next release.
 
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
+- Text in braces, such as `/users/{id}` or `{1, 2, 3}`, is no longer removed from the page, and
+  `{1,3}` after a code block's language highlights those lines. Two headings with the same `{#id}` no
+  longer stop the document from showing: the later one gets a numbered id [#522].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
