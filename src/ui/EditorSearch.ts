@@ -1,6 +1,7 @@
 /** In-memory source search. The editor retains sole ownership of source edits. */
 import { ATTRS, CLASSES, IDS, el } from "../app/dom";
-import { findMatches, MAX_SEARCH_QUERY_CHARS, nextMatch, replaceMatches, replacementByteLength } from "./EditorSearchModel";
+import { findMatches, MAX_SEARCH_QUERY_CHARS, nextMatch, offsetAfterReplacement, replaceMatches, replacementByteLength } from "./EditorSearchModel";
+import type { EditorPosition } from "../app/positions";
 import type { SearchResults, SourceMatch } from "./EditorSearchModel";
 import { mountEditorMatchCue } from "./EditorMatchCue";
 
@@ -14,6 +15,9 @@ export interface EditorSearchController {
 export interface EditorSearchOptions {
   /** Same guarded, undo-aware path as paste; false means refused or superseded. */
   replaceRange(start: number, end: number, text: string, signal?: AbortSignal): Promise<boolean>;
+  /** Replace all rewrites the whole source; the writer's caret and scroll stay where they were. */
+  capturePosition(): EditorPosition;
+  restorePosition(position: EditorPosition): void;
   /** Preflight bulk multiplication before materializing its result. */
   hardLimitBytes?: number;
 }
@@ -34,6 +38,8 @@ export function mountEditorSearch(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingEdit: AbortController | undefined;
   let searchError = "";
+  /** What Replace all just did. It stands until the next search, step or edit. */
+  let replaced = "";
 
   const command = (text: string, label = text): HTMLButtonElement => el("button", {
     type: "button", class: CLASSES.editorCommand, title: label, attrs: { "aria-label": label },
@@ -97,6 +103,7 @@ export function mountEditorSearch(
     else if (!query.value) status.textContent = "Type to find";
     else if (stale) status.textContent = "Searching…";
     else if (searchError) status.textContent = searchError;
+    else if (replaced) status.textContent = replaced;
     else if (results.limited) status.textContent = "10,000+ matches; refine search";
     else if (!results.matches.length) status.textContent = "No matches";
     else {
@@ -109,6 +116,7 @@ export function mountEditorSearch(
   function select(index: number): void {
     const match = results.matches[index];
     if (!match) return;
+    replaced = "";
     input.setSelectionRange(match.start, match.end);
     cue.show(match, true);
     sync();
@@ -123,7 +131,7 @@ export function mountEditorSearch(
     cancelTimer();
     if (destroyed || panel.hidden) return;
     indexedText = input.value;
-    searchError = "";
+    searchError = replaced = "";
     try {
       results = findMatches(indexedText, query.value, matchCase);
     } catch {
@@ -205,6 +213,8 @@ export function mountEditorSearch(
       status.textContent = "Replacement exceeds the document size limit. Use shorter replacement text.";
       return;
     }
+    const { matches } = results;
+    const position = opts.capturePosition();
     const text = all ? replaceMatches(indexedText, results.matches, replacement.value) : replacement.value;
     const start = all ? 0 : current!.start;
     const end = all ? indexedText.length : current!.end;
@@ -237,7 +247,12 @@ export function mountEditorSearch(
         busy = false;
         pendingEdit = undefined;
         recompute(false);
-        if (applied && !all) navigate(1);
+        if (applied && all) {
+          const moved = (offset: number): number => offsetAfterReplacement(matches, replacement.value, offset);
+          opts.restorePosition({ ...position, start: moved(position.start), end: moved(position.end) });
+          replaced = `Replaced ${matches.length} match${matches.length === 1 ? "" : "es"}`;
+          sync();
+        } else if (applied) navigate(1);
         else if (!applied && !panel.hidden) status.textContent = "Replacement cancelled";
         // A successful delayed edit deliberately focuses the current textarea.
         // The shared edit guard has already rejected any earlier user focus move.

@@ -455,6 +455,8 @@ Search is literal, supports Match case, and wraps through Enter/Shift+Enter, F3
 and previous/next controls. Escape closes and returns to source. Navigation keeps
 query focus. Delayed counting cannot replace a caret chosen after the query.
 Replace all uses one native undo edit; replacement text has no substitution syntax.
+It then says how many matches it replaced, until the next search, step or edit, and
+puts the caret, selection and scroll back where they were in the changed text.
 An accepted delayed edit or completion cannot reclaim focus after the user moves.
 
 Closed Search does not scan source text. While open, input changes schedule a

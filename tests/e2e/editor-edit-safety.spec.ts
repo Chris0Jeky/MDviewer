@@ -49,4 +49,29 @@ test.describe("editor edit ownership and native undo", () => {
     await input.press("ControlOrMeta+z");
     await expect(input).toHaveValue("abc");
   });
+
+  test("Tab and Shift+Tab move the selected lines, each as one Undo entry, and never trap the keyboard", async ({ page }) => {
+    await page.goto("/");
+    const text = "- one\n- two\n- three";
+    await loadMarkdownIntoApp(page, text, "indent.md");
+    const input = page.locator("#editor-input");
+    await expect(input).toHaveValue(text);
+    await input.focus();
+    await input.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(6, node.value.length));
+    const selected = () => input.evaluate((node: HTMLTextAreaElement) => node.value.slice(node.selectionStart, node.selectionEnd));
+    await input.press("Tab");
+    await expect(input).toHaveValue("- one\n\t- two\n\t- three");
+    await expect.poll(selected).toBe("\t- two\n\t- three");
+    await input.press("ControlOrMeta+z");
+    await expect(input).toHaveValue(text);
+    await input.press("ControlOrMeta+Shift+z");
+    await expect(input).toHaveValue("- one\n\t- two\n\t- three");
+    await input.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(0, node.value.length));
+    await input.press("Shift+Tab");
+    await expect(input).toHaveValue(text);
+    await expect(input).toBeFocused();
+    await input.press("Shift+Tab");
+    await expect(input).not.toBeFocused();
+    await expect(input).toHaveValue(text);
+  });
 });
