@@ -185,14 +185,23 @@ export function migrateSettings(raw: unknown): Settings {
   };
 }
 
-export function loadSettings(): Settings {
+/** What is stored now, or null when that is nothing or cannot be read. */
+function storedSettings(): Settings | null {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    return migrateSettings(JSON.parse(raw));
+    return raw ? migrateSettings(JSON.parse(raw)) : null;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return null;
   }
+}
+
+export function loadSettings(): Settings {
+  const stored = storedSettings();
+  if (stored) return stored;
+  // Nothing saved yet: the system's light or dark, which the first paint already shows
+  // (the script in index.html, src/desktop/first-frame.css).
+  const dark = globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  return { ...DEFAULT_SETTINGS, screenTheme: dark ? "dark" : "light" };
 }
 
 export function saveSettings(s: Settings): void {
@@ -201,4 +210,13 @@ export function saveSettings(s: Settings): void {
   } catch {
     /* private-mode / quota: settings are best-effort, ignore. */
   }
+}
+
+/**
+ * Save only the `changed` settings of `s`, over what is stored now: another tab may have saved
+ * others since this one loaded, and writing all of `s` would undo them.
+ */
+export function saveChangedSettings(s: Settings, changed: readonly string[]): void {
+  const own = Object.fromEntries(Object.entries(s).filter(([key]) => changed.includes(key)));
+  saveSettings({ ...(storedSettings() ?? s), ...own });
 }

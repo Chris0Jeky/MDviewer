@@ -13,6 +13,7 @@ import type { MarkdownIt } from "markdown-it";
 import mk from "@vscode/markdown-it-katex";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { displayMath } from "./mathBlock";
 
 /**
  * The declared option surface of `@vscode/markdown-it-katex` only types a subset of the
@@ -66,6 +67,7 @@ const KATEX_OPTIONS: KatexPluginOptions = {
 export function registerKatex(md: MarkdownIt): void {
   const plugin = (mk as unknown as { default?: typeof mk }).default ?? mk;
   md.use(plugin as Parameters<MarkdownIt["use"]>[0], KATEX_OPTIONS);
+  displayMath(md);
 }
 
 /** Normalise a CSS colour through the CSSOM so `#cc0000` and `rgb(204, 0, 0)` compare equal. */

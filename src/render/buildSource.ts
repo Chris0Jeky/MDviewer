@@ -4,9 +4,9 @@
  * This is step 3 of the load-bearing render order: it takes the synchronous markdown-it
  * HTML and prepares it for Paged.js by (a) wrapping it in the `.doc` root that carries the
  * document typography tokens, (b) normalising / synthesizing the table-of-contents `nav.toc`
- * so the paged TOC gets its page numbers, and (c) converting markdown-it's
- * end-of-document footnote section into inline `float:footnote` spans so each note sits at
- * the bottom of the page where it is referenced.
+ * so the paged TOC gets its page numbers, and (c) moving the notes that can float out of
+ * markdown-it's end-of-document footnote section into inline `float:footnote` spans, so each
+ * sits at the bottom of the page where it is referenced.
  *
  * It must NOT trigger layout — Mermaid (step 4) and font/image settling (step 5) still run
  * before pagination. `awaitFontsAndImages` is the step-5 helper and lives here too.
@@ -15,6 +15,8 @@
 import type { Settings } from "../app/settings";
 import { DOC_FONT_STACKS } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
+import { foldFragment, githubSlug, SLUGIFY } from "./markdown";
+import { applyDirection } from "./direction";
 
 /**
  * Outermost blocks whose identity must survive Paged.js cloning/splitting.
@@ -91,92 +93,108 @@ export function buildPaginationSource(html: string, settings: Settings): Documen
   doc.innerHTML = html;
   fragment.appendChild(doc);
 
-  // Order matters: synthesize/normalise the TOC against the freshly-parsed heading ids
+  // Order matters: point section links at their headings, synthesize/normalise the TOC against the freshly-parsed heading ids
   // first, then relocate footnotes (which removes the end-of-doc section).
+  retargetSectionLinks(doc);
   injectToc(doc, settings);
   transformFootnotesToInline(doc);
+  // Last, so the contents and the notes at the page foot get their direction too.
+  applyDirection(doc);
 
   return fragment;
 }
 
+interface Note {
+  item: HTMLLIElement;
+  number: number;
+  id: string;
+}
+
+const BACKREF_SELECTOR = `a.${CLASSES.footnoteBackref}`;
+
 /**
- * Convert markdown-it-footnote's end-of-document `<section class="footnotes">` into inline
- * `<span class="footnote">` float spans placed right after each `[n]` call site. Paged.js's
- * `float: footnote` (from the paged stylesheet) then drops each span to the bottom of its
- * page. Best-effort: if the expected structure is missing we leave the document untouched so
- * a malformed render never loses content.
+ * Every link that cites a note: `<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>`. In a
+ * heading the parser takes the link out of its `<sup>`, because it sits in the heading's own permalink. The
+ * same happens inside a raw HTML link. `footnoteLinks.ts` and `footnoteMarkers.ts` look for the same links.
+ */
+const CITATION_SELECTOR = "sup.footnote-ref a, a.footnote-ref, a[id^='fnref'][href^='#fn']";
+
+/**
+ * Move notes from markdown-it-footnote's end-of-document `<section class="footnotes">` to where they are
+ * cited, as inline `<span class="footnote">` floats. Paged.js's `float: footnote` (from the paged stylesheet)
+ * then drops each one to the bottom of its page.
+ *
+ * Only a note of plain paragraphs moves, their line ends kept as line breaks: the float is a span inside a
+ * paragraph, which cannot hold a list, a table or code. It moves to its first citation in the text. One cited
+ * only in a heading or in another note has no such place (a float cannot hold a float, and a heading's text is
+ * the running header). A note that cannot move stays in the section, with its number and working links.
  */
 export function transformFootnotesToInline(root: ParentNode): void {
   const section = root.querySelector(`section.${CLASSES.footnotes}`);
   if (!section) return;
 
   // markdown-it-footnote emits: <li id="fn1" class="footnote-item"><p>…<a class="footnote-backref">↩</a></p></li>
-  const items = section.querySelectorAll("li.footnote-item, li[id^='fn']");
-  if (items.length === 0) return;
+  const notes = new Map<string, Note>();
+  for (const item of section.querySelectorAll<HTMLLIElement>("li.footnote-item, li[id^='fn']")) {
+    if (item.id) notes.set(item.id, { item, number: notes.size + 1, id: item.id });
+  }
 
-  // Map footnote ref id -> its content HTML (backref link stripped — meaningless inline).
-  const contentById = new Map<string, string>();
-  items.forEach((li) => {
-    const id = li.getAttribute("id");
-    if (!id) return;
-    const clone = li.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll(`a.${CLASSES.footnoteBackref}, a.footnote-backref`).forEach((a) => a.remove());
-    // Prefer inner paragraph content; fall back to the li's own content.
-    const inner = clone.querySelector("p");
-    const content = (inner ?? clone).innerHTML.trim();
-    contentById.set(id, content);
-  });
-  if (contentById.size === 0) return;
-
-  // Each call site is <sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>.
-  const refs = Array.from(root.querySelectorAll<HTMLElement>("sup.footnote-ref, a.footnote-ref"));
-  // One float span per NOTE, not per call site. A footnote cited twice renders two call
-  // markers ([1] and [1:1]) that both point at #fn1; giving each one its own
-  // `float: footnote` span would make Paged.js treat them as two distinct notes — it
-  // would print the same text twice at the page foot and advance its own marker counter,
-  // so every later note's foot marker would disagree with the [n] the reader sees at the
-  // call site. Floating only the first reference keeps Paged.js's numbering aligned with
-  // markdown-it's; a repeat citation on a later page still reads as "see note n".
+  // A heading may have taken a note's id. Rename the note, with every link to it; never the heading.
   const occupiedIds = new Set(Array.from(root.querySelectorAll<HTMLElement>("[id]"))
     .filter((element) => !section.contains(element)).map((element) => element.id));
-  const targetById = new Map<string, string>();
-  const floated = new Set<string>();
-  let moved = 0;
-  for (const ref of refs) {
-    const anchor = ref.matches("a") ? ref : ref.querySelector("a");
-    const href = anchor?.getAttribute("href") ?? "";
-    const targetId = href.startsWith("#") ? href.slice(1) : "";
-    const content = contentById.get(targetId);
-    if (!content) continue;
-    let destination = targetById.get(targetId);
-    if (!destination) {
-      destination = targetId;
-      let suffix = 0;
-      while (occupiedIds.has(destination)) destination = `${targetId}-footnote-${++suffix}`;
-      occupiedIds.add(destination);
-      targetById.set(targetId, destination);
-    }
-    // Rewrite repeats too, before the single-float guard. Never rename headings.
-    anchor?.setAttribute("href", `#${destination}`);
-    if (floated.has(targetId)) continue;
-    floated.add(targetId);
+  for (const [original, note] of notes) {
+    let suffix = 0;
+    while (occupiedIds.has(note.id)) note.id = `${original}-footnote-${++suffix}`;
+    occupiedIds.add(note.id);
+    note.item.id = note.id;
+  }
 
+  // Every citation is re-pointed, but only one float is made per NOTE. A footnote cited twice renders two call
+  // markers ([1] and [1:1]) that both point at #fn1; a float for each would print the same text twice at the
+  // page foot. A repeat citation on a later page still reads as "see note n".
+  const places = new Map<HTMLElement, Note>();
+  const placed = new Set<string>();
+  for (const link of root.querySelectorAll<HTMLAnchorElement>(CITATION_SELECTOR)) {
+    const note = notes.get((link.getAttribute("href") ?? "").slice(1));
+    if (!note) continue;
+    link.setAttribute("href", `#${note.id}`);
+    if (placed.has(note.id) || section.contains(link) || link.closest("h1, h2, h3, h4, h5, h6")) continue;
+    placed.add(note.id);
+    // The float goes after the whole marker, so that Paged.js anchors it to the citing page.
+    places.set(link.closest<HTMLElement>("sup.footnote-ref") ?? link, note);
+  }
+
+  let moved = 0;
+  for (const [marker, { item, number, id }] of places) {
+    const content = plainNote(item);
+    if (!content) continue;
     const span = document.createElement("span");
     span.className = CLASSES.footnote;
-    // The endnote list is removed below. Transfer its target to the single retained
-    // float so both the first citation and repeats still have a destination.
-    span.id = destination;
+    // The list item is removed below. Its id moves along, so every citation still has a destination.
+    span.id = id;
+    // Paged.js numbers floats by counting them, which is off as soon as one note stays behind.
+    span.setAttribute("style", `counter-set: footnote-marker ${number}`);
     span.innerHTML = content;
-    // Insert the float span immediately after the reference marker (the whole `sup` or the
-    // bare anchor) so Paged.js anchors it to the correct page; the visible [n] marker stays
-    // inline at the call site.
-    ref.insertAdjacentElement("afterend", span);
+    marker.insertAdjacentElement("afterend", span);
+    item.remove();
     moved++;
   }
 
-  // Only remove the end-of-doc list once at least one note was relocated, so unexpected
-  // structures (zero matches) keep their original, still-readable footnote section.
-  if (moved > 0) section.remove();
+  if (moved === 0) return;
+  if (moved === notes.size) section.remove();
+  // The list would number what is left from 1 again.
+  else for (const { item, number } of notes.values()) item.value = number;
+}
+
+/** The note as inline HTML without its (now meaningless) back links, or null when it is more than paragraphs. */
+function plainNote(item: HTMLElement): string | null {
+  const note = item.cloneNode(true) as HTMLElement;
+  note.querySelectorAll(BACKREF_SELECTOR).forEach((link) => link.remove());
+  const blocks = Array.from(note.childNodes).filter((node) => node instanceof Element || node.textContent?.trim());
+  const paragraphs = blocks.filter((node): node is HTMLParagraphElement => node instanceof HTMLParagraphElement);
+  // A paragraph with a class is a display equation: fine as the whole note, not in the middle of one.
+  if (paragraphs.length < blocks.length || (paragraphs.length > 1 && paragraphs.some((p) => p.className))) return null;
+  return paragraphs.map((paragraph) => paragraph.innerHTML.trim()).filter(Boolean).join("<br>") || null;
 }
 
 /**
@@ -226,6 +244,63 @@ export function injectToc(root: ParentNode, settings: Settings): void {
 /** Locate the toc-done-right output: a `nav.toc`, or a bare list carrying the `.toc` class. */
 function findTocElement(root: ParentNode): Element | null {
   return root.querySelector(`nav.${CLASSES.toc}, .${CLASSES.toc}`);
+}
+
+/**
+ * Point a `#x` link that leads nowhere at the heading GitHub gives the id `x`: `#1-set-up` for `## 1. Set up`,
+ * `#-features` for `## 🚀 Features`. GitHub numbers all six levels and raw HTML headings in one count. A
+ * link whose target exists is never changed. A heading without an id of its own gets an empty `<span id>`
+ * instead of one, so the contents list and the outline stay as they were.
+ *
+ * Linear in links and headings; `suffix` only ever grows, so finding free ids is too.
+ */
+export function retargetSectionLinks(root: ParentNode): void {
+  const links = root.querySelectorAll<HTMLAnchorElement>("a[href^='#']:not(.header-anchor)");
+  if (links.length === 0) return;
+  const taken = new Set(Array.from(root.querySelectorAll("[id]"), (el) => el.id));
+  for (const el of root.querySelectorAll("a[name]")) taken.add(el.getAttribute("name")!);
+
+  let headings: Map<string, Element> | undefined;
+  let suffix = 0;
+  for (const link of links) {
+    const raw = link.getAttribute("href")!.slice(1);
+    let fragment: string;
+    try {
+      fragment = decodeURIComponent(raw);
+    } catch {
+      continue; // undecodable: leave it as authored
+    }
+    // `#top` is the start of the page to a browser when nothing has that id.
+    if (!fragment || taken.has(fragment) || taken.has(raw) || fragment.toLowerCase() === "top") continue;
+    headings ??= githubHeadings(root);
+    const heading = headings.get(foldFragment(fragment));
+    if (!heading) continue;
+    let id = heading.id || heading.querySelector(`:scope > span[${ATTRS.githubSlug}]`)?.id;
+    if (!id) {
+      const base = SLUGIFY(fragment);
+      for (id = base; taken.has(id); ) id = `${base}-${++suffix}`;
+      taken.add(id);
+      const target = document.createElement("span");
+      target.id = id;
+      target.setAttribute(ATTRS.githubSlug, "");
+      heading.prepend(target);
+    }
+    link.setAttribute("href", `#${id}`);
+  }
+}
+
+/** Every heading by the id GitHub gives it; the first one wins, as in a browser. */
+function githubHeadings(root: ParentNode): Map<string, Element> {
+  const bySlug = new Map<string, Element>();
+  const seen = new Map<string, number>();
+  for (const heading of root.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    const base = heading.getAttribute(ATTRS.githubSlug) ?? githubSlug(heading.textContent ?? "");
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    const slug = count ? `${base}-${count}` : base;
+    if (!bySlug.has(slug)) bySlug.set(slug, heading);
+  }
+  return bySlug;
 }
 
 /**
@@ -416,31 +491,22 @@ function buildTocFromHeadings(root: ParentNode): Element | null {
 const HEADER_ANCHOR_SELECTOR = `a.${CLASSES.headerAnchor}, a.header-anchor`;
 
 /**
- * Heading text without the injected permalink anchor.
+ * Heading text for a contents entry: without footnote numbers and without a permalink glyph.
  *
  * markdown-it-anchor has two permalink families and they need opposite treatment:
  *
- *  - GLYPH styles (`headerLink` is not one of them — think `linkInsideHeader`/`ariaHidden`
- *    "¶" or "#") append a small standalone anchor NEXT TO the text. Those must be deleted.
- *  - WRAPPER styles — `permalink.headerLink()`, which is what `createMarkdown` configures —
- *    wrap the ENTIRE heading text in `a.header-anchor`. Deleting the anchor there deletes
- *    the heading text, which is exactly how every synthesized TOC entry came out blank.
- *
- * So: strip anchors first; if anything is left, that was a glyph permalink and the stripped
- * text is correct. If nothing is left, the anchor was a wrapper — unwrap it (replace it with
- * its own children) and read the text back out.
+ *  - WRAPPER styles — `permalink.headerLink()`, which is what `createMarkdown` configures — put the heading
+ *    text in `a.header-anchor`, so its words must stay. Links cannot nest, so the anchor ends where the
+ *    heading's first own link starts: `Using [foo](x) with bar` has only "Using " in it.
+ *  - GLYPH styles, in raw HTML, append a small standalone "¶" or "#" AFTER the text. That one goes.
  */
-function headingText(heading: HTMLElement): string {
-  const stripped = heading.cloneNode(true) as HTMLElement;
-  stripped.querySelectorAll(HEADER_ANCHOR_SELECTOR).forEach((a) => a.remove());
-  const withoutAnchors = (stripped.textContent ?? "").trim();
-  if (withoutAnchors) return withoutAnchors;
-
-  const unwrapped = heading.cloneNode(true) as HTMLElement;
-  unwrapped.querySelectorAll(HEADER_ANCHOR_SELECTOR).forEach((a) => {
-    a.replaceWith(...Array.from(a.childNodes));
+export function headingText(heading: HTMLElement): string {
+  const copy = heading.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll(CITATION_SELECTOR).forEach((link) => link.remove());
+  copy.querySelectorAll(HEADER_ANCHOR_SELECTOR).forEach((anchor) => {
+    if (anchor.previousSibling && !/[\p{L}\p{N}]/u.test(anchor.textContent ?? "")) anchor.remove();
   });
-  return (unwrapped.textContent ?? "").trim();
+  return (copy.textContent ?? "").trim();
 }
 
 /**

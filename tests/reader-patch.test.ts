@@ -68,8 +68,7 @@ describe("reader block patching", () => {
   });
 
   it("re-highlights a fence whose language changed but whose body did not", async () => {
-    // `{n}` metadata never reaches the reader's highlighter (markdown-it-attrs takes it), so the
-    // info string that matters is the language; it rides on the placeholder and so on the key.
+    // The info string (language and `{n}` lines) rides on the placeholder and so on the key.
     const live = document.createElement("div");
     const fence = (info: string): string => ["```" + info, "const kept = 1;", "```", ""].join("\n");
     await patch(live, fence("ts"));
@@ -80,6 +79,8 @@ describe("reader block patching", () => {
     expect(second.querySelector("code")?.className).toContain("language-js");
     expect(await patch(live, fence("js"))).toBe(0); // unchanged: still reused
     expect(live.querySelector(".reader-code")).toBe(second);
+    expect(await patch(live, fence("js {1}"))).toBe(1);
+    expect(live.querySelector(".line.highlighted")?.textContent).toBe("const kept = 1;");
   }, 30_000);
 
   it("replaces blocks it did not insert itself", async () => {
