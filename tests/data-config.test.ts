@@ -598,67 +598,100 @@ describe("config file readable view (D7)", () => {
   });
 });
 
-describe("a .conf file made of blocks is code", () => {
+describe("an nginx or Apache .conf file is code", () => {
   const conf = (source: string, options = {}) => toReadable(source, "config", { fileName: "site.conf", ...options });
   const code = (source: string): string => rendered(conf(source).markdown).querySelector("pre code")!.textContent!.trimEnd();
+  /** `body` inside a server block that is plainly nginx. */
+  const server = (body: string): string => `server {\nlisten 80;\nroot /srv;\nindex a b;\ntcp_nopush on;\n${body}\n}\nserver_tokens off;\n`;
+  /** The same lines as a table, less the values behind a closed "Show value". */
+  const table = (source: string): string => {
+    const root = rendered(toReadable(source, "config", { fileName: "site.ini", maxRecords: 1e5 }).markdown);
+    root.querySelectorAll("details").forEach(e => { e.remove(); });
+    return root.textContent!;
+  };
 
-  it("shows nginx and Apache files as written, not as a table with every } a problem", () => {
-    const nginx = "# front end\nserver {\n  listen 80;\n  location /auth/ {\n    root /var/www; # files\n  }\n}\n";
+  it("shows it as written, without comments, not as a table with every } a problem", () => {
+    const nginx = "# front end\nserver {\n  listen 80;\n  location /auth/ {\n    root /var/www; # files\n    internal;\n  }\n}\n";
     const view = conf(nginx);
     expect(view.problems).toEqual([]);
-    expect(view.markdown).toContain(`Conf \u00b7 ${sizeOf(nginx)} \u00b7 7 lines\n\n\`\`\`nginx\n`);
-    expect(code(nginx)).toBe(nginx.trimEnd());
+    expect(view.markdown).toContain(`Conf \u00b7 ${sizeOf(nginx)} \u00b7 8 lines \u00b7 2 comments not shown (see Edit)\n\n\`\`\`nginx\n`);
+    expect(code(nginx)).toBe("server {\n  listen 80;\n  location /auth/ {\n    root /var/www; # <not shown>\n    internal;\n  }\n}");
     expect(rendered(view.markdown).querySelector("table")).toBeNull();
     const apache = "<VirtualHost *:80>\n  ServerName example.test\n  <Directory \"/var/www\">\n    Options -Indexes\n  </Directory>\n</VirtualHost>\n";
     expect(code(apache)).toBe(apache.trimEnd());
-    const logrotate = "/var/log/app.log {\n  weekly\n  compress\n}\n";
-    expect(conf(logrotate).markdown).toContain("```\n/var/log/app.log {\n");
   });
 
-  it("keeps keys and values without blocks a table, and other formats too", () => {
-    for (const source of ["listen 8080\nmatch = a{\n", "a = <b>\nhost = x\n", "[s]\nk = {}\n"]) expect(conf(source).markdown).toContain("| Key | Value |");
-    expect(toReadable("a = {\nb = 1\n}\n", "config", { fileName: "x.ini" }).markdown).toContain("| Key | Value |");
+  it("leaves every other format a table", () => {
+    for (const source of ["listen 8080\nmatch = a{\n", "a = <b>\nhost = x\n", "[s]\nk = {}\n",
+      'http {\n  server {\n    password = """one\nhunter2"""\n    tokens = [\n      "hunter2"\n    ]\n  }\n}\n', // HOCON
+      "client\nremote a.test 1194\n<key>\n-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----\n</key>\n<auth-user-pass>\nbob\nhunter2\n</auth-user-pass>\n", // OpenVPN
+      'key "k" {\n  algorithm hmac-sha256;\n  secret\n    "hunter2";\n};\n']) { // BIND
+      expect(conf(source).markdown).toContain("| Key | Value |");
+      expect(conf(source).markdown).not.toContain("hunter2");
+    }
+    expect(toReadable(server(""), "config", { fileName: "x.ini" }).markdown).toContain("| Key | Value |");
   });
 
   it("masks everything the table masks", () => {
-    const lines = ["password hunter2;", "\tssl_certificate_key /etc/hunter2.pem;", "requirepass = hunter2", "apiKey: hunter2", "db_url postgres://u:hunter2@host/db;",
-      "proxy_pass http://user:p/hunter2@up;", 'set $dsn "Server=x;Password=hunter2";', "x Password=hunter2", "hook https://hooks.slack.com/services/hunter2;",
-      "auth_basic_user_file hunter2;", "\u00a0secret hunter2;", "session\\ id hunter2", 'token "a; hunter2"; # b', "key hunter2 {", "sessionToken=hunter2"];
+    const lines = ["password hunter2;", "\tssl_certificate_key /etc/hunter2.pem;", "requirepass = hunter2;", "apiKey: hunter2;", "db_url postgres://u:hunter2@host/db;",
+      "proxy_pass http://user:p/hunter2@up;", 'set $dsn "Server=x;Password=hunter2";', "x Password=hunter2;", "hook https://hooks.slack.com/services/hunter2;",
+      "auth_basic_user_file hunter2;", "\u00a0secret hunter2;", "session\\ id hunter2;", 'token "a; hunter2"; # b', "key hunter2 {", "sessionToken=hunter2;"];
     for (const line of lines) {
-      const source = `server {\n${line}\n}\n`;
-      // The same lines as a table: its value sits behind a closed "Show value".
-      const cell = rendered(toReadable(source, "config", { fileName: "site.ini" }).markdown).querySelector("details");
+      // Its value sits behind a closed "Show value" in the table.
+      const cell = rendered(toReadable(server(line), "config", { fileName: "site.ini" }).markdown).querySelector("details");
       expect(cell?.textContent, line).toContain("hunter2");
-      expect(conf(source).markdown, line).not.toContain("hunter2");
-      expect(code(source), line).toContain("<redacted>");
+      expect(conf(server(line)).markdown, line).not.toContain("hunter2");
+      expect(code(server(line)), line).toContain("<redacted>");
     }
-    expect(conf("server {\npassword hunter2;\n}\n").markdown).toContain("Values that look secret are shown as \\<redacted\\>".replace("\\<", "&lt;"));
+    expect(conf(server("password hunter2;")).markdown).toContain("Values that look secret, or stand alone on a line, are shown as &lt;redacted\\>");
   });
 
   it("masks a secret that the table never showed or only by chance hid", () => {
-    for (const body of ['password\n  "hunter2";', "password\n  hunter2 x;", 'proxy_set_header Authorization\n  "Bearer hunter2";', 'password "one\n  two hunter2\n  three";\nlisten 80;',
-      "password one\n  hunter2;", "SetEnv DB_PASSWORD \\\n  hunter2 x", "fastcgi_param DB_PASSWORD hunter2;", "# password hunter2", "location / { # password hunter2", "key x { # hunter2", "set $x 1; # token: hunter2"]) {
-      const shown = conf(`server {\n${body}\n}\nlisten 81;\n`).markdown;
-      expect(shown, body).not.toContain("hunter2");
-      expect(shown, body).toContain("listen 81;");
+    for (const body of ['password\n  "hunter2";', "password\n  hunter2 x;", 'proxy_set_header Authorization\n  "Bearer hunter2";', 'password "one\n  two hunter2\n  three";',
+      "password one\n  hunter2;", "fastcgi_param DB_PASSWORD hunter2;", "hunter2;", "= hunter2;", "[hunter2 x]", "-----BEGIN KEY-----\nhunter2\n-----END KEY-----;", "proxy_set_header X-Key\n hunter;",
+      "# password hunter2", "  # old backend was hunter2", "\t#hunter2", "; hunter2 x", "location / { # hunter2", "key x { # hunter2", "set $x 1; # hunter2", "set $x 1;#hunter2", "set $x it's; # hunter2's", 'set $x "a # hunter2";', "rewrite ^/it's$ /x; # don't tell hunter2"]) {
+      const shown = conf(server(body)).markdown;
+      expect(shown, body).toContain("```nginx\n");
+      expect(shown, body).not.toContain("hunter");
+      expect(shown, body).toContain("server_tokens off;");
     }
+    const apache = conf("<Location /x>\n  SetEnv DB_PASSWORD \\\n  hunter2 x\n  hunter2\n  # hunter2\n  Require all denied\n</Location>\n").markdown;
+    expect(apache).not.toContain("hunter2");
+    expect(apache).toContain("Require all denied");
   });
 
+  it("shows no word that the table does not, whatever the lines", () => {
+    let seed = 0xc0f;
+    const random = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed >>> 8) % n; };
+    const pieces = ["W", "W", "W;", " ", " ", "\n", "\n", "\n", " {\n", "}\n", ";\n", "\\\n", "#", " # W", '"', "'", '"W"', "=", ":", "password ", "X-Api-Key ", "set $x W;\n", "http://W:W@W/W", "[", "]", "<W>\n", "</W>\n", "\u00a0", "\t"];
+    for (let i = 0; i < 1500; i++) {
+      let words = 0;
+      const text = Array.from({ length: 4 + random(20) }, () => pieces[random(pieces.length)]!.replace(/W/g, () => `w${words++}q`)).join("");
+      const source = i % 2 ? server(`${"gzip on;\n".repeat(20)}${text}`) : `<VirtualHost *:80>\n${text}\n</VirtualHost>\n`;
+      const shown = code(source);
+      const known = table(source);
+      expect(Array.from(shown.matchAll(/w\d+q/g), m => m[0]).filter(word => !known.includes(word)), JSON.stringify(source)).toEqual([]);
+    }
+  }, 60_000);
+
   it("hides the whole of a value that holds a secret, as the table does", () => {
-    expect(code("server {\n  proxy_pass https://u:p@up.test/x?sig=abc;\n  root /srv;\n}")).toBe("server {\n  proxy_pass <redacted>;\n  root /srv;\n}");
+    expect(code(server("  proxy_pass https://u:p@up.test/x?sig=abc;"))).toContain("\n  proxy_pass <redacted>;\n}");
   });
 
   it("stops hiding where the statement ends", () => {
-    expect(code('server {\n  password "a";\n  listen 80;\n  auth_basic "x"; # note\n  root /srv;\n}')).toBe("server {\n  password <redacted>;\n  listen 80;\n  auth_basic <redacted>;\n  root /srv;\n}");
-    expect(code("a {\n  password x\n  weekly\n  size 1\n}")).toBe("a {\n  password <redacted>\n  weekly\n  size 1\n}");
+    expect(code('server {\n  password "a";\n  listen 80;\n  auth_basic "x"; # note\n  root /srv;\n}')).toBe("server {\n  password <redacted>;\n  listen 80;\n  auth_basic <redacted>; # <not shown>\n  root /srv;\n}");
+    expect(code("<Location /x>\n  AuthPassword x\n  Require user a\n</Location>")).toBe("<Location /x>\n  AuthPassword <redacted>\n  Require user a\n</Location>");
   });
 
   it("cuts at the line budget and stays linear on hostile lines", () => {
-    const view = conf("a {\n" + "b 1;\n".repeat(10) + "}\n", { maxLines: 3 });
+    const view = conf("http {\n" + "b 1;\n".repeat(10) + "}\n", { maxLines: 3 });
     expect(view.truncated).toBe(true);
     expect(view.markdown).toContain("Showing 3 of 12 lines.");
     const started = performance.now();
-    for (const s of [" ", "#", "<a", "password ", '"', "\\", "a=", "://", "{", "x\n"]) conf(`a {\n${s.repeat(200_000 / s.length)}\n}\n`);
+    for (const s of [" ", "#", "<a", "password ", '"', "\\", "a=", "://", "{", "x\n", "<If ", "; ", " #", "location "]) {
+      conf(`http {\na 1;\n${s.repeat(200_000 / s.length)}\n}\n`);
+      conf(`<Location /x>\n${s.repeat(200_000 / s.length)}x\n</Location>\n`);
+    }
     expect(performance.now() - started).toBeLessThan(10_000);
   }, 30_000);
 });

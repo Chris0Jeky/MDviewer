@@ -23,8 +23,8 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * password; see `secretSpans`) are masked too. Problem messages never quote the line. Every
  * scan over keys and values is linear, so a long key or value cannot stall the reader.
  *
- * A `.conf` file made of blocks (nginx's `{ }`, Apache's `<VirtualHost>`) is a program, not a table:
- * it is shown as code, with every value the table would mask, and more, replaced by `<redacted>`.
+ * An nginx or Apache `.conf` file is a program, not a table: it is shown as code, without its comments
+ * and with every value the table would mask, and more, replaced by `<redacted>` (`blockLines`).
  */
 
 const MAX_PROBLEMS = 100;
@@ -827,76 +827,89 @@ function valueCell(entry: Entry): string {
   return `<details><summary>Show value</summary>${escaped}</details>`;
 }
 
-const isCommentLine = (line: string): boolean => line.trimStart().startsWith("#");
+const isCommentLine = (line: string): boolean => /^\s*(?:#|;.)/.test(line);
+/** Where a comment starts after code: any `#` that starts a word, in quotes too, as the quotes may be the comment's. */
+const TRAILING_COMMENT = /[\s;{}]#/;
+const codePart = (line: string): string => line.slice(0, (TRAILING_COMMENT.exec(line)?.index ?? line.length) + 1).trimEnd();
 
-/** Lines without their trailing comment (a `#` after a space, with no quote after it) or white space. */
-function codePart(line: string): string {
-  const hash = line.lastIndexOf("#");
-  return (hash > 0 && isSpace(line.charAt(hash - 1)) && !/["']/.test(line.slice(hash)) ? line.slice(0, hash) : line).trimEnd();
-}
+const NGINX_BLOCK = /^\s*(?:(?:http|server|events|stream|mail)\s*\{$|(?:location|upstream|map|geo)\s)/;
+const APACHE_SECTION = /^\s*<(?:VirtualHost|(?:Directory|Files|Location|Proxy)(?:Match)?|If(?:Module|Define|Version)?|Limit(?:Except)?|Require(?:All|Any|None)|Macro)\b.*>$/i;
 
-/** The fence language of a file made of blocks, or undefined when it is a list of keys and values. */
+/**
+ * The fence language of an nginx or Apache file, or undefined for anything else, which stays a table: other
+ * formats with blocks (HOCON, OpenVPN, BIND) have secrets in forms that `blockLines` does not follow.
+ */
 function blockLanguage(lines: readonly string[]): string | undefined {
-  const code = lines.filter(line => !isCommentLine(line)).map(codePart);
-  if (code.some(line => line.endsWith("{")) && code.some(line => /^\s*\}/.test(line))) {
-    return code.some(line => /^\s*(?:server|location|upstream|http|events|map|geo)\b[^=]*\{$/.test(line)) ? "nginx" : "";
-  }
-  return code.some(line => /^\s*<[A-Za-z][^<>]*>$/.test(line)) && code.some(line => /^\s*<\/[A-Za-z]\w*>$/.test(line)) ? "" : undefined;
+  const code = lines.filter(line => !isCommentLine(line)).map(codePart).filter(Boolean);
+  if (code.some(line => APACHE_SECTION.test(line)) && code.some(line => /^\s*<\/\w+>$/.test(line))) return "";
+  const statements = code.filter(line => line.endsWith(";")).length;
+  const others = code.filter(line => !/[;{}]$/.test(line)).length;
+  return statements > others && code.some(line => line.endsWith("{") && NGINX_BLOCK.test(line)) ? "nginx" : undefined;
 }
 
 /**
- * The lines with secret-looking values replaced. The table shows one physical line at a time and never
- * a word that stands alone on its line, so a secret that goes on past its line (an open quote, a `\`,
- * or a key with its value on the next line) is followed until its statement ends.
+ * The lines as code that shows no word the table would not: comments are left out, and `<redacted>` stands
+ * for each value the table masks, for what follows a secret-looking word to the end of its statement, and
+ * for a line without a key and a value (a problem in the table, which never quotes it) unless it is a brace,
+ * a tag or a plain directive.
  */
-function redactBlocks(lines: readonly string[]): string[] {
-  const semicolons = lines.some(line => codePart(line).endsWith(";"));
-  let quote: string | undefined;
-  /** What to hide next: the whole line, or only a word alone on it. */
-  let open: "line" | "word" | undefined;
-  return lines.map(line => {
+function blockLines(lines: readonly string[], nginx: boolean): { shown: string[]; comments: number; redacted: boolean } {
+  const shown: string[] = [];
+  let comments = 0;
+  let redacted = false;
+  let quote: string | undefined; // the open quote of a secret
+  let open = false; // the statement goes on from the line before,
+  let secret = false; // which had a secret-looking word
+  for (const line of lines) {
+    if (!quote && isCommentLine(line)) { comments++; continue; }
     const code = codePart(line);
-    const ended = /[;{}]$/.test(code) || (!semicolons && !code.endsWith("\\"));
+    const body = code.trim();
+    if (!body) { shown.push(""); continue; }
+    const indent = code.slice(0, code.length - body.length);
+    const end = /[;{}]$/.exec(body)?.[0] ?? "";
+    const front = end ? body.slice(0, -1).trimEnd() : body;
+    if (!open || body.startsWith("}")) open = secret = false;
+    const whole = splitIniLine(line.trim());
+    let text = front;
     if (quote) {
-      if (envQuoteClose(line, quote, 0) >= 0) { quote = undefined; if (ended) open = undefined; }
-      return "<redacted>";
+      if (envQuoteClose(line, quote, 0) >= 0) quote = undefined;
+      text = "<redacted>";
+    } else if (secret) {
+      text = "<redacted>";
+    } else if (!splitIniLine(body)?.keyRaw.trim() || (body.startsWith("[") && body.endsWith("]"))) {
+      if (!(open ? /^[;{}]+$/ : /^(?:[;{}()]+|<\/?[A-Za-z]+>|[a-z_]+[;{])$/).test(body)) text = "<redacted>";
+    } else if (whole && hasValueSecret(whole.valueRaw)) {
+      text = `${maskValueSecrets(whole.keyRaw)} <redacted>`;
+      secret = true;
+    } else {
+      text = redactStructuredFallbackLine(front, "Conf");
+      secret = text !== front;
+      if (secret) quote = redactSecretSegments(front).quote;
     }
-    if (code.trim() === "") return line;
-    if (isCommentLine(line)) return redactStructuredFallbackLine(line, "Conf");
-    if (/^\s*\}/.test(code)) open = undefined;
-    else if (open && (open === "line" || !splitIniLine(code.trim()))) {
-      if (ended) open = undefined;
-      return "<redacted>";
-    }
-    const front = code.endsWith("{") ? code.slice(0, -1) : line;
-    const split = splitIniLine(line.trim());
-    // Like the table, hide the whole of a value that holds a secret, not only the secret in it.
-    const shown = split && hasValueSecret(split.valueRaw)
-      ? `${line.slice(0, line.length - line.trimStart().length)}${maskValueSecrets(split.keyRaw)} <redacted>`
-      : redactStructuredFallbackLine(front, "Conf");
-    const secret = shown !== front;
-    const last = /([\w.-]+)[ \t]*\\?$/.exec(code.slice(-200))?.[1];
-    if (secret) quote = redactSecretSegments(front).quote;
-    open = ended && !quote ? undefined : code.endsWith("\\") && secret ? "line" : secret ? "word" : last && isSecretKey(last) ? "line" : undefined;
-    const note = line.slice(code.length).trimEnd(); // a comment after `{`
-    return shown + (front !== line ? `{${note && secret ? " # <redacted>" : redactSecretSegments(note).text}` : secret && code.endsWith(";") ? ";" : "");
-  });
+    const last = /([\w.-]+)\s*\\?$/.exec(front.slice(-200))?.[1];
+    if (last && isSecretKey(last)) secret = true;
+    open = !!quote || (nginx ? !end : body.endsWith("\\"));
+    if (text === front) text = code;
+    else { redacted = true; text = `${indent}${text}${end === ";" || !end ? end : ` ${end}`}`; }
+    if (code.length < line.trimEnd().length) { comments++; text += " # <not shown>"; }
+    shown.push(text);
+  }
+  return { shown, comments, redacted };
 }
 
 function blockView(text: string, size: string, language: string, lens: Lens, options: ReadableOptions): Readable {
   const lines = splitLines(text.replace(/^\uFEFF/, ""));
   const max = budget(options.maxLines, 20000);
-  const source = lines.slice(0, max);
-  const shown = redactBlocks(source);
-  lens.line(`Conf \u00b7 ${size} \u00b7 ${count(lines.length, "line")}`); lens.line();
-  if (shown.some((line, index) => line !== source[index])) {
-    lens.line(`Values that look secret are shown as ${cellText("<redacted>")}. Edit shows them.`); lens.line();
+  const { shown, comments, redacted } = blockLines(lines, language === "nginx");
+  lens.line(`Conf \u00b7 ${size} \u00b7 ${count(lines.length, "line")}${comments ? ` \u00b7 ${count(comments, "comment")} not shown (see Edit)` : ""}`); lens.line();
+  if (redacted) {
+    lens.line(`Values that look secret, or stand alone on a line, are shown as ${cellText("<redacted>")}. Edit shows them.`); lens.line();
   }
-  lens.line(fence(shown.join("\n"), language));
-  lens.truncated = source.length < lines.length;
+  lens.line(fence(shown.slice(0, max).join("\n"), language));
+  lens.truncated = shown.length > max;
   if (lens.truncated) {
     lens.line();
-    lens.line(`Showing ${source.length.toLocaleString("en-US")} of ${lines.length.toLocaleString("en-US")} lines.`);
+    lens.line(`Showing ${max.toLocaleString("en-US")} of ${shown.length.toLocaleString("en-US")} lines.`);
   }
   return { markdown: lens.finish(), problems: [], truncated: lens.truncated, map: lens.map };
 }

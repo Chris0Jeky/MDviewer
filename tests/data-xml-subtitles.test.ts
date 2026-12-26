@@ -419,6 +419,13 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(vtt.problems.map(p => p.message.includes("shown with"))).toEqual([false, true, false]);
   });
 
+  it("reads a double-spaced file: a number belongs to the timing after it, not to the words before it", () => {
+    for (const [fileName, head] of [["double.srt", ""], ["double.vtt", "WEBVTT\n\n"]]) {
+      const view = toReadable(`${head}1\n\n00:00:01,000 --> 00:00:02,000\n\nHello\n\n7\n\n\n00:00:03,000 --> 00:00:04,000\n\nHow old\n\n42\n\nyears\n`, "subtitle", { fileName });
+      expect(view.markdown, fileName).toContain("- **1** · 00:01 → 00:02 — Hello\n- **7** · 00:03 → 00:04 — How old<br><br>42<br><br>years\n");
+    }
+  });
+
   it("shows an invalid document with its first problem and raw text when no cue is valid", () => {
     const garbage = "just some text\nwithout timing\n";
     const view = toReadable(garbage, "subtitle", { fileName: "bad.srt" });

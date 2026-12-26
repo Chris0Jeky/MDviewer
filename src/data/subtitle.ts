@@ -105,6 +105,7 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
   const blank = (at: number): boolean => lines[at]!.trim() === ""
     && (format === "srt" || lines[at] === "" || timed(at + 1) || (timed(at + 2) && lines[at + 1]!.trim() !== ""));
   let before: Cue | undefined; // the cue just before this block
+  let number: string | undefined; // a cue number that a blank line parts from its timing (double-spaced files)
   while (index < lines.length) {
     while (index < lines.length && lines[index]!.trim() === "") index++;
     if (index >= lines.length) break;
@@ -112,6 +113,8 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
     while (index < lines.length && !blank(index)) index++;
     const owner = before;
     before = undefined;
+    const ownNumber = number;
+    number = undefined;
     const block = lines.slice(blockStart, index);
     const first = block[0]!;
     const timingIndex = block.findIndex(line => line.includes("-->"));
@@ -147,6 +150,11 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
         continue;
       }
     }
+    if (block.length === 1 && /^\s*\d+\s*$/.test(first)) {
+      let next = index;
+      while (next < lines.length && lines[next]!.trim() === "") next++;
+      if (timed(next)) { number = first; continue; }
+    }
     if (timingIndex < 0) {
       addProblem({ message: `Cue has no timing line.${owner ? " Its text is shown with the cue before it." : ""}`, line: blockStart + 1, column: 1 });
       if (owner) { owner.text += `\n\n${block.join("\n")}`; before = owner; }
@@ -156,7 +164,7 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
     if (timingIndex > 1) {
       addProblem({ message: "Unexpected text before the timing line.", line: blockStart + 1, column: 1 });
     }
-    const label = timingIndex === 1 ? block[0]!.trim() : undefined;
+    const label = (timingIndex === 1 ? first : ownNumber)?.trim();
     const timingLineNumber = blockStart + timingIndex + 1;
     const parsed = parseTiming(block[timingIndex]!, format);
     if ("error" in parsed) {
