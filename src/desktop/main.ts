@@ -151,6 +151,8 @@ let textSize = 17;
 let nativeSaveBusy = false;
 const queuedBatches: Array<{ batch: OpenBatch; request: number }> = [];
 let renderedReaderId: string | null = null;
+/** What a full render of a document took off the page, until it paints: patchDocument's `left`. */
+let leftBlocks: { id: string; blocks: Element[] } | null = null;
 const tabs = mountTabs(element("shell-tabs"), { activate: activateDocument, close: closeDocumentById });
 
 mountSelectionCopy(content);
@@ -484,6 +486,10 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   if (kept && !docs.reader.documents.some(open => open.id === kept!.id)) kept = null; // closed since
   const candidate = switching ? kept : null;
   if (!patching) {
+    // Its open <details> go over to the new blocks. A render overtaken before it painted left them for this one.
+    if (!switching && renderedReaderId) leftBlocks = { id: renderedReaderId, blocks: [...content.children] };
+    else if (candidate && candidate.id === docs.reader.activeId) leftBlocks = { id: candidate.id, blocks: candidate.nodes.filter(node => node instanceof Element) };
+    else if (leftBlocks?.id !== docs.reader.activeId) leftBlocks = null;
     // This paints the current text; a live redraw still due would scroll it back to the caret.
     clearTimeout(editTimer);
     editTimer = undefined;
@@ -542,7 +548,8 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       renderedState = null;
       // Through the patcher even on a full render (into the emptied reader), so every block gets
       // its reuse key and the first keystroke in Edit replaces only the block it changed.
-      patchDocument(content, from);
+      patchDocument(content, from, patching ? undefined : leftBlocks?.blocks ?? [], !!dataLabelOf(doc.name));
+      leftBlocks = null;
       // Relative images load natively into blob URLs (S6); upgrades later happen in place.
       if (native.available && doc.binding) void loadLocalImages(content, doc.binding.token, current);
       content.setAttribute("data-code-theme", settings.codeTheme);
@@ -900,6 +907,7 @@ function reuseRendered(entry: RenderedState & { nodes: Node[] }, doc: { id: stri
   content.setAttribute("data-code-theme", settings.codeTheme);
   content.setAttribute("aria-busy", "false");
   performance.mark("mdv:reader-text");
+  leftBlocks = null;
   renderedState = { id: entry.id, name: entry.name, text: entry.text, settings: entry.settings, warnings: entry.warnings };
   if (entry.warnings.length) report(entry.warnings.join(" ")); // as its render reported them
   buildOutline();

@@ -764,7 +764,10 @@ the returned document is complete. `src/desktop/reader/patch.ts` `patchDocument(
 next)` is the `paint` step for re-rendering an open document: top-level blocks whose
 source text is unchanged keep their live node (highlighted code, figures) with line
 ranges moved; only the others are replaced and upgraded. Live reload (S1c) and Edit (S5)
-are its callers. Coverage: `tests/desktop-e2e/text-first.spec.ts` (first text under
+are its callers. A `<details>` the reader opened or closed stays that way (`carryDetails`), in the block with the same
+markup, else by summary and text, else by summary and position in the one block being edited; live reload, a full
+render, hands over the blocks it took off the page (`left`). In doubt it is as written, and a value in a data
+document that changed is covered again. Coverage: `tests/desktop-e2e/text-first.spec.ts` (first text under
 100 ms for the sample in the production build; code heights within 1 px),
 `tests/reader-patch.test.ts`.
 

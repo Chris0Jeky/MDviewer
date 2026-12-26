@@ -112,6 +112,39 @@ describe("desktop live reload", () => {
     expect(bars().every(bar => bar.hidden)).toBe(true);
   });
 
+  it("keeps the details the reader opened open, also when a second change overtakes the first", async () => {
+    const actual = await vi.importActual<typeof import("../src/desktop/render")>("../src/desktop/render");
+    boundary.render.mockImplementation(actual.renderReaderDocument);
+    const text = (body: string, end: string): string => `# Quiz\n\n<details>\n<summary>Answer</summary>\n\n${body}\n\n</details>\n\n${end}\n\n<details>\n<summary>Other</summary>\n\nOther\n\n</details>\n`;
+    const open = () => [...document.querySelectorAll<HTMLDetailsElement>("#reader-document details")].map(item => item.open);
+    await openDocument(bound("notes.md", text("forty", "End")));
+    await vi.waitFor(() => expect(open()).toEqual([false, false]));
+    document.querySelector<HTMLDetailsElement>("#reader-document details")!.open = true;
+
+    boundary.read.mockResolvedValueOnce(changed(text("forty", "End, longer")));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(shown()).toContain("End, longer"));
+    expect(open()).toEqual([true, false]);
+
+    // The second change comes while the first has emptied the page and painted nothing yet.
+    let paint!: () => void;
+    const gate = new Promise<void>(resolve => { paint = resolve; });
+    const calls = boundary.render.mock.calls.length;
+    boundary.render.mockImplementationOnce(async (...args: Parameters<typeof actual.renderReaderDocument>) => { await gate; return actual.renderReaderDocument(...args); });
+    boundary.read.mockResolvedValueOnce(changed(text("forty-two", "End, longer"), 2));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(boundary.render.mock.calls.length).toBe(calls + 1));
+    expect(shown()).toBe("");
+    boundary.read.mockResolvedValueOnce(changed(text("forty-two", "The end"), 3));
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(boundary.read).toHaveBeenLastCalledWith(TOKEN, true, 2, true));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    paint();
+    await vi.waitFor(() => expect(shown()).toContain("The end"));
+    expect(shown()).toContain("forty-two");
+    expect(open()).toEqual([true, false]);
+  });
+
   it("#329: a clean busy log appends only the new tail and advances its generation", async () => {
     await openDocument(bound("busy.log", "one\n"));
     boundary.read.mockResolvedValueOnce(appended("two\n"));
