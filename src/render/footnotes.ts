@@ -1,0 +1,57 @@
+/**
+ * Footnotes through markdown-it-footnote, with one rule of our own: the plugin's `footnote_tail`, which moves
+ * the notes to the end, copies the whole document once for every note. This one appends to it. The app's parser
+ * (markdown.ts) and the actionable parser (actionable.ts) both use it.
+ */
+
+import type { MarkdownIt, Token } from "markdown-it";
+import footnote from "markdown-it-footnote";
+
+/** What the plugin's other rules leave in `env.footnotes`, in the order the notes are first cited. */
+interface Notes {
+  /** `[^label]` has a definition among the tokens; `^[text]` carries its own inline tokens. */
+  list?: Array<{ label?: string; count?: number; content?: string; tokens?: Token[] }>;
+}
+
+export function footnotes(md: MarkdownIt): void {
+  md.use(footnote);
+  md.core.ruler.at("footnote_tail", state => {
+    const notes = (state.env as { footnotes?: Notes }).footnotes;
+    if (!notes) return;
+    const out: Token[] = [];
+    const push = (type: string, tag: string, nesting: -1 | 0 | 1, fields: Partial<Token> = {}): void => {
+      out.push(Object.assign(new state.Token(type, tag, nesting), fields));
+    };
+
+    // Take the definitions out. A definition can hold another one.
+    const definitions = new Map<string, Token[]>();
+    const outer: Token[][] = [];
+    let current = out;
+    for (const token of state.tokens) {
+      if (token.type === "footnote_reference_open") {
+        outer.push(current);
+        current = [];
+        definitions.set((token.meta as { label: string }).label, current);
+      } else if (token.type === "footnote_reference_close") current = outer.pop()!;
+      else current.push(token);
+    }
+    state.tokens = out;
+    if (!notes.list) return;
+
+    push("footnote_block_open", "", 1);
+    notes.list.forEach(({ label, count, content, tokens }, id) => {
+      push("footnote_open", "", 1, { meta: { id, label } });
+      if (tokens) {
+        push("paragraph_open", "p", 1, { block: true });
+        push("inline", "", 0, { children: tokens, content: content! });
+        push("paragraph_close", "p", -1, { block: true });
+      } else for (const token of definitions.get(label!) ?? []) out.push(token);
+      // The links back go inside the note's last paragraph.
+      const last = out.at(-1)!.type === "paragraph_close" ? out.pop() : undefined;
+      for (let subId = 0; subId < (count || 1); subId++) push("footnote_anchor", "", 0, { meta: { id, subId, label } });
+      if (last) out.push(last);
+      push("footnote_close", "", -1);
+    });
+    push("footnote_block_close", "", -1);
+  });
+}

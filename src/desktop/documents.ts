@@ -317,8 +317,9 @@ export class DesktopDocuments {
   /**
    * Add an opened batch to whichever mode owns documents now; returns admission errors. A file that is
    * already open keeps its one tab, with any unsaved text: that tab is shown, no second one is added.
+   * `active` is the token of the one to show in place of the first.
    */
-  addBatch(batch: OpenBatch["documents"], owns: boolean): string[] {
+  addBatch(batch: OpenBatch["documents"], owns: boolean, active?: string | null): string[] {
     const first = batch[0];
     const documents: OpenBatch["documents"] = [];
     const reopened = new Set<string>();
@@ -331,7 +332,7 @@ export class DesktopDocuments {
       if (doc.token && doc.token !== token) this.onRelease(doc.token);
     }
     const errors = this.appendBatch(documents, owns);
-    const shown = owns && first ? this.openAt(first) : null;
+    const shown = (owns && active && this.byToken(active)) || (owns && first ? this.openAt(first) : null);
     if (shown) {
       if (this.workspace) this.workspace.store.setActive(shown.id);
       else this.reader.activeId = shown.id;

@@ -50,8 +50,15 @@ raw audit results may still contain that invalid development-only residue.
 Step 0 calls `readFrontMatter(text)` (`src/render/frontmatter.ts`) in both pipelines. A
 leading `---` line closed by `---` or `...`, whose first content line looks like YAML, is
 replaced by the same number of empty lines so source maps keep original line numbers; any
-other document is returned unchanged, so its paginated output is identical. The paginated
-pipeline prints no front matter. The Windows reader prepends a collapsible Properties card
+other document is returned unchanged, so its paginated output is identical. "Looks like YAML"
+is a first plain `key:` in a block that opens on line 1, whatever follows it. A first key with a
+space (`date created`, up to four words) or a sign (`$schema`, `a/b`, an emoji), and a block below empty lines, count only
+when every line is a field, a list item or indented, with no empty line; and with a space or below
+empty lines it takes two fields. So `---`, `Part one: the start`, `---` stays a rule and a heading,
+while `---`, `Note: see below`, `---` on line 1 is front matter, as it is to GitHub. TOML between
+`+++` lines (Hugo) goes the same way when it starts with `key =` or `[table]`; the card shows it as
+written. `front_matter` in `search.rs` has the same rules (`tests/fixtures/document-titles.json`).
+The paginated pipeline prints no front matter. The Windows reader prepends a collapsible Properties card
 (`src/desktop/reader/frontmatter.ts`, text nodes only) that lists the fields read by a
 tolerant line reader (flat keys, one nested level, lists, quoted strings, block scalars) or
 the raw YAML in monospace. Its lint, open by default when present: an unquoted value
@@ -77,6 +84,10 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 **Replacement for the foundation's `li` listing:** list items are NOT keep-whole atomic blocks. `print.css` gives `li` the same `orphans: 3; widows: 3` clean-split protection as paragraphs and no `break-inside: avoid`: a long checklist item that does not fit the remaining space fragments instead of pushing itself whole onto the next page and leaving the sheet mostly blank (2026-09-26 checklist report: a 610-line todo list paginated four non-last pages over one-third blank, worst 76%; after the change the worst non-last page is 4% and the document shrank from 20 pages to 16). `ATOMIC_BLOCK_SELECTOR` (`src/render/buildSource.ts`) excludes `li` for the same reason — stamping would assert a keep-whole promise the fragmenter no longer makes — while atomics nested inside an item (`pre`, `table`, `figure`, callouts) keep their own rules and stamps. `blockquote` stays keep-whole as the foundation lists it. Cover: `tests/e2e/list-flow.spec.ts` over `tests/fixtures/checklist.md`.
 
 **Repeated table headers (#498).** Paged.js starts a page with only the rebuilt ancestors of the node it broke at, so `thead { display: table-header-group }` has nothing to repeat. On a page's first `renderNode`, `repeatTableHeaders` (`src/paginate/repeatHeader.ts`) prepends a copy of the source `<thead>` to every table that continues there (`data-split-from`, outer and nested), before the page's first overflow check, so its height counts. A page that begins before or inside the header (a split caption) gets none: the original is still to come. The copy is marked `data-mdv-repeated-header` and carries no `data-ref`, `id` (ids inside an SVG stay, its styles address them), atomic id or footnote: Paged.js, the audit, links and notes only know the original. An empty header is not repeated. `dropCrowdingHeaders` (`onOverflow`) takes the copies off again, and measures the page anew, when together they are taller than a quarter of the page or when nothing but them precedes the overflow: the next row fits only without them, and Paged.js would otherwise give up on it. Such a page of a wide table shows the larger type, because the size rule in `print.css` looks for the header. Cover: `tests/repeat-header.test.ts`, `tests/e2e/table-header.spec.ts`.
+
+**Links on the pages.** `buildPaginationSource` gives a link with a full address `target="_blank" rel="noopener noreferrer"`. Any other link except `#section` would lead to a path on the app's own website, in the printed PDF too, so its `href` becomes `data-local-href` (it stays in the tab order with `role="link"`). The canvas reports a click or Enter on one: the web page says why nothing opened in the warning banner, the reader's workspace follows it (`main.ts`). The browser follows `#section` links itself, except where a part of the app has the same id, and `#top`. The reader keeps links as written. Cover: `tests/preview-links.test.ts`, `tests/desktop-links.test.ts`, `tests/e2e/preview-links.spec.ts`.
+
+**Closed sections.** `buildPaginationSource` opens every `<details>` (nested ones too), takes off its `name` (a browser keeps only one open of a group with one name) and marks it `data-mdv-unfolded`; the canvas lets no click close such a section, because Print takes the pages as they stand. The reader keeps sections as written. Folds that a data view makes itself, tool calls and masked config values, stay closed (`READABLE_DATA.md`). On a page where a section continues, `hideContinuedSummaries` (`handler.ts`) adds an undisplayed `<summary>`, or the browser would write its own "Details" there. Cover: `tests/closed-details.test.ts`, `tests/e2e/closed-details.spec.ts`.
 
 **A page filled by footnotes (#494).** When notes do not fit, `moveFootnote` in Paged.js 0.4.3 lets their area grow to the bottom of the raised note number, up to 0.74em above the end of its line, and rounds on page coordinates. The first line of a page cannot move on, so its foot hung below the content box, and whether the audit refused the document depended on the fraction of a pixel at which the preview starts. After Paged.js has placed a node's notes (`renderNode`, our handler runs last), `keepNotedLineWhole` (`src/paginate/footnoteRoom.ts`) reads where the citing line really ends and takes what is missing from the notes, which continue on the next page as they already did. It measures only for a node that cites a note: a forced layout per node made a 90-row table with one note take over 30 s. Notes carried over from the page before had the opposite fault: `moveFootnote` gives them all the height they ask for, so notes longer than a page overflowed the sheet, which cut them off without a word (the audit does not look at notes). `capCarriedNotes` (`beforePageLayout`) holds them to the page, or to three quarters of it when text follows (a heading needs its first line beside it), and Paged.js carries the rest on. So a note can stand several pages after its call; the audit's repeat check skips the call, which carries its note's ref and was read as the same content twice. Paged.js adds the pages for notes that outlast the text (`clonePage`) without counting or numbering them; `countClonedPages` does it in `afterRendered`, so a footer no longer reads "3 / 2", and takes the first-page class off pages cloned from page 1, which left them without a footer. Cover: `tests/footnote-room.test.ts`, `tests/paginate-recovery.test.ts`, and in `pagination-completeness.spec.ts` six start offsets and notes longer than a page.
 
@@ -110,21 +121,44 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 
 Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-prose-fences.md`, plus forced-stall and fatal cases.
 
+**Display math.** `src/render/mathBlock.ts` replaces the KaTeX plugin's `$$` block rule, in the app's parser and in the actionable parser, so both see the same blocks. A line that starts with `$$` opens a block, and the next unescaped `$$` closes it wherever it stands on its line. Text after the closing `$$` becomes a paragraph that starts on that line (the line starts no field or checkbox). A line with more than one pair, or with text before the first `$$`, stays a paragraph with display math inside. An unclosed `$$` still runs to the end of its list item, quote or document: the notebook view depends on that to close a cell's math. A fence labelled `math` renders as display math, as on GitHub. Cover: `tests/math.test.ts`.
+
 An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h1, or starts the document when no h1 exists.
+
+**Typography and bare links.** The typographer makes curly quotes, dashes, ellipses, `±` and `™`. `(c)` and `(r)` stay as typed: they are list letters and clause numbers far more often than signs (`replacements` in `src/render/markdown.ts` stands in for markdown-it's rule). Of addresses without a scheme only `www.` ones become links, as `http://`; linkify's `fuzzyLink` stays off because it takes `setup.py` for a site.
+
+**Long documents.** Three steps of the parser plugins looked through the whole document, or counted from 1, once per item, so a long checklist, changelog or book took time that grew with its square. In their place: `taskLists` (`src/render/actionableGlyphs.ts`) hands markdown-it-task-lists one list item at a time; `footnotes` (`src/render/footnotes.ts`), in the app's parser and in the actionable parser, moves the notes to the end in one pass, in place of the plugin's `footnote_tail` rule; `freeSlugs` (`src/render/markdown.ts`) remembers the last number each heading text got, for the ids and for a `[[toc]]`. The HTML is the plugins' own, byte for byte. Cover: `tests/long-documents.test.ts`, which counts work, not time.
 
 **Heading ID and fragment contract (#204).** One `SLUGIFY` (`src/render/markdown.ts`) feeds `markdown-it-anchor`, `markdown-it-toc-done-right` and the synthesized TOC, so a heading id, its permalink and every TOC entry are the same string.
 
 - **ID.** The heading text trimmed, lowercased, NFC-normalised, whitespace runs joined with `-`, then reduced to Unicode letters, marks, numbers, `_` and `-`. Punctuation, emoji and invisible bidi controls drop out; precomposed and decomposed spellings of one heading share an id. An id that does not start with a letter or `_` (digit, combining mark, hyphen, or empty) gets a `sec-` prefix so it stays a plain selector start. Duplicates take `-1`, `-2` ... in document order (`café`, `café-1`). ASCII headings slug exactly as before; the only compatibility change is a heading with non-ASCII letters, whose id now keeps them (`Café` was `caf`, now `café`; `日本語` was `sec-`, now `日本語`), so an external link to the old lossy id no longer resolves.
 - **Stored decoded.** An id never contains `%`. A TOC or permalink `href` carries the raw id (`#日本語`) so the fragment matches the id literally; the browser percent-encodes it when it resolves the link (the reader outline writes `#${encodeURIComponent(id)}`). Every resolver compares `decodeURIComponent(fragment)` to the id: the reader's native fragment navigation, `fillTocPageNumbers`, and Chromium's print path, whose PDF destination names are the percent-encoded UTF-8 fragment.
-- **Authored ids and links.** An explicit `{#id}` is used verbatim (not normalised) and still takes part in de-duplication. An authored `[x](#Café)` is encoded by markdown-it and must equal the generated id after decoding, so it is case-sensitive as before.
+- **Authored ids and links.** An explicit `{#id}` is used verbatim (not normalised) and still takes part in de-duplication: in document order the first heading keeps the id and a later one, authored or generated, takes `-1`, `-2` ... An id is never empty. An authored `[x](#Café)` is encoded by markdown-it and must equal the generated id after decoding, so it is case-sensitive as before.
+- **Attribute lists.** `src/render/attributes.ts` lets markdown-it-attrs see only a strict list, `{#id .class name=value name="value"}`: items separated by spaces, a class that starts with a letter, `_` or `-`, and a name that has an effect here (`id`, `class`, `title`, `lang`, `dir`, `style`, `width`, `height`, `align`, `valign`, `colspan`, `rowspan`, `start`, `reversed`, `loading`, `rel`, `alt`, `role`, `data-*`, `aria-*`; on a line of its own also a bare `reversed` and `type=a`, `A`, `i`, `I` or `1`, for ordered lists). `target` is read and dropped, without a notice. It applies at the end of a block, after inline code, an image or inline markup, on a line of its own after a list, table or text, and in a fence's info string. Every other brace is text (`/users/{id}`, `{1, 2}`, `{{x}}`, `${x}`), and `{1,3-5}` after a fence's language, with or without a space (`js{1,3}`), highlights those lines. A list that only starts a line (`{.a} and then`) is text too. The sanitizer still judges every attribute. Cover: `tests/attributes.test.ts`.
 - **Authored TOC vs. h4.** Anchor ids cover h1–h4 while an authored TOC lists h1–h3, and each plugin de-duplicates among its own levels, so an h4 sharing text with a later h1–h3 takes the base slug and the TOC entry would point at the h4. `retargetTocLinks` (`src/render/buildSource.ts`) re-points each authored TOC entry to the h1–h3 heading with its text, in document order and each heading used once (unmatched entries keep their href), in the paginated source and the desktop reader.
+- **Links written for GitHub.** Our ids are not GitHub's (`1. Set up` is `sec-1-set-up` here and `1-set-up` there). A `#x` link that resolves to no id and no `a[name]` is pointed at the heading GitHub gives the id `x`, before the TOC steps, in the paginated source, the reader and the embedded element (`retargetSectionLinks`). GitHub's id (`githubSlug`) keeps every space, has no prefix, and repeats are counted over h1 to h6 and raw HTML headings together, and a number another heading's id already ends in is passed over, as github-slugger does. Letter case, percent-encoding and emoji variation selectors do not matter. A link that resolves, `#top`, and a link no heading answers stay as authored. A heading without an id gets an empty `<span id>` inside it, never an id of its own, so contents lists and the outline do not change. Where the page text no longer gives the id (`--` shown as a dash, a formula, a footnote number), the parser leaves it on the heading as `data-github-slug`.
 - **Footnotes.** Unchanged: `transformFootnotesToInline` renames the note (`-footnote-N`), never a heading.
+- **Property names.** DOMPurify strips an id that is a property name of `document` or a form (`links`, `title`, `method`). `sanitize.ts` gives it back to `h1` to `h6` only: named access on `document` and on forms never returns a heading. Every other element, and any `name`, stays stripped. A heading id can stand in for an undefined `window.<id>`, as any other heading id already could; the app reads no such global.
 
-Cover: `tests/heading-ids.test.ts` (slug matrix, duplicates, TOC and permalink agreement, `fillTocPageNumbers`), `tests/e2e/unicode-headings.spec.ts` (shown TOC page numbers and the Print PDF's link destinations via `tests/helpers/pdfLinks.ts`), `tests/desktop-e2e/unicode-headings.spec.ts` (reader TOC and outline navigation). The raster Download PDF carries no link annotations (unchanged; clickable links there stay out of scope).
+Cover: `tests/github-text.test.ts` (links written for GitHub), `tests/heading-ids.test.ts` (slug matrix, duplicates, TOC and permalink agreement, `fillTocPageNumbers`), `tests/e2e/unicode-headings.spec.ts` (shown TOC page numbers and the Print PDF's link destinations via `tests/helpers/pdfLinks.ts`), `tests/desktop-e2e/unicode-headings.spec.ts` (reader TOC and outline navigation). The raster Download PDF carries no link annotations (unchanged; clickable links there stay out of scope).
+
+**Raw HTML before the sanitizer.** `settleRawHtml` (`src/render/rawHtml.ts`) edits the raw HTML tokens just before `renderMarkdownTokens` renders them. A tag that takes what follows with it when left open (`title`, `textarea`, `style`, `script`, `xmp`, `iframe`, `noembed`, `noframes`, `plaintext`, `template`, `select`, `video`, `audio`, `noscript`) and an opening `<!--` are shown as text when nothing closes them, instead of hiding the rest of the document. In prose the closing tag must be in the same paragraph; in an HTML block it may come in a later block, unless the same tag opens again first. The comment a notebook view writes before each cell stops that: a tag is closed in its own cell or shown as text. Closed ones behave as before. A tag cut off in the middle (`<div class='card`, then a blank line) is shown as text too, with the opening tags after it in its HTML block. Closed comments are taken out here, because DOMPurify drops a paragraph or `<pre>` that holds both a comment and text like `<b>`. It is not a security step: the sanitizer still sees the whole result. The pass stays linear in the file's size. The security notice counts everything the sanitizer removed except comments; `sanitize.ts` has the parser start inside the body, so that a `<script>` or `<style>` opening the document is counted too and a `<frameset>` there cannot replace the body. Cover: `tests/raw-html.test.ts`.
+
+**Right-to-left text.** `applyDirection` (`src/render/direction.ts`) gives blocks a direction once per render, at the end of `buildPaginationSource` and of the reader's markup. It follows `dir="auto"`: a block runs the way its first letter does, and a list, quote or table the way its first letter inside does. The result is written as `dir="rtl"` or `dir="ltr"`, only on a block that differs from what surrounds it, and a document without right-to-left letters is returned untouched.
+
+- **What decides.** Code, math and drawings are skipped, so a sentence that starts with a command follows its words (`dir="auto"` would count the command). A callout goes by its text, not by its title, and the title the app adds ("Note") follows the callout. The contents run one way as a whole; an entry only orders its own words. A `dir` in the document wins for everything inside it.
+- **Containers stay left to right.** Paged.js finds overflow in columns that follow each other to the right (`left >= bounds.right + gap`), and compares words in reading order, so `dir` goes on blocks inside the page content, never on a page, `.doc` or the notes area. Paged.js moves a note to the page foot, where it inherits nothing, so a right-to-left note always carries its own `dir`.
+- **CSS.** `document.css` and `reader.css` use logical properties for what follows direction (list and quote indents, bars, task boxes), which paint exactly as before in left-to-right text. Do not use `:dir()`: the production build rewrites it to a list of `:lang()` guesses. Code, math and SVG are held left to right inside such blocks. A table cell that runs against its table keeps the table's side, so columns stay lined up.
+- **Download PDF.** html2canvas-pro draws list markers at the left of every item, so `paintRtlListMarkers` (`src/export/rightToLeft.ts`) writes disc, circle, square and decimal markers into the clone where the browser has them; other kinds (`type="a"` in raw HTML) still come out at the left. It also mirrors brackets drawn as words of their own, so `markLatinRuns` marks runs such as `Windows (x64)` as left to right there.
+- **Editor.** The textarea and its backdrop both take `unicode-bidi: plaintext`, so each source line runs by its first letter in both, and the search cue's mirror copies it. `Editor.ts` turns this on only while the source has a right-to-left letter and is short enough to be coloured (`HIGHLIGHT_MAX_CHARS`): on a 12 MB line it made the layout take over a minute.
+
+Cover: `tests/direction.test.ts`, `tests/e2e/right-to-left.spec.ts`, `tests/desktop-e2e/right-to-left.spec.ts`.
 
 `transformFootnotesToInline` allocates one retained float per note. It preserves the original ID unless occupied outside the removed endnote section, then allocates a collision-free `-footnote-N` suffix. Every citation, including repeats, is rewritten before the single-float guard. Never rename a heading to make room for a note.
 
 Paged.js replaces a floated note's ID and retains its source identity in `data-id`. `repairFootnoteLinks` maps `[data-footnote-marker][data-id][id]` back to those generated destinations. Only citation hrefs change; generated IDs, unrelated links, unmatched references, page geometry and counters stay untouched. The repair is idempotent.
+
+**Which notes float.** Only a note of plain paragraphs moves to the foot of its page (several are joined with line breaks), and only when the text itself cites it. The float is a span inside a paragraph, so a note with a list, table, code or quote stays whole in the end-of-document notes section, as does one cited only in a heading or in another note. Every note keeps its markdown-it number: a float carries `counter-set: footnote-marker N`, because Paged.js only counts floats, and what stays carries `<li value="N">` (and is renamed in the same way when a heading has its id). Contents and outline entries use `headingText`: all words of a heading, links included, without footnote numbers. The HTML parser takes a citation out of its `<sup>` in a heading or inside a raw HTML link, so whoever looks for citations also needs `a[id^='fnref']`. In the section each further paragraph of a note has its own line, and markdown-it's `hr.footnotes-sep` is never shown. Cover: `tests/footnote-content.test.ts`, `tests/e2e/pagination-completeness.spec.ts`.
 
 ## 5. Export ownership and source saving
 
@@ -146,7 +180,7 @@ progress budget (`PDF_PAGE_STALL_MS`) stops a stalled capture and points to Prin
 `RASTER_OFFLINE_CAPTURE.md` "Bounded cancellation", `EXPORT_STATUS.md`,
 `tests/e2e/export-status.spec.ts` and `tests/e2e/export-cancel.spec.ts`.
 
-Vector `exportViaPrint` remains primary. Raster `exportPaginatedToPdf` remains a best-effort fallback, one canvas per existing page. Keep print sheets dark-on-white, html2canvas logging disabled, and task checkbox pseudo-elements off form controls. Foundation section 5's rendering constraints still apply.
+On the web page the document title is the open document's name and the app's (`src/app/pageTitle.ts`), and between `beforeprint` and `afterprint` the name alone, without its extension, because browsers suggest the title as the PDF's file name. Vector `exportViaPrint` remains primary. Raster `exportPaginatedToPdf` remains a best-effort fallback, one canvas per existing page. Keep print sheets dark-on-white, html2canvas logging disabled, and task checkbox pseudo-elements off form controls. Foundation section 5's rendering constraints still apply.
 
 Raster normalization changes only html2canvas's disposable clone. Remove the preview's ancestor scale/envelope and reveal the copied sheet. Restore authored SVG visibility declarations after the cloner has inlined computed hiding from Markdown-only mode; explicit author hiding must remain hidden. Materialized TOC leaders retain an automatic flex width so copied used widths cannot wrap titles and reflow the page. Capture styled task checkboxes as static spans with their computed paint, bypassing the renderer's native-control painter. The embedded tick SVG has intrinsic dimensions for canvas resizing. The live sheet, controls, transforms and document source remain untouched.
 
@@ -176,6 +210,8 @@ The foundation section 6 tree remains the map for unchanged modules. These curre
 | --- | --- |
 | `src/paginate/footnoteLinks.ts` | Generated destination repair, called only after preview resolves |
 | `src/export/footnoteMarkers.ts` | Clone-only default footnote numeral paint and baseline/layout preservation |
+| `src/export/rightToLeft.ts` | Clone-only list markers and Latin runs of right-to-left text |
+| `src/render/direction.ts` | `dir` on the blocks that need it, once per render |
 | `src/export/offlineCapture.ts` | Offline controller predicate, owned `srcdoc` destination, source CSS-order plan and clone adoption |
 | `src/export/markdown.ts` | Exact source download and portable filename |
 | `src/app/reloadGuard.ts` | Native navigation guard and one explicitly accepted update reload |
@@ -250,8 +286,10 @@ export function themeColorFor(theme: ScreenTheme): string;
 export function syncThemeColor(theme: ScreenTheme): void;
 
 // Replacement for the foundation's input rejection callback: one call per batch.
+// Files are decoded as the reader does it (`decodeText`, src/desktop/hosts/codec.ts): UTF-8 and UTF-16 with a
+// byte order mark. Anything else is refused as `undecodable`, never opened with letters lost.
 export function installInputHandlers(store: DocStore, opts: {
-  onReject(names: string[], tooLarge: string[], unreadable: string[]): void;
+  onReject(names: string[], tooLarge: string[], unreadable: string[], undecodable: string[]): void;
   onLargeFile(bytes: number): Promise<boolean>;
   onTooLarge?(name: string): void;
 }): () => void;
@@ -267,7 +305,7 @@ export interface BannerController {
 
 // src/app/App.ts: category-specific messages for one skipped-file batch.
 export function skippedFileWarnings(
-  rejected: string[], tooLarge: string[], unreadable?: string[],
+  rejected: string[], tooLarge: string[], unreadable?: string[], undecodable?: string[],
 ): RenderWarning[];
 
 // src/app/App.ts: additional public method; other public signatures unchanged
@@ -276,7 +314,7 @@ export function skippedFileWarnings(
 
 `paginate(source, css, host, stale?): Promise<PagedFlow>` takes an optional `stale` check (the App passes its token check or the scheduler's `superseded()`): once it is true after a failed audit, no recovery layout starts and it throws `PaginationSupersededError` after teardown (#242). It calls `repairFootnoteLinks` between awaited preview and returning the flow. `CanvasController` signatures are unchanged. Snapshot capture and export preparation are private App details, not new global hooks.
 
-File picks/drops report unsupported types, hard-cap refusals and failed local reads separately in one callback. Declined soft-cap confirmations remain silent. App sends these messages (and paste/editor hard-cap refusals) to `BannerController.notice`. The latest ingestion batch stays visible across render completion, reflow and closing the last document until the user dismisses it or another ingestion notice replaces it. `warn` replaces only render warnings; `clear` clears render warnings and fatal errors while retaining ingestion notices. `clearFatal` hides and empties only fatal feedback, preserving both warning categories. A successful raster save invokes it before releasing the export lease; a canceled or failed save does not clear existing failure feedback. Dismiss clears both warning categories, including notices dismissed during an asynchronous render. Long render-warning lists may be summarized, but ingestion details always remain explicit. Feedback stays outside the paginated/exported document. Cover: `tests/input.test.ts`, `tests/app-ingestion-notices.test.ts`, `tests/e2e/empty-error.spec.ts`.
+File picks/drops report unsupported types (naming the kinds that do open), hard-cap refusals and failed local reads separately in one callback. Declined soft-cap confirmations remain silent. App sends these messages (and paste/editor hard-cap refusals) to `BannerController.notice`. The latest ingestion batch stays visible across render completion, reflow and closing the last document until the user dismisses it or another ingestion notice replaces it. `warn` replaces only render warnings; `clear` clears render warnings and fatal errors while retaining ingestion notices. `clearFatal` hides and empties only fatal feedback, preserving both warning categories. A successful raster save invokes it before releasing the export lease; a canceled or failed save does not clear existing failure feedback. Dismiss clears both warning categories, including notices dismissed during an asynchronous render. Long render-warning lists may be summarized, but ingestion details always remain explicit. Feedback stays outside the paginated/exported document. Cover: `tests/input.test.ts`, `tests/app-ingestion-notices.test.ts`, `tests/e2e/empty-error.spec.ts`.
 
 Fatal feedback stays visible and actionable in Markdown-only mode while the preview and paged stack remain hidden and measurable. Showing a fatal error returns only the canvas scroll position to its origin instantly, restoring its prior scroll policy; it does not change view mode, Markdown text, or the source editor's selection and scroll. The error card remains excluded from print and capture. Recovery coverage: `tests/app-export-lifetime.test.ts` and `tests/e2e/raster-styles-ready.spec.ts`.
 
@@ -292,7 +330,7 @@ The primary toolbar row contains identity, optional desktop New, Open, View, Scr
 
 Above 760px the open panel puts its name at the left and the controls beside it: one row from about 1280px with the usual UI fonts, wrapping beside the name below that or with a wider font. At every width the labels Code and Size are short, each control keeps its full accessible name, and Margins is a `<select>`. On a laptop the session strip is one line. Below 1500px its `.workspace-shortcuts` legend is visually hidden (still read by a screen reader) and is the tooltip of the "Local session" chip. Cover: `tests/e2e/layout-row.spec.ts`.
 
-`DocumentShortcuts` requires exactly one direct `button[data-document-command="open"]` in `.workspace-actions`, one `button[data-document-command="save"]` in `.workspace-session`, and the session's `.workspace-privacy` hint host. An optional unique `button[data-document-command="new"]` in `.workspace-actions` adds desktop New. Missing required or ambiguous controls are an explicit mount error; styling classes do not determine routing. Shortcuts call these existing buttons synchronously; they do not duplicate creation/input/download logic. Ctrl/Cmd+N creates a document when supplied; Ctrl/Cmd+O opens Markdown; Ctrl/Cmd+S saves current source. A `.workspace-shortcuts` hint, button titles and `aria-keyshortcuts` expose the available actions. At viewport heights up to 600px, opening Format hides only this redundant key legend to retain usable source space with both Find and Format open; the memory warning, document count, Save action and every command remain visible. Closing Format restores the legend. Already-handled events, IME composition, Alt/Shift, unrelated keys and combined Ctrl+Meta remain untouched. Matched disabled/repeated events are prevented without clicking, so browser Save never downloads app HTML in the empty state. Teardown removes the listener/hint and restores attributes; detached roots are inert. `main.ts` owns the lifetime and registers HMR disposal. Tests: `tests/document-shortcuts.test.ts`, `tests/e2e/document-shortcuts.spec.ts`.
+`DocumentShortcuts` requires exactly one direct `button[data-document-command="open"]` in `.workspace-actions`, one `button[data-document-command="save"]` in `.workspace-session`, and the session's `.workspace-privacy` hint host. An optional unique `button[data-document-command="new"]` in `.workspace-actions` adds desktop New. Missing required or ambiguous controls are an explicit mount error; styling classes do not determine routing. Shortcuts call these existing buttons synchronously; they do not duplicate creation/input/download logic. Ctrl/Cmd+N creates a document when supplied (no hint offers it in a browser tab, which keeps that key); Ctrl/Cmd+O opens Markdown; Ctrl/Cmd+S saves current source. A `.workspace-shortcuts` hint, button titles and `aria-keyshortcuts` expose the available actions. At viewport heights up to 600px, opening Format hides only this redundant key legend to retain usable source space with both Find and Format open; the memory warning, document count, Save action and every command remain visible. Closing Format restores the legend. Already-handled events, IME composition, Alt/Shift, unrelated keys and combined Ctrl+Meta remain untouched. Matched disabled/repeated events are prevented without clicking, so browser Save never downloads app HTML in the empty state. Teardown removes the listener/hint and restores attributes; detached roots are inert. `main.ts` owns the lifetime and registers HMR disposal. Tests: `tests/document-shortcuts.test.ts`, `tests/e2e/document-shortcuts.spec.ts`.
 
 ## 9. Persistence and navigation
 
@@ -316,7 +354,7 @@ textarea; preview positions restore only after the corresponding identity render
 See `SESSION_NAVIGATION.md`, position/navigation units and both production
 `session-navigation.spec.ts` suites. This is session navigation, not persisted recents.
 
-Settings persist under `mdviewer.settings.v1`; the approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. The opt-in Windows document index `index.db` keeps paths, sizes, times, titles, content hashes and a contentless word index with each word's position, never a copy of the text (`DOCUMENT_INDEX.md` rule 5). Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory; the recovery writer (`src/desktop/recovery/writer.ts`) additionally keeps copies of unsaved text unless turned off: in the native folder on Windows (§14), in IndexedDB on the web app (`src/app/recovery.ts`) and the web shell (`docs/design/WEB_RECOVERY.md`). The embed keeps none. `DocStore.isUnsaved` decides for the web app: text that differs from the file it was opened from, or that was typed, pasted or recovered. An accepted update reload first stores what is waiting, for at most three seconds. Explicit user-selected saves/exports write their requested files and add no other automatic document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
+Settings persist under `mdviewer.settings.v1`. A change writes only the settings it changes over what is stored at that moment (`saveChangedSettings`), so two tabs do not undo each other; an open tab keeps showing its own until it is reloaded. While nothing is saved, `loadSettings` takes light or dark from the system, as the first paint does (the script in `index.html`, `src/desktop/first-frame.css`; `tests/head-contract.test.ts` holds the script and `loadSettings` together). The approved SDK keys are the separate exception described in §1. On Windows `library.json` and on the browser host the IndexedDB handle store `mdviewer.library.v1` (`src/desktop/hosts/handle-store.ts`) keep library metadata and handles/session entries only, never content. The opt-in Windows document index `index.db` keeps paths, sizes, times, titles, content hashes and a contentless word index with each word's position, never a copy of the text (`DOCUMENT_INDEX.md` rule 5). Open document bytes, latest-close recovery, source-download state and export snapshots remain in memory; the recovery writer (`src/desktop/recovery/writer.ts`) additionally keeps copies of unsaved text unless turned off: in the native folder on Windows (§14), in IndexedDB on the web app (`src/app/recovery.ts`) and the web shell (`docs/design/WEB_RECOVERY.md`). The embed keeps none. `DocStore.isUnsaved` decides for the web app: text that differs from the file it was opened from, or that was typed, pasted or recovered. An accepted update reload first stores what is waiting, for at most three seconds. Explicit user-selected saves/exports write their requested files and add no other automatic document-content storage. Preserve validation/clamping for view mode, split ratio and title-page settings described in foundation sections 9 and 12. Preserve the pristine-sample exemption in `hasProtectableWork`; modifying the sample restores protection.
 
 Worker activation and document reload are distinct. UpdatePrompt remains dismissible during activation; it recovers after failure or timeout. A cancelled reload can be retried without waiting for a second controllerchange. Dismissal removes owned listeners/timers and invalidates queued activation work. Plugin and native readiness converge idempotently; another tab's activation is not consent to reload this one.
 
@@ -447,6 +485,8 @@ Search is literal, supports Match case, and wraps through Enter/Shift+Enter, F3
 and previous/next controls. Escape closes and returns to source. Navigation keeps
 query focus. Delayed counting cannot replace a caret chosen after the query.
 Replace all uses one native undo edit; replacement text has no substitution syntax.
+It then says how many matches it replaced, until the next search, step or edit, and
+puts the caret, selection and scroll back where they were in the changed text.
 An accepted delayed edit or completion cannot reclaim focus after the user moves.
 
 Closed Search does not scan source text. While open, input changes schedule a
@@ -531,10 +571,21 @@ inert `data-local-src` without counting it as blocked, so a kept local image rai
 warning; only scheme or leading-slash image references are removed and counted. The desktop
 reader fills those through `native.readAsset` as blob URLs (revoked on the next render), using the
 shared loader `src/desktop/localImages.ts` (`LocalImages`: typed images only, 100 images and
-200 MB held per owner, a failed read remembered until a folder grant).
+200 MB held per owner, a failed read remembered until a folder grant). A local image that is not
+loaded, for whatever reason, is hidden and followed by a boxed `.missing-image` text with its alt text,
+path and reason (`src/render/missingImage.ts`), in the reader and, before measuring, in the pages; in a
+heading only its alt text says so. A path over 100 characters gives its file name, cut there too. An image
+that loads later loses the box and any alt text put there with it. Images that load are untouched.
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
-`open_external`. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
-reached by links or the picker. The paginated workspace loads the same local images through its
+`open_external`. Any other link (one that starts with a slash, `mailto:`, `file:`, one with a user name
+or password) stays closed, and the notice says what it is and what to do instead. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
+reached by links or the picker, each at the place that step was left at, after the jumps made inside the PDF on screen
+([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Links and bookmarks"). A relative link with a `#section` goes to
+that section once its document is painted, also when the document is open already or is the one with the link
+(`goToSection`): the lookup is `retargetSectionLinks`, closed `<details>` around the section open, and a link to it is
+then followed so focus and the address move as for a link inside the document. A section that is not there is named in
+the notice, and the document stays where it would open. A line link (`#L40`) is no section: relative links open Markdown
+only, and the reader has no "go to line". Proof: `tests/desktop-links.test.ts`, `tests/webhost-e2e/folders.spec.ts`. The paginated workspace loads the same local images through its
 own `LocalImages`, passed to `App.init` as `localImages(docId, root, stale)`: `runPipeline` calls
 it after `stampAtomicBlocks` and before `awaitFontsAndImages`, so pagination measures the loaded
 images and the PDF holds what the reader shows. It maps the App doc id to that document's own
@@ -548,7 +599,9 @@ export use the new folder's images. Proof: `tests/desktop-e2e/workspace-images.s
 Session restore (S7): after the first launch drain, `native.session.restore()` reopens the last
 session's bound files (focus stays with launch files; unreopenable files are summarised in one
 notice). `recordSession()` sends the open bound tokens, coalesced (500 ms, deduplicated) and never
-during a mode transition. Command `session.toggleRestore`. Sessions keep paths only.
+during a mode transition. When the shown document is not the first of them it goes along as `active`; the restored
+batch names it again (`OpenBatch.active`), and it is shown where no launch file or newer action has the view. Command
+`session.toggleRestore`. Sessions keep paths only.
 
 Crash recovery (#197, R3; `docs/design/RECOVERY.md`): `src/desktop/recovery/writer.ts`
 `RecoveryWriter` drives the R2 policy (`policy.ts`) against `docs.list()`, reconciled from
@@ -583,10 +636,11 @@ Library (S4 native half): `native.library.*` lists, scans and opens entries by o
 batch/admission/notice path (`openFromLibrary` in `main.ts`). Palette commands:
 `library.pinDocument`, `library.addProject`, `library.clear` (confirms first). The panel
 (`src/desktop/shell/library-panel.ts`, S4 panel half) shows Pinned (Unpin), Recent (Pin, Remove
-from Recent), Projects (expand to Agent files and "Changed since you looked", Mark all as seen,
-Remove) and Activity, which scans every project only while shown and lists changed files newest
-first (20 at most). Every action sends an opaque id. Proof: `tests/desktop-e2e/library.spec.ts`
-against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
+from Recent), Projects (expand to Agent files, "Changed since you looked", Mark all as seen, and a closed
+"All Markdown (N)" that lists every Markdown file of the scan newest first, 200 rows at a time;
+the rows on show stay until a new scan is there; Remove) and Activity, which scans every project
+only while shown and lists changed files newest first (20 at most). Every action sends an opaque id. Proof: `tests/library-panel.test.ts` and
+`tests/desktop-e2e/library.spec.ts` against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
 rules over the IndexedDB handle store (`handle-store.ts`: handles and display metadata only; caps
 500 recent, 64 pins, 64 projects, 5,000 seen, 32 session; CAS revision and clear epoch; lazy open).
 `session.restore` there queries permission only (never prompts), and browsers without File System
@@ -609,7 +663,10 @@ re-renders; S2c's block patching and change flash will replace the full re-rende
 dirty document re-reads with `adopt: false`, is marked `disk: "changed"` and shows the
 `.file-conflict` bar (Reload / Keep mine / Save As) next to the notice line; Keep mine
 hides it for that token until the next change. Explicit Reload always sends
-`adopt: true, tail: false` and replaces the whole text. `missing` keeps the text and
+`adopt: true, tail: false` and replaces the whole text. It also reads the document's local images again
+(`LocalImages.reload`): one whose bytes changed gets a new URL (the workspace then draws its pages again), the others
+keep theirs, and the notice says that the pictures were reloaded when only they changed. The live path does not look
+at images. `missing` keeps the text and
 reports it.
 
 `desktop.html` and `vite.desktop.config.ts` build a separate `dist-desktop` entry.
@@ -729,7 +786,10 @@ the returned document is complete. `src/desktop/reader/patch.ts` `patchDocument(
 next)` is the `paint` step for re-rendering an open document: top-level blocks whose
 source text is unchanged keep their live node (highlighted code, figures) with line
 ranges moved; only the others are replaced and upgraded. Live reload (S1c) and Edit (S5)
-are its callers. Coverage: `tests/desktop-e2e/text-first.spec.ts` (first text under
+are its callers. A `<details>` the reader opened or closed stays that way (`carryDetails`), in the block with the same
+markup, else by summary and text, else by summary and position in the one block being edited; live reload, a full
+render, hands over the blocks it took off the page (`left`). In doubt it is as written, and a value in a data
+document that changed is covered again. Coverage: `tests/desktop-e2e/text-first.spec.ts` (first text under
 100 ms for the sample in the production build; code heights within 1 px),
 `tests/reader-patch.test.ts`.
 
@@ -803,11 +863,19 @@ and a 24 px status line (display path or name, words, a ~4-characters-per-token 
 state). Every former control is a registered command: the More menu, the Ctrl+K palette and
 the shortcuts read the same registry (`commands.ts`). Tabs replace the document picker (APG
 tabs with automatic activation; Delete or Ctrl+W closes; close buttons sit beside each tab);
+in a browser tab the hints leave out Ctrl+W and Ctrl+N ([WEB_HOST.md](WEB_HOST.md));
 a tab's filled dot means unsaved changes, while the Library's hollow diamond means changed on
 disk since last viewed, each with a name and a tooltip. Ctrl+P runs the paginated Print / Save as
 PDF path (entering the workspace if needed); the webview's own print of the reading view never
-runs. The More menu offers Save only when there is something to save; Ctrl+S still explains
-why not. The left panel (Library in the native app, Outline) and the palette are separate
+runs. On a PDF tab it cannot print, since only the drawn pages exist on screen, and the notice says to
+save a copy and print that. Next, previous and choose document (Alt+Shift+N/P/D) count PDF tabs. The More menu offers Save only when there is something to save; Ctrl+S still explains
+why not. The status line itself is not a live region, since its size changes with every key typed
+in Edit: `announce` writes opening, failure and PDF messages to the hidden `#reader-announce` as
+well. Switching back to a kept document or PDF says so there too, though nothing renders. A palette command that moves focus keeps it there; otherwise closing the palette gives focus
+back. Letter shortcuts, here and in the editor, go through `shortcutKey` (`src/app/shortcutKey.ts`):
+the letter typed, or the key's place where it types a letter of another script. Where it types
+punctuation no shortcut matches (Hebrew Ctrl+W; Arabic Ctrl+Shift+C, Ctrl+Shift+F, Alt+Shift+D and
+Alt+Shift+P), because the same mark can come from a Latin layout. The left panel (Library in the native app, Outline) and the palette are separate
 chunks loaded on first use, after the first document paints. Below 860 px the panel is a
 drawer that Escape closes. `Settings.followSystemTheme` follows Windows light or dark.
 Pin on top calls `setAlwaysOnTop` and needs the window capability. The native window and
@@ -816,7 +884,24 @@ webview background follows the active screen theme through `Host.setBackgroundCo
 in the workspace; duplicate colours are skipped and rapid changes are serialized and
 coalesced. Native creation paints the system theme before the first frame. Coverage:
 `tests/desktop-e2e/shell.spec.ts`, `tests/desktop-e2e/startup.spec.ts`,
-`tests/helpers/desktopTabs.ts` for the jsdom suites.
+`tests/helpers/desktopTabs.ts` for the jsdom suites. `color-scheme` follows the theme shown, so
+scroll bars and native controls do too.
+
+In the dark theme of the reader and the embedded reader a callout is a deep tint of its hue, near the page, with a
+lighter bar and title (at least 3:1 and 4.5:1). `reader.css` gives each kind only those three `--callout-*` colours
+and makes the box its `--reader-paper`, so everything inside keeps the dark theme's colours. `<mark>`, failed math
+and the note of a failed diagram are dark there too; a drawn diagram keeps its white box, because it is drawn for
+white paper. Pages, PDF, Light and Sepia keep the pale boxes. Task and choice marks are drawn again in light
+colours in dark, at least 3:1 on their box. Text must reach 4.5:1 against what is behind it, in callouts and in the
+source pane's plain text, word count and placeholder.
+
+Comments must reach 4.5:1 too, in the reader's code blocks and the source pane, in every code theme and screen
+theme. Where a bundled theme draws them fainter, `src/render/commentColors.ts` replaces the colour with a lighter or
+darker one of the same hue (Shiki's `colorReplacements`). `PAGE_COMMENTS`, for the pages and the PDF, holds only the
+themes whose comments were under 3:1 there (`nord`, `min-light`, `one-light`); `SCREEN_COMMENTS` adds the others.
+Other source tokens must reach 3:1, except the few colours that the bundled themes themselves draw fainter
+(listed in the test). Nord has no light side: `CodeThemePair.sourceLight` lends its source pane `light-plus`
+in Light and Sepia, while rendered blocks keep Nord's own dark background. Coverage: `tests/contrast.test.ts`.
 
 ## 15. Reader-only syntax-engine admission
 
@@ -875,8 +960,9 @@ text, HTML, source code, diffs, XML and subtitles; READABLE_DATA.md D7) renders 
 "Show more" (doubles) and lifted by "Show all". The reader and the Edit preview (`main.ts`
 `render`) and the PDF workspace (`App.ts`, before front matter) all call it; the document keeps
 its raw text, which the editors show and Save writes (`markdownFilename` keeps a data
-extension). `renderReaderDocument(…, { data: true })` turns actionable controls and the front
-matter card off; caret follow is off (raw lines do not map to the derived view). The status
+extension). `renderReaderDocument(…, { data: true })` turns actionable controls, the front
+matter card and the parser's typographic replacements (`--`, quotes) off, and `App.ts` does the last for the
+pages; caret follow is off (raw lines do not map to the derived view). The status
 line names the format (`dataLabelOf`). D4: every render path (reader, Edit preview, workspace)
 first awaits `prepareRenderText(name)` (`prepare(kind)`: the YAML parser loads on demand), so a
 YAML file never reaches `toReadable` unprepared and a failed load is that render's error state
@@ -951,11 +1037,13 @@ while it is shown. `import("../pdf")` happens only in `showPdf()`; one view is m
 loadEngine(wasmBinary?: ArrayBuffer): Promise<WrappedPdfiumModule>;
 openPdf(bytes: Uint8Array, password?: string): Promise<PdfDocument>; // throws PdfOpenError{code}
 class PdfDocument { pageCount; pageSize(i); render(i, scale); textRuns(i); pageText(i); find(i, q);
-  outline(); links(i); releasePage(i); close() }
+  outline(); links(i); // a page target carries `at?: Spot`, the place it names in page space
+  viewPoint(i, at): { x: number | null; y: number | null }; // that place on the page as shown
+  releasePage(i); close() }
 unloadEngine(): void; // drops the instance once no document is open or opening
 // src/pdf/index.ts (lazy chunk; re-exports unloadEngine)
 mountPdf(host: HTMLElement, options: PdfViewOptions): Promise<PdfView>;
-// { pageCount, zoomBy, focusFind, showOutline, suspend, resume, destroy(keepDocument?) }
+// { pageCount, zoomBy, focusFind, go("back" | "forward"), showOutline, suspend, resume, destroy(keepDocument?) }
 ```
 
 Find searches this open PDF only: editing the input invalidates the previous results immediately,
@@ -984,11 +1072,17 @@ with `createImageBitmap` first, because PDFium traps on some malformed images), 
 `save("incremental" | "full")`. `src/pdf/journal.ts`: `PdfEdit` (plain data), `Journal.record`
 (applies, then records; a failure records nothing), `undo`/`redo` (reopen the original bytes, replay),
 `removes` (a delete in the applied edits); caps 500 entries and 400 MB of inserted files. The view
-rebuilds after each edit (zoom, page, thumbnails and selection survive in a `PdfSession`, one per tab;
+rebuilds after each edit (zoom, page and place on it, thumbnails and their scroll, selection and jumps survive in a `PdfSession`, one per tab;
 work that finishes late rebuilds through `session.refresh` and leaves a disposed session alone). Save a copy:
 unchanged → the original bytes; a removal → full rewrite; otherwise incremental (the original stays
 a byte prefix). The shell saves through the download destination (Windows dialog) or a download, opens
-Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them.
+Extract results as new unsaved tabs, marks edited PDF tabs dirty and asks before closing them. A saved copy leaves the tab unsaved, as for
+any document ([FILE_LIFECYCLE.md](FILE_LIFECYCLE.md), "Save Copy").
+
+The keyboard focus survives the rebuild too, so Ctrl+Z works right after an edit: a toolbar control
+keeps it, a thumbnail keeps it with its page, and the neighbour takes it when that page is gone. The
+status line then says what the edit did. Delete on a thumbnail takes the selected pages, or the
+focused one when none is selected.
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the

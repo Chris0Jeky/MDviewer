@@ -53,6 +53,30 @@ test("production reader renders rich Markdown without loading the editing worksp
   expect(audit.requests.some(url => /\/assets\/workspace-[^/]+\.js$/.test(url))).toBe(true);
 });
 
+test("dark reader: a callout is a dark box, and a link, heading and quote read on it", async ({ page }) => {
+  const text = "# Kinds\n\n:::warning\nSee [the guide](https://example.com).\n\n## Before you start\n\n> Quoted words\n:::\n";
+  await openFiles(page, [{ name: "callout.md", text }]);
+  await readyReader(page, "Kinds");
+  await moreMenu(page, "Dark theme");
+  await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
+  const ratios = await page.locator("#reader-document .callout").evaluate(box => {
+    const channels = (color: string): number[] => color.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const light = (color: string): number => {
+      const [r, g, b] = channels(color).map(v => v / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const paper = light(getComputedStyle(box).backgroundColor);
+    const against = (ink: number): number => (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05);
+    return {
+      page: against(light(getComputedStyle(box.closest("#reader-document")!).backgroundColor)),
+      inks: Object.fromEntries(["p a", "h2", "blockquote p"].map(selector =>
+        [selector, against(light(getComputedStyle(box.querySelector(selector)!).color))])),
+    };
+  });
+  expect(ratios.page, "the box is near the page").toBeLessThan(1.3);
+  for (const [selector, ratio] of Object.entries(ratios.inks)) expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
+});
+
 test("hostile HTML cannot execute, navigate or load document resources", async ({ page, audit }) => {
   // Chromium reports attempts to compile hostile inline handler attributes while
   // the sanitizer parses them. These refusals are expected; execution and all
