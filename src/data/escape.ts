@@ -164,7 +164,7 @@ function escapeProse(text: string, opening = false): string {
     starts.push(m.index); runs.set(m[0].length, starts);
   }
   for (const starts of runs.values()) starts.reverse();
-  const token = /\\[^\n]|`+|\$\$?|!?\[|\]\(?|(?<![\w.+-])(?:https?|ftp):\/\/[\w-](?:[^\s<>&{[\]]|\[[^\s<>&{[\]]*\]|&(?!#?\w+;)|\{[\w.-]+\})*|<[\w.+-]+@[a-z\d]+(?:[.-][a-z\d]+)+>|<(?=[a-z/!?])|&(?=#?\w+;)|\{/gi;
+  const token = /\\[^\n]|`+|\$\$?|!?\[|\]\(?|(?<![\w.+-])(?:https?|ftp):\/\/[\w-](?:[^\s<>&{[\]]|\[(?:[^\s<>&{[\]]|\{[\w.-]+\})*\]|&(?!#?\w+;)|\{[\w.-]+\})*|<[\w.+-]+@[a-z\d]+(?:[.-][a-z\d]+)+>|<(?=[a-z/!?])|&(?=#?\w+;)|\{/gi;
   // A message that starts as plain JSON needs no escape there: the attribute parser reads no `{"` with paired quotes.
   const jsonOnly = opening && text.startsWith('{"') && !text.includes("\\") && text.split('"').length % 2 === 1;
   const open: boolean[] = []; // the open `[` (false) and `![` (true)
@@ -189,15 +189,17 @@ function escapeProse(text: string, opening = false): string {
       if (starts.length) end = starts[starts.length - 1]! + m[0].length;
     } else if (m[0][0] === "$") end = mathsEnd(text, at, m[0].length);
     let plain = text.slice(at, end);
+    // In a note's label or a heading's lines the renderer may read no link here: then a tag in its target is text.
+    if (/^\](?=\((?!\s*<))/.test(plain)) plain = plain.replace(/\\[^]|<(?=[a-z/!?])/gi, c => c === "<" ? "&lt;" : c);
     if (plain === "<") plain = "&lt;";
     else if (plain[0] === "<") plain = `&lt;${plain}&gt;`; // a mail address stays a link, inside its brackets
     else if (plain === "&") plain = "&amp;";
     else if (plain === "{") { if (at || !jsonOnly) plain = "\\{"; }
     // The renderer takes an escape right after a bare link for a part of the link, and `{id}` at its end for
     // attributes, so mark where it ends.
-    else if (/^[hf]/i.test(plain) && (/[<&{]/.test(text[end] ?? "") || plain.includes("{"))) {
+    else if (/^[hf]/i.test(plain) && (/[<&{[]/.test(text[end] ?? "") || plain.includes("{"))) {
       let stop = plain.length;
-      while (/[*_~.,;:!?'")\]]/.test(plain[stop - 1]!)) stop--;
+      while (/[*_~.,;:!?'")]/.test(plain[stop - 1]!)) stop--;
       plain = `<${plain.slice(0, stop)}>${plain.slice(stop)}`;
     }
     // A tag that starts a line would end the paragraph as an HTML block, even inside a code span.
