@@ -112,6 +112,6 @@ describe("App ingestion notice lifetime", () => {
     expect(t.banner.hidden).toBe(false);
     expect(t.banner.textContent).toContain("unreadable.md");
     expect(t.banner.textContent).toContain("could not be read");
-    expect(t.banner.textContent).not.toContain("only .md");
+    expect(t.banner.textContent).not.toContain("cannot edit this type");
   });
 });
