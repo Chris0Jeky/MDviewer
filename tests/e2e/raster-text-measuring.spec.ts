@@ -53,6 +53,9 @@ const CASES = [
   "\u6587\u66F8\u3092\u8AAD\u3080\u305F\u3081\u306E\u9053\u5177\u3067\u3059".repeat(9),
   ...Array.from({ length: 3 }, (_, i) => `> [!NOTE]\n> ${"wide ".repeat(i)}${LONG_WORDS.repeat(2)}`),
   `| Narrow | Words |\n| --- | --- |\n| ${LONG_WORDS} | ${LONG_WORDS} |`,
+  // The columns share the width by what their text asks for, and a break in a word must not change that.
+  `| Long | Short |\n| --- | --- |\n| ${LONG_WORDS.repeat(3)} | ${"many short words in a row ".repeat(9)}|\n| one | two |`,
+  `| A | B | C |\n| --- | --- | --- |\n| ${LONG_WORDS} | ${"some more words ".repeat(20)}| ${LONG_WORDS.repeat(2)} |`,
 ];
 
 /** One line of text in the preview: the edges of its first and last glyph, as fractions of the sheet. */

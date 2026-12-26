@@ -5,6 +5,8 @@
  * disposable clone each such word is broken for real, where the browser broke it, and its hyphen is written.
  */
 
+import { PAGEDJS } from "../app/dom";
+
 /** Scripts without hyphenation, where a line may end after any letter. */
 const UNBROKEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const WORD = /[\p{L}\p{M}\u00AD]{2,}/gu;
@@ -58,6 +60,26 @@ function wordBreaks(text: Text): WordBreak[] {
   return breaks;
 }
 
+/**
+ * A table's columns, and an item of a flex row, are as wide as their text asks for, and text with a break in
+ * it asks for less. So each keeps the width it has.
+ */
+function holdWidths(sheet: HTMLElement, view: Window, texts: readonly Text[]): void {
+  const held = new Set<HTMLElement>();
+  for (const text of texts) {
+    for (let element = text.parentElement; element && element !== sheet; element = element.parentElement) {
+      if (element.classList.contains(PAGEDJS.pageContentClass)) break;
+      if (element.matches("td, th")) element.closest("table")?.querySelectorAll<HTMLElement>("td, th").forEach(cell => held.add(cell));
+      else if (element.parentElement && /flex|grid/.test(view.getComputedStyle(element.parentElement).display)) held.add(element);
+    }
+  }
+  const widths = Array.from(held, element => ({ element, width: view.getComputedStyle(element).width }));
+  for (const { element, width } of widths) {
+    if (!element.matches("td, th")) element.style.setProperty("flex", "none", "important");
+    for (const property of ["width", "min-width", "max-width"]) element.style.setProperty(property, width, "important");
+  }
+}
+
 export function writeHyphens(sheet: HTMLElement): void {
   const doc = sheet.ownerDocument;
   const view = doc.defaultView;
@@ -74,15 +96,18 @@ export function writeHyphens(sheet: HTMLElement): void {
     if (breaks.length) texts.push({ text, breaks, flex: /flex|grid/.test(display) });
   }
 
+  for (const { text, flex } of texts) {
+    if (!flex) continue;
+    // A break in a flex row would be an item of its own, so the text is held in one.
+    const item = doc.createElement("span");
+    text.replaceWith(item);
+    item.append(text);
+  }
+  holdWidths(sheet, view, texts.map(({ text }) => text));
+
   // All the breaks first and then one look at them all, not a new layout for each word.
   const broken: Array<{ line: HTMLElement; from: number; width: number }> = [];
-  for (const { text, breaks, flex } of texts) {
-    if (flex) {
-      // A break in a flex row would be an item of its own, so the text is held in one.
-      const item = doc.createElement("span");
-      text.replaceWith(item);
-      item.append(text);
-    }
+  for (const { text, breaks } of texts) {
     // From the last one back, so that the places before it still hold.
     for (const { at, from, width } of breaks.reverse()) {
       text.splitText(at);
