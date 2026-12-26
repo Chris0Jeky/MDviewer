@@ -40,7 +40,7 @@ describe("skippedFileWarnings", () => {
       "Skipped \"broken.md\" — could not be read. Try opening the file again.",
       "Skipped “sales.csv”: damaged, or not UTF-8 or UTF-16 text. Save as UTF-8 in the program that made it (in Excel, “CSV UTF-8”), then open it again.",
     ]);
-    expect(skippedFileWarnings([], [], [], ["a.csv", "b.txt"])[0]?.message).toContain("Skipped 2 files (a.csv, b.txt): not UTF-8");
+    expect(skippedFileWarnings([], [], [], ["a.csv", "b.txt"])[0]?.message).toContain("Skipped 2 files (a.csv, b.txt): damaged, or not UTF-8");
   });
 
   it("counts several unreadable files separately from unsupported types", () => {
