@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { repairFootnoteLinks } from "../src/paginate/footnoteLinks";
 import { buildPaginationSource, headingText } from "../src/render/buildSource";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
@@ -72,6 +75,43 @@ describe("a footnote in the PDF keeps all it says", () => {
     expect(root.querySelector("h2")?.id).toBe("fn1");
     expect(root.querySelector("section.footnotes li")?.id).toBe("fn1-footnote-1");
     expectWorkingLinks(root);
+  });
+});
+
+describe("a cited note once Paged.js has renamed its float", () => {
+  it("is still where the link in a heading leads", () => {
+    const root = source("## Results[^1]\n\nText[^1].\n\n[^1]: Note.");
+    const note = root.querySelector<HTMLElement>("span.footnote")!;
+    note.dataset.id = note.id;
+    note.dataset.footnoteMarker = "x";
+    note.id = "note-x";
+    repairFootnoteLinks(root);
+    expect(Array.from(root.querySelectorAll("h2 a[id^='fnref'], p a[id^='fnref']"), (link) => link.getAttribute("href")))
+      .toEqual(["#note-x", "#note-x"]);
+  });
+});
+
+describe("the notes section as document.css shows it", () => {
+  const displays = (markdown: string, selector: string): string[] => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(resolve("src/styles/document.css"), "utf8");
+    const root = source(markdown);
+    document.head.append(style);
+    document.body.append(root);
+    const found = Array.from(root.querySelectorAll(selector), (element) => getComputedStyle(element).display);
+    style.remove();
+    root.remove();
+    return found;
+  };
+
+  it("gives each later paragraph of a note its own line, and leaves a note of one paragraph as it was", () => {
+    const markdown = "## A[^1] and B[^2]\n\n[^1]: One.\n\n    Two.\n\n    Three.\n\n[^2]: Only.";
+    expect(displays(markdown, "li.footnote-item > p")).toEqual(["inline", "block", "block", "inline"]);
+  });
+
+  it("shows no separator rule of the parser's, whether or not a note stays, but every rule the author wrote", () => {
+    expect(displays("Text[^1].\n\n---\n\n[^1]: Floats.", "hr")).toEqual(["block", "none"]);
+    expect(displays("## A[^1]\n\n[^1]: Stays.\n\n    ---", "hr")).toEqual(["none", "block"]);
   });
 });
 

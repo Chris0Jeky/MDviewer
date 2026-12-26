@@ -109,7 +109,8 @@ const BACKREF_SELECTOR = `a.${CLASSES.footnoteBackref}`;
 
 /**
  * Every link that cites a note: `<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>`. In a
- * heading the parser takes the link out of its `<sup>`, because it sits in the heading's own permalink.
+ * heading the parser takes the link out of its `<sup>`, because it sits in the heading's own permalink. The
+ * same happens inside a raw HTML link. `footnoteLinks.ts` and `footnoteMarkers.ts` look for the same links.
  */
 const CITATION_SELECTOR = "sup.footnote-ref a, a.footnote-ref, a[id^='fnref'][href^='#fn']";
 

@@ -537,9 +537,9 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
 
   test("every footnote is in the pages with all it says and under its own number", async ({ page }) => {
     const markdown = [
-      "# Report", "", "## Heading note[^head]", "", "## Using [a link](x.md) here", "",
-      "Plain[^plain], long[^long], steps[^steps], code[^code], table[^table], outer[^outer], last[^last], plain again[^plain].", "",
-      "[^head]: Headword note.", "", "[^plain]: Plainword note.", "",
+      "# Report", "", "## Heading note[^head]", "", "## Both places[^both]", "", "## Using [a link](x.md) here", "",
+      "Plain[^plain], long[^long], steps[^steps], code[^code], table[^table], outer[^outer], last[^last], plain again[^plain], both again[^both].", "",
+      "[^head]: Headword one.", "", "    Headword two.", "", "[^both]: Bothword note.", "", "[^plain]: Plainword note.", "",
       "[^long]: Longword one.", "", "    Longword two.", "",
       "[^steps]: Stepword:", "    1. stepone", "    2. steptwo", "",
       "[^code]: Codeword.", "", "    ```", "    codeline", "    ```", "",
@@ -566,15 +566,20 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
         foot: Array.from(host.querySelectorAll<HTMLElement>("[data-footnote-marker]"), (note) => note.innerText.trim()),
         contents: Array.from(host.querySelectorAll<HTMLElement>("nav.toc .toc-text"), (entry) => entry.innerText.trim()),
         numbers,
+        rules: Array.from(host.querySelectorAll<HTMLElement>("hr")).filter((rule) => rule.getClientRects().length > 0).length,
+        noteLines: Array.from(host.querySelectorAll<HTMLElement>("li.footnote-item"))
+          .find((note) => note.innerText.includes("Headword"))!.innerText.trim().split(/\n+/).map((line) => line.trim()),
       };
     });
     for (const word of [
-      "Headword", "Plainword", "Longword one", "Longword two", "Stepword", "stepone", "steptwo", "Codeword", "codeline",
+      "Headword one", "Headword two", "Bothword", "Plainword", "Longword one", "Longword two", "Stepword", "stepone", "steptwo", "Codeword", "codeline",
       "cellone", "cellfour", "Tableword", "Outerword", "Innerword", "Lastword",
     ]) expect(seen.text.split(word), `"${word}" is printed once`).toHaveLength(2);
-    expect(seen.foot).toEqual(["Plainword note.", "Longword one.\nLongword two.", expect.stringMatching(/^Outerword/), "Lastword."]);
-    expect(seen.contents).toEqual(["Report", "Heading note", "Using a link here"]);
-    expect(seen.numbers).toHaveLength(10);
+    expect(seen.foot).toEqual(["Plainword note.", "Longword one.\nLongword two.", expect.stringMatching(/^Outerword/), "Lastword.", "Bothword note."]);
+    expect(seen.noteLines).toEqual(["Headword one.", expect.stringMatching(/^Headword two\./)]);
+    expect(seen.rules, "no rule but the notes section's own border").toBe(0);
+    expect(seen.contents).toEqual(["Report", "Heading note", "Both places", "Using a link here"]);
+    expect(seen.numbers).toHaveLength(12);
     for (const { cited, number, targets } of seen.numbers) {
       expect(targets, `[${cited}] leads to one note`).toBe(1);
       expect(number, `[${cited}] leads to the note with that number`).toBe(cited);
