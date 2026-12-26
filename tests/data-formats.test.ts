@@ -405,3 +405,31 @@ describe("columns are UTF-16 code units in every parser (#282)", () => {
     }
   });
 });
+
+describe("comments the view leaves out are counted", () => {
+  const overview = (text: string, kind: "yaml" | "toml" | "json"): string => toReadable(text, kind).markdown.split("\n")[1]!;
+
+  it("counts YAML comments, not a # inside a scalar, a string or a script", async () => {
+    await prepare("yaml");
+    const text = "# top\n# two\na: 1 # why\nb: x#y\nc: 'it # is'\nd: \"# no\"\nurl: http://a.test/#top\nrun: |\n  # a script's own comment\n  npm ci\nfold: >\n  # text\n#---\ne: [1, # in\n  2]\n---\n# next\nf: 1\n";
+    expect(overview(text, "yaml")).toMatch(/ · 2 documents · 6 comments not shown \(see Edit\)$/);
+    expect(overview("a: 1 # why\n", "yaml")).toMatch(/ · object with 1 key · 1 comment not shown \(see Edit\)$/);
+    expect(overview("a: '#'\n", "yaml")).toMatch(/object with 1 key$/);
+  });
+
+  it("counts TOML comments, not a # inside a string", () => {
+    expect(overview("# top\na = 1 # why\nb = \"# no\"\nc = '#'\nd = \"\"\"\n# no\n\"\"\"\n[t] # table\ne = [ # list\n  1, # one\n]\n", "toml")).toMatch(/ · 5 comments not shown \(see Edit\)$/);
+    expect(overview("a = '#'\n", "toml")).toMatch(/object with 1 key$/);
+  });
+
+  it("counts comments in JSON, line and block, not // in a string", () => {
+    expect(overview('// top\n{"a": "http://x", /* b\n // c */ "d": "/* no */"} // end', "json")).toMatch(/ · object with 2 keys · 3 comments not shown \(see Edit\)$/);
+    expect(overview('{"a": "//", }', "json")).toMatch(/object with 1 key$/);
+  });
+
+  it("leaves an invalid file alone: its raw text shows the comments", async () => {
+    await prepare("yaml");
+    expect(overview("# c\na: [1\n", "yaml")).toMatch(/invalid document$/);
+    expect(overview("# c\na = \n", "toml")).toMatch(/invalid document$/);
+  });
+});
