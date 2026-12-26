@@ -850,4 +850,63 @@ describe("rich notebook outputs", () => {
     run(50_000);
     expect(run(800_000)).toBeLessThan(5_000); // 800,000 copies of an 800,000 character line would take minutes
   });
+
+  describe("images pasted into Markdown cells", () => {
+    const png = `data:image/png;base64,${PNG_B64}`;
+    const cell = (source: string, attachments: object) => ({ cell_type: "markdown", source, attachments });
+    const sources = (root: HTMLElement) => [...root.querySelectorAll("img")].map(node => node.getAttribute("src"));
+
+    it("shows the attachments of the cell itself, however it names them", () => {
+      const { root, view, warnings } = show([
+        cell("![a](attachment:image.png) and [![b](<attachment:my shot (1).png> \"t\")](https://one.example)\n\n![c](attachment:my%20shot%20(1).png)\n\n"
+          + 'text <img src="attachment:image.png" width="40"> more\n\n<p align="center"><img alt="d" src=\'attachment:image.png\'></p>\n\n'
+          + "[x]\n\n[x]: https://two.example",
+        { "image.png": { "image/png": [PNG_B64.slice(0, 40), "\n", PNG_B64.slice(40)] }, "my shot (1).png": { "image/png": PNG_B64 } }),
+      ]);
+      expect(sources(root)).toEqual([png, png, png, png, png]);
+      expect(root.querySelector('img[title="t"]')?.closest("a")?.getAttribute("href")).toBe("https://one.example");
+      expect(root.querySelector('img[width="40"]')).not.toBeNull();
+      expect(root.querySelector('a[href="https://two.example"]')?.textContent).toBe("x");
+      expect(warnings).toEqual([]);
+      expect(view.markdown).not.toContain("not shown");
+    });
+
+    it("leaves code and links as written", () => {
+      const { root, view } = show([cell(
+        "`![a](attachment:image.png)` `<img src=\"attachment:image.png\">` \\![b](attachment:image.png)\n\n```\n![c](attachment:image.png)\n```\n\n    <img src='attachment:image.png'>",
+        { "image.png": { "image/png": PNG_B64 } },
+      )]);
+      expect(sources(root)).toEqual([]);
+      expect(view.markdown).not.toContain("base64");
+      expect([...root.querySelectorAll("code")].map(node => node.textContent.trim())).toEqual([
+        "![a](attachment:image.png)", '<img src="attachment:image.png">', "![c](attachment:image.png)", "<img src='attachment:image.png'>",
+      ]);
+    });
+
+    it("says why an attachment is not shown, and embeds only what an output may", () => {
+      const { root, view, warnings } = show([
+        cell("![](attachment:big.png) ![](attachment:a.svg) ![](attachment:fake.png) ![](attachment:gone.png) ![](attachment:%3Cb%3E*)", {
+          "big.png": { "image/png": "A".repeat(2_000_004) },
+          "a.svg": { "image/svg+xml": "PHN2Zy8+" },
+          "fake.png": { "image/png": "PHNjcmlwdD4=" },
+        }),
+        cell("![other cell](attachment:mine.png)", {}),
+        cell("", { "mine.png": { "image/png": PNG_B64 } }),
+      ]);
+      expect(sources(root)).toEqual([]);
+      expect(warnings).toEqual([]);
+      const text = textOf(root);
+      for (const line of ["(big.png) not shown: larger than 2 MB.", "(a.svg) not shown: not a PNG, JPEG, GIF or WebP image.", "(fake.png) not shown: invalid image data.",
+        "(gone.png) not shown: not in the file.", "(%3Cb%3E*) not shown: not in the file.", "(mine.png) not shown: not in the file."]) expect(text).toContain(line);
+      expect(view.markdown).toContain("3 attachments not shown");
+    });
+
+    it("does not multiply one large image without end", () => {
+      const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
+      const { view, root } = show([cell("![](attachment:a.png)\n".repeat(1_000), { "a.png": { "image/png": large } })]);
+      expect(view.markdown.length).toBeLessThan(5_000_000);
+      expect(sources(root)).toHaveLength(2);
+      expect(textOf(root)).toContain("(a.png) not shown: shown too often.");
+    });
+  });
 });
