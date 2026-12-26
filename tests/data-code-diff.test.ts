@@ -643,6 +643,23 @@ describe("diff readable view (D7)", () => {
       expect(under(root, outline[1]!.slice(3))).toContain("Renée <r@example.org>");
     });
 
+    it("reads headers without a space after the colon, and folded ones with their own name", () => {
+      const { root, outline } = show([
+        `From ${"c".repeat(40)} Mon Sep 17 00:00:00 2001`, "Message-ID:", " <20261224.1@example.org>", "From:Ada <ada@example.org>", "Date:", "\tThu, 24 Dec 2026 10:00:00 +0100",
+        "Subject:Fix the leak", "Message-Id:", " <2@example.org>", "", "Why.", "---", "", ...patchFile("a.txt", "x", "y"),
+      ], "0001.patch");
+      expect(outline).toEqual(["H1 0001.patch", "H2 Fix the leak", "H3 a.txt"]);
+      expect(under(root, "Fix the leak")).toBe("Ada <ada@example.org> · Thu, 24 Dec 2026 10:00:00 +0100 · cccccccccccc\nWhy.\n");
+    });
+
+    it("keeps a commit that a mail quotes in the mail's message", () => {
+      const quoted = ["This reverts:", "", "commit 1234567890ab", "Author: Bob <bob@example.org>", "Date: yesterday", "", "    Old change", "", "It broke the build."];
+      const { root, view, outline } = show([...mail("a", ["Subject: Revert it"], quoted, "one.ts"), ...mail("b", ["Subject: Next"], ["x"], "two.ts")], "series.patch");
+      expect(outline).toEqual(["H1 series.patch", "H2 Revert it", "H3 one.ts", "H2 Next", "H3 two.ts"]);
+      expect(view.markdown).toContain("2 commits · 2 files");
+      for (const line of quoted.filter(Boolean)) expect(under(root, "Revert it")).toContain(line.trim());
+    });
+
     const commit = (id: string, header: string[], message: string[], rest: string[]): string[] =>
       [`commit ${id.repeat(40)}${id === "d" ? " (HEAD -> main, tag: v1)" : ""}`, ...header, "Author: Ada <ada@example.org>", "Date:   Thu Dec 24 10:00:00 2026 +0100", "",
         ...message.map(line => line && `    ${line}`), "", ...rest];
