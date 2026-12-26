@@ -170,13 +170,13 @@ const fixtures = resolve("tests/fixtures/data");
 const names = readdirSync(fixtures).filter(name => !name.endsWith(".md"));
 
 /** Independent parser trees for enumerating the fixture's actual data paths, not its displayed text. */
-function fixtureRoots(text: string, kind: DataKind): (JsonValue | undefined)[] {
+function fixtureRoots(text: string, kind: DataKind, name: string): (JsonValue | undefined)[] {
   switch (kind) {
     case "json": return [parseJson(text).value ?? parseJson(text, true).value];
     case "jsonl": return text.split(/\r\n|\r|\n/).flatMap((line, i) => /[^ \t\r\n]/.test(line) ? [parseJson(line, false, i).value] : []);
     case "yaml": return parseYaml(text).values;
     case "toml": return [parseToml(text).value];
-    case "csv": return [parseCsv(text).value];
+    case "csv": return [parseCsv(text, name.endsWith(".tsv") ? "\t" : ",").value];
     case "text": case "html": case "code": case "diff": case "xml": case "subtitle": case "notebook": case "config": return [];
   }
 }
@@ -204,9 +204,8 @@ describe("copy fixture properties (read-only)", () => {
     it(`resolves every mapped data line in ${name}, accounting for non-data maps`, () => {
       const text = readFileSync(resolve(fixtures, name), "utf8");
       const kind = dataKindOf(name)!;
-      // With no fileName parameter, valueAt and toReadable both use comma CSV, including metrics.tsv.
-      const view = toReadable(text, kind);
-      const paths = dataPaths(fixtureRoots(text, kind), kind);
+      const view = toReadable(text, kind, { fileName: name });
+      const paths = dataPaths(fixtureRoots(text, kind, name), kind);
       const exceptions: Record<string, string[]> = {
         "broken.json": ["$"], "broken.yaml": ["$"], "broken.toml": ["$"],
         "lines.jsonl": ["$", "$[1]"],
@@ -219,7 +218,7 @@ describe("copy fixture properties (read-only)", () => {
       expect(view.map.size).toBeGreaterThan(0);
       for (const [line, path] of view.map) {
         const expected = paths.get(path);
-        const actual = valueAt(text, kind, path);
+        const actual = valueAt(text, kind, path, name);
         if (expected) expect(actual, `${name}:${line} ${path}`).toEqual(expected);
         else {
           expect(exceptions[name], `${name}:${line} unexpected non-data path ${path}`).toContain(path);
@@ -230,7 +229,7 @@ describe("copy fixture properties (read-only)", () => {
 
     it(`round-trips every parsed value in ${name} as JSON`, () => {
       const kind = dataKindOf(name)!;
-      const roots = fixtureRoots(readFileSync(resolve(fixtures, name), "utf8"), kind);
+      const roots = fixtureRoots(readFileSync(resolve(fixtures, name), "utf8"), kind, name);
       const pending = roots.filter((root): root is JsonValue => root !== undefined);
       while (pending.length) {
         const value = pending.pop()!;
@@ -247,10 +246,17 @@ describe("copy fixture properties (read-only)", () => {
   }
 });
 
-describe("TSV paths", () => {
+describe("CSV and TSV paths", () => {
   it("uses the tab delimiter for a .tsv file name, as toReadable does", () => {
-    const text = "name\tcount\nalpha\t3\n";
+    const text = "first,name\tcount\nalpha,beta\t3\n"; // reads as commas without the name
     expect(copyValue(valueAt(text, "csv", "$[0].count", "metrics.tsv")!)).toBe("3");
     expect(valueAt(text, "csv", "$[0].count")).toBeUndefined();
+  });
+
+  it("names the cell the view shows in a semicolon file with blank lines", () => {
+    const text = "Name;Price\n\nApple;1,20\n\nPear;2,35\n";
+    expect([...toReadable(text, "csv", { fileName: "x.csv" }).map.values()]).toContain("$[1]");
+    expect(copyValue(valueAt(text, "csv", "$[1].Price", "x.csv")!)).toBe("2,35");
+    expect(valueAt(text, "csv", "$[2]", "x.csv")).toBeUndefined();
   });
 });

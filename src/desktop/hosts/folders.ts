@@ -317,7 +317,8 @@ export function createFolders(deps: FolderDeps) {
       const target = resolveReference(place.segments, src);
       if (!target) throw new Error("not-local");
       if (!imageType(target.at(-1)!)) throw new Error("unsupported-type");
-      const file = await fileAt(place.project.handle, target).then(handle => handle.getFile()).catch(() => { throw new Error("unreadable"); });
+      const file = await fileAt(place.project.handle, target).then(handle => handle.getFile())
+        .catch(error => { throw new Error(isNotFound(error) ? "missing" : "unreadable"); });
       if (file.size > MAX_IMAGE_BYTES) throw new Error("too-large");
       return file.arrayBuffer();
     },

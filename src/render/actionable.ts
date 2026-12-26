@@ -10,8 +10,9 @@
  */
 import MarkdownItCtor, { type Token } from "markdown-it";
 import container from "markdown-it-container";
-import footnote from "markdown-it-footnote";
 import katexPlugin from "@vscode/markdown-it-katex";
+import { footnotes } from "./footnotes";
+import { displayMath } from "./mathBlock";
 import { readFrontMatter, type FrontMatterEntry } from "./frontmatter";
 
 export const MARKS = [" ", "x", "/", "-", "!", "?"] as const;
@@ -128,7 +129,7 @@ function blockParser(): InstanceType<typeof MarkdownItCtor> {
     // The block structure of the app's parser: callouts and footnotes hold paragraphs, and a
     // `$$` math block holds none (tests/actionable.test.ts compares it with the app's parse).
     const katex = (katexPlugin as unknown as { default?: typeof katexPlugin }).default ?? katexPlugin;
-    parser = new MarkdownItCtor({ html: true }).use(footnote).use(katex as unknown as (md: InstanceType<typeof MarkdownItCtor>) => void);
+    parser = new MarkdownItCtor({ html: true }).use(footnotes).use(katex as unknown as (md: InstanceType<typeof MarkdownItCtor>) => void).use(displayMath);
     for (const name of ["note", "tip", "warning", "danger"]) {
       parser.use(container as unknown as (md: InstanceType<typeof MarkdownItCtor>, name: string) => void, name);
     }
@@ -232,6 +233,9 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
     if (token.type !== "inline" || tokens[index - 1]?.type !== "paragraph_open" || !token.map) continue;
     const firstOfItem = tokens[index - 2]?.type === "list_item_open";
     const inCode = linesInCodeSpans(token.content);
+    // Text after a closing `$$` shares its line with the equation, so that line starts no control.
+    const equation = tokens[index - 2]?.type === "math_block" ? tokens[index - 2]!.map : null;
+    if (equation && equation[1] > token.map[0]) inCode.add(0);
     for (let number = token.map[0]; number < token.map[1]; number++) {
       if (inCode.has(number - token.map[0])) continue;
       const line = lines[number] ?? "";

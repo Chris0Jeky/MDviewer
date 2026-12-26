@@ -164,8 +164,9 @@ folder or the file is refused; the usual local-path and encoding rules apply, wi
 `library.json`.
 
 Session (S7): `library.json` also keeps the bound files open when the open set last changed
-(`session`, 32 paths with timestamps) and `restore_off` (reopen on launch is on by default; Clear
-library keeps the preference). `session_record(tokens)` maps tokens to paths natively;
+(`session`, 32 paths with timestamps), the one that was shown when it is not the first
+(`session_active`, a path) and `restore_off` (reopen on launch is on by default; Clear
+library keeps the preference). `session_record(tokens, active)` maps tokens to paths natively;
 `session_restore()` reopens what is not already open after the launch queue drains, without
 taking focus from launch files; `session_setting(restore?)` reads or changes the preference.
 
