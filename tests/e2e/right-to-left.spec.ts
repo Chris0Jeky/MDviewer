@@ -1,33 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
-import { readRasterPdf } from "../helpers/rasterPdf";
+import { ink, readRasterPdf } from "../helpers/rasterPdf";
 import { readRightToLeft, RIGHT_TO_LEFT, RTL_MARKDOWN } from "../helpers/rightToLeft";
 
 /** Arabic and Hebrew blocks read from the right, in the preview, both exports and the source editor. */
-
-interface Region { x: number; y: number; width: number; height: number }
-
-/** Dark pixels of `png` inside each region (shares of the picture's size). */
-async function ink(page: Page, png: Buffer, regions: Region[]): Promise<number[]> {
-  return page.evaluate(async ({ data, regions }) => {
-    const image = new Image();
-    image.src = data;
-    await image.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const context = canvas.getContext("2d")!;
-    context.drawImage(image, 0, 0);
-    return regions.map((region) => {
-      const { data } = context.getImageData(Math.ceil(region.x * canvas.width), Math.ceil(region.y * canvas.height),
-        Math.floor(region.width * canvas.width), Math.floor(region.height * canvas.height));
-      let dark = 0;
-      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < 180) dark++;
-      return dark;
-    });
-  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions });
-}
 
 async function open(page: Page, markdown: string): Promise<number> {
   await page.setViewportSize({ width: 1400, height: 1300 });
