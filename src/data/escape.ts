@@ -1,4 +1,8 @@
+import MarkdownIt from "markdown-it";
 import { delimiter } from "../render/mathBlock";
+
+/** The renderer's own reading of a link's target, without its plugins. */
+const LINKS = new MarkdownIt();
 
 /** Escape all ASCII punctuation, before plugins can interpret it as Markdown or HTML. */
 export function escapeText(text: string): string {
@@ -135,7 +139,23 @@ export function proseLines(text: string): string[] {
   return lines.flatMap(line => line.split("\n"));
 }
 
-/** One paragraph, heading or table cell. Escapes, code spans, maths and web link targets pass as they are. */
+/** What stands between a link's angle brackets, unlike the tag of `[ERROR](<b>)` or `[x](<img src=a.png>)`. */
+const ANGLE_TARGET = /^<(?!\/?[a-z][\w-]*\s*\/?>)(?:[a-z][\w+.-]*:\/\/|mailto:|\.{0,2}\/|#|[^:="]*(?:\/|\.[a-z]))/i;
+
+/** Where the inline link whose `](` ends at `open` ends, and its target; undefined when the renderer reads no link there. */
+function linkEnds(text: string, open: number): { target: number; link: number } | undefined {
+  const skip = (at: number): number => { while (/[ \t\n]/.test(text[at] ?? "")) at++; return at; };
+  const start = skip(open);
+  const target = LINKS.helpers.parseLinkDestination(text, start, text.length);
+  if (!target.ok || !LINKS.validateLink(LINKS.normalizeLink(target.str))) return undefined;
+  if (text[start] === "<" && !ANGLE_TARGET.test(text.slice(start, target.pos))) return undefined;
+  const after = skip(target.pos);
+  const title = after > target.pos ? LINKS.helpers.parseLinkTitle(text, after, text.length) : undefined;
+  const link = title?.ok ? skip(title.pos) : after;
+  return text[link] === ")" ? { target: target.pos, link } : undefined;
+}
+
+/** One paragraph, heading or table cell. Escapes, code spans, maths and link targets pass as they are. */
 function escapeProse(text: string, opening = false): string {
   // Where each backtick run starts, by length: a span ends at the next run of its own length.
   const runs = new Map<number, number[]>();
@@ -144,13 +164,25 @@ function escapeProse(text: string, opening = false): string {
     starts.push(m.index); runs.set(m[0].length, starts);
   }
   for (const starts of runs.values()) starts.reverse();
-  const token = /\\[^\n]|`+|\$\$?|\]\((?:<https?:[^<>\n]*>|https?:[^\s<>()]*(?=\)))|(?<![\w.+-])(?:https?|ftp):\/\/[\w-](?:[^\s<>&{]|&(?!#?\w+;)|\{[\w.-]+\})*|<[\w.+-]+@[a-z\d]+(?:[.-][a-z\d]+)+>|<(?=[a-z/!?])|&(?=#?\w+;)|\{/gi;
+  const token = /\\[^\n]|`+|\$\$?|!?\[|\]\(?|(?<![\w.+-])(?:https?|ftp):\/\/[\w-](?:[^\s<>&{[\]]|\[[^\s<>&{[\]]*\]|&(?!#?\w+;)|\{[\w.-]+\})*|<[\w.+-]+@[a-z\d]+(?:[.-][a-z\d]+)+>|<(?=[a-z/!?])|&(?=#?\w+;)|\{/gi;
   // A message that starts as plain JSON needs no escape there: the attribute parser reads no `{"` with paired quotes.
   const jsonOnly = opening && text.startsWith('{"') && !text.includes("\\") && text.split('"').length % 2 === 1;
+  const open: boolean[] = []; // the open `[` (false) and `![` (true)
+  let spent = 0; // how many of them hold a link: only an image can still close there
+  let titled = 0; // where the last link ends: a bracket in its title is text
   let out = "", from = 0;
   for (let m = token.exec(text); m; m = token.exec(text)) {
     const at = m.index;
     let end = token.lastIndex;
+    if (at >= titled && /^!?\[/.test(m[0])) open.push(m[0][0] === "!");
+    else if (m[0][0] === "]") {
+      const image = at < titled ? undefined : open.pop();
+      const ends = m[0] === "](" && (image || (image === false && open.length >= spent)) ? linkEnds(text, end) : undefined;
+      if (ends) titled = ends.link;
+      if (ends && !image) spent = open.length;
+      spent = Math.min(spent, open.length);
+      end = ends?.target ?? at + 1;
+    }
     if (m[0][0] === "`") {
       const starts = runs.get(m[0].length) ?? [];
       while (starts.length && starts[starts.length - 1]! < end) starts.pop();

@@ -311,6 +311,39 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     expect(Array.from(table.querySelectorAll("td"), td => td.textContent)).toEqual(["<x>", "<y>", "a ` b", "<z> `"]);
   });
 
+  it("keeps an inline link with a title, a relative target, brackets or parentheses", () => {
+    for (const [target, href, title] of [
+      ['https://a.test/?a=1&amp;b=2 "Title"', "https://a.test/?a=1&b=2", "Title"],
+      ["https://a.test/a_(b)?x=1&amp;y=2", "https://a.test/a_(b)?x=1&y=2"],
+      ["guide.md?a=1&amp;b=2#part", "guide.md?a=1&b=2#part"],
+      ["<my notes.md?a=1&amp;b=2> 'T <b>'", "my%20notes.md?a=1&b=2", "T <b>"],
+      ["/users/{id} (T &amp;)", "/users/%7Bid%7D", "T &amp;"],
+    ]) {
+      const root = prose(`See [the <docs>](${target}), a <b> and [https://b.test](${target}) &lt;.`);
+      const links = [...root.querySelectorAll("a")];
+      expect(links.map(a => a.getAttribute("href")), target).toEqual([href, href]);
+      expect(links.map(a => a.title), target).toEqual([title ?? "", title ?? ""]);
+      expect(root.textContent!.trim(), target).toBe("See the <docs>, a <b> and https://b.test &lt;.");
+    }
+    expect(prose("![a](https://a.test/?x&amp;y 'T')").querySelector("img")?.title).toBe("T");
+    expect(prose("![a [b](c)](d.png?x&amp;y)").querySelector("img")?.dataset.localSrc).toBe("d.png?x&y");
+  });
+
+  it.each([
+    "foo](a?b&amp;c)", "arr[0](a &amp; b)", "[x](javascript:a&amp;b)", "\\[x](a&amp;b)", "[x](a&amp;b", '[x](a&amp;b "t)', "[see https://a.test/x] y](a&amp;b)",
+    '![a](b "[c") y](a&amp;b)',
+  ])("escapes what only looks like a link: %s", text => {
+    expect(prose(text).querySelector('a:not([href="https://a.test/x"])')).toBeNull();
+    expect(shown(text)).toBe(text.replace("\\", "").replace(/^!.*?\) /, ""));
+  });
+
+  it("shows a tag in place of a target as text, and a link around a link", () => {
+    for (const tag of ["<b>", "</b>", "<br/>", "<img src=x.png>", "<a href=./x.md>"]) {
+      expect(toReadable(JSON.stringify([{ role: "user", content: `[ERROR](${tag})` }, { role: "assistant", content: "ok" }]), "json").markdown, tag).toContain(`[ERROR](&lt;${tag.slice(1)})`);
+    }
+    expect(shown("[a [b](c) d](e&amp;f)")).toBe("[a b d](e&amp;f)");
+  });
+
   it("shows lines such as [Host]: name after a blank line too, unless the text uses one as a link", () => {
     const report = "[Host]: db.internal\n[User]: ann\n[Status]: failed";
     expect(shown(`Crash report\n\n${report}`)).toBe(`Crash report\n${report}`);
@@ -374,7 +407,7 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
   }, 60_000);
 
   it("takes time in proportion to the text", () => {
-    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "{ \"", "<a@", "[a]:\n", "][a", ":::note }\n", "<!-- -->\n[a]: #a\n", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n"]) {
+    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "{ \"", "<a@", "[a]:\n", "][a", ":::note }\n", "<!-- -->\n[a]: #a\n", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n", "](a", "[a](b", "[a](<b", '[a](b "', "[a](b 'c", "https://a[", "[", "![a]("]) {
       const started = performance.now();
       toReadable(JSON.stringify({ description: s.repeat(200_000 / s.length) }), "json");
       toReadable(JSON.stringify({ description: `https://a.test/${s.repeat(200_000 / s.length)}<` }), "json");
