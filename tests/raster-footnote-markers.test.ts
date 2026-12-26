@@ -100,3 +100,14 @@ it("rejects an unresolved generated destination rather than exporting a guessed 
   notes[0]!.id = "missing-target";
   expect(() => paintFootnoteMarkers(sheet, source)).toThrow("could not resolve a footnote marker");
 });
+
+it("finds the number of a note cited inside a raw HTML link, where the parser leaves a bare citation", () => {
+  const { source, sheet } = fixture();
+  for (const sup of document.querySelectorAll("sup.footnote-ref")) {
+    const link = sup.querySelector("a")!;
+    link.id = `fnref${/\d+/.exec(link.textContent!)![0]}`;
+    sup.after(link);
+  }
+  paintFootnoteMarkers(sheet, source);
+  expect([...sheet.querySelectorAll("[data-raster-footnote-marker]")].map((paint) => paint.textContent)).toEqual(["1. ", "12. "]);
+});

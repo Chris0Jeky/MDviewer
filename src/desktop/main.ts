@@ -21,6 +21,7 @@ import { mountMenu, type MenuEntry } from "./shell/menu";
 import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { expandedProjects, setLibraryOpener } from "./library";
+import { headingText } from "../render/buildSource";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -845,7 +846,7 @@ function buildOutline(): void {
   for (const heading of content.querySelectorAll<HTMLElement>("h1[id],h2[id],h3[id]")) {
     const link = document.createElement("a");
     link.href = `#${encodeURIComponent(heading.id)}`;
-    link.textContent = heading.textContent;
+    link.textContent = headingText(heading);
     link.dataset.level = heading.tagName;
     outline.append(link);
   }
