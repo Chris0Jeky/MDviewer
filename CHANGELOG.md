@@ -14,6 +14,9 @@ On the website now; in the Windows app with the next release.
 - Text or a space after an equation on its closing `$$`, as in `$$E=mc^2$$.`, no longer turns the rest of
   the document into one red error, and text after a closing `$$` line is no longer dropped. A code block
   marked `math` now shows as an equation, as on GitHub [#521].
+- Subtitles no longer lose the words of a cue that has a blank line or a line of spaces in it, as YouTube's captions
+  do. nginx and Apache `.conf` files open as code instead of a broken table, with secret values still hidden and
+  comments left out; they, YAML, TOML and JSON views say how many comments they leave out [#528].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
 - Text in braces, such as `/users/{id}` or `{1, 2, 3}`, is no longer removed from the page, and
