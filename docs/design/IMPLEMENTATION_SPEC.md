@@ -811,9 +811,11 @@ PDF path (entering the workspace if needed); the webview's own print of the read
 runs. The More menu offers Save only when there is something to save; Ctrl+S still explains
 why not. The status line itself is not a live region, since its size changes with every key typed
 in Edit: `announce` writes opening, failure and PDF messages to the hidden `#reader-announce` as
-well. A palette command that moves focus keeps it there; otherwise closing the palette gives focus
+well. Switching back to a kept document or PDF says so there too, though nothing renders. A palette command that moves focus keeps it there; otherwise closing the palette gives focus
 back. Letter shortcuts, here and in the editor, go through `shortcutKey` (`src/app/shortcutKey.ts`):
-the letter typed, or the key's place on a layout without Latin letters. The left panel (Library in the native app, Outline) and the palette are separate
+the letter typed, or the key's place where it types a letter of another script. Where it types
+punctuation no shortcut matches (Hebrew Ctrl+W; Arabic Ctrl+Shift+C, Ctrl+Shift+F, Alt+Shift+D and
+Alt+Shift+P), because the same mark can come from a Latin layout. The left panel (Library in the native app, Outline) and the palette are separate
 chunks loaded on first use, after the first document paints. Below 860 px the panel is a
 drawer that Escape closes. `Settings.followSystemTheme` follows Windows light or dark.
 Pin on top calls `setAlwaysOnTop` and needs the window capability. The native window and

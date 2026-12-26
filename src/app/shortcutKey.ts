@@ -2,6 +2,7 @@
  * The letter a shortcut means. Russian, Greek, Arabic or Hebrew layouts put their own letter in
  * `event.key`, so Ctrl+S would never match; then the key's place on the keyboard decides. A Latin
  * letter always wins, which keeps Dvorak and AZERTY right, and AltGr types characters, not shortcuts.
+ * Punctuation (Hebrew KeyW types ') stays itself: it says nothing about which script the layout has.
  */
 export function shortcutKey(event: KeyboardEvent): string {
   // Arabic KeyB gives two letters (lam-alef), and Shift gives vowel marks on others.

@@ -62,6 +62,13 @@ describe("shortcuts on other keyboard layouts", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Find in Markdown");
   });
 
+  it("does not guess where the key types punctuation, which looks the same on a Latin layout", () => {
+    // Hebrew KeyW, Arabic Shift+KeyF, and Dvorak, where the comma is on KeyW.
+    for (const [key, code] of [["'", "KeyW"], ["[", "KeyF"], [",", "KeyW"]] as const) {
+      expect(shortcutKey(new KeyboardEvent("keydown", { key, code })), code).toBe(key);
+    }
+  });
+
   it("goes by the letter, not the place, wherever the letter is Latin", () => {
     // Dvorak: "o" is on KeyS and "s" on Semicolon. AZERTY: "a" is on KeyQ. Polish: "ś" is no "s".
     for (const [key, code, letter] of [["o", "KeyS", "o"], ["s", "Semicolon", "s"], ["a", "KeyQ", "a"], ["ś", "KeyS", "ś"],

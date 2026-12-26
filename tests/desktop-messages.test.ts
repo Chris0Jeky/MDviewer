@@ -3,14 +3,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sanitizeRenderedHtml } from "../src/render/sanitize";
 
 // The real desktop entry; the host and the layout-dependent render are stubbed.
-const host = vi.hoisted(() => ({ open: vi.fn(), external: vi.fn(async () => {}), openRelative: vi.fn(), render: vi.fn() }));
+const host = vi.hoisted(() => ({ open: vi.fn(), external: vi.fn(async () => {}), openRelative: vi.fn(), render: vi.fn(), readPdf: vi.fn(async () => new TextEncoder().encode("%PDF-1.7\n")) }));
 vi.mock("../src/desktop/native", () => ({ native: {
-  available: true, open: host.open, external: host.external, openRelative: host.openRelative, releaseDocument: vi.fn(async () => {}),
+  available: true, open: host.open, external: host.external, openRelative: host.openRelative, readPdf: host.readPdf, releaseDocument: vi.fn(async () => {}),
   takePending: vi.fn(async () => ({ documents: [], errors: [], canceled: false })),
   library: { list: async () => ({ recent: [], pinned: [], projects: [] }) },
   onPending: vi.fn(async () => () => {}), onClose: vi.fn(async () => () => {}), onFilesChanged: vi.fn(async () => () => {}),
 } }));
 vi.mock("../src/desktop/render", () => ({ renderReaderDocument: host.render }));
+vi.mock("../src/pdf", () => ({ mountPdf: async (_root: HTMLElement, options: { name: string; status(text: string): void }) => {
+  options.status(`${options.name} · page 2 of 3 · PDF`);
+  return { showOutline() {}, resume() {}, suspend() {}, destroy() {} };
+} }));
 
 const node = (id: string): HTMLElement => document.getElementById(id)!;
 const removeListeners: Array<() => void> = [];
@@ -81,4 +85,26 @@ it("a screen reader hears that a document opened or failed, and not its size at 
   node("reader-edit-toggle").click();
   await open("broken", /Rendering failed/);
   expect(live()).toContain("Rendering failed. You can still open Edit & PDF or another file.");
+});
+
+it("a screen reader hears each switch back to a document that is still kept", async () => {
+  host.open.mockResolvedValueOnce({ documents: [
+    { name: "alpha.md", text: "one", bytes: 3 }, { name: "beta.md", text: "one two", bytes: 7 },
+    { name: "paper.pdf", text: "", bytes: 9, kind: "pdf", token: "1".repeat(32) }], errors: [], canceled: false });
+  node("reader-open").click();
+  await vi.waitFor(() => expect(document.querySelectorAll('#shell-tabs [role="tab"]')).toHaveLength(3));
+  const show = async (name: string, said: string): Promise<void> => {
+    [...document.querySelectorAll<HTMLElement>('#shell-tabs [role="tab"]')].find(tab => tab.textContent!.includes(name))!.click();
+    await vi.waitFor(() => expect(live()).toContain(said));
+  };
+  await show("alpha.md", "Opened alpha.md");
+  await show("beta.md", "Opened beta.md");
+  const renders = host.render.mock.calls.length;
+  await show("alpha.md", "Opened alpha.md");
+  await show("beta.md", "Opened beta.md");
+  expect(host.render).toHaveBeenCalledTimes(renders); // kept, not rendered again
+  await show("paper.pdf", "paper.pdf · page 2 of 3 · PDF");
+  await show("alpha.md", "Opened alpha.md");
+  await show("paper.pdf", "paper.pdf · page 2 of 3 · PDF");
+  expect(node("reader-status").textContent).toBe("paper.pdf · page 2 of 3 · PDF"); // not alpha's size
 });

@@ -74,7 +74,7 @@ const docs = new DesktopDocuments();
 const pdfs = new PdfTabs();
 /** Edit sessions (open document, journal, view state) kept per PDF tab until the tab closes. */
 const pdfSessions = new Map<string, PdfSession>();
-let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController } | null = null;
+let pdfView: { id: string; view: Promise<PdfView>; abort: AbortController; status: string } | null = null;
 /** The PDF chunk, once a PDF view asked for it (never loaded just to close a tab). */
 let pdfModule: Promise<typeof import("../pdf")> | null = null;
 /** A PDF is shown when one is active and no reader document is. */
@@ -620,7 +620,11 @@ function showPdf(): void {
   if (!tab) return;
   scroll.hidden = true;
   pdfHost.hidden = false;
-  if (pdfView?.id === tab.id) { void pdfView.view.then(view => { view.showOutline(); view.resume(); }, () => undefined); return; }
+  if (pdfView?.id === tab.id) {
+    if (status.textContent !== pdfView.status) announce(pdfView.status); // back from another document
+    void pdfView.view.then(view => { view.showOutline(); view.resume(); }, () => undefined);
+    return;
+  }
   closePdfView(true);
   outline.replaceChildren();
   announce(`Opening ${tab.name}…`);
@@ -634,9 +638,9 @@ function showPdf(): void {
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
     onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
-    status: text => { if (pdfView?.id === tab.id && pdfShown()) announce(text); },
+    status: text => { current.status = text; if (pdfView?.id === tab.id && pdfShown()) announce(text); },
   }));
-  const current = { id: tab.id, view, abort };
+  const current = { id: tab.id, view, abort, status: `Opening ${tab.name}…` };
   pdfView = current;
   view.catch(error => {
     if (pdfView !== current) return;
@@ -903,6 +907,7 @@ function reuseRendered(entry: RenderedState & { nodes: Node[] }, doc: { id: stri
   scroll.style.scrollBehavior = behavior;
   renderedReaderId = doc.id;
   syncDocuments();
+  announcer.textContent = `Opened ${doc.name}`; // no render runs, so nothing else says the switch happened
   return true;
 }
 
