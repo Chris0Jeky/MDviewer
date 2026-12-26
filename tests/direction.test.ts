@@ -140,6 +140,7 @@ describe("Latin words in a right-to-left sentence, for Download PDF", () => {
     expect(runs("يعمل على Windows (x64) فقط")).toEqual(["Windows (x64)"]);
     expect(runs("انظر foo(bar[0]) ثم baz<T> هنا.")).toEqual(["foo(bar[0])", "baz<T"]);
     expect(runs("يدعم (Chrome (x64)) و foo() و a(1)")).toEqual(["Chrome (x64)", "a(1)"]);
+    expect(runs("يعمل (Windows) 11 (x64) فقط")).toEqual(["11 (x64)"]);
   });
 
   it("keeps the text of a flex row, such as a callout's title, one item", () => {
