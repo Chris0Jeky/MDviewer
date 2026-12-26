@@ -52,7 +52,8 @@ export function csvDelimiter(text: string, fileName = ""): string {
     const score = records.reduce((sum, r) => r.counts[index] === header[index] ? sum + r.weights[index]! : sum, 0);
     if (score > bestScore) { best = index; bestScore = score; }
   }
-  return CANDIDATES[best]!;
+  // One that no later record holds came from a title or a comment above the table.
+  return records.length > 1 && !records.some((r, i) => i && r.counts[best]) ? "," : CANDIDATES[best]!;
 }
 
 /**

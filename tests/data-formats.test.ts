@@ -302,6 +302,8 @@ describe("the delimiter of a .csv file", () => {
     ["quoted semicolons", '"a;b;c",d\n"1;2;3",4', ["1;2;3", "4"]],
     ["quoted line breaks and escaped quotes", '"a ""x"";\n;;",d\n1,2', ["1", "2"]],
     ["ragged rows", "a,b,c\n1\n2,3;4\n5,6,7,8", ["2", "3;4", "", ""]],
+    ["a title above the table", "Account statement; generated\nDate,Amount\n2 May,3.50", ["Date", "Amount"]],
+    ["a comment with a tab", "# by\ttool\na,b\n1,2", ["1", "2"]],
   ])("stays a comma: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
 
   it("ignores commas inside quotes of a semicolon file", () => {
