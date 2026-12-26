@@ -296,7 +296,7 @@ subtitleView(text, size, lens, options): Readable;       // cue bullets with tim
 notebookView(text, size, lens, options): Readable;       // markdown cells as Markdown, fenced code cells with counts, text/raster outputs; maxLines/maxRecords cut
 
 // src/data/config.ts (D7): .env/.ini/.properties/.conf key/value tables
-configView(text, size, lens, options): Readable;         // Key/Value tables, section headings, secret-like values behind closed <details>; Problems list; maxRecords cut
+configView(text, size, lens, options): Readable;         // Key/Value tables, section headings, secret-like values behind closed <details>; Problems list; maxRecords cut; an nginx or Apache .conf as a fenced block with <redacted> values and no comments
 
 // src/app/renderText.ts: the one seam the reader, Edit preview and PDF workspace share
 renderTextOf(name: string, text: string): RenderText;   // { text, data: DataView | null }; Markdown passes through

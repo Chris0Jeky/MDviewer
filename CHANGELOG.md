@@ -11,6 +11,9 @@ The web app and the Windows app share one version from 1.0.0 on. Before that, th
 
 On the website now; in the Windows app with the next release.
 
+- Subtitles no longer lose the words of a cue that has a blank line or a line of spaces in it, as YouTube's captions
+  do. nginx and Apache `.conf` files open as code instead of a broken table, with secret values still hidden and
+  comments left out; they, YAML, TOML and JSON views say how many comments they leave out [#528].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
