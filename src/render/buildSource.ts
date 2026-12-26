@@ -291,8 +291,11 @@ function findTocElement(root: ParentNode): Element | null {
  *
  * Linear in links and headings; `suffix` only ever grows, so finding free ids is too.
  */
-export function retargetSectionLinks(root: ParentNode): void {
-  const links = root.querySelectorAll<HTMLAnchorElement>("a[href^='#']:not(.header-anchor)");
+export function retargetSectionLinks(
+  root: ParentNode,
+  /** The links to point; a link from another document is passed in, as `#x`. */
+  links: readonly HTMLAnchorElement[] | NodeListOf<HTMLAnchorElement> = root.querySelectorAll<HTMLAnchorElement>("a[href^='#']:not(.header-anchor)"),
+): void {
   if (links.length === 0) return;
   const taken = new Set(Array.from(root.querySelectorAll("[id]"), (el) => el.id));
   for (const el of root.querySelectorAll("a[name]")) taken.add(el.getAttribute("name")!);
@@ -326,12 +329,20 @@ export function retargetSectionLinks(root: ParentNode): void {
   }
 }
 
+/** A heading's text without the reader's buttons in it: one says "Copied" once it was pressed. */
+function ownText(heading: Element): string {
+  if (!heading.querySelector("button")) return heading.textContent ?? "";
+  const copy = heading.cloneNode(true) as Element;
+  copy.querySelectorAll("button").forEach((button) => button.remove());
+  return copy.textContent ?? "";
+}
+
 /** Every heading by the id GitHub gives it; the first one wins, as in a browser. */
 function githubHeadings(root: ParentNode): Map<string, Element> {
   const bySlug = new Map<string, Element>();
   const seen = new Map<string, number>();
   for (const heading of root.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
-    const base = heading.getAttribute(ATTRS.githubSlug) ?? githubSlug(heading.textContent ?? "");
+    const base = heading.getAttribute(ATTRS.githubSlug) ?? githubSlug(ownText(heading));
     const count = seen.get(base) ?? 0;
     seen.set(base, count + 1);
     const slug = count ? `${base}-${count}` : base;

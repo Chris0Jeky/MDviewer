@@ -3,7 +3,7 @@ import "../styles/shiki.css";
 import "./reader.css";
 import "../styles/recovery.css";
 import "./shell/shell.css";
-import { loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
+import { clampReaderTextSize, loadSettings, saveSettings, type ScreenTheme } from "../app/settings";
 import { SIZE_HARD_BYTES, SIZE_SOFT_BYTES, isMarkdownFile } from "../app/input";
 import { SAMPLE_MARKDOWN } from "../app/sampleDoc";
 import { COPIES_FAILED } from "../app/reloadGuard";
@@ -22,7 +22,7 @@ import { mountMenu, type MenuEntry } from "./shell/menu";
 import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { expandedProjects, setLibraryOpener } from "./library";
-import { headingText } from "../render/buildSource";
+import { headingText, retargetSectionLinks } from "../render/buildSource";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -147,10 +147,13 @@ let editTimer: ReturnType<typeof setTimeout> | undefined;
 /** What each document's last live redraw cost, by id; its next one waits as long (`liveDelay`). */
 const liveCost = new Map<string, number>();
 let editSplitter: SplitterController | null = null;
-let textSize = 17;
+let textSize = settings.readerTextSize;
+content.style.setProperty("--reader-text-size", `${textSize}px`);
 let nativeSaveBusy = false;
 const queuedBatches: Array<{ batch: OpenBatch; request: number }> = [];
 let renderedReaderId: string | null = null;
+/** What a full render of a document took off the page, until it paints: patchDocument's `left`. */
+let leftBlocks: { id: string; blocks: Element[] } | null = null;
 const tabs = mountTabs(element("shell-tabs"), { activate: activateDocument, close: closeDocumentById });
 
 mountSelectionCopy(content);
@@ -484,6 +487,10 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   if (kept && !docs.reader.documents.some(open => open.id === kept!.id)) kept = null; // closed since
   const candidate = switching ? kept : null;
   if (!patching) {
+    // Its open <details> go over to the new blocks. A render overtaken before it painted left them for this one.
+    if (!switching && renderedReaderId) leftBlocks = { id: renderedReaderId, blocks: [...content.children] };
+    else if (candidate && candidate.id === docs.reader.activeId) leftBlocks = { id: candidate.id, blocks: candidate.nodes.filter(node => node instanceof Element) };
+    else if (leftBlocks?.id !== docs.reader.activeId) leftBlocks = null;
     // This paints the current text; a live redraw still due would scroll it back to the caret.
     clearTimeout(editTimer);
     editTimer = undefined;
@@ -530,6 +537,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       scroll.style.scrollBehavior = previousBehavior;
     };
     let restoredTop = -1;
+    let section = null as ReturnType<typeof goToSection>;
     // Text first: the document is readable, navigable and scrollable from this point;
     // code and diagrams upgrade in place afterwards.
     const show = (from: HTMLElement): void => {
@@ -541,7 +549,8 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       renderedState = null;
       // Through the patcher even on a full render (into the emptied reader), so every block gets
       // its reuse key and the first keystroke in Edit replaces only the block it changed.
-      patchDocument(content, from);
+      patchDocument(content, from, patching ? undefined : leftBlocks?.blocks ?? [], !!dataLabelOf(doc.name));
+      leftBlocks = null;
       // Relative images load natively into blob URLs (S6); upgrades later happen in place.
       if (native.available && doc.binding) void loadLocalImages(content, doc.binding.token, current);
       content.setAttribute("data-code-theme", settings.codeTheme);
@@ -549,8 +558,10 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // The outline changes text wrapping and the maximum scroll offset. Reveal
       // it first so saved offsets clamp against the reader geometry.
       // A first open needs no reset (the emptied reader is at 0) and no forced layout.
-      if (position) { restore(); restoredTop = scroll.scrollTop; }
+      if (position) restore();
       renderedReaderId = doc.id;
+      section = goToSection(doc);
+      if (position || section?.target) restoredTop = scroll.scrollTop;
     };
     try {
       // A data document renders its readable view; its raw text stays the document (renderText.ts).
@@ -568,7 +579,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       if (current !== renderGeneration) return;
       if (result.document !== content) show(result.document); // A renderer that did not paint early.
       // Diagrams change heights: re-clamp a saved offset unless the reader has scrolled since.
-      else if (position && scroll.scrollTop === restoredTop) restore();
+      else if (scroll.scrollTop === restoredTop) { if (section?.target) showSection(section.target); else restore(); }
       content.setAttribute("aria-busy", "false");
       if (patching) liveCost.set(doc.id, performance.now() - startedAt);
       renderedState = { id: doc.id, name: doc.name, text: renderedText, settings: renderedSettings, warnings: result.warnings };
@@ -578,8 +589,8 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       if (view.data?.readable.truncated) content.append(moreBar(doc.name));
       // A new open/action may have reported a newer failure while this render ran.
       const warnings = editing ? result.warnings.filter(warning => !warning.startsWith("This document is empty.")) : result.warnings;
-      if (warnings.length && currentNotice === noticeGeneration) {
-        report([...importErrors, ...warnings].join(" "));
+      if ((warnings.length || section?.missing) && currentNotice === noticeGeneration) {
+        report([...importErrors, ...(section?.missing ? [section.missing] : []), ...warnings].join(" "));
       }
     } catch (error) {
       if (current !== renderGeneration) return;
@@ -897,6 +908,7 @@ function reuseRendered(entry: RenderedState & { nodes: Node[] }, doc: { id: stri
   content.setAttribute("data-code-theme", settings.codeTheme);
   content.setAttribute("aria-busy", "false");
   performance.mark("mdv:reader-text");
+  leftBlocks = null;
   renderedState = { id: entry.id, name: entry.name, text: entry.text, settings: entry.settings, warnings: entry.warnings };
   if (entry.warnings.length) report(entry.warnings.join(" ")); // as its render reported them
   buildOutline();
@@ -1266,8 +1278,9 @@ openFolderEmpty.addEventListener("click", () => {
 });
 function resizeText(delta: number): void {
   if (pdfShown()) { void pdfView?.view.then(view => view.zoomBy(delta), () => undefined); return; }
-  textSize = Math.min(26, Math.max(13, textSize + delta));
+  textSize = clampReaderTextSize(textSize + delta);
   content.style.setProperty("--reader-text-size", `${textSize}px`);
+  saveSettings({ ...loadSettings(), readerTextSize: textSize });
 }
 window.addEventListener("dragover", event => {
   if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
@@ -1825,28 +1838,87 @@ function isRelativeReference(reference: string): boolean {
   return !/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(reference.trim());
 }
 
-// Back/forward through documents reached by links (Alt+Left / Alt+Right).
-const backStack: string[] = [];
-const forwardStack: string[] = [];
+// Back/forward through documents reached by links (Alt+Left / Alt+Right). Each step keeps the place it
+// was left at: a link to a section can move a document that an earlier step still has to return to.
+interface Visit { id: string; reader?: { scrollTop: number; scrollLeft: number } | undefined }
+const backStack: Visit[] = [];
+const forwardStack: Visit[] = [];
+function leftAt(id: string): Visit {
+  rememberReaderPosition();
+  return { id, reader: docs.reader.positions.get(id)?.reader };
+}
 function visit(id: string, from: string | null): void {
   if (!from || from === id) return;
-  backStack.push(from);
+  backStack.push(leftAt(from));
   forwardStack.length = 0;
   if (backStack.length > 100) backStack.shift();
 }
-function step(stack: string[], other: string[]): void {
+function step(stack: Visit[], other: Visit[]): void {
   if (app || changingMode) return;
   const open = new Set(docs.reader.documents.map(doc => doc.id));
   while (stack.length) {
-    const id = stack.pop()!;
+    const { id, reader } = stack.pop()!;
     if (!open.has(id) || id === docs.reader.activeId) continue;
-    if (docs.reader.activeId) other.push(docs.reader.activeId);
+    if (docs.reader.activeId) other.push(leftAt(docs.reader.activeId));
+    if (reader) docs.reader.positions.set(id, { reader });
     ++generation;
     docs.reader.activeId = id;
     report("");
     void render();
     return;
   }
+}
+
+/** The section a link into a document names. It waits here until that document is on the page. */
+let pendingSection: { id: string; fragment: string } | null = null;
+
+function showSection(target: Element): void {
+  // The browser does this for a link inside the document: closed <details> around the target open.
+  for (let closed = target.closest("details:not([open])"); closed; closed = closed.closest("details:not([open])")) closed.setAttribute("open", "");
+  target.scrollIntoView({ block: "start", behavior: "instant" });
+}
+
+/**
+ * Go to the section a link asked for in `doc`, now that `doc` is painted. The same lookup as for a link
+ * inside the document, then that link itself is followed, so focus, screen readers and the address
+ * get what they get there.
+ */
+function goToSection(doc: { id: string; name: string }): { target?: Element; missing?: string } | null {
+  if (pendingSection?.id !== doc.id) return null;
+  const { fragment } = pendingSection;
+  pendingSection = null;
+  const link = document.createElement("a");
+  link.setAttribute("href", `#${fragment}`);
+  retargetSectionLinks(content, [link]);
+  const raw = link.getAttribute("href")!.slice(1);
+  let name = raw;
+  try { name = decodeURIComponent(raw); } catch { /* Undecodable: only an id written just so matches. */ }
+  const named = (value: string): Element | null => content.querySelector(`[id="${CSS.escape(value)}"], a[name="${CSS.escape(value)}"]`);
+  const target = named(raw) ?? named(name) ?? (name.toLowerCase() === "top" ? content : null); // as in a browser
+  if (!target) return { missing: `${doc.name} has no section “${name}”.` };
+  showSection(target);
+  link.click();
+  return { target };
+}
+
+/** Open what `href` names from the document bound to `token`, at its section when it names one. */
+async function openLinked(token: string, href: string, from: string | null): Promise<void> {
+  const request = ++generation;
+  const before = docs.reader.activeId;
+  report("");
+  const batch = await native.openRelative(token, href);
+  const errors = commitBatch(batch, request);
+  const doc = docs.reader.active;
+  if (app || request !== generation || !doc) return;
+  if (doc.id !== before) visit(doc.id, from);
+  const fragment = href.includes("#") ? href.slice(href.indexOf("#") + 1).trim() : "";
+  // A file that did not open leaves the document with the link in view: its section is not the one meant.
+  if (!fragment || (doc.id === before && (errors.length || !batch.documents.length))) return;
+  pendingSection = { id: doc.id, fragment };
+  // Already painted (the link names its own document, or a kept one): nothing else will go there.
+  if (renderedReaderId !== doc.id) return;
+  const missing = goToSection(doc)?.missing;
+  if (missing) report([notice.textContent, missing].filter(Boolean).join(" "));
 }
 
 /** A captured link source: the stable document key survives mode transitions and Save As. */
@@ -1893,14 +1965,8 @@ async function followRelativeLink(href: string): Promise<void> {
   }
   if (changingMode) return;
   const from = source.owner === "reader" ? source.id : null;
-  const request = ++generation;
-  const before = docs.reader.activeId;
-  report("");
-  try {
-    commitBatch(await native.openRelative(source.binding.token, href), request);
-    const active = docs.reader.activeId;
-    if (!app && request === generation && active && active !== before) visit(active, from);
-  } catch (error) {
+  try { await openLinked(source.binding.token, href, from); }
+  catch (error) {
     // The browser host resolves links only inside a folder the user granted: offer it in place.
     if (error instanceof Error && error.name === "NeedsFolder") {
       offerFolder({ key: source.key, name: source.name }, href, errorText(error));
@@ -1933,14 +1999,8 @@ async function grantAndFollow(offer: FolderOffer): Promise<void> {
     return;
   }
   const from = live.owner === "reader" ? live.id : null;
-  const request = ++generation;
-  const before = docs.reader.activeId;
-  report("");
-  try {
-    commitBatch(await native.openRelative(live.binding.token, offer.href), request);
-    const active = docs.reader.activeId;
-    if (!app && request === generation && active && active !== before) visit(active, from);
-  } catch (error) {
+  try { await openLinked(live.binding.token, offer.href, from); }
+  catch (error) {
     // A wrong folder (still NeedsFolder) or another failure closes this offer; the user can retry.
     report(errorText(error));
   } finally {

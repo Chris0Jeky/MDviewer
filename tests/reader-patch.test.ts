@@ -90,3 +90,91 @@ describe("reader block patching", () => {
     expect(live.textContent?.trim()).toBe("Fresh.");
   });
 });
+
+describe("open details while the text changes", () => {
+  const details = (summary: string, body: string, attrs = ""): string => `<details${attrs}>\n<summary>${summary}</summary>\n\n${body}\n\n</details>`;
+  const doc = (...blocks: string[]): string => ["# Quiz", ...blocks, ""].join("\n\n");
+  const all = (live: HTMLElement): HTMLDetailsElement[] => [...live.querySelectorAll("details")];
+  const state = (live: HTMLElement): boolean[] => all(live).map(item => item.open);
+
+  /** Live reload: a full render of the same document into an emptied reader. */
+  async function reload(live: HTMLElement, text: string, name = "notes.md", data = false): Promise<void> {
+    const left = [...live.children];
+    live.replaceChildren();
+    await renderReaderDocument(text, DEFAULT_SETTINGS, name, first => { patchDocument(live, first, left, data); return live; }, { data });
+  }
+  const ways: Array<[string, (live: HTMLElement, text: string) => Promise<unknown>]> = [["typing", patch], ["live reload", reload]];
+
+  it.each(ways)("%s inside an open one keeps it open, change after change", async (_, update) => {
+    const live = document.createElement("div");
+    await patch(live, doc(details("Answer", "forty")));
+    all(live)[0]!.open = true;
+    for (const body of ["forty-", "forty-t", "forty-two\n\n- and a list"]) await update(live, doc(details("Answer", body)));
+    expect(state(live)).toEqual([true]);
+    expect(live.textContent).toContain("and a list");
+  });
+
+  it.each(ways)("%s elsewhere keeps what the reader opened and what they closed", async (_, update) => {
+    const live = document.createElement("div");
+    const blocks = [details("One", "1"), details("Two", "2", " open"), details("Three", "3")];
+    await patch(live, doc("Intro", ...blocks));
+    all(live)[0]!.open = true;
+    all(live)[1]!.open = false;
+    await update(live, doc("Intro, longer", "New", ...blocks));
+    expect(state(live)).toEqual([true, false, false]);
+  });
+
+  it.each(ways)("%s never opens one the reader did not open", async (_, update) => {
+    const live = document.createElement("div");
+    // The same summary everywhere, as in a quiz; the reader opened the second one only.
+    await patch(live, doc("Q1", details("Answer", "1"), "Q2", details("Answer", "2")));
+    all(live)[1]!.open = true;
+    // A new question first, and the first answer rewritten: neither takes the open state, the opened one keeps it.
+    await update(live, doc("Q0", details("Answer", "0"), "Q1", details("Answer", "1, really"), "Q2", details("Answer", "2")));
+    expect(state(live)).toEqual([false, false, true]);
+    // The opened one goes and another comes where it was, after another question: closed.
+    await update(live, doc("Q0", details("Answer", "0"), "Q1", details("Answer", "1, really"), "Q3", details("Answer", "3")));
+    expect(state(live)).toEqual([false, false, false]);
+  });
+
+  it.each(ways)("%s follows an author who opens or closes one in the text", async (_, update) => {
+    const live = document.createElement("div");
+    await patch(live, doc(details("One", "1"), details("Two", "2", " open")));
+    await update(live, doc(details("One", "1", " open"), details("Two", "2")));
+    expect(state(live)).toEqual([true, false]);
+  });
+
+  it.each(ways)("%s keeps nested ones apart in the block that changed", async (_, update) => {
+    const live = document.createElement("div");
+    const outer = (first: string, second: string): string => doc(details("Outer", `${details("Answer", first)}\n\n${details("Answer", second)}`));
+    await patch(live, outer("1", "2"));
+    for (const index of [0, 2]) all(live)[index]!.open = true;
+    await update(live, outer("1 edited", "2"));
+    expect(state(live)).toEqual([true, false, true]);
+    await update(live, outer("1 edited", "2 edited"));
+    expect(state(live)).toEqual([true, false, true]);
+    // One more before them, and the opened one edited: which is which is a guess, so none opens.
+    await update(live, doc(details("Outer", [details("Answer", "0"), details("Answer", "1 edited"), details("Answer", "2 again")].join("\n\n"))));
+    expect(state(live).slice(1)).toEqual([false, false, false]);
+  });
+
+  it.each(ways)("%s in the front matter keeps the Properties card open", async (_, update) => {
+    const live = document.createElement("div");
+    await patch(live, "---\ntitle: a\n---\n\n# T\n");
+    all(live)[0]!.open = true;
+    await update(live, "---\ntitle: a\nstatus: draft\n---\n\n# T\n");
+    expect(live.querySelector<HTMLDetailsElement>("details.reader-properties")!.open).toBe(true);
+  });
+
+  it("a data document keeps a value open that did not change, and covers one that did", async () => {
+    const { renderTextOf, prepareRenderText } = await import("../src/app/renderText");
+    await prepareRenderText("app.env");
+    const view = (text: string): string => renderTextOf("app.env", text).text;
+    const live = document.createElement("div");
+    await reload(live, view("API_TOKEN=first\nDB_PASSWORD=second\nMODE=a\n"), "app.env", true);
+    expect(state(live)).toEqual([false, false]);
+    for (const item of all(live)) item.open = true;
+    await reload(live, view("API_TOKEN=first\nDB_PASSWORD=rotated\nMODE=b\n"), "app.env", true);
+    expect(all(live).map(item => [item.textContent!.replace("Show value", "").trim(), item.open])).toEqual([["first", true], ["rotated", false]]);
+  });
+});
