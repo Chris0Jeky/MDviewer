@@ -564,7 +564,12 @@ shared loader `src/desktop/localImages.ts` (`LocalImages`: typed images only, 10
 Document clicks on relative links and `@path` imports call `native.openRelative`; web links keep
 `open_external`. Any other link (one that starts with a slash, `mailto:`, `file:`, one with a user name
 or password) stays closed, and the notice says what it is and what to do instead. `navigate.back` / `navigate.forward` (Alt+Left/Right) step through documents
-reached by links or the picker. The paginated workspace loads the same local images through its
+reached by links or the picker, each at the place that step was left at. A relative link with a `#section` goes to
+that section once its document is painted, also when the document is open already or is the one with the link
+(`goToSection`): the lookup is `retargetSectionLinks`, closed `<details>` around the section open, and a link to it is
+then followed so focus and the address move as for a link inside the document. A section that is not there is named in
+the notice, and the document stays where it would open. A line link (`#L40`) is no section: relative links open Markdown
+only, and the reader has no "go to line". Proof: `tests/desktop-links.test.ts`, `tests/webhost-e2e/folders.spec.ts`. The paginated workspace loads the same local images through its
 own `LocalImages`, passed to `App.init` as `localImages(docId, root, stale)`: `runPipeline` calls
 it after `stampAtomicBlocks` and before `awaitFontsAndImages`, so pagination measures the loaded
 images and the PDF holds what the reader shows. It maps the App doc id to that document's own

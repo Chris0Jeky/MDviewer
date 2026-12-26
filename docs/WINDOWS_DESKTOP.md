@@ -84,9 +84,9 @@ view and the workspace. A new document, or one opened by drag and drop, asks whe
 save it. **Save As** (`Ctrl+Shift+S`) saves to a new file and keeps editing it there.
 
 Links between Markdown files open in MDviewer: a relative link (`other.md`, `../docs/x.md`) or
-an `@path` import resolves against the folder of the document you are reading. **Alt+Left** and
-**Alt+Right** go back and forward. Images stored next to a document show in the reader. Web
-links open in your browser as before.
+an `@path` import resolves against the folder of the document you are reading. A link to a section
+(`other.md#set-up`) opens the document there. **Alt+Left** and **Alt+Right** go back and forward.
+Images stored next to a document show in the reader. Web links open in your browser as before.
 
 MDviewer reopens the files you had open (from disk) when you start it again. It remembers
 only their paths. Turn this off with the command **Reopen last session on launch**.
