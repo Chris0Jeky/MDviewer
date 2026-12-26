@@ -112,7 +112,7 @@ const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   hcl: "terraform",
 };
 
-const SPECIAL_LANGUAGE_IDS = new Set(["mermaid", "text", "plaintext", "txt", ""]);
+const SPECIAL_LANGUAGE_IDS = new Set(["mermaid", "math", "text", "plaintext", "txt", ""]);
 
 function normalizeLanguageId(lang: string): string {
   const id = lang.toLowerCase().replace(/^language-/, "");

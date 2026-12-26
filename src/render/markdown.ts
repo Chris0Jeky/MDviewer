@@ -279,8 +279,9 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
 
   if (hl) installMarkdownHighlighter(md, hl, settings);
 
-  // Mermaid is diagram source, never a syntax-grammar request. The standard
-  // fence rule consults md.options.highlight when Shiki is installed later.
+  // Mermaid is diagram source and a math fence is display math (as on GitHub), never
+  // syntax-grammar requests. The standard fence rule consults md.options.highlight when
+  // Shiki is installed later.
   const codeFence = md.renderer.rules.fence;
   if (!codeFence) throw new Error("Markdown fence renderer is unavailable");
   md.renderer.rules.fence = (tokens, idx, options, env, self): string => {
@@ -289,6 +290,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     if (language === "mermaid") {
       return `<pre><code class="language-mermaid">${md.utils.escapeHtml(token?.content ?? "")}</code></pre>\n`;
     }
+    if (language === "math") return md.renderer.rules.math_block!(tokens, idx, options, env, self);
     return codeFence(tokens, idx, options, env, self);
   };
 
