@@ -2,7 +2,6 @@
 
 const RIGHT_TO_LEFT_LETTER = String.raw`\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC`;
 const LATIN_RUN = new RegExp(String.raw`[^\P{L}${RIGHT_TO_LEFT_LETTER}][^${RIGHT_TO_LEFT_LETTER}]*`, "gu");
-const LATIN_LETTER = /\p{L}/u; // within a run, which holds no other letters
 const OPENERS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
 /** Each bracket's partner within the run, by position. */
@@ -28,11 +27,10 @@ function* bracketedParts(run: string): Generator<{ start: number; end: number }>
   const holdsBracket = (): boolean => start >= 0 && /[()[\]{}<>«»]/.test(run.slice(start, end));
   for (let at = 0; at < run.length; at++) {
     const char = run[at]!;
-    if (LATIN_LETTER.test(char)) {
+    if (/[\p{L}\p{N}]/u.test(char)) {
       if (start < 0) start = at;
       end = at + 1;
     } else if (start < 0) continue;
-    else if (/\p{N}/u.test(char)) end = at + 1;
     else if (/[()[\]{}]/.test(char)) {
       const partner = pairs.get(at) ?? -1;
       if (partner >= start) {
