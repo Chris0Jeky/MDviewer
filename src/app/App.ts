@@ -946,7 +946,7 @@ export function skippedFileWarnings(
         : `Skipped ${undecodable.length} files (${undecodable.join(", ")})`;
     warnings.push({
       kind: "content",
-      message: `${subject}: not UTF-8 or UTF-16 text. Save as UTF-8 in the program that made it (in Excel, “CSV UTF-8”), then open it again.`,
+      message: `${subject}: damaged, or not UTF-8 or UTF-16 text. Save as UTF-8 in the program that made it (in Excel, “CSV UTF-8”), then open it again.`,
     });
   }
   return warnings;

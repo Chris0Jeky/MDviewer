@@ -196,7 +196,7 @@ export function installInputHandlers(
     /**
      * Files skipped from one pick or drop, reported together so the host can show
      * one notice: `names` were not Markdown, `tooLarge` were over the hard cap,
-     * `unreadable` failed to read and `undecodable` are not UTF-8 or UTF-16 text.
+     * `unreadable` failed to read and `undecodable` are damaged, or not UTF-8 or UTF-16 text.
      * Called once when any list is non-empty.
      */
     onReject(names: string[], tooLarge: string[], unreadable: string[], undecodable: string[]): void;
