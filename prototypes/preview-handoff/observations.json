@@ -1,0 +1,475 @@
+{
+  "chromium": "151.0.7922.34",
+  "cases": [
+    {
+      "mode": "baseline",
+      "scenario": "edit-export",
+      "before": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 580,
+        "styles": 2,
+        "noteTargets": [
+          1,
+          1
+        ],
+        "targetsAfterClone": [
+          1,
+          1
+        ],
+        "siblingWidthAfterClone": 0
+      },
+      "held": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null
+      },
+      "pending": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null
+      },
+      "after": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [
+          1,
+          1
+        ],
+        "observedHeadings": [
+          "Intermediate",
+          "Committed"
+        ],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": "Committed",
+        "printed": [
+          "Committed"
+        ],
+        "pdfPages": 1
+      }
+    },
+    {
+      "mode": "baseline",
+      "scenario": "switch",
+      "before": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 580,
+        "styles": 2,
+        "noteTargets": [
+          1,
+          1
+        ],
+        "targetsAfterClone": [
+          1,
+          1
+        ],
+        "siblingWidthAfterClone": 0
+      },
+      "held": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null
+      },
+      "pending": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null
+      },
+      "after": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [
+          "Intermediate",
+          "Switched"
+        ],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": "Switched",
+        "printed": []
+      }
+    },
+    {
+      "mode": "baseline",
+      "scenario": "error",
+      "before": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 580,
+        "styles": 2,
+        "noteTargets": [
+          1,
+          1
+        ],
+        "targetsAfterClone": [
+          1,
+          1
+        ],
+        "siblingWidthAfterClone": 0
+      },
+      "held": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null
+      },
+      "pending": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null
+      },
+      "after": {
+        "pages": 0,
+        "zoom": "1",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          0,
+          0
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 0,
+        "siblingWidth": 0,
+        "siblingHeading": null,
+        "liveHeading": null,
+        "printed": []
+      }
+    },
+    {
+      "mode": "retained-sibling",
+      "scenario": "edit-export",
+      "before": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 580,
+        "styles": 2,
+        "noteTargets": [
+          1,
+          1
+        ],
+        "targetsAfterClone": [
+          2,
+          2
+        ],
+        "siblingWidthAfterClone": 794
+      },
+      "held": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 816,
+        "siblingHeading": "Original",
+        "liveHeading": null
+      },
+      "pending": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 816,
+        "siblingHeading": "Original",
+        "liveHeading": null
+      },
+      "after": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [
+          1,
+          1
+        ],
+        "observedHeadings": [
+          "Intermediate",
+          "Committed"
+        ],
+        "siblingPages": 1,
+        "siblingWidth": 794,
+        "siblingHeading": "Original",
+        "liveHeading": "Committed",
+        "printed": [
+          "Committed"
+        ],
+        "pdfPages": 1
+      }
+    },
+    {
+      "mode": "retained-sibling",
+      "scenario": "switch",
+      "before": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 580,
+        "styles": 2,
+        "noteTargets": [
+          1,
+          1
+        ],
+        "targetsAfterClone": [
+          2,
+          2
+        ],
+        "siblingWidthAfterClone": 794
+      },
+      "held": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 816,
+        "siblingHeading": "Original",
+        "liveHeading": null
+      },
+      "pending": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 816,
+        "siblingHeading": "Original",
+        "liveHeading": null
+      },
+      "after": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [
+          "Intermediate",
+          "Switched"
+        ],
+        "siblingPages": 1,
+        "siblingWidth": 794,
+        "siblingHeading": "Original",
+        "liveHeading": "Switched",
+        "printed": []
+      }
+    },
+    {
+      "mode": "retained-sibling",
+      "scenario": "error",
+      "before": {
+        "pages": 1,
+        "zoom": "0.7304785894206549",
+        "width": 580,
+        "styles": 2,
+        "noteTargets": [
+          1,
+          1
+        ],
+        "targetsAfterClone": [
+          2,
+          2
+        ],
+        "siblingWidthAfterClone": 794
+      },
+      "held": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 816,
+        "siblingHeading": "Original",
+        "liveHeading": null
+      },
+      "pending": {
+        "pages": 0,
+        "zoom": "0.7304785894206549",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 816,
+        "siblingHeading": "Original",
+        "liveHeading": null
+      },
+      "after": {
+        "pages": 0,
+        "zoom": "1",
+        "width": 0,
+        "originalNodeConnected": false,
+        "originalStylesConnected": 0,
+        "originalNoteTargets": [
+          1,
+          1
+        ],
+        "liveNoteTargets": [],
+        "observedHeadings": [],
+        "siblingPages": 1,
+        "siblingWidth": 645,
+        "siblingHeading": "Original",
+        "liveHeading": null,
+        "printed": []
+      }
+    }
+  ],
+  "naturalSamples": [
+    {
+      "frameObservations": 17,
+      "withoutVisibleSheets": 11,
+      "observedSpanMs": 261,
+      "pages": 9
+    },
+    {
+      "frameObservations": 16,
+      "withoutVisibleSheets": 10,
+      "observedSpanMs": 164,
+      "pages": 9
+    },
+    {
+      "frameObservations": 16,
+      "withoutVisibleSheets": 11,
+      "observedSpanMs": 181,
+      "pages": 9
+    }
+  ]
+}
