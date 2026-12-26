@@ -129,30 +129,108 @@ function canWrapEmphasis(source: string, start: number, end: number, width: numb
     delimiterFlanking(source, end - closing, end + after, "*").close;
 }
 
+/** What a line opens with before its text: quotes, list markers, boxes, footnote labels, alert kinds, then a heading's hashes. */
+const LINE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)(?:(?:\[[ xX/!?-]\]|\([ x]\))[ \t]+)?|\[\^[^\]\s]+\]:|\[!\w+\](?:[ \t]+|$)))*[ \t]*(?:#{1,6}(?:[ \t]+|$))?/;
+/** A rule, a heading's underline, a callout fence or a contents marker: no text to style. */
+const NO_TEXT = /^(?:=+|-+|([-*_])(?:[ \t]*\1){2,}|:{3,}.*|\[\[toc\]\])$/i;
+/** Markers inside a code or math block are literal, and on its fence they end the block. */
+const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*)$/;
+const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
+
+/** Start offsets of table rows. Only a delimiter row makes a table, so any other pipe is text. */
+function tableRows(source: string): Set<number> {
+  const rows = new Set<number>();
+  let offset = 0;
+  let above = -1;
+  let inside = false;
+  for (const line of source.split("\n")) {
+    const text = line.replace(LINE_PREFIX, "").trim();
+    if (!text) { inside = false; above = -1; }
+    else {
+      if (!inside && above >= 0 && line.includes("|") && TABLE_DELIMITER.test(text)) { inside = true; rows.add(above); }
+      if (inside) rows.add(offset);
+      above = offset;
+    }
+    offset += line.length + 1;
+  }
+  return rows;
+}
+
+interface EmphasisTargets { cells: boolean; spans: Array<{ from: number; to: number }> }
+
+/** The stretches of text a selection styles, line by line and cell by cell; null when it holds a fence. */
+function emphasisTargets(source: string, start: number, end: number): EmphasisTargets | null {
+  const targets: EmphasisTargets = { cells: false, spans: [] };
+  let rows: Set<number> | undefined;
+  for (let line = source.lastIndexOf("\n", start - 1) + 1, next; line < end; line = next + 1) {
+    const newline = source.indexOf("\n", line);
+    next = newline < 0 ? source.length : newline;
+    const prefix = LINE_PREFIX.exec(source.slice(line, next))?.[0] ?? "";
+    const body = line + prefix.length;
+    let text = source.slice(body, next).trimEnd();
+    if (BLOCK_FENCE.test(text)) return null;
+    if (NO_TEXT.test(text)) continue;
+    if (prefix.includes("#")) {
+      // A heading's {#id} and closing hashes are not its text either.
+      const attributes = text.endsWith("}") ? text.lastIndexOf("{") : -1;
+      if (attributes > 0 && /[ \t]/.test(text[attributes - 1]!)) text = text.slice(0, attributes).trimEnd();
+      const closing = markerRun(text, text.length - 1, -1, "#");
+      if (closing && /[ \t]/.test(text[text.length - closing - 1] ?? "")) text = text.slice(0, -closing).trimEnd();
+    }
+    let from = Math.max(start, body);
+    // Keep the whitespace after the text: single-line toggles look at the exact selected edges.
+    const to = Math.min(end, prefix.includes("#") ? body + text.length : next);
+    if (from >= to) continue;
+    if (source.slice(from, to).includes("|") && (rows ??= tableRows(source)).has(line)) {
+      if (TABLE_DELIMITER.test(text)) continue;
+      targets.cells = true;
+      for (let index = from; index < to; index++) {
+        if (source[index] !== "|" || escaped(source, index)) continue;
+        targets.spans.push({ from, to: index });
+        from = index + 1;
+      }
+    }
+    targets.spans.push({ from, to });
+  }
+  return targets;
+}
+
 function emphasis(source: string, selection: MarkdownSelection, marker: string): MarkdownEdit | null {
-  const { start, end, direction } = selection;
-  const body = source.slice(start, end);
+  let { start, end } = selection;
+  const { direction } = selection;
+  let body = source.slice(start, end);
   const width = marker.length;
-  if (body.includes("\n")) {
-    let offset = start;
-    const parts = body.split("\n").map((line) => {
-      const part = /^(\s*)(.*?)(\s*)$/.exec(line);
-      const from = offset + (part?.[1]?.length ?? 0);
-      const to = from + (part?.[2]?.length ?? 0);
-      offset += line.length + 1;
-      return { part, from, to, wrapped: singleEmphasis(source, from, to, width) };
+  const targets = body ? emphasisTargets(source, start, end) : { cells: false, spans: [] };
+  if (!targets) return null;
+  if (targets.cells || body.includes("\n")) {
+    const parts = targets.spans.flatMap((span) => {
+      const text = source.slice(span.from, span.to);
+      if (!text.trim()) return [];
+      const from = span.from + text.length - text.trimStart().length;
+      const to = span.to - text.length + text.trimEnd().length;
+      return [{ from, to, wrapped: singleEmphasis(source, from, to, width) }];
     });
-    if (parts.some(({ part, from, to, wrapped }) => part?.[2] && !wrapped &&
+    if (parts.some(({ from, to, wrapped }) => !wrapped &&
       (escaped(source, from) || escaped(source, to) || hasEmphasisCloser(source, from, to, width) ||
         !canWrapEmphasis(source, from, to, width)))) return null;
-    const active = parts.filter(({ part }) => !!part?.[2]);
-    const remove = active.length > 0 && active.every(({ wrapped }) => wrapped);
-    const text = parts.map(({ part, wrapped }) => {
-      if (!part?.[2]) return part?.[0] ?? "";
-      const content = remove ? part[2].slice(width, -width) : wrapped ? part[2] : `${marker}${part[2]}${marker}`;
-      return `${part[1]}${content}${part[3]}`;
-    }).join("\n");
+    const remove = parts.every(({ wrapped }) => wrapped);
+    let offset = start;
+    let text = "";
+    for (const { from, to, wrapped } of parts) {
+      const content = source.slice(from, to);
+      text += source.slice(offset, from) +
+        (remove ? content.slice(width, -width) : wrapped ? content : `${marker}${content}${marker}`);
+      offset = to;
+    }
+    text += source.slice(offset, end);
     return edit(start, end, text, 0, text.length, direction);
+  }
+  if (body) {
+    const target = targets.spans[0];
+    if (!target) return edit(start, end, body, 0, body.length, direction);
+    start = target.from;
+    end = target.to;
+    body = source.slice(start, end);
   }
   // Selecting the contents or the complete markup both toggle the same command.
   for (const symbol of ["*", "_"]) {
@@ -345,10 +423,49 @@ function link(source: string, selection: MarkdownSelection): MarkdownEdit | null
     : edit(start, end, text, 1, 5, "forward");
 }
 
+/** Width of leading text in columns: a tab reaches the next multiple of four. */
+function columns(text: string, from = 0): number {
+  let column = from;
+  for (const character of text) column += character === "\t" ? 4 - column % 4 : 1;
+  return column;
+}
+
+interface OpenItem {
+  listed: boolean;  // it already was a list item, so its content starts at `inside`
+  inside: number;   // the column where its content starts now
+  moved: number;    // and after the command
+  count: number;    // numbered items directly inside it
+  shift?: number;
+}
+
+/** Where an item's content starts: after its marker and up to four spaces. */
+function contentColumn(line: string, column: number): number {
+  const marker = /^(?:[-+*]|\d+[.)])/.exec(line)?.[0] ?? "";
+  const gap = /^[ \t]+/.exec(line.slice(marker.length))?.[0] ?? "";
+  const text = column + marker.length;
+  const inside = columns(gap, text);
+  return inside - text > 4 || !line.slice(marker.length).trim() ? text + 1 : inside;
+}
+
+/** Move a nested line with its item's content, unless a tab already reaches the new column. */
+function nestedIndent(indent: string, parent: OpenItem | undefined): string {
+  if (!parent) return indent;
+  const column = columns(indent);
+  parent.shift ??= parent.listed && !indent.includes("\t") ? parent.moved - parent.inside
+    : Math.max(0, parent.moved - column);
+  return parent.shift < 0 ? " ".repeat(column + parent.shift) : indent + " ".repeat(parent.shift);
+}
+
 function lines(source: string, selection: MarkdownSelection, command: MarkdownCommand): MarkdownEdit {
   const { start, end } = lineRange(source, selection);
   const original = source.slice(start, end).split("\n");
   const heading = command.startsWith("heading-") ? "#".repeat(Number(command.at(-1))) + " " : null;
+  // The items the current line sits in, outermost first. Headings have no levels.
+  const open: OpenItem[] = [];
+  const parentAt = (column: number): OpenItem | undefined => {
+    while (open.length && column < open.at(-1)!.inside) open.pop();
+    return open.at(-1);
+  };
   const parsed = original.map((line) => {
     const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
     const body = line.slice(indent.length);
@@ -359,25 +476,67 @@ function lines(source: string, selection: MarkdownSelection, command: MarkdownCo
       : command === "task-list" ? /\[[ xX]\]/.test(prefix)
         : command === "ordered-list" ? /^\d+[.)]/.test(prefix) && !/\[[ xX]\]/.test(prefix)
           : /^[-+*]/.test(prefix) && !/\[[ xX]\]/.test(prefix);
-    return { indent, prefix, content, matches, blank: !body.trim() };
+    const blank = !body.trim();
+    const column = columns(indent);
+    const parent = heading || blank ? undefined : parentAt(column);
+    // An item's further paragraphs and code belong to it; they are not items themselves.
+    const inner = !!parent?.listed && !prefix;
+    const item: OpenItem = { listed: !!prefix, inside: prefix ? contentColumn(body, column) : column + 2, moved: 0, count: 0 };
+    if (!heading && !blank && !inner) open.push(item);
+    return { indent, prefix, content, matches, blank, parent, inner, item };
   });
-  const active = parsed.filter((line) => !line.blank);
+  const active = parsed.filter((line) => !line.blank && !line.inner);
   const remove = active.length > 0 && active.every((line) => line.matches);
   let number = 0;
   let caret = selection.start - start;
   const text = parsed.map((line, index) => {
     if (line.blank && parsed.length > 1) return original[index] ?? "";
-    number++;
-    const prefix = remove ? "" : heading ?? (command === "ordered-list" ? `${number}. `
+    const indent = remove ? line.indent : nestedIndent(line.indent, line.parent);
+    if (line.inner) return indent + line.content;
+    const count = line.parent ? ++line.parent.count : ++number;
+    const prefix = remove ? "" : heading ?? (command === "ordered-list" ? `${count}. `
       : command === "task-list" ? `- [${/\[[xX]\]/.test(line.prefix) ? "x" : " "}] ` : "- ");
+    line.item.moved = columns(indent) + (command === "ordered-list" ? prefix.length : 2);
     if (selection.start === selection.end) {
       caret = line.indent.length + prefix.length + Math.max(0, caret - line.indent.length - line.prefix.length);
     }
-    return line.indent + prefix + line.content;
+    return indent + prefix + line.content;
   }).join("\n");
+  // Lines nested below the selection move too, or a wider marker would leave them outside their item.
+  let tail = "";
+  let last = end;
+  if (!heading && !remove) {
+    let pending = "";
+    for (let at = end; at < source.length;) {
+      const newline = source.indexOf("\n", at + 1);
+      const next = newline < 0 ? source.length : newline;
+      const line = source.slice(at + 1, next);
+      const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+      const parent = line.trim() ? parentAt(columns(indent)) : undefined;
+      if (line.trim() && !parent) break;
+      const moved = nestedIndent(indent, parent);
+      pending += `\n${moved}${line.slice(indent.length)}`;
+      if (moved !== indent) { tail += pending; pending = ""; last = next; }
+      at = next;
+    }
+  }
   const collapsed = selection.start === selection.end;
-  return edit(start, end, text, collapsed ? Math.min(caret, text.length) : 0,
+  return edit(start, last, text + tail, collapsed ? Math.min(caret, text.length) : 0,
     collapsed ? Math.min(caret, text.length) : text.length, selection.direction);
+}
+
+/** Indent or outdent the selected lines by one step; null when no line can move. */
+export function indentLines(source: string, selection: MarkdownSelection, outdent: boolean): MarkdownEdit | null {
+  const { start, end } = lineRange(source, selection);
+  const original = source.slice(start, end).split("\n");
+  // One step for the whole selection keeps deeper lines deeper, whatever width the list uses.
+  const width = original.reduce((least, line) =>
+    line.trim() ? Math.min(least, columns(/^[ \t]*/.exec(line)![0]) || least) : least, 4);
+  const step = new RegExp(`^(?: {0,3}\\t| {1,${width}})`);
+  const text = original.map((line) => !line.trim() ? line : outdent ? line.replace(step, "") : `\t${line}`).join("\n");
+  if (text === source.slice(start, end)) return null;
+  // Keep a selected final line break: without it a second Tab could find a selection inside one line.
+  return edit(start, end, text, 0, text.length + Math.max(0, selection.end - end), selection.direction);
 }
 
 /** Refuse invalid offsets, unsupported multiline commands, and ambiguous inline toggle boundaries. */

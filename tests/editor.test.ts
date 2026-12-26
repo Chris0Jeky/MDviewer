@@ -251,6 +251,51 @@ describe("Editor: editing", () => {
     expect(event.defaultPrevented).toBe(false);
     expect(editor.input.value).toBe("ab");
   });
+
+  describe("with several lines selected", () => {
+    const press = (shiftKey = false) => {
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true });
+      editor.input.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const selected = () => editor.input.value.slice(editor.input.selectionStart, editor.input.selectionEnd);
+
+    it("Tab indents them in one edit and keeps them selected, and Shift+Tab takes that back", () => {
+      type("- one\n- two\n- three\n");
+      editor.input.focus();
+      onInput.mockClear();
+      editor.input.setSelectionRange(8, 19);
+      expect(press()).toBe(true);
+      expect(editor.input.value).toBe("- one\n\t- two\n\t- three\n");
+      expect(selected()).toBe("\t- two\n\t- three");
+      expect(onInput).toHaveBeenCalledTimes(1);
+      expect(press(true)).toBe(true);
+      expect(editor.input.value).toBe("- one\n- two\n- three\n");
+      expect(selected()).toBe("- two\n- three");
+      expect(onInput).toHaveBeenCalledTimes(2);
+    });
+
+    it("Tab twice on one whole line keeps the line", () => {
+      type("one\ntwo");
+      editor.input.focus();
+      editor.input.setSelectionRange(0, 4);
+      press();
+      press();
+      expect(editor.input.value).toBe("\t\tone\ntwo");
+    });
+
+    it("Shift+Tab leaves the field when nothing is indented or the source is read-only", () => {
+      type("one\ntwo");
+      editor.input.focus();
+      editor.input.setSelectionRange(0, 7);
+      expect(press(true)).toBe(false);
+      type("\tone\n\ttwo");
+      editor.input.setSelectionRange(0, 9);
+      editor.input.readOnly = true;
+      expect(press(true)).toBe(false);
+      expect(editor.input.value).toBe("\tone\n\ttwo");
+    });
+  });
 });
 
 describe("Editor: oversized documents", () => {
