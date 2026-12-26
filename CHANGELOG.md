@@ -54,6 +54,9 @@ On the website now; in the Windows app with the next release.
 - The website's writing page opens UTF-16 files, such as those Windows PowerShell writes with `>`, as text
   instead of garbage. A file in an older encoding, such as a plain CSV from Excel, is refused with what to
   do, so saving can no longer keep damaged letters [#530].
+- The Documents panel names a file by the `title:` in its front matter or by an underlined heading, no longer by a
+  comment in front matter, and a search without accents (`cafe` for "café") shows the matching line. It reads
+  every document once more after the update; until then the old names stay [#532].
 
 ## [1.0.0] — 2026-12-24
 
