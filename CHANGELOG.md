@@ -67,7 +67,7 @@ On the website now; in the Windows app with the next release.
   The file itself stays as it was [#535].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
-  open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#PRNUM].
+  open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
 
 ## [1.0.0] — 2026-12-24
 
