@@ -124,7 +124,6 @@
 }
 
 .editor-head .editor-stat {
-  color: var(--fg-faint);
   font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
 }
@@ -355,8 +354,8 @@
 }
 
 :is(#app > #workspace, #reader-edit) > #editor-pane > .editor-scroll > #editor-input::placeholder {
-  color: var(--fg-faint);
-  -webkit-text-fill-color: var(--fg-faint);
+  color: var(--fg-muted);
+  -webkit-text-fill-color: var(--fg-muted);
   opacity: 1;
 }
 

@@ -193,7 +193,7 @@ the normal pipeline. Later renders, switches and closes remain queued behind tha
 The exported PDF is **always dark-on-white** regardless of the screen theme: Shiki writes the light side
 inline and nothing on the paper swaps it, so print and Download PDF show the preview's colours. The one
 exception is the Nord code theme, which has only a dark side: print turns its code into plain dark text on
-white, Download PDF keeps the dark block.
+white, Download PDF keeps the dark block. In Light and Sepia the source pane uses a light theme instead.
 
 ## Threading and performance model
 
