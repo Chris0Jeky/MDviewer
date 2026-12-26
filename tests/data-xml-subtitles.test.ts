@@ -561,10 +561,11 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     });
 
     it("is read in linear time", () => {
+      const read = (cue: string, fileName: string) => toReadable(`WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n${cue}end\n`, "subtitle", { fileName });
+      const hostile = ["<v ".repeat(60_000), `<v${" ".repeat(180_000)}`, `<font ${"=".repeat(180_000)}`, `<lang${" ".repeat(180_000)}`, `<${"1".repeat(180_000)}`];
       const started = performance.now();
-      for (const hostile of ["<v ".repeat(60_000), `<v${" ".repeat(180_000)}`, `<font ${"=".repeat(180_000)}`, `<lang${" ".repeat(180_000)}`, `<${"1".repeat(180_000)}`])
-        for (const fileName of ["a.srt", "a.vtt"]) words(fileName, `${hostile}end`);
-      expect(performance.now() - started).toBeLessThan(6000);
+      for (const cue of hostile) for (const fileName of ["a.srt", "a.vtt"]) expect(read(cue, fileName).markdown).toContain("end");
+      expect(performance.now() - started).toBeLessThan(5000); // about 0.3 s; quadratic, one alone takes longer
     });
   });
 
