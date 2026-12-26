@@ -308,6 +308,13 @@
   scrollbar-gutter: stable;
 }
 
+/* Each source line runs the way its first letter does, in both layers alike: a line of Arabic
+   or Hebrew starts at the right, and the caret stays on the painted text. */
+.editor-highlight-code,
+:is(#app > #workspace, #reader-edit) > #editor-pane > .editor-scroll > #editor-input {
+  unicode-bidi: plaintext;
+}
+
 /* The painted backdrop. Never interactive; scrolled programmatically from the
    textarea's scroll event so the two layers cannot drift apart. */
 :is(#app > #workspace, #reader-edit) > #editor-pane > .editor-scroll > #editor-highlight {
