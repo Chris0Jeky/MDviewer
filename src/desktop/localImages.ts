@@ -6,6 +6,8 @@
  * type list and limits; neither has any other route to a file.
  */
 
+import { markMissing, unmarkMissing } from "../render/missingImage";
+
 export const LOCAL_IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
 };
@@ -41,11 +43,11 @@ export class LocalImages {
       if (image.src.startsWith("blob:")) continue; // kept from an earlier fill, already loaded
       const src = image.dataset.localSrc!;
       const type = localImageType(src);
-      if (!type) continue;
+      if (!type) { markMissing(image, "is not a type of image shown here"); continue; }
       const key = token + "\n" + src;
       if (!this.urls.has(key)) {
         if (this.urls.size >= this.maxImages || this.bytesHeld >= this.maxBytes) {
-          image.alt ||= `${src} was not loaded: this document shows too many local images`;
+          markMissing(image, "was not loaded: this document shows too many local images");
           continue;
         }
         let bytes: ArrayBuffer;
@@ -54,21 +56,22 @@ export class LocalImages {
         } catch {
           if (stale()) return;
           this.urls.set(key, null);
-          image.alt ||= `${src} could not be loaded`;
+          markMissing(image);
           continue;
         }
         if (stale()) return; // A newer render owns the DOM now.
         if (bytes.byteLength > this.maxBytes - this.bytesHeld) {
           // Held bytes never pass the budget, not even by the last image (up to 20 MB).
-          image.alt ||= `${src} was not loaded: this document shows too many local images`;
+          markMissing(image, "was not loaded: this document shows too many local images");
           continue;
         }
         this.bytesHeld += bytes.byteLength;
         this.urls.set(key, URL.createObjectURL(new Blob([bytes], { type })));
       }
       const url = this.urls.get(key);
-      if (url) image.src = url;
-      else image.alt ||= `${src} could not be loaded`;
+      if (!url) { markMissing(image); continue; }
+      image.src = url;
+      unmarkMissing(image);
     }
   }
 

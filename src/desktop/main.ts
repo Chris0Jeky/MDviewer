@@ -23,6 +23,7 @@ import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { expandedProjects, setLibraryOpener } from "./library";
 import { headingText, retargetSectionLinks } from "../render/buildSource";
+import { markUnloaded } from "../render/missingImage";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -553,6 +554,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       leftBlocks = null;
       // Relative images load natively into blob URLs (S6); upgrades later happen in place.
       if (native.available && doc.binding) void loadLocalImages(content, doc.binding.token, current);
+      else markUnloaded(content);
       content.setAttribute("data-code-theme", settings.codeTheme);
       buildOutline();
       // The outline changes text wrapping and the maximum scroll offset. Reveal

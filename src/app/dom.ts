@@ -97,6 +97,7 @@ export const CLASSES = {
   headerAnchor: "header-anchor",
   katexDisplay: "katex-display",
   mermaidFigure: "mermaid-figure",
+  missingImage: "missing-image", // the words that stand in for a local image that did not load
   landscape: "landscape",
 } as const;
 

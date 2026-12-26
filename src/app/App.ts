@@ -22,6 +22,7 @@ import { ensureLang, getHighlighter } from "../render/highlight";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
 import type { RenderWarning } from "../render/markdown";
 import { renderAllMermaid } from "../render/mermaid";
+import { markUnloaded } from "../render/missingImage";
 import { readFrontMatter } from "../render/frontmatter";
 import {
   buildPaginationSource,
@@ -722,6 +723,7 @@ export class App {
         await this.localImages(doc.id, source, stale);
         if (stale()) return;
       }
+      markUnloaded(source);
 
       // 5 — fonts + images settle so heights are final
       await awaitFontsAndImages(source);

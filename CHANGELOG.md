@@ -60,6 +60,9 @@ On the website now; in the Windows app with the next release.
 - Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
   PDFs and the source editor. List markers, quote bars and table columns start at the right, and
   sentences end where they should. Code and math stay left to right [#533].
+- Notebooks show Markdown and HTML outputs and images pasted into cells instead of an object's name or nothing, and
+  progress bars only as they ended. In all documents, screen readers hear what a diagram is, a diagram that fails says
+  why, and an image that cannot be loaded leaves its name in its place [#540].
 - Long checklists, documents with thousands of footnotes, and changelogs that repeat a heading such as "Fixed"
   thousands of times open much faster: a list of 20,000 tasks by about 4 seconds [#536].
 - A link to a section of another document (`other.md#set-up`) opens it at that section, and says so when it has none;

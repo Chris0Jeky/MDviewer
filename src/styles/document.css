@@ -460,6 +460,14 @@
   height: auto;
 }
 
+.doc .missing-image {
+  padding: 0.1em 0.4em;
+  border: 1px dashed currentcolor;
+  border-radius: 4px;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
 .doc figure {
   text-align: center;
 }

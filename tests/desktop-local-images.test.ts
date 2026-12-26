@@ -52,6 +52,38 @@ describe("LocalImages", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("shows in the text what is missing, once, and takes it back when the image loads", async () => {
+    let gone = true;
+    const loader = new LocalImages(async (_token, src) => {
+      if (gone && src !== "here.png") throw new Error("not-found");
+      return new ArrayBuffer(1);
+    });
+    const root = page("here.png", "gone.png", "photo.avif", "scan.bmp");
+    images(root)[2]!.alt = "The harbour";
+    const words = () => [...root.querySelectorAll(".missing-image")].map(mark => mark.textContent);
+    await loader.fill(root, "doc");
+    await loader.fill(root, "doc"); // Edit fills the blocks it kept again
+    expect(words()).toEqual([
+      "gone.png could not be loaded", "The harbour (photo.avif is not a type of image shown here)", "scan.bmp is not a type of image shown here",
+    ]);
+    expect(images(root).map(image => image.hidden)).toEqual([false, true, true, true]);
+    expect(images(root)[2]!.alt).toBe("The harbour");
+    gone = false;
+    loader.forgetFailures();
+    await loader.fill(root, "doc");
+    expect(words()).toHaveLength(2);
+    expect(images(root).map(image => image.hidden)).toEqual([false, false, true, true]);
+  });
+
+  it("keeps a heading's words for its contents entry and page header", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<h1><img data-local-src="logo.png"> Title</h1>';
+    await new LocalImages(async () => { throw new Error("not-found"); }).fill(root, "doc");
+    expect(root.textContent).toBe(" Title");
+    expect(images(root)[0]!.alt).toBe("logo.png could not be loaded");
+    expect(images(root)[0]!.hidden).toBe(false);
+  });
+
   it("caps how many images one owner holds", async () => {
     const loader = new LocalImages(async () => new ArrayBuffer(1), 2);
     const root = page("1.png", "2.png", "3.png");

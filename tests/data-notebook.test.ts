@@ -747,3 +747,163 @@ describe("Jupyter notebook readable view (D7)", () => {
     }
   }, 60_000);
 });
+
+describe("rich notebook outputs", () => {
+  const notebook = (cells: object[]) => JSON.stringify({ nbformat: 4, metadata: { language_info: { name: "python" } }, cells });
+  const outputs = (...list: object[]) => ({ cell_type: "code", execution_count: 1, source: "x", outputs: list });
+  const display = (data: object) => ({ output_type: "display_data", data });
+  const show = (cells: object[], options = {}) => {
+    const view = toReadable(notebook(cells), "notebook", { fileName: "rich.ipynb", ...options });
+    const { html, warnings } = renderMarkdown(md, view.markdown);
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    return { view, root, warnings, pre: [...root.querySelectorAll("pre")].map(node => (node.textContent ?? "").replace(/\n$/, "")) };
+  };
+
+  it("renders a Markdown output like a Markdown cell, not the name of its object", () => {
+    const { root, pre, warnings } = show([
+      outputs(
+        display({ "text/plain": "<IPython.core.display.Markdown object>", "text/markdown": ["## Result **42**\n", "\n", "See [r].\n\n[r]: https://one.example\n\n- open\n\n```js\nleft open"] }),
+        { output_type: "stream", name: "stdout", text: "after\n" },
+      ),
+      { cell_type: "markdown", source: "[r] again\n\n[r]: https://two.example" },
+    ]);
+    expect(root.querySelector("h2")?.textContent).toBe("Result 42");
+    expect([...root.querySelectorAll('a[href^="https:"]')].map(node => node.getAttribute("href"))).toEqual(["https://one.example", "https://two.example"]);
+    expect(pre).toEqual(["x", "left open", "after"]);
+    expect(textOf(root)).not.toContain("IPython");
+    expect(warnings).toEqual([]);
+  });
+
+  it("gives Markdown and HTML outputs no more than the sanitizer gives a Markdown cell", () => {
+    const evil = '<img src="https://evil.test/a.png" onerror="alert(1)"><script>alert(2)</script><iframe src="https://evil.test"></iframe><a href="javascript:alert(3)">go</a><p>words</p>';
+    const { root } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.Markdown object>", "text/markdown": evil }),
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": evil }),
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": "&lt;/pre&gt;&lt;img src=x onerror=alert(4)&gt;<p>```</p>\n# no heading" }),
+    )]);
+    expect(root.querySelectorAll("script, iframe, [onerror], [src], h1 + h1")).toHaveLength(0);
+    expect(root.innerHTML).not.toContain("evil.test");
+    expect(root.innerHTML).not.toContain("javascript:");
+    expect([...root.querySelectorAll("h1")].map(node => node.textContent)).toEqual(["rich.ipynb"]);
+    expect(textOf(root)).toContain("</pre><img src=x onerror=alert(4)>");
+  });
+
+  it("shows the words of an HTML output whose text is only the name of an object", () => {
+    const table = "<style>.a{}</style><table>\n<thead><tr><th>&nbsp;</th><th>price</th></tr></thead>\n<tbody><tr><th>0</th><td>\n 1.50 </td></tr></tbody></table>";
+    const { root, pre } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": "<b>hello</b>\nworld<br>next<pre>a\n  b</pre>" }),
+      display({ "text/plain": "<pandas.io.formats.style.Styler at 0x7f1c2ab4>", "text/html": table }),
+      display({ "text/plain": "<IPython.lib.display.YouTubeVideo at 0x7f1c2ab4>", "text/html": '<iframe src="https://video.test/1"></iframe>' }),
+      display({ "text/plain": "   price\n0  1.50", "text/html": table }),
+    )]);
+    expect(pre).toEqual(["x", "hello world\nnext\na\n  b", "| price\n0 | 1.50", "   price\n0  1.50"]);
+    expect(textOf(root)).toContain("HTML output not shown: it holds no text.");
+    expect(textOf(root)).toContain("Display output · text of its HTML");
+    expect(textOf(root)).not.toMatch(/Styler|YouTube|IPython/);
+  });
+
+  it("shows equations, says why a plot is missing, and keeps an object's name when there is no more", () => {
+    const { root, view, pre } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.Math object>", "text/latex": "$\\displaystyle x^2$" }),
+      display({ "text/plain": "<IPython.core.display.Latex object>", "text/latex": "Area: $x$ and $y$" }),
+      display({ "text/plain": "<Figure size 640x480 with 1 Axes>", "image/svg+xml": "<svg onload='alert(1)'></svg>" }),
+      display({ "text/plain": "<Figure size 640x480 with 1 Axes>", "image/png": "AAAA" }),
+      display({ "text/plain": "<__main__.Thing object at 0x7f1c2ab4>" }),
+      display({ "text/plain": "a <b> c", "image/svg+xml": "<svg/>" }),
+    )]);
+    expect(root.querySelectorAll(".katex-display")).toHaveLength(1);
+    expect(textOf(root)).toContain("Image output not shown: it is only stored as SVG");
+    expect(textOf(root)).toContain("Image output (image/png) not shown: invalid image data.");
+    expect(textOf(root)).not.toContain("Figure size");
+    expect(view.markdown).toContain("2 images not shown");
+    expect(pre).toEqual(["x", "Area: $x$ and $y$", "<__main__.Thing object at 0x7f1c2ab4>", "a <b> c"]);
+    expect(root.querySelector("svg[onload]")).toBeNull();
+  });
+
+  it("counts Markdown outputs in the line budget and closes what the cut left open", () => {
+    const { view, root } = show([outputs(display({ "text/markdown": "<details>\n<summary>S</summary>\none\ntwo\n</details>" }))], { maxLines: 4 });
+    expect(view.truncated).toBe(true);
+    expect(root.querySelector("details")?.textContent).toContain("one");
+    expect(root.querySelector("details")?.textContent).not.toMatch(/two|Showing/);
+    expect(textOf(root)).toContain("Showing 4 of 6 lines.");
+  });
+
+  it("shows a progress bar's last state, as a terminal does", () => {
+    const stream = (text: string | string[]) => ({ output_type: "stream", name: "stderr", text });
+    const { pre } = show([outputs(
+      stream(["\r  0%|   | 0/3\r 33%|#  |", " 1/3\r100%|###| 3/3\n", "done\r\nnext\r\r\n"]),
+      stream("Downloading\rDone"), // what is not overwritten stays
+      stream("Downloading\r\u001b[KDone\nold line\u001b[2K\r\u001b[32mnew\u001b[0m\n"),
+      stream("1/2 [=>.]\b\b\b\b\b\b\b\b\b2/2 [===]\n😀😀\rab\n100%\r"),
+    )]);
+    expect(pre).toEqual(["x", "100%|###| 3/3\ndone\nnext", "Doneloading", "Done\nnew", "2/2 [===]\nab\n100%"]);
+  });
+
+  it("redraws a long line in linear time", () => {
+    const redraws = 100_000;
+    const text = "x".repeat(redraws) + "\ry".repeat(redraws) + "\u001b[K".repeat(redraws);
+    const started = performance.now();
+    const { markdown } = toReadable(notebook([outputs({ output_type: "stream", name: "stdout", text })]), "notebook", { fileName: "bar.ipynb" });
+    expect(performance.now() - started).toBeLessThan(5_000); // rewriting the line per redraw is 10 billion steps
+    expect(markdown).toContain("**stdout**\n\n```\ny\n```");
+  }, 30_000);
+
+  describe("images pasted into Markdown cells", () => {
+    const png = `data:image/png;base64,${PNG_B64}`;
+    const cell = (source: string, attachments: object) => ({ cell_type: "markdown", source, attachments });
+    const sources = (root: HTMLElement) => [...root.querySelectorAll("img")].map(node => node.getAttribute("src"));
+
+    it("shows the attachments of the cell itself, however it names them", () => {
+      const { root, view, warnings } = show([
+        cell("![a](attachment:image.png) and [![b](<attachment:my shot (1).png> \"t\")](https://one.example)\n\n![c](attachment:my%20shot%20(1).png)\n\n"
+          + 'text <img src="attachment:image.png" width="40"> more\n\n<p align="center"><img alt="d" src=\'attachment:image.png\'></p>\n\n'
+          + "[x]\n\n[x]: https://two.example",
+        { "image.png": { "image/png": [PNG_B64.slice(0, 40), "\n", PNG_B64.slice(40)] }, "my shot (1).png": { "image/png": PNG_B64 } }),
+      ]);
+      expect(sources(root)).toEqual([png, png, png, png, png]);
+      expect(root.querySelector('img[title="t"]')?.closest("a")?.getAttribute("href")).toBe("https://one.example");
+      expect(root.querySelector('img[width="40"]')).not.toBeNull();
+      expect(root.querySelector('a[href="https://two.example"]')?.textContent).toBe("x");
+      expect(warnings).toEqual([]);
+      expect(view.markdown).not.toContain("not shown");
+    });
+
+    it("leaves code and links as written", () => {
+      const { root, view } = show([cell(
+        "`![a](attachment:image.png)` `<img src=\"attachment:image.png\">` \\![b](attachment:image.png)\n\n```\n![c](attachment:image.png)\n```\n\n    <img src='attachment:image.png'>",
+        { "image.png": { "image/png": PNG_B64 } },
+      )]);
+      expect(sources(root)).toEqual([]);
+      expect(view.markdown).not.toContain("base64");
+      expect([...root.querySelectorAll("code")].map(node => node.textContent.trim())).toEqual([
+        "![a](attachment:image.png)", '<img src="attachment:image.png">', "![c](attachment:image.png)", "<img src='attachment:image.png'>",
+      ]);
+    });
+
+    it("says why an attachment is not shown, and embeds only what an output may", () => {
+      const { root, view, warnings } = show([
+        cell("![](attachment:big.png) ![](attachment:a.svg) ![](attachment:fake.png) ![](attachment:gone.png) ![](attachment:%3Cb%3E*)", {
+          "big.png": { "image/png": "A".repeat(2_000_004) },
+          "a.svg": { "image/svg+xml": "PHN2Zy8+" },
+          "fake.png": { "image/png": "PHNjcmlwdD4=" },
+        }),
+        cell("![other cell](attachment:mine.png)", {}),
+        cell("", { "mine.png": { "image/png": PNG_B64 } }),
+      ]);
+      expect(sources(root)).toEqual([]);
+      expect(warnings).toEqual([]);
+      const text = textOf(root);
+      for (const line of ["(big.png) not shown: larger than 2 MB.", "(a.svg) not shown: not a PNG, JPEG, GIF or WebP image.", "(fake.png) not shown: invalid image data.",
+        "(gone.png) not shown: not in the file.", "(%3Cb%3E*) not shown: not in the file.", "(mine.png) not shown: not in the file."]) expect(text).toContain(line);
+      expect(view.markdown).toContain("3 attachments not shown");
+    });
+
+    it("does not multiply one large image without end", () => {
+      const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
+      const { markdown } = toReadable(notebook([cell("![](attachment:a.png)\n".repeat(100), { "a.png": { "image/png": large } })]), "notebook", { fileName: "many.ipynb" });
+      expect(markdown.split(large)).toHaveLength(3); // twice
+      expect(markdown.match(/\(a\\\.png\) not shown: shown too often\./g)).toHaveLength(98);
+    }, 30_000);
+  });
+});
