@@ -9,7 +9,7 @@ const EVENT =
   /<!--(-?>)?|--!?>|<(\/?)(title|textarea|style|script|xmp|iframe|noembed|noframes|plaintext|template|select|video|audio|noscript)(?=[\s/>])/gi;
 
 /** The ones with markup in them, which can hold each other and themselves. The others hold only text. */
-const LIVE = ["template", "select", "video", "audio", "noscript"];
+export const LIVE = ["template", "select", "video", "audio", "noscript"];
 /** The parser passes over these closing tags inside a paragraph that began within them. */
 const NOT_FROM_PROSE = ["video", "audio", "noscript"];
 
@@ -161,11 +161,11 @@ function rawClosings(events: RawEvent[]): Map<RawEvent, number> {
 const TAG = /<\/?[a-z]/gi;
 const VALUE_OR_END = /=\s*(?:"[^"]*"?|'[^']*'?)|>/g;
 
-/** The end of the tag that starts at `at`; a `>` in a quoted value does not end it. */
-function tagEnd(html: string, at: number): number {
+/** The end of the tag that starts at `at`, or Infinity without one; a `>` in a quoted value does not end it. */
+export function tagEnd(html: string, at: number): number {
   VALUE_OR_END.lastIndex = at;
   for (let match = VALUE_OR_END.exec(html); match; match = VALUE_OR_END.exec(html)) {
     if (match[0] === ">") return match.index + 1;
   }
-  return html.length;
+  return Infinity;
 }
