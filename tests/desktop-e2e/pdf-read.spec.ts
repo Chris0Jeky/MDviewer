@@ -261,11 +261,16 @@ test("on a phone a bookmark closes the panel over the page, and a button goes ba
   await page.locator("#shell-panel-toggle").click();
   const panel = page.locator("#shell-panel");
   if (onBrowserHost()) await panel.getByRole("tab", { name: "Outline", exact: true }).click();
-  await panel.getByRole("button", { name: "Second page" }).click();
+  await panel.getByRole("button", { name: "Second page" }).focus();
+  const zoom = reader.getByRole("button", { name: "Zoom in (Ctrl+=)" }), before = await zoom.boundingBox();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter"); // held a moment too long: the panel stays closed
+  await page.keyboard.up("Enter");
   await expect(panel).toBeHidden();
   await expect(number).toHaveValue("2");
   await expect(back).toHaveAccessibleName("Back to page 1 (Alt+Left)");
   await expect(back).toBeInViewport({ ratio: 1 });
+  expect(await zoom.boundingBox()).toEqual(before); // the button moved nothing
   await back.click();
   await expect(number).toHaveValue("1");
   await expect(back).toHaveCount(0);

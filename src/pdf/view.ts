@@ -304,9 +304,10 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const group = (...children: HTMLElement[]): HTMLElement => { const g = el("div", "pdf-group"); g.append(...children); return g; };
   toolbar.append(
     group(thumbsToggle),
-    group(pageInput, pageOf, backTo),
+    group(pageInput, pageOf),
     group(zoomOut, zoomLabel, zoomIn, fitWidth),
     group(find, findPrev, findNext, findCount),
+    backTo, // last: it comes and goes, and must not move a button someone is about to press
   );
 
   // Pages bar (P2): operations act on the selected thumbnails, or on the current page.
