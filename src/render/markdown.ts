@@ -31,6 +31,7 @@ import type { Settings } from "../app/settings";
 import { CLASSES } from "../app/dom";
 import { CODE_THEME_PAIRS, isSupportedLanguage } from "./highlight";
 import { registerKatex, tagKatexErrors } from "./math";
+import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
 
 export interface RenderWarning {
@@ -398,6 +399,7 @@ export function renderMarkdownTokens(
   tokens: Token[],
   env: Parameters<MarkdownIt["parse"]>[1],
 ): { html: string; warnings: RenderWarning[] } {
+  settleRawHtml(tokens);
   const rawHtml = md.renderer.render(tokens, md.options, env);
   const sanitized = sanitizeRenderedHtml(rawHtml);
   // Normalise KaTeX's two failure shapes into one detectable marker (class + title) before
