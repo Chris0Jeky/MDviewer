@@ -65,6 +65,9 @@ On the website now; in the Windows app with the next release.
 - CSV files with semicolons and decimal commas, as Excel writes in most of Europe, open with the right columns, as
   do `.csv` files with tabs. Excel's `sep=;` first line is followed, not shown, and empty lines are no longer rows.
   The file itself stays as it was [#535].
+- Two tabs of the website no longer undo each other's settings. A first visit on a dark system stays dark instead of
+  turning light, scroll bars follow the chosen theme, dark `[/]`, `[!]` and `[?]` task marks stand out, and the
+  embedded reader has readable text in its dark theme and the app's own font and size [#PRNUM].
 
 ## [1.0.0] — 2026-12-24
 
