@@ -83,7 +83,7 @@ On the website now; in the Windows app with the next release.
 - Download PDF no longer prints a hyphenated word over its neighbours or breaks a line in another place than the
   preview, and the hyphens at line ends are there [#551].
 - Links in Download PDF can be clicked: web and mail addresses, the contents list, footnotes and links to a section
-  of the document [#PR].
+  of the document [#558].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
   wrong" [#553].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or

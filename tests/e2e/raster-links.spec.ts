@@ -7,7 +7,7 @@ import { ink, readRasterPdf } from "../helpers/rasterPdf";
 const filler = Array.from({ length: 14 }, (_, n) => `Paragraph ${n} about nothing in particular, long enough to wrap onto a second line of the page, as most of them do.`).join("\n\n");
 const DOC = `# Links\n\n[alone](https://example.com/a?b=(c))\n\n[second chapter](#second-chapter)\n\n[a file](other.md)\n\nA note[^1].\n\n${filler}\n\n${filler}\n\n## Second chapter\n\nThe end.\n\n[^1]: The words of the note.\n`;
 
-/** #PR: the pages of Download PDF are pictures; its links are areas over them, where the picture shows the words. */
+/** #558: the pages of Download PDF are pictures; its links are areas over them, where the picture shows the words. */
 test("links in Download PDF lie over their words and lead to their address or section", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
