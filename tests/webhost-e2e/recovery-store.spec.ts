@@ -251,7 +251,7 @@ test("all tabs together stay under the limit, and a copy that is replaced does n
   const d = await big(tabs[2]!, "d", 23.5);
   expect(typeof d).toBe("number");
   expect(await commit(tabs[0]!, await big(tabs[0]!, "e", 23.5))).toBe("published");
-  expect(await commit(tabs[2]!, d)).toBe("failed");
+  expect(await commit(tabs[2]!, d)).toBe("full");
   expect((await raw(tabs[2]!)).copies.map(copy => copy.id).sort()).toEqual(["2", "a", "c", "e"]);
 });
 
