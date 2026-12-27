@@ -65,7 +65,8 @@ blockquote {
  * fragmenter and Paged.js read this computed value, so they agree it may break.
  * Rows, lines and nested short atomics keep their own keep-whole rules, so the split
  * lands on a line/row/paragraph boundary: only a code figure's own <pre> is relaxed
- * with it (a short fence inside a split quote or callout stays whole). The height
+ * with it (a short fence inside a split quote or callout stays whole). A row, cell or
+ * nested block that is itself taller than a page is marked too. The height
  * test counts a keep-with-next heading directly above the block. Must stay after the
  * avoid rule above.
  * -------------------------------------------------------------------------- */

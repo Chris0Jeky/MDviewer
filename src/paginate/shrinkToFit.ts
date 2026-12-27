@@ -6,6 +6,7 @@
  *
  *   fitWideMath           display math wider than the column is zoomed to the column width
  *                         (after KaTeX's web fonts have loaded), so it is never clipped.
+ *   unfloatOverTall       a float taller than a page is laid out as a block.
  *   recordSourceHeights   measure every keep-whole block IN CONTEXT (same `.doc` styles,
  *                         same ancestor insets, the printable width) and record it.
  *   shrinkToFit (Tier 3)  a code block or diagram that overflows one page only modestly
@@ -14,7 +15,8 @@
  *   markOverTallSplittable (Tier 4)  a splittable family (code, table, quote, callout) that
  *                         still cannot fit one page is marked `data-mdv-splittable`, which
  *                         print.css turns into `break-inside: auto`, so the browser's
- *                         fragmenter and Paged.js agree it may break at line/row boundaries.
+ *                         fragmenter and Paged.js agree it may break at line/row boundaries. So is
+ *                         a row, cell or nested block in it that is taller than a page itself.
  *
  * A keep-whole block taller than a page is physically un-keepable: leaving it
  * `break-inside: avoid` lets Chromium push it (and its keep-with-next heading) into a
@@ -25,6 +27,7 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
+import { measureColumns, pinColumns } from "./tableColumns";
 
 /** Marks a keep-whole block that may break across pages (print.css relaxes break-inside). */
 export const SPLITTABLE_ATTR = "data-mdv-splittable";
@@ -37,6 +40,12 @@ const SHRINK_SELECTOR = "pre, figure.code-figure, figure.mermaid-figure";
 
 /** Keep-whole families that can split cleanly at line, row or paragraph boundaries. */
 export const SPLITTABLE_SELECTOR = "pre, .shiki, figure.code-figure, table, blockquote, .callout";
+
+/** What a splittable block keeps whole inside itself: rows, and nested blocks of those families. */
+const PART_SELECTOR = `tr, ${SPLITTABLE_SELECTOR}`;
+
+/** What a document can float: the sanitizer keeps `align` on a table and inline styles. */
+const FLOAT_SELECTOR = "table[align], [style*='float' i]";
 
 /** Rounding slack: a block this close to the page height still fits it. */
 const FIT_TOLERANCE_PX = 2;
@@ -233,6 +242,27 @@ function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: 
 }
 
 /**
+ * A float adds no height to the block around it, so on a page that only continues one, that block's box
+ * is empty: Paged.js took it for a page with room left and never found where the float runs over. Nothing
+ * stands beside a float that fills its page anyway, so one taller than a page is laid out as a block.
+ */
+export function unfloatOverTall(content: ParentNode, area: PageArea): void {
+  const floats = Array.from(content.querySelectorAll<HTMLElement>(FLOAT_SELECTOR));
+  if (floats.length === 0) return;
+  const { probes, detach } = attachProbes(floats, area);
+  let tall: boolean[];
+  try {
+    tall = probes.map(({ probe }) =>
+      getComputedStyle(probe).float !== "none" && probe.getBoundingClientRect().height > area.heightPx);
+  } finally {
+    detach();
+  }
+  floats.forEach((el, index) => {
+    if (tall[index]) el.style.setProperty("float", "none", "important");
+  });
+}
+
+/**
  * Record each outermost keep-whole block's natural height as `data-mdv-source-height`.
  * Paged.js copies the attribute to every fragment, so E2E can tell a genuine over-tall
  * split from a duplicated short block, and the tiers below read it instead of re-measuring.
@@ -243,8 +273,12 @@ export function recordSourceHeights(content: ParentNode, area: PageArea): void {
   blocks.forEach((el, index) => {
     el.setAttribute(ATTRS.atomicSourceHeight, measured[index]!.height.toFixed(3));
     headingLead.set(el, measured[index]!.lead);
+    if (measured[index]!.tallPart) holdsTallPart.add(el);
   });
 }
+
+/** Blocks with a part taller than a page, found while their heights are recorded: others need no second layout. */
+const holdsTallPart = new WeakSet<HTMLElement>();
 
 /**
  * Space the keep-with-next headings directly above a block take on the block's page
@@ -311,6 +345,51 @@ export function markOverTallSplittable(content: ParentNode, area: PageArea): voi
       el.setAttribute(SPLITTABLE_ATTR, "tier4");
     }
   }
+  markOverTallParts(content, area);
+}
+
+/**
+ * A block that may split still keeps its rows, cells and nested blocks whole, but one of those can be
+ * taller than a page itself (a long listing in a table cell). Nothing could then break it: Paged.js left
+ * the rest of it in a hidden overflow column, or stopped. Mark each such part splittable too.
+ *
+ * A table with such a row keeps its column widths on every page (tableColumns.ts).
+ */
+function markOverTallParts(content: ParentNode, area: PageArea): void {
+  const blocks = Array.from(content.querySelectorAll<HTMLElement>(`${ATOMIC_SELECTOR}[${SPLITTABLE_ATTR}]`))
+    .filter((el) => holdsTallPart.has(el));
+  if (blocks.length === 0) return;
+  const { probes, detach } = attachProbes(blocks, area);
+  const tall: HTMLElement[] = [];
+  const columns = new Map<HTMLTableElement, string | null>();
+  try {
+    const tables = new Map<HTMLTableElement, HTMLTableElement>();
+    blocks.forEach((block, index) => {
+      // The clone holds the same parts in the same document order.
+      const clones = probes[index]!.probe.querySelectorAll<HTMLElement>(PART_SELECTOR);
+      block.querySelectorAll<HTMLElement>(PART_SELECTOR).forEach((part, at) => {
+        const clone = clones[at]!;
+        if (!tallerThanPage(clone, area)) return;
+        tall.push(part);
+        if (!(part instanceof HTMLTableRowElement)) return;
+        tall.push(...part.cells);
+        tables.set(part.closest("table")!, clone.closest("table")!);
+      });
+    });
+    // Last: measuring the columns changes the clones.
+    for (const [table, clone] of tables) columns.set(table, measureColumns(clone));
+  } finally {
+    detach();
+  }
+  for (const part of tall) part.setAttribute(SPLITTABLE_ATTR, "tier4");
+  for (const [table, widths] of columns) if (widths) pinColumns(table, widths);
+}
+
+/** Whether a part of a laid-out block is taller than a page, with the padding and border around it. */
+function tallerThanPage(part: HTMLElement, area: PageArea): boolean {
+  const height = part.getBoundingClientRect().height;
+  // Reading the padding around every row of a long table would cost more than its layout.
+  return height > area.heightPx / 2 && height + atomicChrome(part) > area.heightPx + FIT_TOLERANCE_PX;
 }
 
 /**
@@ -345,13 +424,19 @@ function recordedHeight(el: HTMLElement): number | null {
 function measureInContext(
   blocks: HTMLElement[],
   area: PageArea,
-): Array<{ height: number; lead: number; chrome: number }> {
+): Array<{ height: number; lead: number; chrome: number; tallPart: boolean }> {
   if (blocks.length === 0) return [];
   const { probes, detach } = attachProbes(blocks, area);
   try {
     return probes.map(({ probe, first }) => {
       const rect = probe.getBoundingClientRect();
-      return { height: rect.height, lead: first ? rect.top - first.getBoundingClientRect().top : 0, chrome: atomicChrome(probe) };
+      return {
+        height: rect.height,
+        lead: first ? rect.top - first.getBoundingClientRect().top : 0,
+        chrome: atomicChrome(probe),
+        tallPart: rect.height > area.heightPx &&
+          Array.from(probe.querySelectorAll<HTMLElement>(PART_SELECTOR)).some((part) => tallerThanPage(part, area)),
+      };
     });
   } finally {
     detach();

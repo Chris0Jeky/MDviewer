@@ -1,0 +1,93 @@
+import { expect, test, type Page } from "@playwright/test";
+import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
+
+/**
+ * A table cell can hold more than a page: a long listing in a layout table, a whole section in one cell.
+ * Rows and cells were always kept whole, so nothing could break such a row. The rest of it stood in a hidden
+ * overflow column and the document was shown as complete, or the document was refused. A table with
+ * `align="left"` that needed a third page was refused too, whatever its rows held.
+ */
+
+const code = (name: string, lines: number): string =>
+  `\n\n\`\`\`text\n${Array.from({ length: lines }, (_, i) => `${name}${i + 1}x of the listing`).join("\n")}\n\`\`\`\n\n`;
+const prose = (name: string, count: number): string =>
+  Array.from({ length: count }, (_, i) => `${name}${i + 1}x starts here. ${"Words that fill the cell. ".repeat(7)}`).join("\n\n");
+const rows = (count: number): string =>
+  Array.from({ length: count }, (_, i) => `<tr><td>R${i + 1}x</td><td>value</td></tr>`).join("");
+const table = (attributes: string, body: string): string =>
+  `# Title\n\nIntro.\n\n<table ${attributes}>${body}</table>\n\n${prose("After", 2)}\n`;
+
+const CASES: Array<[name: string, markdown: string]> = [
+  ["a long listing in a cell", table("", `<tr><td>${code("L", 120)}</td></tr>`)],
+  ["a long listing in a floated, fixed-width table", table('align="left" width="300"', `<tr><td>${code("L", 120)}</td></tr>`)],
+  ["many rows in a floated table", table('align="left" width="300"', rows(80))],
+  ["a floated table in a list", `# Title\n\n- item\n\n  <table align="right">${rows(80)}</table>\n\n${prose("After", 2)}\n`],
+  ["a long table in a cell", table("", `<tr><td><table>${rows(80)}</table></td></tr>`)],
+  [
+    "two long listings side by side",
+    table("", `<thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td>${code("A", 120)}</td><td>${code("B", 70)}</td></tr></tbody>`),
+  ],
+  ["long text beside long text", table("", `<tr><td>${prose("A", 20)}</td><td>${prose("B", 30)}</td></tr>${rows(3)}`)],
+];
+
+/** How often each numbered word of the source is drawn inside a page's content box. */
+async function drawn(page: Page): Promise<Record<string, number>> {
+  return page.evaluate(() => {
+    const seen: Record<string, number> = {};
+    const range = document.createRange();
+    for (const content of document.querySelectorAll("#paged-output .pagedjs_page_content")) {
+      const box = content.getBoundingClientRect();
+      const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (const word of node.textContent!.matchAll(/\b[A-Z][a-z]*\d+x\b/g)) {
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          const rect = range.getBoundingClientRect();
+          const inside = rect.height > 0 && rect.left >= box.left - 2 && rect.right <= box.right + 2 &&
+            rect.top >= box.top - 2 && rect.bottom <= box.bottom + 2;
+          if (inside) seen[word[0]] = (seen[word[0]] ?? 0) + 1;
+        }
+      }
+    }
+    return seen;
+  });
+}
+
+for (const [name, markdown] of CASES) {
+  test(`every line is on a page: ${name}`, async ({ page }) => {
+    await page.goto("/");
+    await loadMarkdownIntoApp(page, markdown, "tall-cell.md");
+    expect(await waitForPagination(page)).toBeGreaterThan(2);
+    const once = Object.fromEntries(Array.from(markdown.matchAll(/\b[A-Z][a-z]*\d+x\b/g), ([word]) => [word, 1]));
+    expect(await drawn(page)).toEqual(once);
+  });
+}
+
+test("the columns keep their widths on every page a tall row runs over", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, CASES.find(([name]) => name.startsWith("two long"))![1], "tall-cell.md");
+  await waitForPagination(page);
+  const widths = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#paged-output .pagedjs_page tbody > tr"), (row) =>
+      Array.from(row.children, (cell) => Math.round(cell.getBoundingClientRect().width))),
+  );
+  expect(widths.length).toBeGreaterThan(2);
+  for (const row of widths) expect(row).toEqual(widths[0]);
+});
+
+test("a short floated table keeps its place beside the text", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, table('align="left" style="width: 200px"', rows(3)), "short-float.md");
+  await waitForPagination(page);
+  const [box, text] = await page.evaluate(() =>
+    ["table", "table ~ p"].map((selector) => {
+      const element = document.querySelector(`#paged-output ${selector}`)!;
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rect = element.matches("table") ? element.getBoundingClientRect() : range.getClientRects()[0]!;
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    }),
+  );
+  expect(text!.left).toBeGreaterThanOrEqual(box!.right);
+  expect(text!.top).toBeLessThan(box!.bottom);
+});

@@ -13,6 +13,7 @@
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
  *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts), and keep
  *                              the browser's own "Details" off a continued section.
+ *   renderNode(..)          -> keep the columns of a table with a row over several pages (tableColumns.ts).
  *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
  *   onOverflow(..)          -> break before a row that runs over the page's end (crossingRow.ts),
  *                              and take that header off a page it leaves no room on.
@@ -24,7 +25,8 @@ import type { PageArea } from "./measure";
 import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
 import { overflowFromCrossingRow } from "./crossingRow";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
-import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
+import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit, unfloatOverTall } from "./shrinkToFit";
+import { restoreColumns } from "./tableColumns";
 import { PAGEDJS, CLASSES } from "../app/dom";
 
 /** Set by registerHandlersOnce: how the handler reads the current printable area. */
@@ -92,6 +94,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           if (areaProvider) {
             const area = areaProvider();
             await fitWideMath(parsed, area);
+            unfloatOverTall(parsed, area);
             recordSourceHeights(parsed, area);
             shrinkToFit(parsed, area);
             markOverTallSplittable(parsed, area);
@@ -118,6 +121,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
             this.headers = repeatTableHeaders(rendered, source);
             hideContinuedSummaries(rendered);
           }
+          restoreColumns(rendered);
           keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
         }
 
