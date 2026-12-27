@@ -7,9 +7,9 @@ import { setSource, sourceOf } from "./copy";
  * Mermaid figure, open details), and only the others are replaced. Kept nodes get their
  * line ranges moved to the new positions. Returns how many blocks were replaced.
  *
- * Kept nodes stay in the live tree (only changed blocks are inserted/removed): removing the
- * whole subtree would clamp the reader's scroll offset to 0 and drop focus inside a kept
- * block (#345, #369).
+ * Kept nodes in unchanged relative order stay attached through insertions, replacements and
+ * deletions. This preserves focus and text selection inside untouched blocks (#345, #369).
+ * In a genuine reorder the fewest possible blocks move; those keep their identity, not focus.
  *
  * Call it as the `paint` step of `renderReaderDocument` for the SAME document and settings
  * (live reload, Edit): copy handlers keep their file name, and kept code keeps its theme, so
@@ -42,6 +42,7 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
   }
   let replaced = 0;
   // Top-level text (whitespace between blocks) is carried over as is; only elements are keyed.
+  const retained = new Set<Node>();
   const children = [...next.childNodes].map(node => {
     if (!(node instanceof Element)) return node;
     // Ranges relative to the block's start: same markup with different inner spacing differs.
@@ -54,15 +55,35 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
     if (block === node) {
       replaced++;
       firstPass.set(node, key);
-    } else moveRanges(block, node);
+    } else {
+      retained.add(block);
+      moveRanges(block, node);
+    }
     return block;
   });
-  // Reconcile in place: matched nodes never leave the document, so the reader keeps its scroll
-  // offset and focus while changed blocks are swapped.
+  // Moving an attached node blurs a descendant and collapses a live selection, so the longest run
+  // of kept blocks still in their old order stays where it is. Around it, a changed block takes the
+  // place of an obsolete one, and only a block that really changed places is moved.
+  const staying = longestOrdered(before, after.filter(block => retained.has(block)));
   let cursor = live.firstChild;
   for (const node of children) {
-    if (node === cursor) { cursor = cursor.nextSibling; continue; }
-    live.insertBefore(node, cursor);
+    if (staying.has(node)) {
+      while (cursor && !staying.has(cursor)) {
+        const following = cursor.nextSibling;
+        live.removeChild(cursor);
+        cursor = following;
+      }
+    }
+    if (node === cursor || (cursor?.nodeType === Node.TEXT_NODE &&
+      node.nodeType === Node.TEXT_NODE && node.nodeValue === cursor.nodeValue)) {
+      cursor = cursor.nextSibling;
+    } else if (cursor && !retained.has(cursor)) {
+      const following = cursor.nextSibling;
+      live.replaceChild(node, cursor);
+      cursor = following;
+    } else {
+      live.insertBefore(node, cursor);
+    }
   }
   while (cursor) {
     const nextNode = cursor.nextSibling;
@@ -73,6 +94,26 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
   const source = sourceOf(next);
   if (source) setSource(live, source);
   return replaced;
+}
+
+/** The longest run of `blocks` that stands in the same relative order in `before`. */
+function longestOrdered(before: readonly Element[], blocks: readonly Element[]): Set<Node> {
+  const position = new Map(before.map((block, i) => [block, i]));
+  const at = (i: number): number => position.get(blocks[i]!)!;
+  const ends: number[] = []; // ends[n]: the block that ends a run of n + 1 blocks earliest in `before`
+  const previous: number[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    let low = 0, high = ends.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (at(ends[mid]!) < at(i)) low = mid + 1; else high = mid;
+    }
+    previous[i] = low > 0 ? ends[low - 1]! : -1;
+    ends[low] = i;
+  }
+  const run = new Set<Node>();
+  for (let i = ends.at(-1) ?? -1; i >= 0; i = previous[i]!) run.add(blocks[i]!);
+  return run;
 }
 
 /** Whether each `<details>` came open from its text; any other state is the reader's doing. */
