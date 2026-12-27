@@ -20,35 +20,60 @@ const COLUMNS_ATTR = "data-mdv-columns";
 export function chooseColumns(table: HTMLTableElement): string | null {
   const count = Math.max(0, ...Array.from(table.rows, (row) =>
     Array.from(row.cells).reduce((sum, cell) => sum + cell.colSpan, 0)));
-  table.querySelectorAll(":scope > colgroup").forEach((group) => group.remove());
+  const own = Array.from(table.querySelectorAll(":scope > colgroup"));
+  own.forEach((group) => group.remove());
   const group = columnGroup(table.ownerDocument, new Array<string>(count).fill(""));
   table.prepend(group);
   const measure = (): number[] => Array.from(group.children, (column) => column.getBoundingClientRect().width);
   const natural = measure();
   const room = natural.reduce((sum, width) => sum + width, 0);
-  const fits = room > 0 && table.getBoundingClientRect().width <= table.parentElement!.clientWidth + 1;
-
   const cells = Array.from(table.rows).flatMap((row) => Array.from(row.cells));
-  for (const cell of cells) Object.assign(cell.style, { overflowWrap: "break-word", wordBreak: "normal" });
-  const { width, minWidth, maxWidth } = table.style;
-  Object.assign(table.style, { width: "min-content", minWidth: "0", maxWidth: "none" });
-  const words = measure();
-  Object.assign(table.style, { width, minWidth, maxWidth });
-  for (const cell of cells) Object.assign(cell.style, { overflowWrap: "", wordBreak: "" });
-  group.remove();
-  return fits ? shareWidths(natural, words, room).map((share) => `${share}px`).join(" ") : null;
+  const tableStyle = table.style.cssText;
+  const cellStyles = cells.map((cell) => cell.style.cssText);
+  try {
+    if (!(room > 0) || table.getBoundingClientRect().width > table.parentElement!.clientWidth + 1) return null;
+    Object.assign(table.style, { width: "min-content", minWidth: "0", maxWidth: "none" });
+    const hard = measure(); // what cannot wrap: an equation, `nowrap` text, a picture
+    for (const cell of cells) Object.assign(cell.style, { overflowWrap: "break-word", wordBreak: "normal" });
+    const words = measure();
+    cells.forEach((cell, index) => { cell.style.cssText = cellStyles[index]!; });
+    table.style.cssText = tableStyle;
+
+    const shared = shareWidths(natural, words, hard, room);
+    table.style.tableLayout = "fixed";
+    Array.from(group.children).forEach((column, index) => { (column as HTMLElement).style.width = `${shared[index]!}px`; });
+    // The browser's least width of a cell leaves out what some of its content needs (an inline fraction).
+    const widths = cells.some(runsOverSide) ? natural : shared;
+    return widths.map((width) => `${width}px`).join(" ");
+  } finally {
+    table.style.cssText = tableStyle;
+    group.remove();
+    table.prepend(...own);
+  }
+}
+
+/** Whether something in a laid-out cell, an equation above all, is wider than its place. */
+function runsOverSide(cell: HTMLElement): boolean {
+  if (cell.scrollWidth > cell.clientWidth + 1) return true;
+  const box = cell.getBoundingClientRect();
+  return Array.from(cell.querySelectorAll<HTMLElement>(".katex-display, .katex-html span, img, svg")).some((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.right > box.right + 1 || rect.left < box.left - 1 ||
+      (el.matches(".katex-display") && el.scrollWidth > el.clientWidth + 1);
+  });
 }
 
 /**
  * The `natural` widths, raised to the `words` they hold as far as `room` allows, at the cost of the wider columns.
- * Those keep half their width at least: they hold the text that makes the row long.
+ * Those keep what they cannot do without (`hard`), and half their width: they hold the text that makes the row long.
  */
-export function shareWidths(natural: number[], words: number[], room: number): number[] {
+export function shareWidths(natural: number[], words: number[], hard: number[], room: number): number[] {
   const total = (widths: number[]): number => widths.reduce((sum, width) => sum + width, 0);
   const together = total(words) <= room;
-  const least = words.map((width) => (together ? width : Math.min(width, room / words.length)));
+  const least = words.map((width, index) =>
+    together ? width : Math.max(Math.min(width, room / words.length), hard[index]!));
   const lacks = natural.map((width, index) => Math.max(0, least[index]! - width));
-  const spares = natural.map((width, index) => (lacks[index]! > 0 ? 0 : Math.min(width - least[index]!, width / 2)));
+  const spares = natural.map((width, index) => Math.max(0, Math.min(width - least[index]!, width / 2)));
   const [missing, spare] = [total(lacks), total(spares)];
   const moved = Math.min(missing, spare);
   if (!(moved > 0)) return natural;

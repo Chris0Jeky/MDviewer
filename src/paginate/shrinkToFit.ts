@@ -76,6 +76,18 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
   const all = Array.from(content.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR)).filter(
     (el) => !el.parentElement?.closest(DISPLAY_MATH_SELECTOR),
   );
+  // Inline math is not fitted, but the columns of a table with a long row are measured with it (tableColumns.ts).
+  const inline = Array.from(content.querySelectorAll<HTMLElement>("table")).filter(
+    (table) => outermostTable(table) === table && table.querySelector(".katex") && !table.querySelector(DISPLAY_MATH_SELECTOR),
+  );
+  if (inline.length > 0) {
+    const { probes, detach } = attachProbes(inline, area);
+    try {
+      await mathFontsLoaded(probes.map(({ probe }) => probe));
+    } finally {
+      detach();
+    }
+  }
   if (all.length === 0) return;
   // A cell shares the width with its table's other columns (and an inner table with its outer
   // table's), which a probe of the cell's own ancestors leaves out, so math in a table is
@@ -88,17 +100,7 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
   const { probes, detach } = attachProbes(all, area);
   let scales: number[];
   try {
-    for (const { probe } of probes) probe.getBoundingClientRect();
-    if (typeof document.fonts?.ready?.then === "function") {
-      // Bounded: a font that never settles must not hold pagination; the fit then measures
-      // with the fonts that have loaded, as the page will until the rest arrive.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        document.fonts.ready.catch(() => undefined),
-        new Promise<void>((resolve) => { timer = setTimeout(resolve, MATH_FONT_WAIT_MS); }),
-      ]);
-      clearTimeout(timer);
-    }
+    await mathFontsLoaded(probes.map(({ probe }) => probe));
     scales = probes.map(({ probe }, index) => (outermostTable(all[index]!) ? 1 : fittedMathScale(probe)));
   } finally {
     detach();
@@ -108,6 +110,20 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
     const fitted = fittedTableMathScales(table, blocks, area);
     blocks.forEach((el, index) => applyMathScale(el, fitted[index]!));
   }
+}
+
+/** Lay the probes out, which asks for the web fonts of their math, and wait for those. */
+async function mathFontsLoaded(probes: HTMLElement[]): Promise<void> {
+  for (const probe of probes) probe.getBoundingClientRect();
+  if (typeof document.fonts?.ready?.then !== "function") return;
+  // Bounded: a font that never settles must not hold pagination; the fit then measures
+  // with the fonts that have loaded, as the page will until the rest arrive.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    document.fonts.ready.catch(() => undefined),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, MATH_FONT_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
 }
 
 function outermostTable(el: HTMLElement): HTMLElement | null {

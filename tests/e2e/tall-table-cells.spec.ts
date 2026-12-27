@@ -105,6 +105,32 @@ test("a long comment in one row leaves the other columns room for their words", 
   expect(Math.max(...names), "lines a one-word name takes").toBe(1);
 });
 
+test("what cannot wrap keeps its room beside a long comment and long codes", async ({ page }) => {
+  const contents = {
+    "a displayed equation": "$$x_{k+1} = x_k - \\alpha\\nabla f(x_k) + \\beta (x_k-x_{k-1})$$",
+    "an inline fraction": "$\\frac{x_{k+1} - x_k - \\alpha\\nabla f(x_k) + \\beta (x_k-x_{k-1})}{a+b+c}$",
+    "text without line breaks": '<span style="white-space: nowrap">12 January 2026 to 24 December 2026</span>',
+  };
+  await page.goto("/");
+  for (const [name, content] of Object.entries(contents)) {
+    const markdown = `# Title\n\n| Method | Rule | Discussion | Commit |\n|---|---|---|---|\n${Array.from({ length: 14 }, (_, i) =>
+      `| Descent | ${content} | ${Array.from({ length: i === 2 ? 130 : 12 }, (_, j) => `D${i}n${j} reader`).join(" ")} | ${"0f9e8d7c6b".repeat(4)} |`,
+    ).join("\n")}\n\nThe end of ${name}.\n`;
+    await loadMarkdownIntoApp(page, markdown, "rules.md");
+    await page.waitForFunction(
+      (end) => !document.querySelector(".is-paginating") && document.querySelector("#paged-output")?.textContent?.includes(end),
+      `The end of ${name}.`,
+    );
+    const past = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("#paged-output .pagedjs_page td:nth-child(2)")).filter((cell) => {
+        const box = cell.getBoundingClientRect();
+        return Array.from(cell.querySelectorAll(".katex-html span, [style*=nowrap]")).some((el) => el.getBoundingClientRect().right > box.right + 1);
+      }).length,
+    );
+    expect(past, `cells that ${name} runs out of`).toBe(0);
+  }
+});
+
 test("a floated table longer than a page keeps its side, and the text beside it", async ({ page }) => {
   await page.goto("/");
   await loadMarkdownIntoApp(page, table('align="right" style="width: 200px"', rows(45)).replace(/After2x/, `After2x ${"More words beside. ".repeat(300)}`), "long-float.md");
