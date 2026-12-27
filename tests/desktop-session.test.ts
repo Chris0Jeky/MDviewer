@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ReaderSession, decodeMarkdown, drainSerially } from "../src/desktop/session";
 

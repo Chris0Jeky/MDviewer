@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   SCAN_DIRS, SCAN_FILES, SCAN_TIME, SCAN_TIME_MS, imageType, isAgentData, isAgentFile, isDeviceName, isMarkdownName, isScanned,

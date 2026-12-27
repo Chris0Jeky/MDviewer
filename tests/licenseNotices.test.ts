@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isNoticeFile } from "../scripts/lib/noticeFiles.mjs";

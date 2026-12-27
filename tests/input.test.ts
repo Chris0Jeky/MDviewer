@@ -10,6 +10,7 @@ import {
 } from "../src/app/input";
 import { DocStore } from "../src/app/state";
 import { IDS } from "../src/app/dom";
+import { encodeRaw } from "../src/desktop/hosts/codec";
 
 /** Build a File with a given name, type, and byte length. */
 function fileOf(name: string, type: string, bytes = 16): File {
@@ -286,7 +287,7 @@ describe("input: installInputHandlers", () => {
     expect(onLargeFile).not.toHaveBeenCalled();
     expect(onTooLarge).not.toHaveBeenCalled();
     expect(onReject).toHaveBeenCalledTimes(1);
-    expect(onReject).toHaveBeenCalledWith(["image.png"], ["huge.md"], []);
+    expect(onReject).toHaveBeenCalledWith(["image.png"], ["huge.md"], [], []);
     expect(store.openDocs.length).toBe(0);
     uninstall();
   });
@@ -300,9 +301,8 @@ describe("input: installInputHandlers", () => {
     const uninstall = installInputHandlers(store, { onReject, onLargeFile: async () => true });
     try {
       const broken = new File(["x"], "broken.md", { type: "text/markdown" });
-      Object.defineProperty(broken, "text", { value: async () => { throw new Error("Read failed"); } });
+      Object.defineProperty(broken, "arrayBuffer", { value: async () => { throw new Error("Read failed"); } });
       const valid = new File(["# Valid"], "valid.md", { type: "text/markdown" });
-      Object.defineProperty(valid, "text", { value: async () => "# Valid" });
       const huge = new File(["x"], "huge.md", { type: "text/markdown" });
       Object.defineProperty(huge, "size", { value: SIZE_HARD_BYTES + 1 });
       const files = [valid, broken, huge, fileOf("image.png", "image/png")];
@@ -313,8 +313,40 @@ describe("input: installInputHandlers", () => {
       }
       await vi.waitFor(() => expect(store.active?.name).toBe("valid.md"));
       expect(onReject).toHaveBeenCalledTimes(1);
-      expect(onReject).toHaveBeenCalledWith(["image.png"], ["huge.md"], ["broken.md"]);
+      expect(onReject).toHaveBeenCalledWith(["image.png"], ["huge.md"], ["broken.md"], []);
       expect(store.openDocs).toHaveLength(1);
+    } finally { uninstall(); input.remove(); }
+  });
+
+  it.each(["drop", "picker"])("opens UTF-16 text and refuses a file in another encoding via %s", async (path) => {
+    const store = new DocStore();
+    const onReject = vi.fn();
+    const input = document.createElement("input");
+    input.id = IDS.fileInput;
+    document.body.append(input);
+    const uninstall = installInputHandlers(store, { onReject, onLargeFile: async () => true });
+    try {
+      const text = "# Café\r\n\r\n10 €\r\n";
+      const plain = "# Café\n\n10 €\n";
+      const files = [
+        // What Windows PowerShell 5 writes for `>`.
+        new File([encodeRaw(text, "utf-16le") as BlobPart], "powershell.txt"),
+        new File([encodeRaw(text, "utf-16be") as BlobPart], "big-endian.md"),
+        new File([encodeRaw(text, "utf-8-bom") as BlobPart], "bom.md"),
+        new File([encodeRaw(text, "utf-8") as BlobPart], "plain.md"),
+        // Windows-1252, as Excel writes a plain CSV: é is the single byte E9.
+        new File([new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x2c, 0x31, 0x0a])], "excel.csv"),
+      ];
+      if (path === "drop") window.dispatchEvent(fakeFileDrop(files));
+      else {
+        Object.defineProperty(input, "files", { value: files });
+        input.dispatchEvent(new Event("change"));
+      }
+      await vi.waitFor(() => expect(store.openDocs).toHaveLength(4));
+      expect(store.openDocs.map(doc => [doc.name, doc.text])).toEqual([
+        ["powershell.txt", plain], ["big-endian.md", plain], ["bom.md", plain], ["plain.md", plain],
+      ]);
+      expect(onReject.mock.calls).toEqual([[[], [], [], ["excel.csv"]]]);
     } finally { uninstall(); input.remove(); }
   });
 
@@ -327,13 +359,9 @@ describe("input: installInputHandlers", () => {
     });
 
     const md = new File(["# Dropped\n\nhi"], "dropped.md", { type: "text/markdown" });
-    // jsdom does not implement Blob.text(); stub it so the read path is deterministic.
-    Object.defineProperty(md, "text", { value: async () => "# Dropped\n\nhi" });
     window.dispatchEvent(fakeFileDrop([md]));
-    // The read path is async (classify -> file.text -> openMarkdown -> store.add);
-    // give it a couple of macrotask ticks to fully settle.
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
+    // The read path is async (classify -> file.arrayBuffer -> openMarkdown -> store.add).
+    await vi.waitFor(() => expect(store.openDocs.length).toBe(1));
 
     expect(store.openDocs.length).toBe(1);
     expect(store.active?.name).toBe("dropped.md");

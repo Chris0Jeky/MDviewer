@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { downloadMarkdown, markdownFilename } from "../src/export/markdown";
+import { downloadMarkdown, markdownFilename, pdfFilename } from "../src/export/markdown";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.replaceChildren(); });
 
@@ -11,6 +11,22 @@ describe("local source download", () => {
     ["app.ts", "app.ts"], ["fix.patch", "fix.patch"], ["page.html", "page.html"], ["movie.srt", "movie.srt"], ["movie.vtt", "movie.vtt"], ["demo.ipynb", "demo.ipynb"], ["config.ini", "config.ini"], ["service.conf", "service.conf"], ["app.properties", "app.properties"], [".env", ".env"], ["design.svg", "design.svg.md"],
   ])("uses a portable Markdown filename for %s", (name, expected) => {
     expect(markdownFilename(name)).toBe(expected);
+  });
+
+  it.each([
+    ["notes.md", "notes.pdf"], ["C:\\notes\\Research.markdown", "Research.pdf"], ["sheet.csv", "sheet.pdf"],
+    ["design.svg", "design.svg.pdf"], ["", "document.pdf"], [".md", "document.pdf"],
+    ["bad?name.md", "bad_name.pdf"], ["tab\u0009and\u0085next.md", "tabandnext.pdf"],
+    ["ends in dots...md", "ends in dots.pdf"], ["CON.md", "_CON.pdf"], ["com1.notes.md", "_com1.notes.pdf"], ["console.md", "console.pdf"],
+  ])("gives %j a PDF name the Windows host accepts", (name, expected) => {
+    expect(pdfFilename(name)).toBe(expected);
+  });
+
+  it("keeps a long PDF name within 255 UTF-16 units without splitting a character", () => {
+    const name = pdfFilename(`${"😀".repeat(200)}.md`);
+    expect(name.length).toBeLessThanOrEqual(255);
+    expect(name.endsWith("😀.pdf")).toBe(true);
+    expect(pdfFilename(`${"a".repeat(300)}.md`)).toBe(`${"a".repeat(251)}.pdf`);
   });
 
   it("downloads exact source bytes and releases the object URL", async () => {

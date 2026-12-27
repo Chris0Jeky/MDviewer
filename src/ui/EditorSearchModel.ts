@@ -62,6 +62,16 @@ export function nextMatch(matches: readonly SourceMatch[], selection: SourceMatc
   return matches.length - 1;
 }
 
+/** Where an offset in the old text lands after every match was replaced; inside a match, at its new end. */
+export function offsetAfterReplacement(matches: readonly SourceMatch[], replacement: string, offset: number): number {
+  let moved = offset;
+  for (const match of matches) {
+    if (match.start >= offset) break;
+    moved += replacement.length - (Math.min(match.end, offset) - match.start);
+  }
+  return moved;
+}
+
 /** Results are ordered, non-overlapping ranges from findMatches. */
 export function replaceMatches(text: string, matches: readonly SourceMatch[], replacement: string): string {
   if (!matches.length) return text;

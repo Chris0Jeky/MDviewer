@@ -199,3 +199,48 @@ test("a fully failed insertion reports the error and leaves the PDF unchanged", 
   await expect(view(page).locator(".pdf-page")).toHaveCount(3);
   await expect(page.getByRole("tab", { name: /book\.pdf/ })).not.toHaveAttribute("title", /unsaved changes/);
 });
+
+test("the thumbnail strip identifies the current page separately from pages selected for editing", async ({ page }) => {
+  await openPdfFile(page, "current-page.pdf", await longDocument(6, 1));
+  const reader = view(page);
+  const toggle = reader.getByRole("button", { name: "Page thumbnails" });
+  await toggle.click();
+  const strip = reader.getByRole("navigation", { name: "Pages" });
+  const current = strip.locator('[aria-current="page"]');
+  await expect(current).toHaveCount(1);
+  await expect(current).toHaveAccessibleName("Page 1");
+
+  const pageNumber = reader.getByRole("spinbutton", { name: "Page number" });
+  await pageNumber.fill("4");
+  await pageNumber.press("Enter");
+  await expect(current).toHaveCount(1);
+  await expect(current).toHaveAccessibleName("Page 4");
+  await expect(strip.getByRole("button", { name: "Page 1", exact: true })).not.toHaveAttribute("aria-current");
+
+  // Choosing an extra page for editing doesn't move the reader's current page.
+  const selected = strip.getByRole("button", { name: "Page 2", exact: true });
+  await selected.click({ modifiers: ["Control"] });
+  await expect(selected).toHaveAttribute("aria-pressed", "true");
+  await expect(current).toHaveAccessibleName("Page 4");
+  await toggle.click();
+  await toggle.click();
+  await expect(current).toHaveAccessibleName("Page 4");
+});
+
+test("Delete in the thumbnail strip stays at its place in the strip, and Ctrl+Z brings the page back", async ({ page }) => {
+  await openPdfFile(page, "strip.pdf", await longDocument(14, 1));
+  await view(page).getByRole("button", { name: "Page thumbnails" }).click();
+  const strip = view(page).locator(".pdf-thumbs");
+  await thumb(page, 10).click();
+  const before = await strip.evaluate(node => node.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  await page.keyboard.press("Delete");
+  await expect(view(page).locator(".pdf-thumb")).toHaveCount(13);
+  await expect(thumb(page, 10)).toBeFocused();
+  await expect(page.locator("#reader-status")).toContainText("Deleted a page · not saved");
+  // The neighbour is where the deleted page was, give or take what bringing it fully into view needs.
+  expect(Math.abs(await strip.evaluate(node => node.scrollTop) - before)).toBeLessThan(40);
+  await page.keyboard.press("Control+z");
+  await expect(view(page).locator(".pdf-thumb")).toHaveCount(14);
+  expect(await strip.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+});

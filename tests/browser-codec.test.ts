@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { MAX_FILE_BYTES, decodeText, detectEol, documentExtension, encodeRaw, encodeText, type Encoding } from "../src/desktop/hosts/codec";
 

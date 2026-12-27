@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { buildStylesheet } from "../src/paginate/cssBuilder";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
@@ -12,6 +13,13 @@ describe("cssBuilder: running-header CSS escaping", () => {
     expect(out).toContain('content: "first\\A aftermath";');
     expect(out).not.toContain(`first${newline}aftermath`);
   });
+
+  it.each([["form feed", "\f", "\\c "], ["vertical tab", "\v", "\\b "], ["tab", "\t", "\\9 "], ["delete", "\u007f", "\\7f "]])(
+    "escapes a %s, which would otherwise end the CSS string", (_label, char, escape) => {
+      const out = buildStylesheet({ ...DEFAULT_SETTINGS, runningHeader: `Q3${char}Report` });
+      expect(out).toContain(`content: "Q3${escape}Report";`);
+      expect(out).not.toContain(char);
+    });
 
   it("escapes embedded quotes/backslashes without breaking the stylesheet", () => {
     const out = buildStylesheet({ ...DEFAULT_SETTINGS, runningHeader: HEADER });

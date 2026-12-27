@@ -40,6 +40,9 @@ pub(crate) struct OpenBatch {
     documents: Vec<OpenDocument>,
     errors: Vec<OpenError>,
     canceled: bool,
+    /// Session restore: the token of the document that was shown last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active: Option<Token>,
 }
 
 impl OpenBatch {
@@ -92,6 +95,17 @@ impl OpenBatch {
             }
         }
         batch
+    }
+
+    /// Name the document at `path`, if it is in the batch, as the one to show.
+    pub(crate) fn showing(mut self, path: Option<&std::path::Path>) -> Self {
+        self.active = path.and_then(|path| {
+            self.documents
+                .iter()
+                .find(|doc| crate::library::same(std::path::Path::new(&doc.path), path))
+                .and_then(|doc| doc.token.clone())
+        });
+        self
     }
 
     fn build(
@@ -156,6 +170,7 @@ impl OpenBatch {
                 })
                 .collect(),
             canceled: false,
+            active: None,
         }
     }
 }
@@ -358,6 +373,11 @@ endobj
         assert_eq!(batch.errors.len(), 1);
         assert_eq!(batch.errors[0].name, "missing.md");
         assert!(!batch.errors[0].message.contains(&doc.dir));
+        // Session restore names the document to show; a path that did not open names none.
+        let token = doc.token.clone();
+        let batch = batch.showing(Some(path.as_path()));
+        assert!(token.is_some() && batch.active == token);
+        assert_eq!(batch.showing(Some(directory.path())).active, None);
     }
 
     #[test]

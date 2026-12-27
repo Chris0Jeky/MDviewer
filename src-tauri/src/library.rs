@@ -88,6 +88,9 @@ pub struct Store {
     pub seen: Vec<Stamped>,
     /// The bound files open when the app last changed its open set (S7), in order.
     pub session: Vec<Stamped>,
+    /// The session's file that was shown last; `None` when it is the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_active: Option<PathBuf>,
     /// "Reopen last session on launch" is on unless this is set.
     pub restore_off: bool,
     /// "Keep recovery copies" (#197) is on unless this is set: on by default, for new
@@ -112,7 +115,7 @@ pub fn seen_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     seen_key(a) == seen_key(b)
 }
 
@@ -206,6 +209,19 @@ impl Store {
         }
         opened
     }
+    /// The crash-recovery flags (#197): off, notice answered, deletion in progress.
+    pub fn recovery_flags(&self) -> (bool, bool, bool) {
+        (
+            self.recovery_off,
+            self.recovery_notice_seen,
+            self.recovery_deleting,
+        )
+    }
+    pub fn set_recovery_flags(&mut self, (off, notice_seen, deleting): (bool, bool, bool)) {
+        self.recovery_off = off;
+        self.recovery_notice_seen = notice_seen;
+        self.recovery_deleting = deleting;
+    }
     /// Forget every path; the reopen-on-launch and recovery preferences are kept.
     pub fn clear(&mut self) {
         *self = Store {
@@ -232,6 +248,22 @@ impl Store {
             .filter(|entry| storable(&entry.path) && unique.insert(seen_key(&entry.path)))
             .take(crate::file_policy::MAX_BATCH_FILES)
             .collect();
+    }
+
+    /// The document on show among the files just recorded; `None` is the first. A page that closes before
+    /// it reopened anything says nothing about the last one, which then stays while its file does.
+    pub fn record_active(&mut self, shown: Option<PathBuf>, any_open: bool) {
+        if any_open {
+            self.session_active = shown;
+        }
+        self.keep_active();
+    }
+
+    /// Only a file of the session can be the one that was shown last.
+    fn keep_active(&mut self) {
+        let session = &self.session;
+        self.session_active
+            .take_if(|shown| !session.iter().any(|entry| same(&entry.path, shown)));
     }
 
     /// After a reopen attempt: forget a carried file only when it is definitely gone (deleted
@@ -278,6 +310,7 @@ impl Store {
             list.retain(|e| unique.insert(e.path.to_string_lossy().to_lowercase()));
             list.truncate(cap);
         }
+        self.keep_active();
         self.version = STORE_VERSION;
         self
     }
@@ -304,6 +337,19 @@ pub fn load(path: &Path) -> (Store, bool) {
             (Store::default().sanitize(), writable)
         }
     }
+}
+
+/// The recovery flags as the file holds them now; `None` when it is missing, damaged or from a newer
+/// version. An error when it cannot be read right now. Unlike [`load`] this never moves it aside.
+pub fn stored_recovery_flags(path: &Path) -> std::io::Result<Option<(bool, bool, bool)>> {
+    let bytes = match fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        bytes => bytes?,
+    };
+    Ok(serde_json::from_slice::<Store>(&bytes)
+        .ok()
+        .filter(|store| store.version <= STORE_VERSION)
+        .map(|store| store.recovery_flags()))
 }
 
 /// Remove set-aside and leftover temporary library files (they hold paths).
@@ -595,6 +641,38 @@ mod tests {
         assert_eq!(load(&file), (store.clone().sanitize(), true));
         store.clear();
         assert_eq!(store, Store::default());
+    }
+
+    #[test]
+    fn the_document_shown_last_is_kept_with_its_session_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("library.json");
+        let (a, b) = (abs(&dir, "a.md"), abs(&dir, "b.md"));
+        let mut store = Store::default();
+        store.record_session(&[a.clone(), b.clone()], 5);
+        store.session_active = Some(b.clone());
+        save(&file, &store).unwrap();
+        assert_eq!(load(&file).0.session_active, Some(b.clone()));
+        // Nothing reopened yet: kept with the session. Its file closed since, or another shown: not.
+        store.unrestored = store.session.clone();
+        store.record_session(&[], 6);
+        store.record_active(None, false);
+        assert_eq!(store.session_active, Some(b.clone()));
+        store.unrestored.clear();
+        store.record_session(std::slice::from_ref(&a), 7);
+        store.record_active(None, false);
+        assert_eq!(store.session_active, None);
+        store.record_session(&[a, b.clone()], 8);
+        store.record_active(Some(b.clone()), true);
+        assert_eq!(store.session_active, Some(b.clone()));
+        store.record_active(None, true);
+        assert_eq!(store.session_active, None);
+        // A file that is not in the session (a damaged or edited store) names nothing.
+        store.session_active = Some(abs(&dir, "other.md"));
+        assert_eq!(store.clone().sanitize().session_active, None);
+        store.session_active = Some(b);
+        store.clear();
+        assert_eq!(store, Store::default(), "Clear forgets this path too");
     }
 
     /// A path `serde_json` cannot write: an unpaired UTF-16 surrogate (Windows) or invalid UTF-8.

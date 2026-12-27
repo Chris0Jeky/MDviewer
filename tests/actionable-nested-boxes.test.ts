@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Regression test for #254 item 1: a task box on a line whose list markers nest on the
 // same line (`- - [ ] x`, `1. - [ ] x`, `- > - [ ] x`) is a real, writable control.
 import { describe, expect, it } from "vitest";

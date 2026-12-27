@@ -378,6 +378,12 @@ if ($PSVersionTable.PSVersion.Major -lt 7 -or -not $IsWindows) {
 # The same pure deadline policy tests run on every existing native CI smoke path.
 & (Join-Path $PSScriptRoot 'test-desktop-probe-wait.ps1')
 . (Join-Path $PSScriptRoot 'lib/desktop-probe-wait.ps1')
+# A heading probe only reads the accessibility tree, so it may wait longer than an action. Its
+# first UI Automation contact with a freshly loaded WebView2 window makes Chromium build that tree,
+# and on a busy hosted runner AutomationElement.FromHandle alone has taken 11 to 18 seconds
+# (worker-operation-timeout at getting-window-element/window-element-ready, Dec 2026). Actions
+# keep the eight-second bound; every probe stays inside the operation and overall budgets.
+$HeadingWorkerOperationMs = 30000
 if (-not $Executable) { throw 'Pass -Executable with the built mdviewer.exe path.' }
 # Windows PowerShell 5.1 can bind parameter defaults before PSScriptRoot is
 # initialized. Only the parent harness needs this path; probe workers return above.
@@ -408,7 +414,7 @@ $metrics = [ordered]@{
     secondLaunch = $null
     samples = @()
     probes = @()
-    probeBudgets = @{ bootstrapMs = 30000; workerOperationMs = 8000; operationSeconds = $TimeoutSeconds; overallSeconds = $OverallTimeoutSeconds }
+    probeBudgets = @{ bootstrapMs = 30000; workerOperationMs = 8000; headingWorkerOperationMs = $HeadingWorkerOperationMs; operationSeconds = $TimeoutSeconds; overallSeconds = $OverallTimeoutSeconds }
     notes = @(
         'Startup timings are upper bounds observed by polling and UI Automation, not cache-controlled benchmarks.',
         'Samples include the app and its observed descendants; UI Automation worker processes are excluded.',
@@ -534,7 +540,7 @@ function Read-ProbeProgress([string]$ProbeFile) {
 }
 
 function Wait-ProbeWorker([System.Diagnostics.Process]$Worker, [string]$ProbeFile,
-    [System.Diagnostics.Stopwatch]$OperationClock, [switch]$ReturnOnResult) {
+    [System.Diagnostics.Stopwatch]$OperationClock, [switch]$ReturnOnResult, [double]$WorkerOperationMs = 8000) {
     $clock = $workerClocks[$Worker.Id]
     $runtimeReadyAtMs = -1
     $lastProgress = $null
@@ -552,7 +558,7 @@ function Wait-ProbeWorker([System.Diagnostics.Process]$Worker, [string]$ProbeFil
         $overallRemaining = $OverallTimeoutSeconds * 1000 - $runClock.Elapsed.TotalMilliseconds
         $decision = Get-SmokeProbeWaitDecision -ElapsedMs $elapsed -RuntimeReadyAtMs $runtimeReadyAtMs `
             -OperationRemainingMs $operationRemaining -OverallRemainingMs $overallRemaining `
-            -HasExited $Worker.HasExited -HasResult ([System.IO.File]::Exists($ProbeFile)) -ReturnOnResult $ReturnOnResult.IsPresent
+            -WorkerOperationTimeoutMs $WorkerOperationMs -HasExited $Worker.HasExited -HasResult ([System.IO.File]::Exists($ProbeFile)) -ReturnOnResult $ReturnOnResult.IsPresent
         if ($decision -ne 'wait') {
             return [pscustomobject]@{
                 decision = $decision; elapsedMs = [Math]::Round($elapsed, 2)
@@ -655,7 +661,7 @@ function Wait-ForHeading([string]$Heading, [string]$ScreenshotName) {
             '-ExpectedHeading', $Heading, '-ProbeOutput', $probeFile)
         if (-not $NoScreenshot) { $arguments += @('-ScreenshotPath', (Join-Path $out $ScreenshotName)) }
         $worker = Start-OwnedProcess $workerShell $arguments $out -CaptureOutput
-        $wait = Wait-ProbeWorker $worker $probeFile $watch
+        $wait = Wait-ProbeWorker $worker $probeFile $watch -WorkerOperationMs $HeadingWorkerOperationMs
         $timedOut = $wait.decision.EndsWith('-timeout')
         if ($timedOut) { Stop-ProbeWorker $worker }
         $evidence = Get-ProbeEvidence $probeFile $timedOut $worker $wait
@@ -733,7 +739,11 @@ function Wait-ExportFile([string]$Path, [scriptblock]$Validate) {
         }
         Start-Sleep -Milliseconds 200
     }
-    throw 'The native export did not produce the expected complete file before the timeout.'
+    # Name the file and what was there: the metrics artifact is not always reachable, the log is.
+    $seen = if (-not [System.IO.File]::Exists($Path)) { 'no file was written' } else {
+        try { "a $(([System.IO.FileInfo]::new($Path)).Length)-byte file failed its check" } catch { 'the file could not be read' }
+    }
+    throw "The native export did not produce the expected complete file $([System.IO.Path]::GetFileName($Path)) within $TimeoutSeconds seconds: $seen."
 }
 
 try {

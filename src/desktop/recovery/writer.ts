@@ -594,7 +594,8 @@ export class RecoveryWriter {
     } catch {
       staged = { outcome: "failed" as const };
     }
-    if (staged.outcome === "refused" && this.host.onChange && (staged.code === "off" || staged.code === "stale")) {
+    // Off can also come from another Windows session; stale there only means that this app is closing.
+    if (staged.outcome === "refused" && (staged.code === "off" || (staged.code === "stale" && this.host.onChange))) {
       return this.overtaken(ticket, true);
     }
     if (staged.outcome !== "staged") {
@@ -626,10 +627,12 @@ export class RecoveryWriter {
     this.setCondition({ kind: "paused", reason: "write-failed" });
   }
 
-  /** Another tab changed the setting while this was written: nothing was stored, and nothing failed. */
+  /** Another tab or Windows session changed the setting while this was written: nothing was stored, and nothing failed. */
   private async overtaken(ticket: RecoveryTicket, open: boolean): Promise<void> {
     if (open) this.policy.complete(ticket, "failed"); else this.policy.notPublished(ticket);
     this.policy.resume();
+    // Closing: nothing here needs the answer, but asking makes the Windows host finish the deletion.
+    if (ticket.final && !this.host.onChange) await this.host.status().catch(() => null);
     await this.refresh();
   }
 

@@ -106,6 +106,26 @@ async function layoutDefects(page: Page): Promise<{ empty: number[]; outside: st
   });
 }
 
+/** Notes whose text reaches past the foot of their page's footnote area, where the sheet hides it. */
+async function cutNotes(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>("#paged-output .pagedjs_page")).flatMap((sheet, index) => {
+      const area = sheet.querySelector(".pagedjs_area")!.getBoundingClientRect();
+      const box = sheet.querySelector(".pagedjs_footnote_content")!.getBoundingClientRect();
+      const foot = Math.min(area.bottom, box.bottom);
+      return Array.from(sheet.querySelectorAll<HTMLElement>("[data-footnote-marker]")).flatMap((note) => {
+        const range = document.createRange();
+        range.selectNodeContents(note);
+        // A line's text box may touch the edge; half a line hidden is a cut line.
+        const past = Array.from(range.getClientRects()).filter(
+          (rect) => rect.bottom > foot + 4 || rect.top < area.top - 4 || rect.left >= area.right,
+        );
+        return past.length ? [`page ${index + 1}: ${past.length} pieces of "${note.innerText.slice(0, 24)}"`] : [];
+      });
+    }),
+  );
+}
+
 test.describe("pagination never drops or hides content", () => {
   test("long prose fences, an over-tall table, quote and callout paginate completely", async ({ page }) => {
     const stalls = watchStalls(page);
@@ -251,7 +271,8 @@ test.describe("a stalled layout is recovered or refused, never truncated", () =>
     await expect(page.locator("#paged-output")).toHaveCSS("visibility", "visible");
 
     await page.evaluate(() => window.__mdviewer?.exportPdf());
-    await expect(error).toContainText(/No paginated document to export/);
+    // Nothing is exported, and the export's message keeps the render's own reason.
+    await expect(error).toContainText(/PDF export failed: The document could not be rendered: Pagination could not place the whole document/);
   });
 });
 
@@ -513,6 +534,128 @@ test.describe("keep-whole edges around Tier 3 and Tier 4", () => {
     const text = await page.evaluate(() => document.getElementById("paged-output")!.innerText);
     for (let n = 1; n <= 80; n += 1) expect(text).toContain(`Footnote ${n} explains`);
   });
+
+  test("every footnote is in the pages with all it says and under its own number", async ({ page }) => {
+    const markdown = [
+      "# Report", "", "## Heading note[^head]", "", "## Both places[^both]", "", "## Using [a link](x.md) here", "",
+      "Plain[^plain], long[^long], steps[^steps], code[^code], table[^table], outer[^outer], last[^last], plain again[^plain], both again[^both].", "",
+      "[^head]: Headword one.", "", "    Headword two.", "", "[^both]: Bothword note.", "", "[^plain]: Plainword note.", "",
+      "[^long]: Longword one.", "", "    Longword two.", "",
+      "[^steps]: Stepword:", "    1. stepone", "    2. steptwo", "",
+      "[^code]: Codeword.", "", "    ```", "    codeline", "    ```", "",
+      "[^table]: | cellone | celltwo |", "    | --- | --- |", "    | cellthree | cellfour |", "", "    Tableword.", "",
+      "[^outer]: Outerword[^inner].", "", "[^inner]: Innerword.", "", "[^last]: Lastword.", "",
+    ].join("\n");
+    await page.goto("/");
+    await loadMarkdownIntoApp(page, markdown, "every-note.md");
+    await waitForPagination(page);
+    await expect(page.locator("#error-card")).toBeHidden();
+
+    const seen = await page.evaluate(() => {
+      const host = document.getElementById("paged-output")!;
+      const numbers = Array.from(host.querySelectorAll<HTMLAnchorElement>("a[id^='fnref']"), (link) => {
+        const targets = Array.from(host.querySelectorAll<HTMLElement>("[id]")).filter((el) => `#${el.id}` === link.getAttribute("href"));
+        const note = targets[0];
+        const number = note instanceof HTMLLIElement
+          ? note.value
+          : note && getComputedStyle(note).getPropertyValue("counter-set").replace("footnote-marker ", "");
+        return { cited: link.textContent!.replace(/^\[(\d+).*$/, "$1"), number: String(number), targets: targets.length };
+      });
+      return {
+        text: host.innerText.replace(/\s+/g, " "),
+        foot: Array.from(host.querySelectorAll<HTMLElement>("[data-footnote-marker]"), (note) => note.innerText.trim()),
+        contents: Array.from(host.querySelectorAll<HTMLElement>("nav.toc .toc-text"), (entry) => entry.innerText.trim()),
+        numbers,
+        rules: Array.from(host.querySelectorAll<HTMLElement>("hr")).filter((rule) => rule.getClientRects().length > 0).length,
+        noteLines: Array.from(host.querySelectorAll<HTMLElement>("li.footnote-item"))
+          .find((note) => note.innerText.includes("Headword"))!.innerText.trim().split(/\n+/).map((line) => line.trim()),
+      };
+    });
+    for (const word of [
+      "Headword one", "Headword two", "Bothword", "Plainword", "Longword one", "Longword two", "Stepword", "stepone", "steptwo", "Codeword", "codeline",
+      "cellone", "cellfour", "Tableword", "Outerword", "Innerword", "Lastword",
+    ]) expect(seen.text.split(word), `"${word}" is printed once`).toHaveLength(2);
+    expect(seen.foot).toEqual(["Plainword note.", "Longword one.\nLongword two.", expect.stringMatching(/^Outerword/), "Lastword.", "Bothword note."]);
+    expect(seen.noteLines).toEqual(["Headword one.", expect.stringMatching(/^Headword two\./)]);
+    expect(seen.rules, "no rule but the notes section's own border").toBe(0);
+    expect(seen.contents).toEqual(["Report", "Heading note", "Both places", "Using a link here"]);
+    expect(seen.numbers).toHaveLength(12);
+    for (const { cited, number, targets } of seen.numbers) {
+      expect(targets, `[${cited}] leads to one note`).toBe(1);
+      expect(number, `[${cited}] leads to the note with that number`).toBe(cited);
+    }
+    expect(await cutNotes(page)).toEqual([]);
+    const defects = await layoutDefects(page);
+    expect(defects.empty).toEqual([]);
+    expect(defects.outside).toEqual([]);
+  });
+
+  // Paged.js rounds page coordinates, so whether the citing line kept its full height used to
+  // depend on the fraction of a pixel at which the preview starts (zoom, display scale, fonts).
+  test("a page filled by footnotes is laid out wherever the preview starts (#494)", async ({ page }) => {
+    test.slow();
+    const markdown = [
+      "# Notes", "",
+      `The closing paragraph cites every note.${Array.from({ length: 80 }, (_, i) => `[^n${i + 1}]`).join("")}`, "",
+      ...Array.from({ length: 80 }, (_, i) =>
+        `[^n${i + 1}]: Footnote ${i + 1} explains the closing remark at length, so that the notes outgrow the footnote area of the final page and continue on another page.`),
+      "",
+    ].join("\n");
+    const starts: number[] = [];
+    for (const offset of [0, 0.1, 0.3, 0.5, 0.7, 0.9]) {
+      await page.goto("/");
+      await page.addStyleTag({ content: `#toolbar { margin-bottom: ${offset}px !important; }` });
+      await loadMarkdownIntoApp(page, markdown, "footnote-offset.md");
+      await waitForPagination(page);
+      await expect(page.locator("#error-card"), `offset ${offset}px`).toBeHidden();
+      const seen = await page.evaluate(() => {
+        const host = document.getElementById("paged-output")!;
+        return { text: host.innerText, top: host.getBoundingClientRect().top };
+      });
+      starts.push(seen.top % 1);
+      const lost = Array.from({ length: 80 }, (_, i) => i + 1).filter((n) => !seen.text.includes(`Footnote ${n} explains`));
+      expect(lost, `offset ${offset}px: notes missing`).toEqual([]);
+      expect((await layoutDefects(page)).outside, `offset ${offset}px`).toEqual([]);
+      expect(await cutNotes(page), `offset ${offset}px: notes cut off`).toEqual([]);
+    }
+    expect(new Set(starts.map((top) => top.toFixed(1))).size, "the offsets really move the preview").toBeGreaterThan(3);
+  });
+
+  for (const [name, after] of [["at the end of a document", 0], ["with text after them", 12]] as const) {
+    test(`footnotes longer than a page continue on the next one, ${name}`, async ({ page }) => {
+      const sentence = (n: number, part: number): string => `Note ${n} part ${part} explains the remark at length, with sources and an example.`;
+      const markdown = [
+        "# Notes", "",
+        `The closing paragraph cites every note.${Array.from({ length: 33 }, (_, i) => `[^n${i + 1}]`).join("")}`, "",
+        ...(after ? ["## A heading under the notes", ""] : []), // it needs its first line beside it
+        ...Array.from({ length: after }, (_, i) => `Paragraph ${i + 1} follows the notes.\n`),
+        ...Array.from({ length: 33 }, (_, i) => `[^n${i + 1}]: ${Array.from({ length: 8 }, (_, part) => sentence(i + 1, part + 1)).join(" ")}`),
+        "",
+      ].join("\n");
+      await page.goto("/");
+      await loadMarkdownIntoApp(page, markdown, "long-notes.md");
+      await waitForPagination(page);
+      await expect(page.locator("#error-card")).toBeHidden();
+      const text = await page.evaluate(() => document.getElementById("paged-output")!.innerText.replace(/\s+/g, " "));
+      const lost: string[] = [];
+      for (let n = 1; n <= 33; n += 1) if (!text.includes(`Note ${n} part 8`)) lost.push(`note ${n}`);
+      for (let i = 1; i <= after; i += 1) if (!text.includes(`Paragraph ${i} follows`)) lost.push(`paragraph ${i}`);
+      expect(lost).toEqual([]);
+      expect(await cutNotes(page), "notes cut off at the foot of a page").toEqual([]);
+      expect((await layoutDefects(page)).outside).toEqual([]);
+      const pages = await page.evaluate(() => {
+        const stack = document.querySelector("#paged-output .pagedjs_pages")!;
+        return {
+          numbers: Array.from(stack.querySelectorAll<HTMLElement>(".pagedjs_page"), (sheet) => Number(sheet.dataset.pageNumber)),
+          first: stack.querySelectorAll(".pagedjs_first_page").length,
+          total: Number(getComputedStyle(stack).getPropertyValue("--pagedjs-page-count")),
+        };
+      });
+      expect(pages.total, "the fixture's notes fill more than two pages").toBeGreaterThan(3);
+      expect(pages.first, "only page 1 leaves its footer out as a title page").toBe(1);
+      expect(pages.numbers, "every page has its own number, up to the total").toEqual(Array.from({ length: pages.total }, (_, i) => i + 1));
+    });
+  }
 
   test("a re-render under a reduced preview zoom leaves no block outside its page", async ({ page }) => {
     // Narrower than a sheet, so "Fit" resolves below 1 once pages exist.

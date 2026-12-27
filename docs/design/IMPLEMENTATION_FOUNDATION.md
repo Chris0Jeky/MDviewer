@@ -92,7 +92,8 @@ Atomic blocks get `break-inside: avoid` (+ legacy `page-break-inside: avoid`):
 `pre, .shiki, figure.code-figure, figure, img, svg, table, tr, td, th, .callout,
 .callout-*, .katex-display, figure.mermaid-figure, blockquote, li`. Headings get
 `break-after: avoid` (keep-with-next). Paragraphs/pre get `orphans: 3; widows: 3`.
-`thead { display: table-header-group }` was meant to repeat headers if a table must split. It does not, because Paged.js splits the table itself (#498).
+`thead { display: table-header-group }` was meant to repeat headers if a table must split. It does not, because Paged.js splits the table itself;
+`src/paginate/repeatHeader.ts` copies the header into each continued part instead (#498).
 `box-decoration-break: clone` keeps a forced-split block's frame continuous.
 `pre code { white-space: pre-wrap }` prevents horizontal clipping.
 
@@ -423,6 +424,9 @@ coercing, because `Number(null) === 0` would silently collapse the pane).
 `layoutOpen` remembers whether the website's **Document layout** panel was left open. A window of
 760 px or less always starts with the panel closed and does not change the stored choice; the
 desktop workspace always starts with it closed.
+
+`readerTextSize` is the desktop reader's text size (**Smaller text**, **Larger text**) in px, 13 to 26, by default 17. It
+is kept for the next launch and changes the reading view only, never the pages or the PDF.
 
 ## 10. Testing strategy
 

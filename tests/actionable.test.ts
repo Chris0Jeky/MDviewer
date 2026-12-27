@@ -289,16 +289,30 @@ describe("actionable parser robustness", () => {
     const { createMarkdown } = await import("../src/render/markdown");
     const { DEFAULT_SETTINGS } = await import("../src/app/settings");
     const { readFrontMatter } = await import("../src/render/frontmatter");
-    for (const text of [...names.map(name => read(`${name}.md`)), "$$\nkey:: x\n$$\n\nreal:: y\n"]) {
+    for (const text of [...names.map(name => read(`${name}.md`)), "$$\nkey:: x\n$$\n\nreal:: y\n",
+      "$$a$$.\n\n- [ ] b\n\n$$\nx\n$$ where\nreal:: y\n"]) {
       const tokens = createMarkdown(null, DEFAULT_SETTINGS).parse(readFrontMatter(text).body, {});
       expect(parseActionable(text, tokens).controls.map(item)).toEqual(parseActionable(text).controls.map(item));
     }
     expect(parseActionable("$$\nkey:: x\n$$\n").controls).toEqual([]);
   });
 
+  it("finds controls after an equation with text behind it, and none on its closing line", () => {
+    expect(parseActionable("$$a$$.\n\n- [ ] b\n").controls.map(control => control.line)).toEqual([3]);
+    expect(parseActionable("$$\nkey:: x$$ where\nreal:: y\n").controls.map(control => control.line)).toEqual([3]);
+  });
+
   it("quotes a chip value that ends in a colon", () => {
     const text = "---\nk: a\nk.options: [a, \"b:\"]\n---\n";
     const document = parseActionable(text);
     expect(planChange(text, document, document.controls[0]!, { kind: "chip", value: "b:" })[0]!.replace).toBe('k: "b:"');
+  });
+
+  it("edits a chip in front matter with spaced keys, below an empty line", () => {
+    const text = "\n---\ndate created: Monday\nstate: a # now\nstate.options: [a, b]\n---\n\n- [ ] x\n";
+    const document = parseActionable(text);
+    expect(document.controls.map(control => [control.kind, control.line])).toEqual([["chip", 4], ["mark", 8]]);
+    expect(applyPatches(text, planChange(text, document, document.controls[0]!, { kind: "chip", value: "b" })))
+      .toBe(text.replace("state: a", "state: b"));
   });
 });

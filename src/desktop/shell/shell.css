@@ -161,10 +161,11 @@
 .desktop-reader .shell-docs-filter[aria-pressed="true"] { background: var(--reader-sel); border-color: var(--reader-accent); color: var(--reader-fg); }
 .desktop-reader .shell-library-open.shell-docs-open { display: block; padding: 6px 8px; }
 .shell-docs-head { display: flex; align-items: baseline; gap: 8px; }
-.shell-docs-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Buttons here are nowrap (`.desktop-reader button`): a title and its line wrap to their clamps instead. */
+.shell-docs-title { min-width: 0; font-weight: 600; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .shell-docs-mark { flex: none; margin-left: auto; padding: 0 6px; border: 1px solid var(--reader-accent); border-radius: 8px; color: var(--reader-fg); font-size: 11px; line-height: 16px; }
 .shell-docs-place { display: block; margin-top: 1px; color: var(--reader-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shell-docs-line { margin-top: 3px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.shell-docs-line { margin-top: 3px; font-size: 12px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .shell-docs-line mark { background: var(--reader-sel); color: inherit; font-weight: 600; border-radius: 2px; }
 /* Below a long list the progress line would be out of sight: it stays at the panel's lower edge. */
 .shell-docs-status { position: sticky; bottom: -16px; margin: 0 -8px -16px; padding: 6px 16px; border-top: 1px solid var(--reader-line); background: var(--reader-paper); }

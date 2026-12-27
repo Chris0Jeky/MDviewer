@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { installPickers, readFile, writeFile } from "../desktop-e2e/helpers";
+import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
 
 /**
  * The companion shell as a second entry of the web build (web parity W2a): `/desktop.html`
@@ -43,4 +44,20 @@ test("the empty writing page points someone who only wants to read at the reader
   await expect(page.locator("html")).toHaveAttribute("data-shell", "ready");
   await expect(page.getByRole("button", { name: "Open…" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open a folder…" })).toBeVisible();
+});
+
+test("the writing page is titled with the open document, and prints under its name alone", async ({ page }) => {
+  await page.goto("/");
+  const own = await page.title();
+  await page.evaluate(() => {
+    window.addEventListener("beforeprint", () => { document.documentElement.dataset.printedAs = document.title; });
+    window.print = () => { window.dispatchEvent(new Event("beforeprint")); window.dispatchEvent(new Event("afterprint")); };
+  });
+  await loadMarkdownIntoApp(page, "# Report\n\nText.\n", "report.md");
+  await waitForPagination(page);
+  await expect(page).toHaveTitle("report.md — MDviewer");
+  await page.evaluate(() => window.__mdviewer!.exportPrint());
+  await expect(page.locator("html")).toHaveAttribute("data-printed-as", "report");
+  await expect(page).toHaveTitle("report.md — MDviewer");
+  expect(own).toBe("MDviewer — Markdown to PDF");
 });

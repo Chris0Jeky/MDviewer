@@ -31,7 +31,13 @@ const MARGIN_BOX_FONT = "font: 9pt/1 system-ui, sans-serif; color: #6b7280;";
 /** CSS string-escape a user-provided running-header value for use in `content:`. */
 function cssString(value: string): string {
   // Escape CSS string delimiters and line breaks; the space terminates the hex escape.
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r\n|[\n\r]/g, "\\A ");
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r\n|[\n\r]/g, "\\A ");
+  // Any other control character as a hex escape too: a raw form feed (common in text copied
+  // from a PDF) is a newline to CSS, which ends the string and drops every rule after it.
+  return Array.from(escaped, (char) => {
+    const code = char.codePointAt(0)!;
+    return code < 0x20 || code === 0x7f ? `\\${code.toString(16)} ` : char;
+  }).join("");
 }
 
 export function buildStylesheet(settings: Settings): string {

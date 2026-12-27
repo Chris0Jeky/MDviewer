@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, onBrowserHost, openFiles, readyReader } from "./helpers";
-import { encrypted, linkedDocument, longDocument } from "../helpers/pdfCorpus";
+import { encrypted, linkedDocument, longDocument, placedDocument } from "../helpers/pdfCorpus";
 
 const pdfAsset = /\/assets\/(?:pdf-[^/]+\.(?:js|css)|pdfium-[^/]+\.(?:js|wasm))$/;
 
@@ -129,7 +129,7 @@ test("a 1,000-page PDF stays responsive and keeps few pages drawn", async ({ pag
   await expect(view(page).locator(".pdf-page").last().locator(".pdf-text")).toContainText("Page 1000 line 1 ");
   expect(await view(page).locator(".pdf-page canvas").count()).toBeLessThanOrEqual(12);
   // Zoomed far out, more than 12 pages are on screen: still at most 12 bitmaps.
-  for (let i = 0; i < 6; i++) await view(page).getByRole("button", { name: "Zoom out (Ctrl+-)" }).click();
+  for (let i = 0; i < 4; i++) await view(page).getByRole("button", { name: "Zoom out (Ctrl+-)" }).click();
   await expect(view(page).locator(".pdf-zoom-label")).toHaveText("50%");
   await page.waitForTimeout(1500);
   expect(await view(page).locator(".pdf-page canvas").count()).toBeLessThanOrEqual(12);
@@ -150,4 +150,103 @@ test("Edit closes, with its text kept, when a PDF tab is shown", async ({ page }
   await expect(page.locator("#reader-edit")).toBeHidden();
   await page.getByRole("tab", { name: /draft\.md/ }).click();
   await expect(page.locator("#reader-document")).toContainText("Typed before the PDF.");
+});
+
+test("PDF find navigation always uses what is in the search field, even before the typing delay", async ({ page }) => {
+  await openPdfFile(page, "find.pdf", await longDocument(3, 1));
+  const reader = view(page);
+  const find = reader.getByRole("searchbox", { name: "Find in PDF" });
+  const count = reader.locator(".pdf-find-count");
+  const number = reader.getByRole("spinbutton", { name: "Page number" });
+  await find.fill("quick brown");
+  await expect(count).toHaveText("1 of 3");
+
+  // Put typing and the key in the same event turn: an arbitrary sleep can miss this race.
+  const immediately = await find.evaluate(input => {
+    (input as HTMLInputElement).value = "absent phrase";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const view = input.closest(".pdf-view")!;
+    return { count: view.querySelector(".pdf-find-count")!.textContent, page: view.querySelector<HTMLInputElement>(".pdf-page-input")!.value };
+  });
+  // No jump to the second old hit while the replacement waits to be searched.
+  expect(immediately).toEqual({ count: "No matches", page: "1" });
+
+  // The first backward navigation of a fresh query starts from its last match.
+  await find.evaluate(input => {
+    (input as HTMLInputElement).value = "lazy dog";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    (input.closest(".pdf-view")!.querySelector('[aria-label="Previous match (Shift+Enter)"]') as HTMLButtonElement).click();
+  });
+  await expect(count).toHaveText("3 of 3");
+  await expect(number).toHaveValue("3");
+  await find.press("Enter");
+  await expect(count).toHaveText("1 of 3");
+  await find.press("Escape");
+  await expect(count).toBeEmpty();
+  await expect(reader.locator(".pdf-hit")).toHaveCount(0);
+});
+
+test("a new PDF find abandons a scan between page batches without publishing partial matches", async ({ page }) => {
+  await openPdfFile(page, "many-pages.pdf", await longDocument(45, 1));
+  const reader = view(page);
+  const find = reader.getByRole("searchbox", { name: "Find in PDF" });
+  const states = await find.evaluate(input => {
+    const field = input as HTMLInputElement;
+    const count = input.closest(".pdf-view")!.querySelector(".pdf-find-count")!;
+    const type = (value: string): void => { field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); };
+    const enter = (back = false): void => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: back, bubbles: true, cancelable: true }));
+    };
+    type("quick brown"); enter(); // more than twenty pages: the real PDF scan has yielded
+    enter(true); // must not navigate the partly collected matches
+    const first = count.textContent;
+    type("not in the document"); enter();
+    return [first, count.textContent];
+  });
+  expect(states).toEqual(["Searching…", "Searching…"]);
+  await expect(reader.locator(".pdf-find-count")).toHaveText("No matches");
+  await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("1");
+  await expect(reader.locator(".pdf-hit")).toHaveCount(0);
+});
+
+test("a link inside a PDF brings the place it names to the top of the view and keeps the zoom", async ({ page }) => {
+  await openPdfFile(page, "places.pdf", placedDocument(["/XYZ 72 300 4"]));
+  const reader = view(page);
+  const second = reader.locator(".pdf-page").nth(1);
+  await reader.getByRole("button", { name: "Zoom in (Ctrl+=)" }).click();
+  await expect(reader.locator(".pdf-zoom-label")).toHaveText("110%");
+  await reader.getByRole("link", { name: "Go to page 2" }).click();
+  await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("2");
+  await expect(reader.locator(".pdf-zoom-label")).toHaveText("110%");
+  // The place is 492 pt down the page: that far above the view's top edge at 110%.
+  const above = await second.evaluate(node => node.closest(".pdf-scroll")!.getBoundingClientRect().top - node.getBoundingClientRect().top);
+  expect(Math.abs(above - 492 * 1.1)).toBeLessThan(3);
+});
+
+test("Back returns to where a PDF link was followed, then to the document before the PDF; Forward goes the same way", async ({ page }) => {
+  await openFiles(page, [{ name: "notes.md", text: "# Notes\n\nPlain." }]);
+  await readyReader(page, "Notes");
+  await openPdfFile(page, "places.pdf", placedDocument(["/XYZ 72 300 null"]));
+  const reader = view(page), scroller = reader.locator(".pdf-scroll");
+  await expect(reader.locator(".pdf-page")).toHaveCount(3);
+  await page.getByRole("tab", { name: "notes.md" }).click();
+  await readyReader(page, "Notes");
+  await page.getByRole("tab", { name: "places.pdf" }).click();
+  await scroller.evaluate(node => { node.scrollTop = 40; });
+  await reader.getByRole("link", { name: "Go to page 2" }).click();
+  const number = reader.getByRole("spinbutton", { name: "Page number" });
+  await expect(number).toHaveValue("2");
+  const place = await scroller.evaluate(node => node.scrollTop);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(number).toHaveValue("1");
+  expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(40, 0);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await readyReader(page, "Notes");
+  await expect(page.locator("#reader-pdf")).toBeHidden();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(page.locator("#reader-pdf")).toBeVisible();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(number).toHaveValue("2");
+  expect(await scroller.evaluate(node => node.scrollTop)).toBeCloseTo(place, 0);
 });

@@ -1,7 +1,8 @@
 # MDviewer 1.0 — Windows build and release checklist
 
 Prepared 2026-12-20 by a cloud worker on Linux. The owner's Windows PC does the merging, the
-installer build, the tag and the release. Nothing below has been tagged, published or deployed.
+installer build, the tag and the release. Since then 1.0.0 was published, on 24 December 2026
+([record](RELEASE_BLOCKERS_v1.0.md)); the lists below are kept as they were prepared.
 Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
 [`CHANGELOG.md`](../CHANGELOG.md).
 
@@ -11,7 +12,7 @@ Release notes draft: [`RELEASE_NOTES_v1.0.md`](RELEASE_NOTES_v1.0.md). Changes:
 > owner-state rule: the native smoke below does not say which account runs it, and the QA-account
 > guard tests and the QA app-data reset are missing. Build, check and install 1.0 from
 > [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) with `X.Y.Z` = `1.0.0` and 0.2.0 as the previous
-> release. If the two lists disagree, the template wins. What still blocks 1.0:
+> release. If the two lists disagree, the template wins. What blocked 1.0, and what is still open:
 > [`RELEASE_BLOCKERS_v1.0.md`](RELEASE_BLOCKERS_v1.0.md).
 
 ## 1. Before building

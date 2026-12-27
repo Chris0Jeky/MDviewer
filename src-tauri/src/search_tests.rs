@@ -670,6 +670,115 @@ fn snippets_mark_the_matched_words_of_the_best_line() {
     assert!(text.starts_with("… ") && text.contains("needle") && text.chars().count() < 260);
 }
 
+/// The same texts as `tests/document-titles.test.ts`, which asks the reader's own parser.
+#[test]
+fn titles_are_what_the_reader_shows() {
+    let cases: Vec<HashMap<String, String>> =
+        serde_json::from_str(include_str!("../../tests/fixtures/document-titles.json")).unwrap();
+    let mut world = World::new();
+    for (n, case) in cases.iter().enumerate() {
+        world.write(&format!("{n}.md"), &case["text"], 1_000 - n as u64);
+    }
+    world.sync();
+    let hits = newest(&world.db, false, 100, None, |_| Some(true)).unwrap();
+    assert_eq!(hits.len(), cases.len());
+    for (hit, case) in hits.iter().zip(&cases) {
+        assert_eq!(hit.title, case["title"], "{}", case["why"]);
+    }
+}
+
+#[test]
+fn headings_after_front_matter_and_inline_code_count_as_headings() {
+    let mut world = World::new();
+    // Between equal documents, a word in a heading ranks above the same word in the text.
+    world.write("text.md", "---\ntitle: One\n---\nzebra\n\nMore words\n", 2);
+    world.write(
+        "heading.md",
+        "---\ntitle: Two\n---\n```x```\n\nzebra\n---\n\nMore\n",
+        1,
+    );
+    world.sync();
+    assert_eq!(world.find("zebra "), ["heading.md", "text.md"]);
+}
+
+/// Marked words of the line shown under a result.
+fn marked(path: &Path, text: &str) -> Option<(String, Vec<String>)> {
+    let pieces = snippet(path, &Query::parse(text))?;
+    let line = pieces.iter().map(|(text, _)| text.as_str()).collect();
+    let hits = pieces.into_iter().filter(|(_, hit)| *hit);
+    Some((line, hits.map(|(text, _)| text).collect()))
+}
+
+#[test]
+fn a_word_typed_without_its_accents_is_found_and_shown() {
+    let mut world = World::new();
+    let path = world.write(
+        "a.md",
+        "# Places\n\nThe Café Müller, a re\u{301}sume\u{301} and smørrebrød.\n",
+        1,
+    );
+    world.sync();
+    for (typed, word) in [
+        ("cafe ", "Café"),
+        ("CAFÉ", "Café"),
+        ("cafe\u{301} ", "Café"),
+        ("mull", "Müller"),
+        ("resume ", "re\u{301}sume\u{301}"),
+        ("résumé ", "re\u{301}sume\u{301}"),
+        ("smørrebrød ", "smørrebrød"),
+    ] {
+        assert_eq!(world.find(typed), ["a.md"], "{typed}");
+        let (line, words) = marked(&path, typed).unwrap_or_else(|| panic!("{typed}: no line"));
+        assert!(line.starts_with("The Café"), "{line}");
+        assert_eq!(words, [word], "{typed}");
+    }
+    // To the index "ø" is a letter of its own.
+    assert!(world.find("smorrebrod ").is_empty());
+    assert_eq!(marked(&path, "smorrebrod "), None);
+}
+
+#[test]
+fn a_snippet_does_not_repeat_the_title() {
+    let world = World::new();
+    let path = world.write(
+        "a.md",
+        "---\ntitle: Zebra care\n---\n\n# Zebra care\n\nFeed the zebra.\n",
+        1,
+    );
+    assert_eq!(marked(&path, "zebra care ").unwrap().0, "Feed the zebra.");
+    let path = world.write("b.md", "Zebra\ncare\n====\n\nFeed the zebra.\n", 1);
+    assert_eq!(marked(&path, "zebra care ").unwrap().0, "Feed the zebra.");
+}
+
+/// The reader shows such front matter as text, so these are not among the texts both sides share.
+#[test]
+fn a_title_over_several_lines_is_listed_whole() {
+    let world = World::new();
+    for (value, title) in [
+        ("A long\n  title # note\n  more\nx: 1", "A long title"),
+        ("\"A \\\"long\\\"\n\n  title\" # note", "A \"long\" title"),
+        ("'It''s\n  long'", "It's long"),
+        ("One\nx: 1", "One"),
+    ] {
+        let text = format!("---\ntitle: {value}\n---\n\nFeed the zebra a title.\n");
+        let path = world.write("a.md", text, 1);
+        assert_eq!(read(&path).unwrap().title, title);
+        let shown = marked(&path, "long title ").unwrap().0;
+        assert_eq!(shown, "Feed the zebra a title.");
+    }
+}
+
+/// Every line was compared with every heading that has the title's text.
+#[test]
+fn a_snippet_of_many_equal_headings_comes_soon() {
+    let world = World::new();
+    let path = world.write("a.md", "# a\n".repeat(200_000) + "\nzebra\n", 1);
+    let start = Instant::now();
+    assert_eq!(marked(&path, "zebra ").unwrap().0, "zebra");
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
 #[test]
 fn a_damaged_or_older_index_is_rebuilt_and_removal_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -1384,6 +1493,101 @@ fn a_file_dated_ahead_can_be_read_after_the_update() {
     world.db = open(&world.dir.path().join("index.db")).unwrap();
     let hit = &newest(&world.db, false, 5, None, |_| Some(true)).unwrap()[0];
     assert!(hit.since <= now_ms());
+}
+
+/// Titles were read by other rules before: each document is read once more, and nothing else changes.
+#[test]
+fn an_index_with_titles_by_the_old_rules_reads_each_document_once_more() {
+    let mut world = World::new();
+    let text = "---\ntitle: Café\n# note\n---\n\nzebra";
+    // The copy that stands for the document (a report) is not the newest one.
+    let report = world.write("plans/a.md", text, 1);
+    world.write("b.md", text, 5);
+    world.write("c.md", "# Other", 3);
+    let opened = || HashMap::from([(seen_key(&report), now_ms())]);
+    let roots = [world.root()];
+    let walk = |db: &mut Connection| sync_opened(db, &roots, &free(&NO_STOP), &opened).unwrap();
+    walk(&mut world.db);
+    let list = |db: &Connection| newest(db, false, 9, None, |_| Some(true)).unwrap();
+    let right = list(&world.db);
+    assert!(right.iter().any(|hit| hit.title == "Café"));
+    world
+        .db
+        .execute("UPDATE docs SET title='note' WHERE title='Café'", [])
+        .unwrap();
+    let old = list(&world.db);
+    world
+        .db
+        .pragma_update(None, "user_version", TITLED_BY_MARKS)
+        .unwrap();
+    // The panel opens it first, and lists what is there until the indexer has read the files.
+    let file = world.dir.path().join("index.db");
+    assert_eq!(list(&open_reader(&file).unwrap()), old);
+    world.db = open(&file).unwrap();
+    assert_eq!(list(&world.db), old);
+    assert_eq!(walk(&mut world.db), 2, "one file for each document");
+    assert_eq!(list(&world.db), right, "same file, times and read marks");
+    assert_eq!(world.find("zebra"), ["a.md"]);
+    assert_eq!(walk(&mut world.db), 0, "once");
+}
+
+/// The file that was opened goes on standing for its document, also when the first walk after the
+/// update reads another copy before it: that one was never opened, so the document would be new.
+#[test]
+fn a_newer_copy_does_not_take_over_a_document_read_before_the_update() {
+    for known_before in [true, false] {
+        let mut world = World::new();
+        let text = "---\ntitle: Plan\n# note\n---\n\nzebra";
+        let plan = world.write("plan.md", text, 5);
+        if known_before {
+            world.write("copy of plan.md", text, 1);
+        }
+        world.sync();
+        world
+            .db
+            .execute("UPDATE docs SET title='note'", [])
+            .unwrap();
+        world
+            .db
+            .pragma_update(None, "user_version", TITLED_BY_MARKS)
+            .unwrap();
+        world.db = open(&world.dir.path().join("index.db")).unwrap();
+        world.write("copy of plan.md", text, 9);
+        assert_eq!(world.sync(), 2);
+        let hits = newest(&world.db, false, 9, None, |_| Some(true)).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, plan, "{known_before}");
+        assert_eq!(hits[0].title, "Plan");
+        assert_eq!(world.find("zebra "), ["plan.md"]);
+        assert_eq!(world.sync(), 0);
+    }
+}
+
+/// A document that had no words before the update takes them from any copy, as it did.
+#[test]
+fn a_document_without_words_takes_them_from_any_copy_after_the_update() {
+    let mut world = World::new();
+    let text = "# Same\n\ntulip";
+    let first = world.write("here/a.md", text, 3);
+    world.write("drive/b.md", text, 2);
+    world.write("other/c.md", text, 1);
+    let roots = ["here", "drive", "other"].map(|name| world.root().join(name));
+    world.sync_roots(&roots);
+    let away = ["away", "gone"].map(|name| world.root().join(name));
+    fs::rename(&roots[1], &away[0]).unwrap();
+    fs::rename(&roots[2], &away[1]).unwrap();
+    fs::remove_file(first).unwrap();
+    world.sync_roots(&roots);
+    assert!(world.find("tulip ").is_empty());
+    world
+        .db
+        .pragma_update(None, "user_version", TITLED_BY_MARKS)
+        .unwrap();
+    world.db = open(&world.dir.path().join("index.db")).unwrap();
+    // Not the one it is listed at.
+    fs::rename(&away[1], &roots[2]).unwrap();
+    world.sync_roots(&roots);
+    assert_eq!(world.find("tulip "), ["c.md"]);
 }
 
 #[test]

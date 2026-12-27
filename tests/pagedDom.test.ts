@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { BlockRect, PagedSnapshot, Rect } from "./helpers/pagedDom";
 import { splitAtomicOffenders } from "./helpers/pagedDom";

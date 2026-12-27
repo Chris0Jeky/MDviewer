@@ -95,8 +95,9 @@ pre code {
 }
 
 /* -----------------------------------------------------------------------------
- * Tables. If a table is taller than a page and must split, repeat the header
- * (and footer) row group on each fragment, and keep individual cells/rows whole.
+ * Tables. If a table is taller than a page and must split, keep individual cells and
+ * rows whole. The browser repeats a header group only where it fragments the table
+ * itself; the pages are Paged.js's, so repeatHeader.ts copies the header (#498).
  * -------------------------------------------------------------------------- */
 thead {
   display: table-header-group;

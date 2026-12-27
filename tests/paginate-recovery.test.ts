@@ -239,6 +239,23 @@ describe("auditPagination unrendered text", () => {
   });
 });
 
+describe("auditPagination notes carried over", () => {
+  const note = '<span data-ref="n1">The note</span>';
+  const call = '<a data-ref="n1" data-footnote-call="n1"></a>';
+
+  it("accepts a note that stands more than a page after its call (#494)", () => {
+    const source = html(`<p data-ref="1">Cited${note}</p>`);
+    const host = html(page(`<p data-ref="1">Cited${call}</p>`) + page('<p data-ref="2">Other notes</p>') + page(note));
+    expect(auditPagination(source, host)).toBeNull();
+  });
+
+  it("still refuses a note laid out twice", () => {
+    const source = html(`<p data-ref="1">Cited${note}</p>`);
+    const host = html(page(`<p data-ref="1">Cited${call}</p>${note}`) + page('<p data-ref="2">Other notes</p>') + page(note));
+    expect(auditPagination(source, host)?.problem).toBe("content repeats on page 3");
+  });
+});
+
 describe("auditPagination mid-word page breaks", () => {
   it("ignores the hyphen glyph Paged.js appends to a word it splits across pages", () => {
     const source = html('<p data-ref="1">alpha research notes</p>');

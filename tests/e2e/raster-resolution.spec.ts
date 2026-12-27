@@ -23,11 +23,13 @@ test("raster pages retain natural resolution and content independently of previe
       __rasterBaselinePixels?: Uint8ClampedArray;
     };
     win.__rasterSizes = [];
-    const original = HTMLCanvasElement.prototype.toDataURL;
-    HTMLCanvasElement.prototype.toDataURL = function (this: HTMLCanvasElement, type?: string, quality?: number): string {
-      const png = original.call(this, type, quality);
-      if (type === "image/png" && this.width > 200 && this.height > 200) {
-        const pixels = this.getContext("2d")!.getImageData(0, 0, this.width, this.height).data;
+    // The export reads each finished page's pixels once, whole, to pack them into the PDF.
+    const original = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (this: CanvasRenderingContext2D, x, y, w, h, settings) {
+      const read = original.call(this, x, y, w, h, settings);
+      const { width, height } = this.canvas;
+      if (width > 200 && height > 200 && w === width && h === height) {
+        const pixels = read.data;
         let ink = 0;
         for (let i = 0; i < pixels.length; i += 4) {
           if (pixels[i + 3]! > 0 && Math.min(pixels[i]!, pixels[i + 1]!, pixels[i + 2]!) < 220) ink++;
@@ -51,10 +53,10 @@ test("raster pages retain natural resolution and content independently of previe
           }
           difference = { pixels: differentPixels, maxChannelDelta };
         }
-        win.__rasterSizes.push({ width: this.width, height: this.height, ink,
-          ...(firstPage ? { png, difference } : {}) });
+        win.__rasterSizes.push({ width, height, ink,
+          ...(firstPage ? { png: this.canvas.toDataURL("image/png"), difference } : {}) });
       }
-      return png;
+      return read;
     };
   });
   let baseline: Capture[] = [];

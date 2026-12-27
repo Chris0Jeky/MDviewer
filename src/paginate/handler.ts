@@ -11,11 +11,19 @@
  *   filter(content)         -> undo Paged.js's bogus "undisplayed" marks (restoreDisplayedElements).
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
+ *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts), and keep
+ *                              the browser's own "Details" off a continued section.
+ *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
+ *   onOverflow(..)          -> break before a row that runs over the page's end (crossingRow.ts),
+ *                              and take that header off a page it leaves no room on.
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
- *   afterRendered()         -> resolve TOC leader page numbers from laid-out pages.
+ *   afterRendered(..)       -> count the pages added for notes, then resolve TOC leader page numbers.
  */
 
 import type { PageArea } from "./measure";
+import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
+import { overflowFromCrossingRow } from "./crossingRow";
+import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
 import { PAGEDJS, CLASSES } from "../app/dom";
 
@@ -70,6 +78,10 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
   registrationPromise ??= import("pagedjs")
     .then(({ Handler, registerHandlers }) => {
       class MDViewerHandler extends Handler {
+        /** The headers repeated on the page being laid out, and whether its first node is still to come. */
+        private headers: HTMLElement[] = [];
+        private pageStart = false;
+
         /** Post-parse filter: undo Paged.js marking every inline-styled element hidden. */
         filter(content: ParentNode): void {
           restoreDisplayedElements(content);
@@ -89,8 +101,41 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           indexSourceRefs(parsed);
         }
 
+        /** Paged.js's own handler has placed the notes carried over from the page before. */
+        beforePageLayout(page: { element: HTMLElement }, content: unknown): void {
+          capCarriedNotes(page.element, content !== undefined); // a page cloned for notes gets no content
+        }
+
+        onPageLayout(): void {
+          this.headers = [];
+          this.pageStart = true;
+        }
+
+        /** Only a page's first node can continue a table; Paged.js has rebuilt its ancestors by now. */
+        renderNode(rendered: Node, source: Node): void {
+          if (this.pageStart) {
+            this.pageStart = false;
+            this.headers = repeatTableHeaders(rendered, source);
+            hideContinuedSummaries(rendered);
+          }
+          keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
+        }
+
+        onOverflow(
+          overflow: Range | undefined,
+          rendered: Element,
+          bounds: DOMRect,
+          layout: OverflowFinder,
+        ): Range | null | undefined {
+          const found = overflowFromCrossingRow(overflow, rendered);
+          const withoutHeaders = dropCrowdingHeaders(this.headers, found, rendered, bounds, layout);
+          if (withoutHeaders === undefined) return found === overflow ? undefined : found;
+          return overflowFromCrossingRow(withoutHeaders ?? undefined, rendered) ?? null;
+        }
+
         /** Stamp a stable 1-based page number on each laid-out page. */
         afterPageLayout(pageElement: unknown): void {
+          this.headers = []; // settled: a later resize of any page must not touch them
           const el = pageElement as HTMLElement | null | undefined;
           if (!el || typeof el.setAttribute !== "function") return;
           pageCounter += 1;
@@ -108,7 +153,8 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
         }
 
         /** Post-layout: fill TOC leader page numbers from the now-laid-out pages. */
-        afterRendered(): void {
+        afterRendered(_pages: unknown, chunker: ClonedPagesChunker): void {
+          countClonedPages(chunker);
           if (renderHost) fillTocPageNumbers(renderHost);
         }
       }
@@ -123,6 +169,41 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
     });
 
   await registrationPromise;
+}
+
+/**
+ * A browser writes its own "Details" line over a `<details>` without a `<summary>`, which is what
+ * Paged.js rebuilds on the page where a section continues. An undisplayed summary keeps it away.
+ * `rendered` is the first node laid out on the page.
+ */
+export function hideContinuedSummaries(rendered: Node): void {
+  for (let el = rendered.parentElement; el; el = el.parentElement) {
+    if (!(el instanceof HTMLDetailsElement) || !el.hasAttribute("data-split-from") || el.querySelector(":scope > summary")) continue;
+    const summary = el.ownerDocument.createElement("summary");
+    summary.style.display = "none";
+    el.prepend(summary);
+  }
+}
+
+/** The part of Paged.js's chunker that `clonePage` leaves behind. */
+interface ClonedPagesChunker {
+  total: number;
+  pages: Array<{ element: HTMLElement; index(position: number): void }>;
+  pagesArea: HTMLElement;
+}
+
+/**
+ * Paged.js 0.4.3 adds a page for notes that outlast the text (`clonePage`) without counting it:
+ * the footer read "3 / 2", and such pages shared one page number. Count and number them (#494).
+ */
+export function countClonedPages(chunker: ClonedPagesChunker): void {
+  chunker.total = chunker.pages.length;
+  chunker.pagesArea.style.setProperty("--pagedjs-page-count", String(chunker.total));
+  chunker.pages.forEach((page, position) => {
+    page.index(position);
+    // A page cloned from the first one kept its class, and with it the title page's blank footer.
+    if (position > 0) page.element.classList.remove("pagedjs_first_page");
+  });
 }
 
 /**
@@ -193,7 +274,7 @@ export function fillTocPageNumbers(host: HTMLElement): void {
 }
 
 /** Find an element by id within a host, tolerating ids that aren't valid selectors. */
-function findById(host: HTMLElement, id: string): HTMLElement | null {
+export function findById(host: HTMLElement, id: string): HTMLElement | null {
   const cssEscape = (globalThis as { CSS?: { escape?: (s: string) => string } }).CSS?.escape;
   if (cssEscape) {
     return host.querySelector<HTMLElement>(`#${cssEscape(id)}`);

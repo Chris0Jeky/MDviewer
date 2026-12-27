@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
 import { parseActionable, type Control } from "../src/render/actionable";
 import { createWriteback, type Notice, type WritebackDeps } from "../src/desktop/reader/writeback";

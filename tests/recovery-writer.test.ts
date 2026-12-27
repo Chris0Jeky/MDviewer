@@ -237,6 +237,40 @@ describe("recovery writer (R3)", () => {
     expect(t.writer.current).toEqual({ kind: "on" });
   });
 
+  it("shows recovery as off when another Windows session turned it off, not as a failed write", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);
+    await t.writer.start();
+    t.host.status.enabled = false;
+    t.host.status.state = "off";
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(t.writer.current).toEqual({ kind: "off" });
+    expect(t.writer.enabled).toBe(false);
+    expect(t.conditions.some(condition => condition.kind === "paused")).toBe(false);
+  });
+
+  it("lets the host finish that deletion when the app closes before its next copy", async () => {
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);
+    await t.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.host.status.enabled = false;
+    const status = vi.spyOn(t.host.api, "status");
+    t.open.docs = [];
+    await t.writer.finalize();
+    expect(status).toHaveBeenCalledOnce();
+  });
+
+  it("goes on when another Windows session turned recovery off and on again", async () => {
+    // Refused while that deletion is unfinished; asking for the status finishes it.
+    const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);
+    await t.writer.start();
+    t.host.stageResult = { outcome: "refused", code: "off" };
+    const status = t.host.api.status;
+    t.host.api.status = async () => { t.host.stageResult = null; return status(); };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["one"]);
+    expect(t.writer.current).toEqual({ kind: "on" });
+  });
+
   it.each(["capacity", "unknown-version"] as const)("keeps showing why the host refused (%s)", async code => {
     const t = setup({}, [{ key: "k1", name: "a.md", text: "x", dirty: true }]);
     await t.writer.start();

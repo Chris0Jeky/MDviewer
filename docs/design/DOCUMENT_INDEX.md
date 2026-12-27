@@ -72,11 +72,24 @@ A **Documents** panel (`Ctrl+Shift+F`) over every Markdown file in the pinned pr
    folder (compared after links and junctions are resolved). Git's own files are read only when no
    folder between the checkout's `.git` and the file is a link or junction.
    Titles, names and snippets reach the page through `textContent`.
+
+   A document's title is what the reader shows first: `title:` in its front matter, else its first
+   heading (`#`, or underlined with `===` or `---`) outside code fences. The indexer finds it without a
+   Markdown parser (`headings` in `search.rs`), so a heading inside raw HTML, a quote or a list may be
+   missed. A fence opened on a list item's first line ends with that item; one opened on a later line
+   and never closed hides the headings after it. A title keeps what the reader draws in another way:
+   the Markdown of badges and links, `{#id}` and entities such as `&amp;`. The reader shows front matter
+   it cannot take apart, such as a `title:` over several lines, as text; the list still takes the title
+   from it. Hugo's TOML front matter is skipped, its title too. `tests/fixtures/document-titles.json` holds the texts on which both sides must agree. A
+   snippet leaves the title's own lines out and marks words as the index has them: without case,
+   accents or common endings.
 7. **Derived and disposable.** When the indexer opens the file, it is deleted and rebuilt if SQLite
    reports it as damaged or not a database, or if it was written for another schema version. The
-   exceptions are the two versions before, which are brought up to date by whoever opens the file
-   first, the indexer or the panel, and what was read stays read. The older one's hashes covered only a
-   file's first 2 MB: its files of 2 MB or more are read again at the next walk. Damage
+   exceptions are the three versions before, which are brought up to date by whoever opens the file
+   first, the indexer or the panel, and what was read stays read. They took titles by other rules, so
+   the file that stands for each document is read once more at the next walk; the list keeps the old
+   titles until then, and no copy read before that file takes its place. The oldest one's hashes covered
+   only a file's first 2 MB: all its files of 2 MB or more are read again too. Damage
    found later, while listing or searching, is reported and not repaired; turning the list off and on
    rebuilds it. A rebuild counts everything as read. The indexer's writes take the write lock when
    they begin, so **Mark all as read** waits for a batch and never stops the indexer. A thread that

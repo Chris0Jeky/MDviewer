@@ -40,7 +40,7 @@ afterEach(() => {
   highlighter = undefined;
 });
 
-async function fixture(source: string) {
+async function fixture(source: string, name = "Code.md") {
   const { getHighlighter } = await import("../src/render/highlight");
   highlighter = await getHighlighter();
   expect(highlighter.getLoadedLanguages()).not.toContain("csharp");
@@ -54,7 +54,7 @@ async function fixture(source: string) {
   canvasEl.append(host);
   workspaceEl.append(canvasEl);
   const store = new DocStore();
-  const doc = store.add("Code.md", source);
+  const doc = store.add(name, source);
   const app = Object.create(App.prototype) as AppController;
   const banner = { fatal: vi.fn(), clear: vi.fn(), clearFatal: vi.fn(), warn: vi.fn(), offer: vi.fn() };
   Object.assign(app, {
@@ -98,6 +98,22 @@ describe("workspace fence grammar preparation", () => {
       expect(ref?.getAttribute("href")).toBe("#fn1");
       expect(t.host.querySelector("#fn1 .footnote-backref")?.getAttribute("href")).toBe("#fnref1");
     }
+  }, 30_000);
+
+  it("names a local image the pages cannot load, and leaves embedded ones alone", async () => {
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const t = await fixture(`![](img/plot.avif)\n\n![Map](<my map.png>)\n\n![x](${png})`);
+    await t.pipeline.runPipeline("content");
+    expect([...t.host.querySelectorAll("p")].map(p => p.textContent)).toEqual([
+      "img/plot.avif could not be loaded", "Map (my map.png could not be loaded)", "",
+    ]);
+    expect([...t.host.querySelectorAll("img")].map(image => [image.getAttribute("src"), image.hidden])).toEqual([[null, true], [null, true], [png, false]]);
+  }, 30_000);
+
+  it("prints a data document's prose as written: no curly quotes, no joined dashes, no lost tags", async () => {
+    const t = await fixture(JSON.stringify({ description: 'Run <tool>\n--out "x" ...' }), "a.json");
+    await t.pipeline.runPipeline("content");
+    expect(t.host.querySelector("blockquote")?.textContent?.trim()).toBe('Run <tool>\n--out "x" ...');
   }, 30_000);
 
   it.each([

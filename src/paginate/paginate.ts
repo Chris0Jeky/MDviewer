@@ -240,7 +240,8 @@ export function auditPagination(source: ParentNode, host: HTMLElement): Paginati
       const next = pages[index + 1]?.querySelector<HTMLElement>(`[${ATOMIC_ID_ATTR}]`);
       return { problem: `page ${index + 1} is empty`, atomicId: next ? atomicIdOf(next) : null };
     }
-    for (const el of page.querySelectorAll<HTMLElement>("[data-ref]")) {
+    // A footnote's call carries the ref of its note, which may be carried over several pages (#494).
+    for (const el of page.querySelectorAll<HTMLElement>("[data-ref]:not([data-footnote-call])")) {
       const last = lastPageOf.get(el.dataset.ref!);
       // A fragment with no text of its own (a list item carried across a page of split code)
       // still shows the element continues here; only text can repeat.

@@ -22,6 +22,7 @@ import { ensureLang, getHighlighter } from "../render/highlight";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
 import type { RenderWarning } from "../render/markdown";
 import { renderAllMermaid } from "../render/mermaid";
+import { markUnloaded } from "../render/missingImage";
 import { readFrontMatter } from "../render/frontmatter";
 import {
   buildPaginationSource,
@@ -40,6 +41,7 @@ import { measurePageArea } from "../paginate/measure";
 import { exportViaPrint } from "../export/print";
 import { exportPaginatedToPdf } from "../export/download";
 import { ExportCanceled, SaveCanceled } from "../export/destination";
+import { pdfFilename } from "../export/markdown";
 import { mountToolbar } from "../ui/Toolbar";
 import type { RestoreAdmission } from "../ui/DocumentRecovery";
 import { mountCanvas } from "../ui/Canvas";
@@ -56,11 +58,11 @@ import { DocStore, hasProtectableWork } from "./state";
 import type { Doc, RenderReason, RenderScheduler } from "./state";
 import { createRenderScheduler } from "./state";
 import type { DocumentPosition } from "./positions";
-import { loadSettings, migrateSettings, saveSettings } from "./settings";
+import { loadSettings, migrateSettings, saveChangedSettings } from "./settings";
 import type { Settings } from "./settings";
 import { syncThemeColor } from "./themeColor";
 import { IDS, ATTRS, SPLIT_RATIO_VAR, el } from "./dom";
-import { dataDocumentKind, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
+import { prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "./renderText";
 import { installInputHandlers, SIZE_HARD_BYTES, SIZE_SOFT_BYTES } from "./input";
 import { installReloadGuard, storeBeforeReload, type ReloadGuard } from "./reloadGuard";
 import type { PageRecovery } from "./recovery";
@@ -157,6 +159,8 @@ export class App {
   private renderToken = 0;
   /** True once at least one successful pagination has painted (so errors keep last good). */
   private hasGoodRender = false;
+  /** Why the latest render failed, until one succeeds: an export that cannot render says so. */
+  private renderFailure: string | null = null;
   /** Metadata for the actual laid-out pages, never the mutable current editor. */
   private renderedSnapshot: { id: string; text: string; name: string; settings: Settings } | null = null;
   /** Owner of complete visible pages, retained while new preparation is pending/failed.
@@ -166,6 +170,7 @@ export class App {
   private editorDocumentId: string | null = null;
   /** Fills local images in the pagination source before it is measured; null in the browser app. */
   private localImages: LocalImageFill | null = null;
+  private opensLocalLinks = false;
 
   private constructor(root: HTMLElement) {
     this.root = root;
@@ -182,8 +187,11 @@ export class App {
     createDocument?: () => void;
     layoutInitiallyOpen?: boolean;
     localImages?: LocalImageFill;
+    /** The host opens links to files beside the document itself (the reader's workspace). */
+    opensLocalLinks?: boolean;
   } = {}): App {
     const app = new App(root);
+    app.opensLocalLinks = !!options.opensLocalLinks;
     app.filePicker = options.openFilePicker ?? null;
     app.localImages = options.localImages ?? null;
     app.buildShell(options.canRestoreDocument, options.createDocument, options.layoutInitiallyOpen);
@@ -192,7 +200,7 @@ export class App {
 
     // Ingestion → store. The store's "change" event triggers a content render.
     if (options.inputHandlers !== false) app.detachInput = installInputHandlers(app.store, {
-      onReject: (names, tooLarge, unreadable) => app.onReject(names, tooLarge, unreadable),
+      onReject: (...lists) => app.onReject(...lists),
       onLargeFile: (bytes) => app.confirmLargeFile(bytes),
       onTooLarge: (name) => app.onTooLarge(name),
     });
@@ -276,6 +284,7 @@ export class App {
     // synced) but is absent from REFLOW_KEYS, so it can never trigger a re-paginate.
     this.canvas = mountCanvas(this.workspaceEl, {
       onZoom: (zoom) => this.updateSettings({ zoom }),
+      ...(this.opensLocalLinks ? {} : { onLocalLink: (href: string) => this.banner.notice([{ kind: "content", message: localLinkMessage(href) }]) }),
     });
 
     const canvasEl = document.getElementById(IDS.canvas);
@@ -392,7 +401,7 @@ export class App {
     const next = migrateSettings({ ...prev, ...patch });
     if (next.viewMode !== prev.viewMode) this.captureDocumentPosition();
     this.settings = next;
-    saveSettings(next);
+    saveChangedSettings(next, Object.keys(patch));
     for (const listener of this.settingsListeners) listener(next);
 
     // Always reflect theme attributes immediately (cheap, no reflow).
@@ -499,7 +508,7 @@ export class App {
     try {
       await this.scheduler.withRenderLock(async () => {
         await this.prepareExport(input);
-        if (!this.renderedSnapshot) throw new Error("No paginated document to export.");
+        if (!this.renderedSnapshot) throw this.nothingToExport();
         // A dialog request, never a claim that a PDF was saved.
         pulsePrintRequested();
         await exportViaPrint(this.canvas.host);
@@ -537,16 +546,13 @@ export class App {
         await this.prepareExport(input);
         signal.throwIfAborted();
         const snapshot = this.renderedSnapshot;
-        if (!snapshot) throw new Error("No paginated document to export.");
-        const base = (dataDocumentKind(snapshot.name) || /\.(md|markdown)$/i.test(snapshot.name)
-          ? snapshot.name.replace(/\.[^.]+$/, "")
-          : snapshot.name) || "document";
+        if (!snapshot) throw this.nothingToExport();
         this.canvas.setBusy(true, "Preparing PDF…");
         let pages = 0;
         try {
           watch();
           const result = await exportPaginatedToPdf(this.canvas.host, snapshot.settings, {
-            fileName: `${base}.pdf`,
+            fileName: pdfFilename(snapshot.name),
             signal,
             // Feedback from an operation that has been told to stop is obsolete.
             onProgress: (done, total) => {
@@ -607,6 +613,13 @@ export class App {
   }
 
   /** Called only inside the render-host lease; never schedules or flushes itself. */
+  /** An export found no finished render: keep the render's own reason, which the export banner replaces. */
+  private nothingToExport(): Error {
+    return new Error(this.renderFailure
+      ? `The document could not be rendered: ${this.renderFailure}`
+      : "No paginated document to export.");
+  }
+
   private async prepareExport(input: RenderInput): Promise<void> {
     const completed = this.renderedSnapshot;
     const matches = completed && input.doc &&
@@ -679,6 +692,7 @@ export class App {
       // Parse once so grammar preparation sees the same decoded and nested fences
       // as rendering, without treating fence-shaped code examples as languages.
       const md = createMarkdown(null, settings);
+      if (view.data) md.set({ typographer: false }); // data is shown as written, as in the reader
       const env = {};
       const tokens = md.parse(src, env);
       for (const lang of parsedFenceLanguages(md, tokens)) await ensureLang(hl, lang);
@@ -690,7 +704,10 @@ export class App {
       const { html, warnings } = renderMarkdownTokens(md, tokens, env);
 
       // 3 — pagination source (inject TOC nav; end-of-doc footnotes → inline float spans)
-      const source = buildPaginationSource(html, settings);
+      // A view's own folds stay shut on paper: tool calls, and the secrets a config view masks
+      // (READABLE_DATA.md). HTML files and notebooks hold only sections their author wrote.
+      const keepFolds = !!view.data && view.data.kind !== "html" && view.data.kind !== "notebook";
+      const source = buildPaginationSource(html, settings, keepFolds);
 
       // 4 — async Mermaid → fixed-size SVG figures
       // SVG is shared by preview and print, so keep it light/theme-independent.
@@ -706,6 +723,7 @@ export class App {
         await this.localImages(doc.id, source, stale);
         if (stale()) return;
       }
+      markUnloaded(source);
 
       // 5 — fonts + images settle so heights are final
       await awaitFontsAndImages(source);
@@ -743,6 +761,7 @@ export class App {
 
       // Success: swap to loaded pane, report page count + warnings.
       this.hasGoodRender = true;
+      this.renderFailure = null;
       this.renderedSnapshot = { id: doc.id, text: doc.text, name, settings };
       this.visiblePreviewId = doc.id;
       this.showPane("loaded");
@@ -780,7 +799,8 @@ export class App {
         this.canvas.setPageCount(0);
       }
       // Keep the last good render on screen; surface a fatal banner over it.
-      this.banner.fatal(`Render failed: ${errorMessage(err)}`);
+      this.renderFailure = errorMessage(err);
+      this.banner.fatal(`Render failed: ${this.renderFailure}`);
       if (!this.hasGoodRender) this.showPane("error");
     } finally {
       if (!stale() && !handedOver) this.canvas.setPaginating(false);
@@ -801,8 +821,8 @@ export class App {
     }
   }
 
-  private onReject(names: string[], tooLarge: string[], unreadable: string[] = []): void {
-    this.banner.notice(skippedFileWarnings(names, tooLarge, unreadable));
+  private onReject(names: string[], tooLarge: string[], unreadable: string[] = [], undecodable: string[] = []): void {
+    this.banner.notice(skippedFileWarnings(names, tooLarge, unreadable, undecodable));
   }
 
   private async confirmLargeFile(bytes: number): Promise<boolean> {
@@ -899,21 +919,26 @@ export class App {
   }
 }
 
+/** Why a link to a file beside the document opens nothing on the web page. */
+function localLinkMessage(href: string): string {
+  if (!href) return "This link has no address, so nothing was opened.";
+  const shown = href.length > 80 ? `${href.slice(0, 80)}…` : href;
+  return `“${shown}” was not opened: it names a file beside the document, which this page cannot reach. Open that file yourself; a web address starts with https://.`;
+}
+
 /**
- * One batch's skip notices: unsupported types, size refusals and local read errors.
+ * One batch's skip notices: unsupported types, size refusals, local read errors and unknown encodings.
  */
 export function skippedFileWarnings(
-  rejected: string[], tooLarge: string[], unreadable: string[] = [],
+  rejected: string[], tooLarge: string[], unreadable: string[] = [], undecodable: string[] = [],
 ): RenderWarning[] {
   const warnings: RenderWarning[] = [];
   if (rejected.length > 0) {
     const list = rejected.join(", ");
+    const subject = rejected.length === 1 ? `Skipped “${list}”` : `Skipped ${rejected.length} files (${list})`;
     warnings.push({
       kind: "lang",
-      message:
-        rejected.length === 1
-          ? `Skipped “${list}” — only .md and .markdown files are supported.`
-          : `Skipped ${rejected.length} files (${list}) — only .md and .markdown are supported.`,
+      message: `${subject}: MDviewer cannot edit this type of file. Open Markdown, plain text, JSON, CSV, HTML or source code instead.`,
     });
   }
   if (tooLarge.length > 0) {
@@ -929,6 +954,16 @@ export function skippedFileWarnings(
         ? `Skipped "${unreadable[0]}"`
         : `Skipped ${unreadable.length} files (${unreadable.join(", ")})`;
     warnings.push({ kind: "content", message: `${subject} — could not be read. Try opening the file again.` });
+  }
+  if (undecodable.length > 0) {
+    const subject =
+      undecodable.length === 1
+        ? `Skipped “${undecodable[0]}”`
+        : `Skipped ${undecodable.length} files (${undecodable.join(", ")})`;
+    warnings.push({
+      kind: "content",
+      message: `${subject}: damaged, or not UTF-8 or UTF-16 text. Save as UTF-8 in the program that made it (in Excel, “CSV UTF-8”), then open it again.`,
+    });
   }
   return warnings;
 }

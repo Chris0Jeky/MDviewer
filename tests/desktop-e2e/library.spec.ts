@@ -104,6 +104,19 @@ test("projects show agent files, changes since you looked and activity across pr
   await expect(activity.getByRole("button")).toHaveCount(1); // only the section toggle: no changed file remains
   await expect(activity.getByText("1 project could not be read.")).toBeVisible();
 
+  // All its Markdown stays within reach once everything has been seen, in the order of the scan; opening a file keeps the list.
+  const all = projects.getByRole("button", { name: "All Markdown (4)" });
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  await all.click();
+  const rows = projects.getByRole("list", { name: "All Markdown (4)" }).locator(".shell-library-name");
+  await expect(rows).toHaveText(["CLAUDE.md", "todo.md", "old.md", "Meeting notes.md"]);
+  await rows.nth(1).click();
+  await readyReader(page, "Todo");
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  await expect(rows).toHaveCount(4);
+  await all.click();
+  await expect(rows).toHaveCount(0);
+
   // Remove the project.
   await projects.getByRole("button", { name: "Remove project board" }).click();
   await expect(projects.getByRole("button", { name: "board", exact: true })).toHaveCount(0);
