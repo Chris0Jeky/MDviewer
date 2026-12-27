@@ -171,15 +171,18 @@ process.on("exit", () => { if (policySet) setPolicy(null); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
 let current = null;
+let reports = [];
 async function launch(...documents) {
   const port = await freePort();
   const debugging = `--remote-debugging-port=${port}`;
   policySet = true;
   setPolicy(`${MARK} ${debugging}`);
-  const child = spawn(exe, documents, { stdio: "ignore",
+  const child = spawn(exe, documents, { stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging } });
   const exited = new Promise(done => child.once("exit", done));
   current = { child, exited, browser: null, page: null, dialogs: [] };
+  // Which step of a copy failed, and the Windows error code. Nothing else of stderr is kept.
+  child.stderr.on("data", data => { reports.push(...String(data).split(/\r?\n/).filter(line => line.startsWith("MDviewer recovery: "))); });
   const app = current;
   app.browser = await until("the WebView2 debugging port", () => {
     check(child.exitCode === null && child.signalCode === null, `the app ended with ${child.exitCode ?? child.signalCode} before its window was ready`);
@@ -602,6 +605,7 @@ let failed = 0;
 for (const name of chosen) {
   const started = Date.now();
   const result = { name, status: "passed" };
+  reports = [];
   try {
     check(scenarios[name], `unknown scenario ${name}`);
     clearState();
@@ -613,10 +617,11 @@ for (const name of chosen) {
     await current?.page?.screenshot({ path: join(out, `${name}.png`), timeout: 5_000 }).catch(() => undefined);
     result.files = files().map(file => `${file} ${lstatSync(join(folder, file)).size}`);
     if (current) await crash(current).catch(() => undefined);
+    result.reports = reports;
   }
   result.ms = Date.now() - started;
   metrics.scenarios.push(result);
-  console.log(`${result.status === "passed" ? "PASS" : "FAIL"} ${name} (${result.ms} ms)${result.error ? `: ${result.error}` : ""}`);
+  console.log(`${result.status === "passed" ? "PASS" : "FAIL"} ${name} (${result.ms} ms)${result.error ? `: ${[result.error, ...result.reports].join(" | ")}` : ""}`);
 }
 try { clearState(); } catch (error) { failed += 1; console.error(`Cleanup: ${error.message}`); }
 rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

@@ -181,7 +181,7 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
     drop(lock);
     inner.generation = 0;
     // Another program may be looking at them for a moment.
-    let mut patience = recovery::PATIENCE;
+    let mut patience = recovery::Patience::short();
     recovery::while_held(&mut patience, || fs::remove_file(dir.join("recovery.lock")))?;
     recovery::while_held(&mut patience, || fs::remove_dir(dir))?;
     Ok(())
@@ -480,6 +480,10 @@ pub(crate) async fn recovery_stage(
     carried: Vec<String>,
     last: Option<bool>,
 ) -> Result<StageResult, String> {
+    if last == Some(true) {
+        // Before asking for the slot: an ordinary write may hold it while it waits for a held file.
+        recovery::set_closing();
+    }
     blocking(app, move |app| {
         let dir = recovery_dir(app);
         with_slot(app, |inner| {

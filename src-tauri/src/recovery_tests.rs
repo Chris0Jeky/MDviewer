@@ -122,7 +122,7 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     assert_eq!(found.entries[0].source, b"kept");
     // Stopping after the manifest instead: the new generation is the one enumerated, even
     // before the old files are collected.
-    publish_manifest(&lock, staged).unwrap();
+    publish_manifest(&lock, staged, &mut Patience::none()).unwrap();
     let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 2 });
     assert_eq!(ids(&found), ["a", "b"]);
@@ -914,7 +914,7 @@ mod links {
         let started = Instant::now();
         let refused = write_generation(&lock, &[entry("a", "a.md", b"new")]);
         assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
-        assert!(started.elapsed().as_millis() >= 100 * u128::from(PATIENCE));
+        assert!(started.elapsed().as_millis() >= 100 * u128::from(Patience::LONG));
         assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"old");
         assert!(!listing(&dir)
             .iter()
@@ -922,6 +922,69 @@ mod links {
         drop(held);
         write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
         assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+    }
+
+    /// As long as the reader held it in the runs that reproduced the failure.
+    #[test]
+    fn a_manifest_held_for_two_seconds_is_still_replaced() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        let started = Instant::now();
+        ON_WAIT.set(Some(Box::new(move || {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                drop(held);
+            });
+        })));
+        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        assert!(started.elapsed().as_secs() >= 2);
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+    }
+
+    /// The final write has two seconds: a write under way lets go at once, and it waits briefly itself.
+    #[test]
+    fn closing_cuts_the_wait_short() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        ON_WAIT.set(Some(Box::new(set_closing)));
+        let mut patience = Patience::to_write();
+        assert!(patience.wait() && !patience.wait());
+        let mut last = Patience::to_write();
+        assert_eq!(last.tries, Patience::SHORT);
+        assert!(last.wait());
+        assert!(write_generation(&lock, &[entry("a", "a.md", b"new")]).is_err());
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"old");
+        drop(held);
+        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+    }
+
+    #[test]
+    fn a_refused_new_manifest_is_created_again_for_a_while() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        REFUSE_CREATE.set(2);
+        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        assert_eq!(REFUSE_CREATE.get(), 0);
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+        REFUSE_CREATE.set(u32::MAX);
+        let refused = write_generation(&lock, &[entry("a", "a.md", b"newer")]);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+        assert_eq!(REFUSE_CREATE.get(), u32::MAX - Patience::LONG - 1);
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+    }
+
+    #[test]
+    fn a_failure_names_the_step_and_the_code_only() {
+        let error = io::Error::from_raw_os_error(5);
+        assert_eq!(
+            failure("replacing the list", &error),
+            "MDviewer recovery: replacing the list failed, system error 5"
+        );
     }
 
     /// A backup puts an older manifest back during the wait: it is not written over.
