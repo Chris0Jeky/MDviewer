@@ -150,7 +150,7 @@ export function createWebRecovery(): RecoveryHost {
         resolve(db);
       };
       request.onerror = () => reject(request.error ?? new Error("The recovery copies could not be opened."));
-      request.onblocked = () => reject(new Error("The recovery copies are held by another tab."));
+      // `blocked` needs no answer: an older tab lets go when its write ends, and `within` limits the wait.
     }), () => { tooLate = true; });
     opening = attempt;
     attempt.catch(() => { if (opening === attempt) opening = null; });
@@ -172,8 +172,10 @@ export function createWebRecovery(): RecoveryHost {
       try {
         result = await act({ copies: tx.objectStore(COPIES), texts: tx.objectStore(TEXTS), settings: tx.objectStore(SETTINGS) });
       } catch (error) {
+        // A full disk aborts the transaction, and what was asked after that only says so: its own error has the reason.
+        const reason = tx.error ?? error;
         stop();
-        throw error;
+        throw reason;
       }
       await finished;
       return result;

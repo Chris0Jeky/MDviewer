@@ -388,6 +388,45 @@ test("copies of version 1 are read, damaged ones counted and deleted", async ({ 
   expect((await page.evaluate(() => window.host.status())).damaged, "still counted until it was seen").toBe(2);
 });
 
+test("an older tab in the middle of a write only delays the upgrade", async ({ context }) => {
+  const old = await emptyPage(context);
+  await seedVersion1(old, Date.now());
+  await old.evaluate(() => new Promise<void>(resolve => {
+    const open = indexedDB.open("mdviewer.recovery.v1", 1);
+    open.onsuccess = () => {
+      const db = open.result;
+      db.onversionchange = () => db.close();
+      const copies = db.transaction("copies", "readwrite").objectStore("copies");
+      const until = performance.now() + 2_000;
+      const more = (): void => { if (performance.now() < until) copies.count().onsuccess = more; };
+      more();
+      resolve();
+    };
+  }));
+  const { status } = await tab(context);
+  expect(status.state).toBe("ready");
+  expect(ids(status)).toEqual(["future", "old"]);
+});
+
+test("a full disk is named as such, also when a later request reports only the abort", async ({ context }) => {
+  const { page } = await tab(context);
+  expect(await write(page, [["a", "one"], ["b", "two"]])).toBe("published");
+  await page.evaluate(() => {
+    // As a browser that has no room: the put is accepted, then the transaction ends with the reason.
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      IDBObjectStore.prototype.put = put;
+      const { transaction } = this;
+      Object.defineProperty(transaction, "error", { get: () => new DOMException("full", "QuotaExceededError") });
+      const request = put.apply(this, args);
+      queueMicrotask(() => transaction.abort());
+      return request;
+    };
+  });
+  expect(await write(page, [["a", "one, edited"], ["b", "two"]])).toBe("full");
+  expect((await raw(page)).texts.sort()).toEqual(["one", "two"]);
+});
+
 test("a newer version's copies are neither read nor changed", async ({ context }) => {
   const old = await tab(context);
   expect(await write(old.page, [["mine", "text"]])).toBe("published");
