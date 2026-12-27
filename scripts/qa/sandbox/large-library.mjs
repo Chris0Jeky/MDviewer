@@ -91,6 +91,7 @@ try {
   row("a word no document has finds nothing", true);
   await find(page, words["three words"].trim());
   await page.screenshot({ path: join(out, "3-search.png") });
+  const opened = await page.locator(".shell-docs-open").first().getAttribute("title"); // the whole path: many files share a name
   await page.locator(".shell-docs-open").first().click();
   await until("a tab", async () => (await page.locator('#shell-tabs [role="tab"]').count()) === 1);
   await page.locator("#reader-document h1, #reader-document p").first().waitFor();
@@ -104,7 +105,7 @@ try {
   const changed = () => { const now = stamps(library); return { files: now.size, paths: [...now].filter(([path, stamp]) => untouched.get(path) !== stamp).map(([path]) => path) }; };
   await until("the file on disk", () => changed().paths.some(path => /xylophonic marmalade/.test(readFileSync(path, "utf8"))), 60_000, 1000);
   const seen = changed();
-  row("an edit saved with Ctrl+S is in the opened file, and no other file changed", seen.paths.length === 1 && seen.paths[0].endsWith(`\\${name}`) && seen.files === untouched.size, { changed: seen.paths.length, files: seen.files });
+  row("an edit saved with Ctrl+S is in the opened file, and no other file changed", seen.paths.length === 1 && seen.paths[0] === opened && seen.files === untouched.size, { changed: seen.paths.length, files: seen.files });
   await until("the edit is searchable", async () => (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("search_documents", { text: "xylophonic", filter: "all", limit: 5 }))).length === 1, 120_000, 500);
   row("the edit can be found by search", true);
   row("no error on the page", app.errors.length === 0, app.errors.slice(0, 3));
