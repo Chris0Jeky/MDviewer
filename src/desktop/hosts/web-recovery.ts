@@ -94,7 +94,7 @@ export function createWebRecovery(): RecoveryHost {
   let turns: number | null = null;
   /** Turned off, but the browser could not store that: it holds for this tab. */
   let offHere = false;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(room?: boolean) => void>();
   /** The owner each offered copy had: only a copy that still has it is this tab's to decide on. This tab
    * itself once Restore read it, until the restored document is written. */
   let offered: ReadonlyMap<string, string> = new Map();
@@ -277,9 +277,8 @@ export function createWebRecovery(): RecoveryHost {
 
   // Other tabs hear that the setting changed or a copy was decided on; no text or name is sent.
   const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(RECOVERY_DB);
-  const heard = (): void => { for (const listener of listeners) listener(); };
-  if (channel) channel.onmessage = heard;
-  const tell = (): void => { channel?.postMessage("changed"); };
+  if (channel) channel.onmessage = event => { for (const listener of listeners) listener(event.data === "room"); };
+  const tell = (what: "changed" | "room" = "changed"): void => { channel?.postMessage(what); };
 
   return {
     browser: true,
@@ -379,18 +378,22 @@ export function createWebRecovery(): RecoveryHost {
     async discard(ids, broken) {
       if (broken) damaged = 0;
       const told = offered;
+      let gone = false;
       try {
-        await inOne("readwrite", async ({ copies, texts }) => {
+        gone = await inOne("readwrite", async ({ copies, texts }) => {
+          let any = false;
           for (const id of ids) {
             const now = (await done(copies.get(id)) as Partial<Copy> | undefined)?.owner;
-            if (now !== undefined && (now === told.get(id) || now === owner)) { copies.delete(id); texts.delete(id); }
+            if (now !== undefined && (now === told.get(id) || now === owner)) { copies.delete(id); texts.delete(id); any = true; }
           }
+          return any;
         });
       } catch {
         return false;
       }
       for (const id of ids) { offer(id, null); written.delete(id); }
       if (ids.some(id => told.has(id))) tell();
+      else if (gone) tell("room"); // Saved or closed here: a tab that had no room can go on.
       return true;
     },
 

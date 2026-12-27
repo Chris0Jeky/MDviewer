@@ -240,6 +240,14 @@ test("old copies are offered until each is restored or discarded, and make room 
   await eventually(() => texts(page)).toEqual(["new text", "second old text", "third old text"]);
   await expect(line(page)).toContainText("Unsaved text is kept in this browser");
 
+  // The storage refuses Restore: the copy is not called gone, and it opens once there is room.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function () { IDBObjectStore.prototype.put = put; throw new DOMException("full", "QuotaExceededError"); };
+  });
+  await row.first().getByRole("button", { name: /^Restore/ }).click();
+  await expect(page.getByText("The copy is still here")).toBeVisible();
+  await expect(row).toHaveCount(2);
   await row.first().getByRole("button", { name: /^Restore/ }).click();
   await expect(editor(page)).toHaveValue("second old text");
   await panel(page).getByRole("button", { name: "Discard Untitled.md" }).click();

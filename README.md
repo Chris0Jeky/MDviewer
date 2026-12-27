@@ -100,7 +100,7 @@ lose it. The next time you open MDviewer it lists the copies under **Recovered w
 - **For how long:** until you save or download the text, close the document or discard the copy. A copy left behind
   never expires: it is offered every time you open MDviewer until you discard it, or restore it and save the text. One
   over a week old is marked. When the space is full, nothing old is deleted to make room; MDviewer says that new text is
-  not being copied, and goes on once you discard something. The browser itself can delete its storage: Safari, for one,
+  not being copied, and goes on once you discard enough to make room. The browser itself can delete its storage: Safari, for one,
   may after 7 days in which you use Safari but not this site.
 - **Who can read it:** anyone who uses this browser profile. It is not encrypted. It is never sent anywhere.
 - **How to turn it off:** **Turn off and delete** in the notice you see the first time, beside "Local session" in the

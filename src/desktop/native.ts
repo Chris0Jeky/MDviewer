@@ -146,8 +146,9 @@ export interface RecoveryHost {
   /** Delete these entries now, and with `damaged` stop counting the unreadable ones: a generation of the
    * browser leaves other tabs' copies alone. False when the storage did not do it. */
   discard?(ids: string[], damaged: boolean): Promise<boolean>;
-  /** Another tab of this browser changed the setting or decided on a copy: ask for the status again. */
-  onChange?(callback: () => void): () => void;
+  /** Another tab of this browser changed the setting or decided on a copy: ask for the status again. With `room` it
+   * only deleted a copy of its own, which matters to a tab that has no room. */
+  onChange?(callback: (room?: boolean) => void): () => void;
 }
 
 export interface Host {

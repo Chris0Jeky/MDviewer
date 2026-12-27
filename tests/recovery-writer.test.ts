@@ -546,7 +546,7 @@ describe("recovery writer (R3)", () => {
     /** A host that reports changes made by other tabs. */
     function setupTabs(initial: Partial<RecoveryStatus> = {}, docs: RecoveryDocument[] = []) {
       const t = setup(initial, docs);
-      let changed = (): void => {};
+      let changed = (_room?: boolean): void => {};
       const store = {
         discards: [] as string[][],
         beforeCommit: async (): Promise<void> => undefined,
@@ -569,7 +569,7 @@ describe("recovery writer (R3)", () => {
         newId: () => "mine",
         onCondition: condition => t.conditions.push(condition),
       });
-      return { ...t, store, look, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+      return { ...t, store, look, writer, changed: async (room?: boolean) => { changed(room); await vi.advanceTimersByTimeAsync(0); } };
     }
     const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
     const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
@@ -924,7 +924,7 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old3"]]);
     });
 
-    it.each(["this tab", "another tab"])("goes on copying by itself once a copy discarded in %s made room", async where => {
+    it.each(["this tab", "another tab", "another tab, by saving"])("goes on copying by itself once a copy discarded in %s made room", async where => {
       const t = setupTabs({ entries: [left] }, [mine]);
       t.host.stageResult = { outcome: "refused", code: "full" };
       await t.writer.start();
@@ -932,10 +932,40 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
       t.host.stageResult = null;
       if (where === "this tab") t.writer.discard("old");
-      else { t.host.status.entries = []; await t.changed(); }
+      else if (where === "another tab") { t.host.status.entries = []; await t.changed(); }
+      else await t.changed(true);
       await vi.advanceTimersByTimeAsync(6_000);
       expect(names(latest(t.host))).toEqual(["a.md"]);
       expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("goes on copying by itself once saving another document here made room", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      const next = { ...mine, key: "k2", name: "b.md", text: "waiting" };
+      t.open.docs = [mine, next];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+      t.store.discard = async () => { t.host.stageResult = null; return true; };
+      t.open.docs = [{ ...mine, dirty: false }, next];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["b.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("another tab's save asks nothing of a tab that has room", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.host.status.entries = [];
+      await t.changed(true);
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
     });
 
     it("a discarded copy that another tab restored and went on writing is offered again when that tab closes", async () => {

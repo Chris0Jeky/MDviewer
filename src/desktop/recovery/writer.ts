@@ -144,7 +144,10 @@ export class RecoveryWriter {
     this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
     // Another tab may have made room.
-    this.host.onChange?.(() => { void (this.full ? this.retry() : this.refresh()); });
+    this.host.onChange?.(room => {
+      if (this.full) void this.retry();
+      else if (!room) void this.refresh();
+    });
   }
 
   /** Whether the one-time notice was answered, here or in another tab. */
@@ -183,9 +186,10 @@ export class RecoveryWriter {
 
   /**
    * Read an offered entry's text for Restore. The caller opens it as a new unsaved document
-   * and then calls {@link adoptRestored}; `null` if it can no longer be read.
+   * and then calls {@link adoptRestored}; `null` if it can no longer be read, `"refused"` when the
+   * storage would not do it now (a full disk) and the copy is still there.
    */
-  async readOffer(id: string): Promise<{ name: string; text: string } | null> {
+  async readOffer(id: string): Promise<{ name: string; text: string } | "refused" | null> {
     if (!this.isOffered(id) || this.reading.has(id)) return null;
     this.reading.add(id);
     try {
@@ -194,7 +198,7 @@ export class RecoveryWriter {
       if (!this.isOffered(id)) return null;
       return read && typeof read.text === "string" ? read : null;
     } catch {
-      return null;
+      return this.isOffered(id) ? "refused" : null;
     } finally {
       this.reading.delete(id);
     }
@@ -545,7 +549,10 @@ export class RecoveryWriter {
    */
   private ended(key: string): void {
     const id = this.policy.recoveryIdOf(key);
-    if (id && this.host.discard) this.ending = Promise.all([this.ending, this.host.discard([id], false).catch(() => false)]);
+    if (!id || !this.host.discard) return;
+    const deleting = this.host.discard([id], false).catch(() => false);
+    this.ending = Promise.all([this.ending, deleting]);
+    void deleting.then(deleted => { if (deleted && this.full) void this.retry(); }); // there may be room now
   }
 
   private maybeNotice(open: readonly RecoveryDocument[]): void {

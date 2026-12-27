@@ -9,7 +9,7 @@ import type { RecoveryHost, RecoveryStatus } from "../../src/desktop/native";
  * bundled on its own and put on an empty page of the same origin.
  */
 declare global {
-  interface Window { MdvRecovery: { createWebRecovery(): RecoveryHost }; host: RecoveryHost; changes: number }
+  interface Window { MdvRecovery: { createWebRecovery(): RecoveryHost }; host: RecoveryHost; changes: number; rooms: number }
 }
 const DAY = 24 * 60 * 60 * 1000;
 let bundle = "";
@@ -34,7 +34,8 @@ async function start(page: Page): Promise<RecoveryStatus> {
   return page.evaluate(() => {
     window.host = window.MdvRecovery.createWebRecovery();
     window.changes = 0;
-    window.host.onChange!(() => { window.changes += 1; });
+    window.rooms = 0;
+    window.host.onChange!(room => { if (room) window.rooms += 1; else window.changes += 1; });
     return window.host.status();
   });
 }
@@ -483,6 +484,15 @@ test("a write that does not fit leaves the earlier copies, and the limits hold",
   expect((await raw(page)).copies).toHaveLength(5);
   expect(await discard(page, "big0")).toBe(true);
   expect(await large()).toBe("published");
+});
+
+test("a tab that ends its own copy tells the others there is room", async ({ context }) => {
+  const [one, two] = [(await tab(context)).page, (await tab(context)).page];
+  expect(await write(one, [["a", "text"]])).toBe("published");
+  expect(await discard(one, "a")).toBe(true);
+  await expect.poll(() => two.evaluate(() => window.rooms)).toBe(1);
+  expect(await discard(one, "a"), "nothing was there any more").toBe(true);
+  expect(await two.evaluate(() => [window.rooms, window.changes])).toEqual([1, 0]);
 });
 
 for (const [what, block] of [

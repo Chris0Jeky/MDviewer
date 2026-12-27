@@ -19,6 +19,8 @@ export interface RecoveryWords {
   deletionFailed: string;
   /** A copy whose Restore found nothing; `null` where nobody else can have taken it. */
   taken: string | null;
+  /** The storage did not let Restore take the copy, which is still there. */
+  refused: string;
   /** Said after `paused.full` while old copies are offered: they take up some of the room. */
   makeRoom: string | null;
   paused: Record<PausedReason, string>;
@@ -35,6 +37,7 @@ export const WINDOWS_WORDS: RecoveryWords = {
   notStored: "The preference could not be saved; it applies until MDviewer closes.",
   deletionFailed: "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.",
   taken: null,
+  refused: "This recovered copy could not be read, so it was not opened. You can discard it.",
   makeRoom: null,
   paused: {
     locked: "Recovery paused: another MDviewer window holds it.",
@@ -56,7 +59,8 @@ export const WEB_WORDS: RecoveryWords = {
   notStored: "This browser could not store the choice; it applies until you close this tab.",
   deletionFailed: "This browser could not delete the copies of unsaved text. No new ones are made in this tab. Clear this site's data in the browser settings to remove them.",
   taken: "That copy was restored or deleted in another tab.",
-  makeRoom: "Older copies are all still here and take up room: discard those you do not need under Recovered work, and copying goes on.",
+  refused: "This browser would not open that copy now, perhaps because its storage is full. The copy is still here: free some space on this device, or discard a copy you do not need, then choose Restore again.",
+  makeRoom: "Older copies are all still here and take up room: discard those you do not need under Recovered work, and copying goes on when there is room.",
   paused: {
     locked: "Unsaved text is not being copied now. Save it to keep it.",
     capacity: "Unsaved text is not being copied: it is over the limit for one tab (32 documents, 25 MB). It is still open; save it to keep it.",
@@ -277,8 +281,9 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     if (options.busy()) { report(wait); return; }
     if (restoring.has(id)) return; // a second click while the first Restore reads
     restoring.add(id);
-    let read: { name: string; text: string } | null;
+    let read: Awaited<ReturnType<RecoveryWriter["readOffer"]>>;
     try { read = await writer.readOffer(id); } finally { restoring.delete(id); }
+    if (read === "refused") { report(words.refused); return; }
     if (!read) {
       // Discarded, restored or turned off meanwhile: nothing to say. Otherwise it could not be read.
       if (writer.isOffered(id)) report(words.taken ?? "This recovered copy could not be read, so it was not opened. You can discard it.");
