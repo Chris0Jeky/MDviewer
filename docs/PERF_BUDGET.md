@@ -164,3 +164,25 @@ retained heap/DOM measurements. Keep these workspace measurements separate from
 the native acceptance scenarios in #169. Ordinary green CI, which skips this
 ladder, does not refresh the reference or establish that a performance budget was
 met.
+
+### Tier-3 nested listing probes (#202)
+
+Pre-pagination now measures up to 32 independent listings per hidden host, but
+finishes each ancestor's zoom before measuring a nested listing. On Linux Chrome
+151.0.7922.34 against `622ffee8`, these are shrink-phase medians, **not**
+end-to-end or native Windows timings. The paired synthetic document used one
+atomic blockquote per listing (a heading every fifth, a wrapping code figure
+every sixth), a 640 × 1000 printable area, and listing heights cycling through
+32, 914, 957, 982, 1030, 1080, 1110, and 1250 CSS pixels. Both implementations
+ran in alternating order, two warmups then eight measured samples each. Source
+attributes, zooms, and split markers matched after every run.
+
+| Quotes | Before → after host attachments | Before → after ms | Shrunk blocks |
+| ---: | ---: | ---: | ---: |
+| 1 | 2 → 2 | 0.20 → 0.20 | 0 |
+| 32 | 38 → 7 | 3.25 → 1.90 | 12 |
+| 129 | 151 → 23 | 16.00 → 8.60 | 48 |
+| 256 | 299 → 44 | 29.35 → 16.50 | 96 |
+
+The regression tests cover both the host-count bound and the ancestor zoom
+dependency; the `nocutoff.spec.ts` browser tests verify actual page boundaries.
