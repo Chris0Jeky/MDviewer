@@ -85,6 +85,8 @@ On the website now; in the Windows app with the next release.
   file is somewhat smaller too, with exactly the same pixels [#547, #551, #552].
 - Download PDF no longer prints a hyphenated word over its neighbours or breaks a line in another place than the
   preview, and the hyphens at line ends are there [#551].
+- Links in Download PDF can be clicked: web and mail addresses, the contents list, footnotes and links to a section
+  of the document [#558].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
   wrong" [#553].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
@@ -99,6 +101,11 @@ On the website now; in the Windows app with the next release.
 - After a link, bookmark or page number in a PDF, a button in the toolbar goes back and names the page, so a
   phone has a way back too. In a narrow window a bookmark closes the panel that covered its page, and holding Enter on
   Delete takes one page, not one after another [#549].
+- Long documents keep your place. Back (`Alt+Left`, or a phone's own Back) returns to a link, footnote or outline entry
+  you followed inside a document. Another text size, a narrower window or opening Edit keeps the words you were reading
+  on screen. The outline marks the section you are in, and `Ctrl+K` finds a section by its title. Screen readers say a
+  heading's title without the names of its two buttons, and highlighted, added and removed code lines show on the dark
+  theme [#550].
 - In a narrow window, a bookmark or heading chosen while the panel opens for the first time keeps the focus, so Enter
   goes there instead of leaving the panel open over the page [#556].
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.

@@ -70,7 +70,7 @@ export function readRasterPdf(pdf: Buffer): RasterPdfPage[] {
   const trailer = source.slice(xrefOffset);
   const catalog = object(reference(trailer, "Root")).dictionary;
   const tree = object(reference(catalog, "Pages")).dictionary;
-  const unsupportedPageEffects = /\/(?:CropBox|Rotate|UserUnit|Annots|Group)\b/;
+  const unsupportedPageEffects = /\/(?:CropBox|Rotate|UserUnit|Group)\b/;
   assert.doesNotMatch(tree, unsupportedPageEffects, "no inherited page display transforms");
   const kids = tree.match(/\/Kids\s*\[([^\]]+)\]/);
   assert.ok(kids, "page tree contains pages");
@@ -82,6 +82,12 @@ export function readRasterPdf(pdf: Buffer): RasterPdfPage[] {
     const page = object(id).dictionary;
     assert.match(page, /\/Type\s*\/Page\b/);
     assert.doesNotMatch(page, unsupportedPageEffects, "no page clipping, rotation or overlays");
+    // Link areas are allowed: without a border or a look of their own they paint nothing.
+    assert.doesNotMatch(page, /\/Annots\s*\[?\s*\d+ \d+ R\b/, "annotations written in the page, where they are read here");
+    const annotations = page.match(/\/Type \/Annot\b/g) ?? [];
+    assert.equal(page.match(/\/Type \/Annot \/Subtype \/Link \/Rect \[[^\]]+\] \/Border \[0 0 0\]/g)?.length ?? 0, annotations.length,
+      "only invisible link areas over the picture");
+    assert.doesNotMatch(page, /\/AP\b/, "no drawn annotation");
     const mediaBox = page.match(/\/MediaBox\s*\[0(?:\.0*)? 0(?:\.0*)? ([\d.]+) ([\d.]+)\]/);
     assert.ok(mediaBox, "page has a portrait MediaBox at the origin");
     const contents = object(reference(page, "Contents"));
@@ -176,9 +182,9 @@ export function rasterPixels({ width, height, png }: RasterPdfPage): Buffer {
 /** A part of a page, as shares of its size. */
 export interface Region { x: number; y: number; width: number; height: number }
 
-/** Dark pixels of `png` inside each region (shares of the picture's size). */
-export async function ink(page: Page, png: Buffer, regions: Region[]): Promise<number[]> {
-  return page.evaluate(async ({ data, regions }) => {
+/** Pixels of `png` inside each region (shares of the picture's size) whose brightest colour is under `light`. */
+export async function ink(page: Page, png: Buffer, regions: Region[], light = 180): Promise<number[]> {
+  return page.evaluate(async ({ data, regions, light }) => {
     const image = new Image();
     image.src = data;
     await image.decode();
@@ -191,8 +197,8 @@ export async function ink(page: Page, png: Buffer, regions: Region[]): Promise<n
       const { data } = context.getImageData(Math.ceil(region.x * canvas.width), Math.ceil(region.y * canvas.height),
         Math.floor(region.width * canvas.width), Math.floor(region.height * canvas.height));
       let dark = 0;
-      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < 180) dark++;
+      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < light) dark++;
       return dark;
     });
-  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions });
+  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions, light });
 }

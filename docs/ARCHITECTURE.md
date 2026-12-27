@@ -184,7 +184,7 @@ recomputed:
    rasterize each with html2canvas-pro (white background), and assemble with jsPDF
    (`addImage`/`addPage`), then use the browser download or installed native save destination.
    One canvas equals one already-broken page, so breaks are preserved. Rasterized output
-   (non-selectable, larger) — best-effort.
+   (non-selectable, larger) — best-effort. `src/export/links.ts` lays an invisible link area over each link.
 
 An export captures document identity, source and settings when requested. The scheduler
 holds the render host through capture/print and native save settlement. It reuses a

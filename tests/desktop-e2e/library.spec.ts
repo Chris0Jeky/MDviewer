@@ -168,7 +168,7 @@ test("Clear library asks first and empties every section", async ({ page }) => {
     // Answer from the listener: window.confirm blocks the page until it is handled.
     const asked = new Promise<string>(resolve => page.once("dialog", dialog => { resolve(dialog.message()); void dialog[answer](); }));
     await page.keyboard.press("Control+K");
-    await page.getByRole("combobox", { name: "Search commands and files" }).fill("Clear library");
+    await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("Clear library");
     await page.keyboard.press("Enter");
     expect(await asked).toContain("None of your files is deleted.");
   };
