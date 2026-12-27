@@ -181,9 +181,9 @@ export function rasterPixels({ width, height, png }: RasterPdfPage): Buffer {
 /** A part of a page, as shares of its size. */
 export interface Region { x: number; y: number; width: number; height: number }
 
-/** Dark pixels of `png` inside each region (shares of the picture's size). */
-export async function ink(page: Page, png: Buffer, regions: Region[]): Promise<number[]> {
-  return page.evaluate(async ({ data, regions }) => {
+/** Pixels of `png` inside each region (shares of the picture's size) whose brightest colour is under `light`. */
+export async function ink(page: Page, png: Buffer, regions: Region[], light = 180): Promise<number[]> {
+  return page.evaluate(async ({ data, regions, light }) => {
     const image = new Image();
     image.src = data;
     await image.decode();
@@ -196,8 +196,8 @@ export async function ink(page: Page, png: Buffer, regions: Region[]): Promise<n
       const { data } = context.getImageData(Math.ceil(region.x * canvas.width), Math.ceil(region.y * canvas.height),
         Math.floor(region.width * canvas.width), Math.floor(region.height * canvas.height));
       let dark = 0;
-      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < 180) dark++;
+      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < light) dark++;
       return dark;
     });
-  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions });
+  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions, light });
 }

@@ -46,7 +46,7 @@ test("links in Download PDF lie over their words and lead to their address or se
     // The words are under their area, and nothing is just right of it: each of these links is alone on its line.
     for (const link of [web[0]!, toChapter.at(-1)!]) {
       const beside = { ...link.region, x: link.region.x + link.region.width + 0.005 };
-      const [under, right] = await ink(page, pictures[link.page]!.png, [link.region, beside]);
+      const [under, right] = await ink(page, pictures[link.page]!.png, [link.region, beside], 225); // links are blue: 184 of 255 in that colour
       expect(under).toBeGreaterThan(20);
       expect(right).toBe(0);
     }
