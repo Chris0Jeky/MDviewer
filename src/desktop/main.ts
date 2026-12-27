@@ -539,7 +539,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   renderChain = renderChain.catch(() => undefined).then(async () => {
     if (current !== renderGeneration) return;
     const startedAt = performance.now();
-    const position = patching ? undefined : docs.reader.positions.get(doc.id)?.reader;
+    let position = patching ? undefined : docs.reader.positions.get(doc.id)?.reader;
     const restore = (): void => {
       const previousBehavior = scroll.style.scrollBehavior;
       scroll.style.scrollBehavior = "auto";
@@ -552,6 +552,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
     // Text first: the document is readable, navigable and scrollable from this point;
     // code and diagrams upgrade in place afterwards.
     const show = (from: HTMLElement): void => {
+      if (!patching) position = docs.reader.positions.get(doc.id)?.reader; // Back may have gone on meanwhile
       // Patching keeps the loaded images (readerImages); a full render releases them.
       if (patching) outline.replaceChildren();
       else releaseImages();
@@ -1958,6 +1959,12 @@ function step(stack: Visit[], other: Visit[]): void {
     const { id, reader, place, link } = stack.pop()!;
     const shown = shownId();
     if (!open.has(id) || (id === shown && !place)) continue;
+    if (id === shown && renderedReaderId !== id) { // not on the page yet: it will open at this step's place
+      const { scrollTop, scrollLeft } = docs.reader.positions.get(id)?.reader ?? { scrollTop: 0, scrollLeft: 0 };
+      other.push({ id, reader: { scrollTop, scrollLeft }, place: { block: null, part: 0, gap: 0, top: scrollTop, left: scrollLeft }, ...(link ? { link } : {}) });
+      if (reader) docs.reader.positions.set(id, { reader });
+      return;
+    }
     if (id === shown) {
       other.push({ ...placeAt(id), ...(link ? { link } : {}) });
       outlineCursor.aim(null);

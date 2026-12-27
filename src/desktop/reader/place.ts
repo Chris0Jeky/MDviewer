@@ -37,6 +37,8 @@ export function placeIn(scroll: HTMLElement, content: Element): Place {
     // The Copy button beside a code block rides down with the view, so it says nothing about the place.
     const next = holder.matches(".reader-code") ? holder.firstElementChild : lastAbove(holder.children, line);
     if (!next) break;
+    // Words around a link or a bold term are no element of their own: then the block that holds them is the place.
+    if (holder !== content && !holder.matches("pre, code") && getComputedStyle(next).display.startsWith("inline")) break;
     place.block = next;
     if (!next.matches(HOLDERS)) break;
     holder = next;

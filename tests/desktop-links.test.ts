@@ -262,6 +262,26 @@ describe("links to a section of another document", () => {
     expect([document.title.includes("guide.md"), top()]).toEqual([true, 30]);
   });
 
+  it("Back pressed again before the document is painted makes both steps", async () => {
+    // A document with a picture of its own is painted anew when it is shown again.
+    await openLinks("#one", "next.md", "x.md) ![p](p.png");
+    const reader = document.getElementById("reader-scroll")!;
+    reader.scrollTop = 40;
+    link("l0").click();
+    reader.scrollTop = 500;
+    await follow("l1", next(), "next.md");
+    alt("ArrowLeft");
+    expect(document.getElementById("reader-document")!.getAttribute("aria-busy")).toBe("true");
+    alt("ArrowLeft");
+    await settled();
+    expect(shown()).toContain("Guide");
+    expect(top()).toBe(40);
+    alt("ArrowRight");
+    expect(top()).toBe(500);
+    alt("ArrowRight");
+    await vi.waitFor(() => expect(document.title).toContain("next.md"));
+  });
+
   it("says when the section is missing and shows the document from the top", async () => {
     await openLinks("next.md#gone%20away", "next.md#L40", "guide.md#nowhere");
     document.getElementById("reader-scroll")!.scrollTop = 30;
