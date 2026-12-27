@@ -57,6 +57,8 @@ export interface StoredState {
   projects: StoredProject[];
   seen: StoredSeen[];
   session: StoredFile[];
+  /** The session entry (by id) that was shown last; absent when it is the first. */
+  sessionActive?: string;
   restoreOff: boolean;
 }
 
@@ -302,6 +304,7 @@ export async function sanitizeState(raw: unknown): Promise<StoredState> {
     session: cleanFiles(state.session, MAX_SESSION, true),
     restoreOff: state.restoreOff === true,
   };
+  if (structural.session.some(entry => entry.id === state.sessionActive)) structural.sessionActive = state.sessionActive!;
   return reconcileHandles(structural);
 }
 

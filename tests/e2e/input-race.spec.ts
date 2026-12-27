@@ -4,12 +4,12 @@ import { test } from "../helpers/firefoxWarmUp";
 test("late file reads preserve the newer editor's focus, selection and native undo", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => {
-    const original = File.prototype.text;
-    File.prototype.text = function () {
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
       if (this.name !== "old.md" && this.name !== "new.md") return original.call(this);
       const name = this.name;
-      return new Promise<string>((resolve) => {
-        window.addEventListener(`read-${name}`, () => resolve(name === "old.md" ? "Old document" : "New document"), { once: true });
+      return new Promise<ArrayBuffer>((resolve) => {
+        window.addEventListener(`read-${name}`, () => resolve(new TextEncoder().encode(name === "old.md" ? "Old document" : "New document").buffer), { once: true });
       });
     };
     const transfer = new DataTransfer();

@@ -65,6 +65,33 @@ test.describe("Chromium: a granted folder", () => {
     await expect(doc(page).locator("h1")).toHaveText("Index");
   });
 
+  test("a link to a section of another document opens there, and Back and Forward keep each place", async ({ page }) => {
+    const filler = Array.from({ length: 40 }, (_, i) => `Filler paragraph ${i}.`).join("\n\n");
+    await writeFile(page, "proj/index.md", Buffer.from(`# Index\n\n${filler}\n\n[Setup](docs/next.md#1-set-up)\n`));
+    await writeFile(page, "proj/docs/next.md", Buffer.from(
+      `# Next\n\n\`\`\`ts\nconst above = 1;\n\`\`\`\n\n${filler}\n\n## 1. Set up\n\n[After](https://example.com)\n\n${filler}\n`));
+    await page.evaluate(() => { window.__pick = ["proj/index.md"]; window.__folder = "proj"; });
+    await page.keyboard.press("Control+O");
+    await readyReader(page, "Index");
+    await doc(page).getByRole("link", { name: "Setup" }).click();
+    await page.locator(".am-notice").getByRole("button", { name: "Choose folder…" }).click();
+    await readyReader(page, "Next");
+    const heading = doc(page).locator("h2");
+    await expect(heading).toBeInViewport();
+    expect(new URL(page.url()).hash).toBe(`#${await heading.getAttribute("id")}`);
+    // As after a link inside the document, the keyboard goes on from the section, not from the top.
+    await page.keyboard.press("Tab");
+    expect(await heading.evaluate(node => node.contains(document.activeElement)
+      || !!(node.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+
+    await page.keyboard.press("Alt+ArrowLeft");
+    await readyReader(page, "Index");
+    await expect(doc(page).getByRole("link", { name: "Setup" })).toBeInViewport();
+    await page.keyboard.press("Alt+ArrowRight");
+    await readyReader(page, "Next");
+    await expect(heading).toBeInViewport();
+  });
+
   test("the empty window opens a folder and shows its files", async ({ page }) => {
     await project(page);
     await page.evaluate(() => { window.__folder = "proj"; });

@@ -15,10 +15,12 @@
  * thing in <head> so the metadata above it is parsed first and the attribute is still set
  * before first paint.
  */
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { SETTINGS_KEY, loadSettings } from "../src/app/settings";
+import { themeColorFor } from "../src/app/themeColor";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(here, "..");
@@ -145,4 +147,40 @@ describe("head-contract: the pre-paint theme script stays last in <head>", () =>
       expect(script, `pre-paint script lost the ${hex} mirror`).toContain(hex);
     }
   });
+});
+
+describe("head-contract: the first paint is the theme the app then keeps", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    document.head.replaceChildren();
+    document.documentElement.removeAttribute("data-app-theme");
+  });
+
+  const STORED: Record<string, string | null> = {
+    nothing: null,
+    light: '{"screenTheme":"light"}',
+    dark: '{"screenTheme":"dark"}',
+    sepia: '{"screenTheme":"sepia"}',
+    "no theme": '{"zoom":1}',
+    "an unknown theme": '{"screenTheme":"toString"}',
+    "null": "null",
+    "damaged JSON": "{not json",
+  };
+  for (const [name, raw] of Object.entries(STORED)) for (const system of ["light", "dark"]) {
+    it(`stored: ${name}, ${system} system`, () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === `(prefers-color-scheme: ${system})` }));
+      if (raw !== null) localStorage.setItem(SETTINGS_KEY, raw);
+      document.head.innerHTML = head.innerHTML;
+      new Function(head.lastElementChild!.textContent!)();
+
+      const painted = document.documentElement.getAttribute("data-app-theme");
+      expect(painted).toBe(loadSettings().screenTheme);
+      if (raw === null) expect(painted).toBe(system);
+      const meta = (which: string): string | null => document.querySelector(`meta[name='${which}']`)!.getAttribute("content");
+      expect(meta("theme-color")).toBe(themeColorFor(loadSettings().screenTheme));
+      // The browser's own blank page, shown until the stylesheet arrives.
+      expect(meta("color-scheme")).toBe(painted === "dark" ? "dark" : "light");
+    });
+  }
 });

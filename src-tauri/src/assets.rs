@@ -114,7 +114,10 @@ pub fn image_type(path: &Path) -> Option<&'static str> {
 /// Read a local image for the reader: an allowed type, a regular file, at most 20 MB.
 pub fn read_image(path: &Path) -> Result<(Vec<u8>, &'static str), &'static str> {
     let kind = image_type(path).ok_or("unsupported-type")?;
-    let file = File::open(path).map_err(|_| "unreadable")?;
+    let file = File::open(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "missing",
+        _ => "unreadable",
+    })?;
     let metadata = file.metadata().map_err(|_| "unreadable")?;
     if !metadata.is_file() {
         return Err("unreadable");
@@ -248,10 +251,7 @@ mod tests {
             read_image(&dir.path().join("c.html")),
             Err("unsupported-type")
         );
-        assert_eq!(
-            read_image(&dir.path().join("missing.png")),
-            Err("unreadable")
-        );
+        assert_eq!(read_image(&dir.path().join("missing.png")), Err("missing"));
         let big = dir.path().join("big.gif");
         let file = std::fs::File::create(&big).unwrap();
         file.set_len(MAX_IMAGE_BYTES + 1).unwrap();

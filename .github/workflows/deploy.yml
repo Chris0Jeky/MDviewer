@@ -56,14 +56,8 @@ jobs:
       - name: Static verification (typecheck, lint, unit, serve, observatory)
         run: npm run agent:check
 
-      - name: Resolve Playwright version
-        id: pw
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      # Exact browser-only cache. Still run the pinned installer and its OS dependency checks.
+      - uses: ./.github/actions/cache-chromium
       - name: Install Playwright Chromium (+ OS deps, mirror fallback)
         run: bash scripts/ci/install-playwright.sh chromium
       - name: Build

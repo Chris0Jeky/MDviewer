@@ -1,0 +1,54 @@
+/**
+ * Breaks a table before the row that runs over the end of the page, where the browser does not.
+ *
+ * Paged.js finds the end of a page by what the browser put in the next column. Firefox does not split a
+ * table over columns on screen. A table longer than its page runs out at the bottom instead: Paged.js then
+ * broke only before the first row that starts below the page, and the row before it stayed there, cut. And a
+ * long table that does not start its page moves to the next column whole, which leaves a heading above it
+ * alone, so Paged.js could not go on. The completeness audit refuses both, so the document did not show.
+ */
+
+import { PAGEDJS } from "../app/dom";
+
+const TOLERANCE_PX = 1;
+
+/** The page's overflow, from the row that runs over the page's end where the browser kept the table in one piece. */
+export function overflowFromCrossingRow(overflow: Range | undefined, rendered: Element): Range | undefined {
+  const content = rendered.closest<HTMLElement>(`.${PAGEDJS.pageContentClass}`);
+  // The box as it is now: notes placed on the page while it was laid out have made it shorter.
+  const page = content?.getBoundingClientRect();
+  if (!content || !page || !(page.height > 0) || !rendered.lastChild) return overflow;
+  const end = page.bottom + TOLERANCE_PX;
+  for (const table of rendered.querySelectorAll("table")) {
+    // A table that the browser did split has a box for each part.
+    const boxes = table.getClientRects();
+    if (boxes.length !== 1) continue;
+    const moved = boxes[0]!.left >= page.right;
+    if (moved ? !mayStartHere(table, rendered, page) : boxes[0]!.bottom <= end) continue;
+    // In one endless column the table stands where it would have started.
+    const height = content.style.getPropertyValue("height");
+    const priority = content.style.getPropertyPriority("height");
+    if (moved) content.style.setProperty("height", "1000000px", "important");
+    const rows = Array.from(table.rows).filter((row) => row.parentElement?.tagName !== "THEAD");
+    const row = rows.find((row) => row.getBoundingClientRect().bottom > end);
+    if (moved) content.style.setProperty("height", height, priority);
+    if (!row || (moved && row === rows[0])) continue; // a header needs a row below it
+    const range = rendered.ownerDocument.createRange();
+    range.selectNode(row);
+    if (!moved && overflow && range.compareBoundaryPoints(Range.START_TO_START, overflow) >= 0) return overflow;
+    range.setEndAfter(rendered.lastChild);
+    return range;
+  }
+  return overflow;
+}
+
+/** Whether a table in the next column is one that may be split, and the first thing there. */
+function mayStartHere(table: HTMLElement, rendered: Element, page: DOMRect): boolean {
+  let before: Element | null = null;
+  for (let element: Element | null = table; element && element !== rendered; element = element.parentElement) {
+    if (getComputedStyle(element).breakInside === "avoid") return false;
+    before ??= element.previousElementSibling;
+  }
+  const last = before && Array.from(before.getClientRects()).at(-1);
+  return !!last && last.left < page.right;
+}

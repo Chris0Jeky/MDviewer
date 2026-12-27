@@ -1,7 +1,9 @@
+import { SCREEN_COMMENTS } from "../render/commentColors";
 import { getReaderHighlighter, isSupportedLanguage } from "../render/highlight";
 import type { MarkdownIt, Token } from "markdown-it";
 import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../render/markdown";
-import { retargetTocLinks } from "../render/buildSource";
+import { retargetSectionLinks, retargetTocLinks } from "../render/buildSource";
+import { applyDirection } from "../render/direction";
 import { renderAllMermaid } from "../render/mermaid";
 import { sanitizeRenderedHtml } from "../render/sanitize";
 import type { Settings } from "../app/settings";
@@ -38,6 +40,7 @@ export async function renderReaderDocument(
   } = {},
 ): Promise<{ document: HTMLElement; warnings: string[] }> {
   const md = createMarkdown(null, settings);
+  if (options.data) md.set({ typographer: false }); // data is shown as written: `--help`, "quotes"
   const env = {};
   const { body, frontMatter } = readFrontMatter(text);
   const tokens = md.parse(body, env);
@@ -49,7 +52,7 @@ export async function renderReaderDocument(
   const actionable = options.data ? parseActionable("") : parseActionable(text, tokens);
   if (tokens[0] && !options.data) markFields(tokens, actionable, tokens[0].constructor as Parameters<typeof markFields>[2]);
   const languages = parsedFenceLanguages(md, tokens).filter(language =>
-    !["text", "plaintext", "txt", "mermaid"].includes(language) && isSupportedLanguage(language));
+    !["text", "plaintext", "txt", "mermaid", "math"].includes(language) && isSupportedLanguage(language));
   // Explicit line numbers, notation directives and metadata highlighting still
   // use the existing transformers even when the fence has no syntax grammar.
   // A data view keeps fence text literal: notation directives never trigger a transformer.
@@ -70,11 +73,13 @@ export async function renderReaderDocument(
   document.setAttribute(ATTRS.codeTheme, settings.codeTheme);
   document.innerHTML = result.html;
   // The reader presents the authored TOC raw (no buildPaginationSource pass), so apply the
-  // same h1–h3 re-pointing the paginated source gets in injectToc.
+  // same re-pointing of section links and h1–h3 entries the paginated source gets.
+  retargetSectionLinks(document);
   retargetTocLinks(document);
   if (!options.data && (frontMatter || actionable.problems.length)) document.prepend(frontMatterCard(frontMatter, fileName, actionable.problems));
   const chips = chipRow(actionable);
   if (chips) document.prepend(chips);
+  applyDirection(document);
   // Before Mermaid: a diagram replaces its <pre> inside the stamped wrapper, keeping copy.
   if (options.copy !== false) decorateCopy(document, source, fileName);
   wrapTables(document);
@@ -100,7 +105,7 @@ export async function renderReaderDocument(
   // The text is already on screen: an upgrade failure is a warning, never a failed render.
   if (highlight) {
     try {
-      installMarkdownHighlighter(md, await getReaderHighlighter(languages), settings, options.data);
+      installMarkdownHighlighter(md, await getReaderHighlighter(languages), settings, options.data, SCREEN_COMMENTS);
       upgradeCode(md, tokens, env, root);
     } catch (error) {
       warnings.push(`Code highlighting is unavailable: ${reason(error)}`);
@@ -128,6 +133,8 @@ function wrapTables(root: HTMLElement): void {
     wrapper.className = "reader-table";
     const range = table.getAttribute("data-src");
     if (range) wrapper.setAttribute("data-src", range);
+    // Its first column is on the right, so the box has to start there.
+    if (table.dir) wrapper.dir = table.dir;
     table.replaceWith(wrapper);
     wrapper.append(table);
   }
@@ -165,7 +172,7 @@ function needsCodeTransformers(md: MarkdownIt, tokens: Token[], lineNumbers: boo
   return tokens.some(token => {
     const info = md.utils.unescapeAll(token.info).trim();
     const language = info.split(/\s+/, 1)[0]?.toLowerCase().replace(/^language-/, "");
-    return (token.type === "fence" && language !== "mermaid"
+    return (token.type === "fence" && language !== "mermaid" && language !== "math"
       && (lineNumbers || /\[!code/i.test(token.content) || /\S\s+\S/.test(info)))
       || !!(token.children && needsCodeTransformers(md, token.children, lineNumbers));
   });

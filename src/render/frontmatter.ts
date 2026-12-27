@@ -1,5 +1,6 @@
 /**
- * Leading YAML front matter: recognise it, blank it for rendering, read it tolerantly.
+ * Leading front matter: recognise it, blank it for rendering, read it tolerantly. YAML between `---`
+ * lines, or TOML between `+++` lines (Hugo), which the card shows as written.
  *
  * Both pipelines call `readFrontMatter` before parsing. The block is replaced by the same
  * number of empty lines so markdown-it source maps keep pointing at the original lines;
@@ -22,19 +23,25 @@ export interface FrontMatterProblem {
 }
 
 export interface FrontMatter {
-  /** The YAML between the fences ("" when the block never closes). */
+  /** The text between the fences ("" when the block never closes). */
   raw: string;
-  /** Lines blanked from the body, fences included; 0 when unterminated. */
+  /** Lines blanked from the body, fences and empty lines before them included; 0 when unterminated. */
   lineCount: number;
   /** Parsed fields, or null when the reader does not understand the YAML. */
   entries: FrontMatterEntry[] | null;
   problems: FrontMatterProblem[];
 }
 
-const FENCE_OPEN = /^\uFEFF?---[ \t]*$/;
+const FENCE_OPEN = /^\uFEFF?(---|\+\+\+)[ \t]*$/;
 const FENCE_CLOSE = /^(?:---|\.\.\.)[ \t]*$/;
+const TOML_CLOSE = /^\+\+\+[ \t]*$/;
+const TOML_START = /^\s*(?:\[[^\]]*\]{1,2}[ \t]*(?:#|$)|(?:[\w.-]+|"[^"]*"|'[^']*')[ \t]*=)/;
 // Every quantifier here is followed by a disjoint class or the end, so matching stays linear.
-const KEY_LINE = /^( *)([\p{L}\p{N}_][\p{L}\p{N}_.-]*|"[^"]*"|'[^']*')[ \t]*:(?:[ \t]+(.*))?$/u;
+const PLAIN_KEY = /^([\p{L}\p{N}_][\p{L}\p{N}_.-]*|"[^"]*"|'[^']*')[ \t]*:(?:[ \t]|$)/u;
+// Also keys such as `date created`, `$schema`, `a/b` and `📅 due`: up to four words, without the marks of
+// Markdown or of a sentence, and not a numbered item. `key_line` in search.rs has the same rules.
+const WORD = String.raw`[^\s:\x60*[\]<>|{}"\\#,;!]`;
+const KEY_LINE = new RegExp(String.raw`^( *)("[^"]*"|'[^']*'|(?!\d+[.)] )[\p{L}\p{N}_$/\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}]${WORD}*(?: +${WORD}+){0,3})[ \t]*:(?:[ \t]+(.*))?$`, "u");
 const BLOCK_SCALAR = /^[|>][-+]?\d?$/;
 
 /** Split `text` into lines lazily: front matter is small, documents may be 25 MB. */
@@ -50,24 +57,29 @@ function* lines(text: string): Generator<{ line: string; end: number }> {
 }
 
 export function readFrontMatter(text: string): { body: string; frontMatter: FrontMatter | null } {
+  const none = { body: text, frontMatter: null };
   const iterator = lines(text);
-  const first = iterator.next();
-  if (first.done || !FENCE_OPEN.test(first.value.line)) return { body: text, frontMatter: null };
+  let first = iterator.next();
+  let before = 0; // empty lines above the block
+  for (; !first.done && !first.value.line.trim(); first = iterator.next()) before++;
+  const fence = first.done ? null : FENCE_OPEN.exec(first.value.line);
+  if (!fence) return none;
+  const toml = fence[1] === "+++";
   const inner: string[] = [];
   for (const { line, end } of iterator) {
-    if (FENCE_CLOSE.test(line)) {
-      if (!startsWithKey(inner)) return { body: text, frontMatter: null };
-      const lineCount = inner.length + 2;
+    if ((toml ? TOML_CLOSE : FENCE_CLOSE).test(line)) {
+      if (!(toml ? TOML_START.test(firstContent(inner)) : isYaml(inner, before > 0))) return none;
+      const lineCount = before + inner.length + 2;
       const raw = inner.join("\n");
       return {
         body: "\n".repeat(lineCount) + text.slice(end),
-        frontMatter: { raw, lineCount, ...parseYaml(inner) },
+        frontMatter: { raw, lineCount, ...(toml ? { entries: null, problems: [] } : parseYaml(inner, before + 2)) },
       };
     }
     inner.push(line);
   }
   // A leading thematic break is ordinary Markdown; only YAML-shaped text is a broken block.
-  if (!isTopLevelKey(inner[0] ?? "")) return { body: text, frontMatter: null };
+  if (toml || before || !PLAIN_KEY.test(inner[0] ?? "")) return none;
   return {
     body: text,
     frontMatter: {
@@ -77,14 +89,20 @@ export function readFrontMatter(text: string): { body: string; frontMatter: Fron
   };
 }
 
-function isTopLevelKey(line: string): boolean {
-  return KEY_LINE.exec(line)?.[1] === "";
-}
+const firstContent = (inner: readonly string[]): string => inner.find(line => line.trim() && !/^\s*#/.test(line)) ?? "";
 
-/** A leading rule, list or heading is Markdown; front matter opens with a `key:` line. */
-function startsWithKey(inner: readonly string[]): boolean {
-  const first = inner.find(line => line.trim() && !/^\s*#/.test(line));
-  return first !== undefined && isTopLevelKey(first);
+/**
+ * Front matter, or text between two rules? On line 1, a first `key:` without spaces or signs settles it.
+ * A key such as `date created`, or a block below empty lines, could as well be a heading underlined with
+ * `---` ("Part one: the start"), and nothing the author wrote may vanish. So there every line has to be a
+ * field, a list item or an indented line, none may be empty, and it takes two fields (one is enough on
+ * line 1 when its key has no space).
+ */
+function isYaml(inner: readonly string[], below: boolean): boolean {
+  if (!below && PLAIN_KEY.test(firstContent(inner))) return true;
+  const keys = inner.map(line => KEY_LINE.exec(line)).filter(match => match?.[1] === "");
+  return keys.length > (below || /\s/.test(keys[0]?.[2] ?? "") ? 1 : 0)
+    && KEY_LINE.exec(inner[0]!)?.[1] === "" && inner.every(line => /^\s+\S|^- /.test(line) || KEY_LINE.test(line));
 }
 
 function stripComment(value: string): string {
@@ -128,7 +146,8 @@ function plainColonProblem(value: string, key: string, line: number): FrontMatte
   return { line, message: `The value of "${key}" contains ": " but is not quoted, so YAML rejects the whole block. Wrap the value in quotes.` };
 }
 
-function parseYaml(inner: readonly string[]): Pick<FrontMatter, "entries" | "problems"> {
+/** `firstLine` is the 1-based document line of `inner[0]`. */
+function parseYaml(inner: readonly string[], firstLine: number): Pick<FrontMatter, "entries" | "problems"> {
   const entries: FrontMatterEntry[] = [];
   const problems: FrontMatterProblem[] = [];
   let understood = true;
@@ -137,7 +156,7 @@ function parseYaml(inner: readonly string[]): Pick<FrontMatter, "entries" | "pro
   let list: string[] | null = null; // the list currently being filled
   for (let index = 0; index < inner.length; index++) {
     const line = inner[index]!;
-    const documentLine = index + 2;
+    const documentLine = index + firstLine;
     if (!line.trim() || /^\s*#/.test(line)) continue;
     if (/\t/.test(line.match(/^\s*/)![0])) { understood = false; continue; }
     const item = /^( *)- +(.*)$/.exec(line);

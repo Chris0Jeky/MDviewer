@@ -18,8 +18,8 @@ export function prepareYaml(): Promise<void> {
 /** A stream of bare `---` lines is millions of Documents, so only this many are composed. */
 export const MAX_YAML_DOCUMENTS = 10_000;
 
-/** `unread` documents followed the first MAX_YAML_DOCUMENTS: counted, never composed or checked. */
-export interface YamlResult { values: JsonValue[]; problems: Problem[]; invalid: boolean; unread: number }
+/** `unread` documents followed the first MAX_YAML_DOCUMENTS: counted, never composed or checked. `comments` is the whole text's. */
+export interface YamlResult { values: JsonValue[]; problems: Problem[]; invalid: boolean; unread: number; comments: number }
 
 /** Walk source nodes, never toJS(): aliases stay leaves, including cyclic aliases. */
 export function parseYaml(text: string): YamlResult {
@@ -27,6 +27,7 @@ export function parseYaml(text: string): YamlResult {
   if (!reader) throw new Error('toReadable(text, "yaml") needs `await prepare("yaml")` first.');
   const yaml = reader;
   const counter = new yaml.LineCounter();
+  let comments = 0;
   const problems: Problem[] = [];
   const position = (offset: number): { line: number; column: number } => {
     const p = counter.linePos(offset);
@@ -84,13 +85,24 @@ export function parseYaml(text: string): YamlResult {
     }
     return { ...pos, kind: "literal", raw: source(node) };
   }
+  /** The parser's own loop, over lexemes, so that a `#` counts only where YAML starts a comment. */
+  function* tokens(parser: import("yaml").Parser): Generator<import("yaml").CST.Token> {
+    counter.addNewLine(0);
+    let scalar = false; // the lexeme after this mark is text, whatever it starts with
+    for (const lexeme of new yaml.Lexer().lex(text)) {
+      if (!scalar && lexeme.startsWith("#")) comments++;
+      scalar = !scalar && lexeme === yaml.CST.SCALAR;
+      yield* parser.next(lexeme);
+    }
+    yield* parser.end();
+  }
   try {
     // parseAllDocuments is eager; stream the tokens so that the documents past the cap stay uncomposed.
     const parser = new yaml.Parser(counter.addNewLine);
     const composer = new yaml.Composer({ keepSourceTokens: true, lineCounter: counter, uniqueKeys: false, prettyErrors: false });
     const docs: import("yaml").Document.Parsed[] = [];
     let unread = 0;
-    for (const token of parser.parse(text)) {
+    for (const token of tokens(parser)) {
       if (unread) { if (token.type === "document") unread++; continue; }
       for (const doc of composer.next(token)) docs.push(doc);
       if (docs.length >= MAX_YAML_DOCUMENTS) unread = 1; // the composer holds the next document, uncounted
@@ -102,16 +114,16 @@ export function parseYaml(text: string): YamlResult {
       problems.push({ message: error.message.split("\n")[0]!, ...position(error.pos[0]) });
     }
     const invalid = stream.errors.length > 0 || docs.some(doc => doc.errors.length > 0);
-    if (invalid) return { values: [], problems, invalid, unread: 0 };
+    if (invalid) return { values: [], problems, invalid, unread: 0, comments };
     const values = docs.map(doc => {
       const token = doc.contents?.srcToken;
       const offset = token?.offset ?? doc.range?.[0] ?? 0;
       anchors = new Map();
       return convert(doc.contents, offset, 0, [], tag => doc.directives.tagString(tag));
     });
-    return { values: values.length ? values : [{ kind: "literal", raw: "", line: 1, column: 1 }], problems, invalid: false, unread };
+    return { values: values.length ? values : [{ kind: "literal", raw: "", line: 1, column: 1 }], problems, invalid: false, unread, comments };
   } catch (error) {
     const problem = error instanceof YamlProblem ? error.problem : { message: error instanceof Error ? error.message : "Invalid YAML", line: 1, column: 1 };
-    return { values: [], problems: [...problems, problem], invalid: true, unread: 0 };
+    return { values: [], problems: [...problems, problem], invalid: true, unread: 0, comments };
   }
 }

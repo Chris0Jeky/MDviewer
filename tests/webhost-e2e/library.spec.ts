@@ -39,6 +39,7 @@ interface RecordSummary {
     version: number;
     clearEpoch: number;
     sessionEpoch: number;
+    sessionActive?: string;
     restoreOff: boolean;
     recent: Array<Record<string, unknown>>;
     pinned: Array<Record<string, unknown>>;
@@ -238,6 +239,20 @@ test.describe("Chromium: persisted library and session (W5)", () => {
     await runCommand(page, "Reopen last session");
     await expect(page.locator("#reader-notice")).toContainText("MDviewer will start empty next time.");
     await expect.poll(async () => (await libraryRecord(page))?.state.restoreOff).toBe(true);
+  });
+
+  test("a reload shows the document that was shown last, not the first tab", async ({ page }) => {
+    await writeFile(page, "one.md", Buffer.from("# One\n"));
+    await writeFile(page, "two.md", Buffer.from("# Two\n"));
+    await openPicked(page, "one.md", "One");
+    await openPicked(page, "two.md", "Two");
+    await expect.poll(async () => {
+      const state = (await libraryRecord(page))?.state;
+      return state?.session.find(entry => entry.id === state.sessionActive)?.name;
+    }).toBe("two.md");
+    await page.reload();
+    await readyReader(page, "Two");
+    await expect(documentTabs(page)).toHaveText(["one.md", "two.md"]);
   });
 
   test("startup restore only queries permission; a Library click requests it and opens the file", async ({ page }) => {

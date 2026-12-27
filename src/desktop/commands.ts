@@ -1,3 +1,5 @@
+import { reachesPage, shortcutKey } from "../app/shortcutKey";
+
 /**
  * One registry for desktop actions. Keyboard shortcuts, the command palette and
  * menus read it, so an action is defined once with its title, keys and guard.
@@ -32,6 +34,11 @@ export function isEnabled(command: Command): boolean {
   return command.enabled?.() ?? true;
 }
 
+/** The shortcut to show for a command: none for keys the browser never hands to a page. */
+export function shownKeys(command: Command): string | undefined {
+  return command.keys?.find(reachesPage);
+}
+
 /** Run a command by id if it exists and is enabled; returns whether it ran. */
 export function runCommand(id: string): boolean {
   const command = registry.get(id);
@@ -48,7 +55,7 @@ function matches(spec: string, event: KeyboardEvent): boolean {
   const hasMod = event.ctrlKey !== event.metaKey;
   if (mod ? !hasMod : event.ctrlKey || event.metaKey) return false;
   return event.shiftKey === parts.includes("Shift") && event.altKey === parts.includes("Alt")
-    && event.key.toLowerCase() === key;
+    && shortcutKey(event) === key;
 }
 
 export function commandForEvent(event: KeyboardEvent): Command | undefined {
