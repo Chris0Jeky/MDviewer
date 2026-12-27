@@ -117,6 +117,27 @@ goes on without a pause. In bursts of 20 keys 80 ms apart with 1.5 s between the
 redraws) and 1 MB is redrawn 2 times instead of 7. A redraw itself costs the same: about 0.4 s at 300 kB and 1.6 s at
 1 MB, mostly `insertBefore`, Markdown rendering and DOMPurify.
 
+## Stable block IDs before pagination
+
+Document-order stamping retains only outermost keep-whole blocks. Descendants of
+one such block are contiguous, so the next candidate need only be checked against
+the last retained block; a subtree whose root is already protected stamps nothing.
+A mark is still an identity for geometry checks, not a pagination instruction.
+
+Local Linux Chrome 151.0.7922.34, compared to `622ffee8`. Each synthetic group
+contains a short pre and a table with a single nested image; both sit inside the
+stated number of neutral wrappers. Per sample, clone the unmarked document,
+time only stamping, then verify its full marked DOM against the control.
+Two warmups and nine paired samples, alternating execution order; medians below.
+Exact output in all 88 executions. These are not whole-document pagination times.
+
+| Groups × wrapper depth | Stable IDs | Control | Candidate |
+| ---: | ---: | ---: | ---: |
+| 1 × 0 | 2 | below clock resolution | below clock resolution |
+| 500 × 0 | 1,000 | 22.3 ms | 13.3 ms |
+| 500 × 12 | 1,000 | 45.9 ms | 24.4 ms |
+| 1,500 × 6 | 3,000 | 45.7 ms | 30.5 ms |
+
 ## Page-chip lookup while scrolling (2026-12-26)
 
 On a long PDF preview the chip used to collect every descendant sheet and measure sheets in
@@ -211,3 +232,29 @@ retained heap/DOM measurements. Keep these workspace measurements separate from
 the native acceptance scenarios in #169. Ordinary green CI, which skips this
 ladder, does not refresh the reference or establish that a performance budget was
 met.
+
+### Tier-3 nested listing probes (#202)
+
+Pre-pagination now measures up to 32 independent listings per hidden host, but
+finishes each ancestor's zoom before measuring a nested listing. On Linux Chrome
+151.0.7922.34 against `622ffee8`, these are shrink-phase medians, **not**
+end-to-end or native Windows timings. The paired synthetic document used one
+atomic blockquote per listing (a heading every fifth, a wrapping code figure
+every sixth), a 640 × 1000 printable area, and listing heights cycling through
+32, 914, 957, 982, 1030, 1080, 1110, and 1250 CSS pixels. Both implementations
+ran in alternating order, two warmups then eight measured samples each. Source
+attributes, zooms, and split markers matched after every run.
+
+| Quotes | Before → after host attachments | Before → after ms | Shrunk blocks |
+| ---: | ---: | ---: | ---: |
+| 1 | 2 → 2 | 0.20 → 0.20 | 0 |
+| 32 | 38 → 7 | 3.25 → 1.90 | 12 |
+| 129 | 151 → 23 | 16.00 → 8.60 | 48 |
+| 256 | 299 → 44 | 29.35 → 16.50 | 96 |
+
+In the whole app the gain is small. On Linux Chromium 161, 150 quoted listings on 64 pages took
+67 ms before and 46 ms after in the shrink phase, of about 2.5 to 3 s of pagination.
+
+Each probe is laid out in a formatting context of its own, so a floated block cannot narrow the
+probe after it. The regression tests cover the host-count bound, the ancestor zoom dependency and,
+in `nocutoff.spec.ts`, a listing quoted after a floated table.

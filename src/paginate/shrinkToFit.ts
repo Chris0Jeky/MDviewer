@@ -255,14 +255,32 @@ const headingLead = new WeakMap<HTMLElement, number>();
 
 export function shrinkToFit(content: ParentNode, area: PageArea): void {
   const candidates = content.querySelectorAll<HTMLElement>(SHRINK_SELECTOR);
-  for (const el of candidates) {
-    const nested = (el.parentElement?.closest(ATOMIC_SELECTOR) ?? null) !== null;
-    const measured = recordedHeight(el) === null || nested ? measureInContext([el], area)[0]! : null;
-    const naturalHeight = recordedHeight(el) ?? measured!.height;
+  // A clone includes its ancestors' zoom. Batch disjoint subtrees, but finish a
+  // parent before preparing its first descendant. Bound simultaneously cloned DOM.
+  const pending: HTMLElement[] = [];
+  function flush(): void {
+    const measured = measureInContext(pending, area);
+    pending.forEach((el, i) => apply(el, recordedHeight(el) ?? measured[i]!.height, measured[i]!.chrome));
+    pending.length = 0;
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const el = candidates[i]!;
+    const recorded = recordedHeight(el);
+    if (recorded !== null && !el.parentElement?.closest(ATOMIC_SELECTOR)) {
+      apply(el, recorded, 0);
+    } else {
+      pending.push(el);
+      const next = candidates[i + 1];
+      if (pending.length === 32 || (next && el.contains(next))) flush();
+    }
+  }
+  if (pending.length) flush();
+
+  function apply(el: HTMLElement, naturalHeight: number, chrome: number): void {
     // Leave a 2px safety gap so rounding never pushes the scaled block over. A block nested in
     // another keep-whole block (a listing in a quote) shares its page with that block's padding
     // and border, which the fragmenter must fit too (#434).
-    const room = area.heightPx - 2 - (headingLead.get(el) ?? 0) - (nested ? measured!.chrome : 0);
+    const room = area.heightPx - 2 - (headingLead.get(el) ?? 0) - chrome;
     const scale = room / naturalHeight;
 
     // Shrink a block that does not fit the page room left under its keep-with-next
@@ -372,7 +390,11 @@ function attachProbes(
       else shell.append(...headings, probe);
       wrapped = shell;
     }
-    host.appendChild(wrapped ?? probe);
+    // A float beside one block must not narrow the next one in the shared host.
+    const cell = document.createElement("div");
+    cell.style.display = "flow-root";
+    cell.appendChild(wrapped ?? probe);
+    host.appendChild(cell);
     return { probe, first: wrapped ? headings[0] : undefined };
   });
   document.body.appendChild(host);
