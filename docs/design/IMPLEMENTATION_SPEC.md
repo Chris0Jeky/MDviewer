@@ -83,6 +83,8 @@ Foundation section 4 remains the detailed no-slice contract: `break-inside: avoi
 
 **Replacement for the foundation's `li` listing:** list items are NOT keep-whole atomic blocks. `print.css` gives `li` the same `orphans: 3; widows: 3` clean-split protection as paragraphs and no `break-inside: avoid`: a long checklist item that does not fit the remaining space fragments instead of pushing itself whole onto the next page and leaving the sheet mostly blank (2026-09-26 checklist report: a 610-line todo list paginated four non-last pages over one-third blank, worst 76%; after the change the worst non-last page is 4% and the document shrank from 20 pages to 16). `ATOMIC_BLOCK_SELECTOR` (`src/render/buildSource.ts`) excludes `li` for the same reason — stamping would assert a keep-whole promise the fragmenter no longer makes — while atomics nested inside an item (`pre`, `table`, `figure`, callouts) keep their own rules and stamps. `blockquote` stays keep-whole as the foundation lists it. Cover: `tests/e2e/list-flow.spec.ts` over `tests/fixtures/checklist.md`.
 
+**Tables that the browser does not split.** Firefox keeps a table in one piece over columns on screen. It runs out of the page at the bottom, or moves to the next column whole and leaves its heading alone. The `onOverflow` hook then breaks before the first row that runs over the page's end (`src/paginate/crossingRow.ts`), measured where the table would have started. Where the browser split the table itself (more than one box) nothing changes. Cover: `tests/e2e/table-header.spec.ts`, also run in Firefox by `playwright.authoring.config.ts`.
+
 **Repeated table headers (#498).** Paged.js starts a page with only the rebuilt ancestors of the node it broke at, so `thead { display: table-header-group }` has nothing to repeat. On a page's first `renderNode`, `repeatTableHeaders` (`src/paginate/repeatHeader.ts`) prepends a copy of the source `<thead>` to every table that continues there (`data-split-from`, outer and nested), before the page's first overflow check, so its height counts. A page that begins before or inside the header (a split caption) gets none: the original is still to come. The copy is marked `data-mdv-repeated-header` and carries no `data-ref`, `id` (ids inside an SVG stay, its styles address them), atomic id or footnote: Paged.js, the audit, links and notes only know the original. An empty header is not repeated. `dropCrowdingHeaders` (`onOverflow`) takes the copies off again, and measures the page anew, when together they are taller than a quarter of the page or when nothing but them precedes the overflow: the next row fits only without them, and Paged.js would otherwise give up on it. Such a page of a wide table shows the larger type, because the size rule in `print.css` looks for the header. Cover: `tests/repeat-header.test.ts`, `tests/e2e/table-header.spec.ts`.
 
 **Links on the pages.** `buildPaginationSource` gives a link with a full address `target="_blank" rel="noopener noreferrer"`. Any other link except `#section` would lead to a path on the app's own website, in the printed PDF too, so its `href` becomes `data-local-href` (it stays in the tab order with `role="link"`). The canvas reports a click or Enter on one: the web page says why nothing opened in the warning banner, the reader's workspace follows it (`main.ts`). The browser follows `#section` links itself, except where a part of the app has the same id, and `#top`. The reader keeps links as written. Cover: `tests/preview-links.test.ts`, `tests/desktop-links.test.ts`, `tests/e2e/preview-links.spec.ts`.
@@ -149,7 +151,7 @@ Cover: `tests/github-text.test.ts` (links written for GitHub), `tests/heading-id
 - **What decides.** Code, math and drawings are skipped, so a sentence that starts with a command follows its words (`dir="auto"` would count the command). A callout goes by its text, not by its title, and the title the app adds ("Note") follows the callout. The contents run one way as a whole; an entry only orders its own words. A `dir` in the document wins for everything inside it.
 - **Containers stay left to right.** Paged.js finds overflow in columns that follow each other to the right (`left >= bounds.right + gap`), and compares words in reading order, so `dir` goes on blocks inside the page content, never on a page, `.doc` or the notes area. Paged.js moves a note to the page foot, where it inherits nothing, so a right-to-left note always carries its own `dir`.
 - **CSS.** `document.css` and `reader.css` use logical properties for what follows direction (list and quote indents, bars, task boxes), which paint exactly as before in left-to-right text. Do not use `:dir()`: the production build rewrites it to a list of `:lang()` guesses. Code, math and SVG are held left to right inside such blocks. A table cell that runs against its table keeps the table's side, so columns stay lined up.
-- **Download PDF.** html2canvas-pro draws list markers at the left of every item, so `paintRtlListMarkers` (`src/export/rightToLeft.ts`) writes disc, circle, square and decimal markers into the clone where the browser has them; other kinds (`type="a"` in raw HTML) still come out at the left. It also mirrors brackets drawn as words of their own, so `markLatinRuns` marks runs such as `Windows (x64)` as left to right there.
+- **Download PDF.** html2canvas-pro draws list markers at the left of every item, so `paintRtlListMarkers` (`src/export/rightToLeft.ts`) writes disc, circle, square and decimal markers into the clone where the browser has them; other kinds (`type="a"` in raw HTML) still come out at the left. It also mirrors brackets drawn as words of their own, so `markLatinRuns` marks runs such as `Windows (x64)` as left to right there. A section's `<summary>` is a list item to it too, whose triangle it wrote as a number ("1."), so `paintSectionMarkers` (`src/export/download.ts`) makes it a plain block in the clone that starts with the triangle as text, as wide as the browser's own.
 - **Editor.** The textarea and its backdrop both take `unicode-bidi: plaintext`, so each source line runs by its first letter in both, and the search cue's mirror copies it. `Editor.ts` turns this on only while the source has a right-to-left letter and is short enough to be coloured (`HIGHLIGHT_MAX_CHARS`): on a 12 MB line it made the layout take over a minute.
 
 Cover: `tests/direction.test.ts`, `tests/e2e/right-to-left.spec.ts`, `tests/desktop-e2e/right-to-left.spec.ts`.
@@ -216,6 +218,7 @@ The foundation section 6 tree remains the map for unchanged modules. These curre
 | `src/render/direction.ts` | `dir` on the blocks that need it, once per render |
 | `src/export/offlineCapture.ts` | Offline controller predicate, owned `srcdoc` destination, source CSS-order plan and clone adoption |
 | `src/export/markdown.ts` | Exact source download and portable filename |
+| `src/export/hyphens.ts` | Clone-only line breaks and hyphens in the words the browser hyphenated |
 | `src/app/reloadGuard.ts` | Native navigation guard and one explicitly accepted update reload |
 | `src/ui/UpdatePrompt.ts` | Recoverable activation/readiness/reload presentation state |
 | `src/ui/DocumentShortcuts.ts` | Ctrl/Cmd+O and Ctrl/Cmd+S adapter over the existing document buttons |
@@ -640,7 +643,7 @@ batch/admission/notice path (`openFromLibrary` in `main.ts`). Palette commands:
 (`src/desktop/shell/library-panel.ts`, S4 panel half) shows Pinned (Unpin), Recent (Pin, Remove
 from Recent), Projects (expand to Agent files, "Changed since you looked", Mark all as seen, and a closed
 "All Markdown (N)" that lists every Markdown file of the scan newest first, 200 rows at a time;
-the rows on show stay until a new scan is there; Remove) and Activity, which scans every project
+the rows on show stay until a new scan is there, and focus then goes to the same file; Remove) and Activity, which scans every project
 only while shown and lists changed files newest first (20 at most). Every action sends an opaque id. Proof: `tests/library-panel.test.ts` and
 `tests/desktop-e2e/library.spec.ts` against an in-page fake host. On the browser host `src/desktop/hosts/library.ts` mirrors the same
 rules over the IndexedDB handle store (`handle-store.ts`: handles and display metadata only; caps
@@ -667,7 +670,9 @@ dirty document re-reads with `adopt: false`, is marked `disk: "changed"` and sho
 hides it for that token until the next change. Explicit Reload always sends
 `adopt: true, tail: false` and replaces the whole text. It also reads the document's local images again
 (`LocalImages.reload`): one whose bytes changed gets a new URL (the workspace then draws its pages again), the others
-keep theirs, and the notice says that the pictures were reloaded when only they changed. The live path does not look
+keep theirs, and the notice says that the pictures were reloaded when only they changed. One that cannot be read then
+(any code but `missing`) keeps the old picture, and the notice names it. When the text changed too, the reader draws
+the document anew, and such a picture gets the mark of a missing one. The live path does not look
 at images. `missing` keeps the text and
 reports it.
 
@@ -889,10 +894,18 @@ coalesced. Native creation paints the system theme before the first frame. Cover
 `tests/helpers/desktopTabs.ts` for the jsdom suites. `color-scheme` follows the theme shown, so
 scroll bars and native controls do too.
 
-Callout boxes stay pale in the reader's dark theme, so `reader.css` gives everything inside one the light
-palette back (`--reader-*` and `--doc-*`); a code block in it keeps its dark side. Task and choice marks
-outside callouts are drawn again in light colours there, at least 3:1 on their box. Text must reach 4.5:1
-against what is behind it, in callouts and in the source pane's plain text, word count and placeholder.
+In the dark theme of the reader and the embedded reader a callout is a deep tint of its hue, near the page, with a
+lighter bar and title (at least 3:1 and 4.5:1). `reader.css` gives each kind only those three `--callout-*` colours
+and makes the box its `--reader-paper`, so everything inside keeps the dark theme's colours. `<mark>`, failed math
+and the note of a failed diagram are dark there too; a drawn diagram keeps its white box, because it is drawn for
+white paper. Pages, PDF, Light and Sepia keep the pale boxes. Task and choice marks are drawn again in light
+colours in dark, at least 3:1 on their box. Text must reach 4.5:1 against what is behind it, in callouts and in the
+source pane's plain text, word count and placeholder.
+
+Comments must reach 4.5:1 too, in the reader's code blocks and the source pane, in every code theme and screen
+theme. Where a bundled theme draws them fainter, `src/render/commentColors.ts` replaces the colour with a lighter or
+darker one of the same hue (Shiki's `colorReplacements`). `PAGE_COMMENTS`, for the pages and the PDF, holds only the
+themes whose comments were under 3:1 there (`nord`, `min-light`, `one-light`); `SCREEN_COMMENTS` adds the others.
 Other source tokens must reach 3:1, except the few colours that the bundled themes themselves draw fainter
 (listed in the test). Nord has no light side: `CodeThemePair.sourceLight` lends its source pane `light-plus`
 in Light and Sepia, while rendered blocks keep Nord's own dark background. Coverage: `tests/contrast.test.ts`.
@@ -1076,7 +1089,7 @@ any document ([FILE_LIFECYCLE.md](FILE_LIFECYCLE.md), "Save Copy").
 The keyboard focus survives the rebuild too, so Ctrl+Z works right after an edit: a toolbar control
 keeps it, a thumbnail keeps it with its page, and the neighbour takes it when that page is gone. The
 status line then says what the edit did. Delete on a thumbnail takes the selected pages, or the
-focused one when none is selected.
+focused one when none is selected; held down, it deletes once.
 
 Weight ([PDF_WORKBENCH.md](PDF_WORKBENCH.md), "Weight"): closing the last PDF tab calls
 `unloadEngine()`; a PDF hidden for 10 s (`PDF_SUSPEND_MS` in `main.ts`, armed when `render()` hides the

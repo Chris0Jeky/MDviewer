@@ -76,16 +76,22 @@ On the website now; in the Windows app with the next release.
   turning light, scroll bars follow the chosen theme, dark `[/]`, `[!]` and `[?]` task marks stand out, and the
   embedded reader has readable text in its dark theme and the app's own font and size [#537].
 - A pinned project lists all its Markdown, also what you have seen. Reload from disk shows a picture that changed. A
-  restart shows the document you looked at last. A `.patch` file shows each commit's subject, author and message above
-  its files, and notebooks show pasted images that a cell names through a reference [#544].
+  restart shows the document you looked at last (after a PDF or an unsaved note: the first tab). A `.patch` file shows
+  each commit's subject, author and message above its files, and notebooks show images named through a reference [#544].
 - Download PDF is much faster for long documents, because drawing a page no longer copies all the others with it. The
   file is somewhat smaller too, with exactly the same pixels [#547].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
+- In the reader's dark theme, notes, tips and warnings are dark tinted boxes instead of bright ones, and highlighted
+  text and math mistakes suit the dark page. Faint comments in code are easier to read, also in the
+  source pane; on the pages and in the PDF only the faintest ones (Nord, Min, One) changed [#546].
 - In a PDF, links and bookmarks go to the place they name, and Back (`Alt+Left`) returns to where you were. Deleting a
   page keeps your place in the thumbnails, so `Ctrl+Z` works at once. `Alt+Shift+N/P/D` count PDF tabs, zoom steps go
   below 50%, and `Ctrl+P` says how to print a PDF [#543].
+- Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
+  A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
+  section's title has its triangle again instead of a stray "1." [#548].
 
 ## [1.0.0] — 2026-12-24
 

@@ -789,6 +789,16 @@ describe("rich notebook outputs", () => {
     expect(textOf(root)).toContain("</pre><img src=x onerror=alert(4)>");
   });
 
+  it("keeps a space for a line break in a table cell, and text after a control character", () => {
+    const html = "<table><tr><td>12<br>34</td><td>5</td></tr></table>";
+    const { pre } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": html }),
+      { output_type: "stream", name: "stdout", text: "ready\n\u0001HEADER\ndone" },
+    )]);
+    expect(pre.join("\n")).toContain("12 34 | 5");
+    expect(pre.join("\n")).toMatch(/ready\n\W*HEADER\ndone/);
+  });
+
   it("shows the words of an HTML output whose text is only the name of an object", () => {
     const table = "<style>.a{}</style><table>\n<thead><tr><th>&nbsp;</th><th>price</th></tr></thead>\n<tbody><tr><th>0</th><td>\n 1.50 </td></tr></tbody></table>";
     const { root, pre } = show([outputs(
@@ -819,6 +829,53 @@ describe("rich notebook outputs", () => {
     expect(view.markdown).toContain("2 images not shown");
     expect(pre).toEqual(["x", "Area: $x$ and $y$", "<__main__.Thing object at 0x7f1c2ab4>", "a <b> c"]);
     expect(root.querySelector("svg[onload]")).toBeNull();
+  });
+
+  describe("widgets", () => {
+    const widget = (id: string, text: unknown, more: object = {}) =>
+      display({ "application/vnd.jupyter.widget-view+json": { model_id: id, version_major: 2, version_minor: 0 }, "text/plain": text, ...more });
+    const REPR = "HBox(children=(FloatProgress(value=0.0, max=3.0), HTML(value='')))";
+    const open = (state: object | undefined, ...list: object[]) => {
+      const view = toReadable(JSON.stringify({
+        nbformat: 4, cells: [outputs(...list)],
+        metadata: { language_info: { name: "python" }, ...state && { widgets: { "application/vnd.jupyter.widget-state+json": { state, version_major: 2, version_minor: 0 } } } },
+      }), "notebook", { fileName: "w.ipynb" });
+      const root = rendered(view.markdown);
+      return { view, root, pre: [...root.querySelectorAll("pre")].slice(1).map(node => (node.textContent ?? "").replace(/\n$/, "")) };
+    };
+    const model = (name: string, state: object) => ({ model_module: "@jupyter-widgets/controls", model_name: `${name}Model`, state });
+    const NOTE = "Interactive widget, such as a progress bar, not shown.";
+
+    it("say so instead of spelling out the object, and leave text that is no widget's, or says more", () => {
+      const { view, root, pre } = open(undefined,
+        widget("a", REPR), widget("b", "A Jupyter Widget", { "text/html": "<p>Failed to display Jupyter Widget of type <code>HBox</code>.</p>" }), widget("c", undefined),
+        widget("d", "<ipyleaflet.Map object>"), widget("e", "FigureWidget({'data': []})", { "text/html": "<p>Sales by <b>month</b></p>" }),
+        display({ "text/plain": REPR }), widget("f", "  0%|          | 0/3 [00:00<?, ?it/s]"),
+      );
+      expect(textOf(root).split(NOTE)).toHaveLength(5);
+      expect(view.markdown).toContain("4 other outputs not shown");
+      expect(pre).toEqual(["Sales by month", REPR, "  0%|          | 0/3 [00:00<?, ?it/s]"]);
+      expect(textOf(root)).not.toMatch(/Failed to display|FigureWidget|ipyleaflet/);
+    });
+
+    it("show how far a saved progress bar got, with its labels", () => {
+      const state = {
+        box: model("HBox", { children: ["IPY_MODEL_left", "IPY_MODEL_bar", "IPY_MODEL_right"] }),
+        left: model("HTML", { value: "Epoch: 100%" }),
+        bar: model("FloatProgress", { bar_style: "success", max: 3.0, value: 3.0 }),
+        right: model("HTML", { value: " 3/3 [00:01&lt;00:00,  2.10it/s]<img src=x onerror=alert(1)>" }),
+        alone: model("IntProgress", { description: "Loading <b>```", value: 7 }),
+        old: model("HBox", { children: ["IPY_MODEL_alone", "IPY_MODEL_empty"] }), empty: model("HTML", {}),
+        form: model("VBox", { children: ["IPY_MODEL_bar", "IPY_MODEL_text"] }), text: model("Text", { value: "x" }),
+        loop: model("HBox", { children: ["IPY_MODEL_loop"] }),
+      };
+      const { view, root, pre } = open(state, widget("box", "  0%|          | 0/3 [00:00<?, ?it/s]"), widget("alone", REPR), widget("old", REPR),
+        widget("form", REPR), widget("loop", REPR), widget("gone", REPR));
+      expect(pre).toEqual(["Progress bar: Epoch: 100% 3/3 [00:01<00:00, 2.10it/s]", "Progress bar: Loading <b>``` 7 of 100", "Progress bar: Loading <b>``` 7 of 100"]);
+      expect(textOf(root).split(NOTE)).toHaveLength(4);
+      expect(view.markdown).toContain("3 other outputs not shown");
+      expect(root.querySelectorAll("img, [onerror], pre b")).toHaveLength(0);
+    });
   });
 
   it("counts Markdown outputs in the line budget and closes what the cut left open", () => {
@@ -979,6 +1036,16 @@ describe("rich notebook outputs", () => {
       const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
       const many = toReadable(notebook([cell(`${"![x][a]\n".repeat(100)}\n[a]: attachment:a.png`, { "a.png": { "image/png": large } })]), "notebook", { fileName: "many.ipynb" });
       expect(many.markdown.split(large)).toHaveLength(3);
+    });
+
+    it("drops the title of a reference that the picture cannot take along, never the picture", () => {
+      for (const [title, kept] of [["'over\ntwo lines'", ""], ['"over\n\ttwo | lines"', ""], ["'a | b'", ""], ["(one line)", "one line"], ['"a \\" b"', 'a " b'], ["\n'below'", ""], ["'a ` b'", ""]] as const) {
+        const { root } = show([cell(`A \` tick ![x][i]\n\n| a | b |\n|---|---|\n| ![x][i] | c |\n\n[i]: attachment:a.png ${title}\n\nEnd`, { "a.png": { "image/png": PNG_B64 } })]);
+        expect(sources(root), title).toEqual([png, png]);
+        expect([...root.querySelectorAll("img")].map(node => node.title), title).toEqual([kept, kept]);
+        expect(textOf(root), title).not.toContain("base64");
+        expect([...root.querySelectorAll("td")].map(node => node.textContent), title).toEqual(["", "c"]);
+      }
     });
 
     it("leaves code and links as written", () => {

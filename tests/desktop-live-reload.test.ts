@@ -336,6 +336,12 @@ describe("desktop live reload", () => {
     await vi.waitFor(() => expect(app.invalidateRender).toHaveBeenCalledTimes(2));
     expect(app.store.active!.text).toBe("# Two");
     expect(await drawn()).toBe("blob:image-3");
+    boundary.readAsset.mockRejectedValue("unreadable");
+    boundary.read.mockResolvedValue(changed("# Three"));
+    runCommand("document.reload");
+    await vi.waitFor(() => expect(said()).toBe("Reloaded notes.md from disk. Could not read chart.png again; the page keeps what it showed."));
+    expect(app.store.active!.text).toBe("# Three");
+    expect(await drawn()).toBe("blob:image-3");
     vi.unstubAllGlobals();
   });
 

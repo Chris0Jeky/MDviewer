@@ -323,6 +323,11 @@ describe("the delimiter of a .csv file", () => {
     expect(valueAt(`${first}\na,b;c\n1,2;3`, "csv", "$[0].c", "x.csv")).toMatchObject({ value: "3", line: 3 });
   });
 
+  it("keeps a quoted header that starts with sep= and runs on", () => {
+    expect(table('"sep=;\ncontinued",value\nfirst,second').at(-1)).toEqual(["first", "second"]);
+    expect(toReadable('"sep=;\ncontinued",value\nfirst,second', "csv").markdown).toContain("1 row, 2 columns");
+  });
+
   it("takes any single character from the sep= line, and only from a first line that is nothing else", () => {
     expect(toReadable("sep=|\na|b\n1|2", "csv").markdown).toContain("1 row, 2 columns");
     expect(table("sep=;,x\n1,2")).toEqual([["sep=;", "x"], ["1", "2"]]);

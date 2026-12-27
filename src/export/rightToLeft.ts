@@ -90,16 +90,33 @@ export function markLatinRuns(sheet: HTMLElement): void {
  */
 const BULLETS: Record<string, string> = { disc: "•", circle: "◦", square: "▪" };
 
+/** The number the browser shows on each item. Paged.js's own count leaves out `reversed` and an earlier `value`. */
+function listNumbers(sheet: HTMLElement): Map<Element, number> {
+  const numbers = new Map<Element, number>();
+  for (const list of sheet.querySelectorAll("ol")) {
+    const items = Array.from(list.children).filter((item): item is HTMLLIElement => item.localName === "li");
+    let at = list.hasAttribute("start") ? list.start
+      : Number(items[0]?.dataset.itemNum) || (list.reversed ? items.length : 1);
+    for (const item of items) {
+      const own = parseInt(item.getAttribute("value") ?? "", 10);
+      if (!Number.isNaN(own)) at = own;
+      numbers.set(item, at);
+      at += list.reversed ? -1 : 1;
+    }
+  }
+  return numbers;
+}
+
 export function paintRtlListMarkers(sheet: HTMLElement): void {
   const view = sheet.ownerDocument.defaultView;
   if (!view) return;
+  const numbers = listNumbers(sheet);
   for (const item of sheet.querySelectorAll<HTMLElement>("li")) {
     const style = view.getComputedStyle(item);
     if (style.direction !== "rtl" || style.display !== "list-item" || style.listStylePosition === "inside") continue;
     const type = style.listStyleType;
-    // Paged.js numbered every item of an ordered list before it split the list over the pages.
-    const number = item.getAttribute("value") ?? item.dataset.itemNum;
-    const label = BULLETS[type] ?? (type === "decimal" && number ? `${number}.` : undefined);
+    const number = numbers.get(item);
+    const label = BULLETS[type] ?? (type === "decimal" && number !== undefined ? `${number}.` : undefined);
     if (!label) continue; // no marker, or a kind only the renderer can count
     const marker = sheet.ownerDocument.createElement("span");
     marker.dataset.rasterListMarker = "";

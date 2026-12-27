@@ -53,7 +53,7 @@ test("production reader renders rich Markdown without loading the editing worksp
   expect(audit.requests.some(url => /\/assets\/workspace-[^/]+\.js$/.test(url))).toBe(true);
 });
 
-test("dark reader: a link, heading and quote in a callout read on its pale box", async ({ page }) => {
+test("dark reader: a callout is a dark box, and a link, heading and quote read on it", async ({ page }) => {
   const text = "# Kinds\n\n:::warning\nSee [the guide](https://example.com).\n\n## Before you start\n\n> Quoted words\n:::\n";
   await openFiles(page, [{ name: "callout.md", text }]);
   await readyReader(page, "Kinds");
@@ -66,12 +66,15 @@ test("dark reader: a link, heading and quote in a callout read on its pale box",
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
     };
     const paper = light(getComputedStyle(box).backgroundColor);
-    return Object.fromEntries(["p a", "h2", "blockquote p"].map(selector => {
-      const ink = light(getComputedStyle(box.querySelector(selector)!).color);
-      return [selector, (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05)];
-    }));
+    const against = (ink: number): number => (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05);
+    return {
+      page: against(light(getComputedStyle(box.closest("#reader-document")!).backgroundColor)),
+      inks: Object.fromEntries(["p a", "h2", "blockquote p"].map(selector =>
+        [selector, against(light(getComputedStyle(box.querySelector(selector)!).color))])),
+    };
   });
-  for (const [selector, ratio] of Object.entries(ratios)) expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
+  expect(ratios.page, "the box is near the page").toBeLessThan(1.3);
+  for (const [selector, ratio] of Object.entries(ratios.inks)) expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
 });
 
 test("hostile HTML cannot execute, navigate or load document resources", async ({ page, audit }) => {

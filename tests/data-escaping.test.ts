@@ -263,6 +263,8 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     ["such an object after words", 'Result: { "x": 1 }'],
     ["an object with an odd quote", '{"size":5","b":2}'],
     ["a placeholder in a web address", "GET https://example.test/users/{id}"],
+    ["an optional placeholder in a web address", "List users:\nGET https://api.example.com/users[/{id}]"],
+    ["placeholders in the brackets of a web address", "GET https://e.x/a?f[{id}]=1 and https://e.x/a[<id>] or https://e.x/a[&lt;]"],
     ["empty braces", "{ }"],
     ["a log line that looks like a link definition", "[ERROR]: timeout"],
     ["log lines that look like definitions", "[ERROR]: timeout\n[WARN]: slow (2)\n[INFO]:\ndone after [ERROR]"],
@@ -337,6 +339,22 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
     expect(shown(text)).toBe(text.replace("\\", "").replace(/^!.*?\) /, ""));
   });
 
+  it("links a web address with a placeholder in brackets as written", () => {
+    const hrefs = (text: string) => Array.from(prose(text).querySelectorAll("a"), a => a.getAttribute("href"));
+    expect(hrefs("GET https://e.x/a?f[{id}]=1 and https://e.x/users[/{id}].")).toEqual(["https://e.x/a?f%5B%7Bid%7D%5D=1", "https://e.x/users%5B/%7Bid%7D%5D"]);
+    expect(hrefs("https://e.x/a[<id>]")).toEqual(["https://e.x/a"]);
+  });
+
+  it("keeps a tag in the target of a link that a note or a heading takes apart", () => {
+    for (const [text, rest] of [["Note^[see](x<tool>)", "(x<tool>)"], ["See [note\n===\n](x<tool>)", "](x<tool>)"]] as const) {
+      expect(shown(text), text).toContain(rest);
+    }
+    expect(prose("[path](logs\\\n<tool>) ends").querySelector("a")!.getAttribute("href")).toBe("logs%5C%0A%3Ctool%3E");
+    const link = prose("[see](x<tool>&amp;y\\<b) <b>").querySelector("a")!;
+    expect(link.getAttribute("href")).toBe("x%3Ctool%3E&y%3Cb");
+    expect(prose("[see](<a/b c.md>)").querySelector("a")!.getAttribute("href")).toBe("a/b%20c.md");
+  });
+
   it("shows a tag in place of a target as text, and a link around a link", () => {
     for (const tag of ["<b>", "</b>", "<br/>", "<img src=x.png>", "<a href=./x.md>"]) {
       expect(toReadable(JSON.stringify([{ role: "user", content: `[ERROR](${tag})` }, { role: "assistant", content: "ok" }]), "json").markdown, tag).toContain(`[ERROR](&lt;${tag.slice(1)})`);
@@ -407,7 +425,7 @@ describe("prose strings keep every word (READABLE_DATA.md, Fidelity 2)", () => {
   }, 60_000);
 
   it("takes time in proportion to the text", () => {
-    for (const s of ["- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "{ \"", "<a@", "[a]:\n", "][a", ":::note }\n", "<!-- -->\n[a]: #a\n", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n", "](a", "[a](b", "[a](<b", '[a](b "', "[a](b 'c", "https://a[", "[", "![a]("]) {
+    for (const s of ["https://a[{b}", "[{b}", "{b}", "- ", "> ", "`a ``b ", "$x ", "$$ ", "<a ", "{ \"", "<a@", "[a]:\n", "][a", ":::note }\n", "<!-- -->\n[a]: #a\n", "[a]: ", "\\", "{a", "1. ", "https://a.test/<", "|-", "\t", "`\n", "- a\n", "|-|\n", " - ```\n", "[^a] [^a]: \n", "](a", "[a](b", "[a](<b", '[a](b "', "[a](b 'c", "https://a[", "[", "![a]("]) {
       const started = performance.now();
       toReadable(JSON.stringify({ description: s.repeat(200_000 / s.length) }), "json");
       toReadable(JSON.stringify({ description: `https://a.test/${s.repeat(200_000 / s.length)}<` }), "json");

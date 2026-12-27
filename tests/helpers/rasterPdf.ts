@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { crc32, inflateSync } from "node:zlib";
+import type { Page } from "@playwright/test";
 
 export interface RasterPdfPage {
   width: number;
@@ -170,4 +171,28 @@ export function rasterPixels({ width, height, png }: RasterPdfPage): Buffer {
     }
   }
   return pixels;
+}
+
+/** A part of a page, as shares of its size. */
+export interface Region { x: number; y: number; width: number; height: number }
+
+/** Dark pixels of `png` inside each region (shares of the picture's size). */
+export async function ink(page: Page, png: Buffer, regions: Region[]): Promise<number[]> {
+  return page.evaluate(async ({ data, regions }) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    return regions.map((region) => {
+      const { data } = context.getImageData(Math.ceil(region.x * canvas.width), Math.ceil(region.y * canvas.height),
+        Math.floor(region.width * canvas.width), Math.floor(region.height * canvas.height));
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < 180) dark++;
+      return dark;
+    });
+  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions });
 }

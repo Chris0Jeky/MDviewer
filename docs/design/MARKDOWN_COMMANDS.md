@@ -66,7 +66,7 @@ nothing but such code is selected, it is formatted like any other lines. When a 
 the same number of columns, including nested lines below the selection, so a
 `- parent` that becomes `1. parent` keeps its children. An indent made with tabs
 stays as it is while it still reaches the new content column, unless other lines of
-the same item had to move. Only the indentation up to the item's content is replaced:
+the same item had to move. Blank lines of code whose fence stayed at a tab stay too. Only the indentation up to the item's content is replaced:
 a tab after it belongs to the text, as in Go code or a Makefile, and stays a tab.
 Removing prefixes moves nothing.
 

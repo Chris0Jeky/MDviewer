@@ -243,7 +243,8 @@ function streamOutput(text: string): string {
       if (row === lines.length) lines.push("");
       continue;
     }
-    if (part[0] === "\u0001") {
+    // eslint-disable-next-line no-control-regex -- as marked above; the program can print that character too
+    if (/^\u0001\d*[AB]$/.test(part)) {
       const by = (Number(part.slice(1, -1)) || 1) * (part.endsWith("A") ? -1 : 1);
       row = Math.min(Math.max(row + by, 0), lines.length - 1);
       at = Math.min(at, lines[row]!.length); // not past the line's end, or two characters could make a long line
@@ -357,6 +358,10 @@ function outputMember(node: JsonValue, data: JsonValue | undefined, mime: string
 
 /** What Python prints for an object that has no text of its own: its class, or a figure's size. */
 const PLACEHOLDER = /^<(?:[\w.]+ (?:object|(?:object )?at 0x[\da-f]+)|Figure size [^<>]*)>$/i;
+const WIDGET_VIEW = "application/vnd.jupyter.widget-view+json";
+const WIDGET_STATE = "application/vnd.jupyter.widget-state+json";
+/** The text beside a widget when it only spells the object out: `HBox(children=(…))`. */
+const WIDGET_REPR = /^(?:[a-z_][\w.]*\(|A Jupyter Widget$)/i;
 const BLOCKS = "address, article, blockquote, caption, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, summary, table, tr, ul";
 
 /**
@@ -366,6 +371,7 @@ const BLOCKS = "address, article, blockquote, caption, dd, div, dl, dt, figcapti
 function htmlText(html: string): string {
   const { body } = new DOMParser().parseFromString(html, "text/html");
   for (const node of body.querySelectorAll("script, style, template, noscript, iframe")) node.remove();
+  for (const node of body.querySelectorAll("td br, th br")) node.replaceWith(" "); // a row is one line
   for (const row of body.querySelectorAll("tr")) {
     if (!body.contains(row)) continue; // in a table inside a cell that is text by now
     row.textContent = Array.from(row.cells, cell => cell.textContent.replace(/\s+/g, " ").trim()).join(" | ");
@@ -380,6 +386,34 @@ function htmlText(html: string): string {
   return body.textContent.split("\n").filter(line => line.trim()).map(line => line.replace(/^ (?! )/, "").trimEnd()).join("\n");
 }
 
+/** A saved progress bar as text, tqdm's (a bar between two labels) or one alone; null for any other widget. */
+function progressBar(widgets: ReadonlyMap<string, JsonValue>, id: string): string | null {
+  const model = (key: string): { name: string; state: JsonValue | undefined } => {
+    const found = widgets.get(key.replace(/^IPY_MODEL_/, ""));
+    return { name: plainText(member(found, "model_name")), state: member(found, "state") };
+  };
+  const own = model(id);
+  const children = member(own.state, "children");
+  if (children?.kind === "array" && children.items.length > 5) return null;
+  const parts = children?.kind === "array" ? children.items.map(child => model(plainText(child))) : [own];
+  const bars = parts.filter(part => /^(?:Float|Int)ProgressModel$/.test(part.name));
+  if (bars.length !== 1 || !parts.every(part => part === bars[0] || part.name === "HTMLModel")) return null;
+  // A value that is not saved is the widget's default.
+  const amount = (key: string, standard: number): number => {
+    const value = member(bars[0]!.state, key);
+    return value?.kind === "number" ? Number(Number(value.raw).toFixed(2)) : standard;
+  };
+  let counted = false; // tqdm's labels give the count, also of a loop whose length it does not know
+  const words = parts.map(part => {
+    if (part === bars[0]) return plainText(member(part.state, "description")).slice(0, 1000);
+    const label = htmlText(plainText(member(part.state, "value")).slice(0, 1000));
+    counted ||= /\d/.test(label);
+    return label;
+  });
+  if (!counted) words.push(`${amount("value", 0)} of ${amount("max", 100)}`);
+  return `Progress bar: ${words.join(" ").replace(/\s+/g, " ").trim()}`;
+}
+
 /** One `execute_result`/`display_data` output, or null when it has nothing shown. */
 function outputFromData(
   node: JsonValue,
@@ -387,6 +421,7 @@ function outputFromData(
   label: string,
   path: string,
   counters: Counters,
+  widgets: ReadonlyMap<string, JsonValue>,
 ): Output | null {
   const omittedImages: Array<{ mime: string; omitted: string }> = [];
   for (const [mime] of RASTER_IMAGES) {
@@ -406,12 +441,16 @@ function outputFromData(
     return { kind: "markdown", label, lines: trimBlankEdges(normalizeNewlines(markdown).split("\n")), path };
   }
   const textPlain = stringValue(outputMember(node, data, "text/plain"));
-  const placeholder = textPlain !== undefined && PLACEHOLDER.test(textPlain.trim());
+  const view = member(data, WIDGET_VIEW);
+  const progress = view && progressBar(widgets, plainText(member(view, "model_id")));
+  if (progress) return textOutput(progress, "");
+  const widget = view !== undefined && (textPlain === undefined || WIDGET_REPR.test(textPlain.trim()));
+  const placeholder = widget || (textPlain !== undefined && PLACEHOLDER.test(textPlain.trim()));
   if (textPlain !== undefined && !placeholder) return textOutput(textPlain, "");
   const html = stringValue(outputMember(node, data, "text/html"));
   if (html !== undefined && !placeholder) return textOutput(html, "html");
   const words = html === undefined ? "" : htmlText(html);
-  if (words) return textOutput(words, "", `${label} · text of its HTML`);
+  if (words && !(view && words.startsWith("Failed to display Jupyter Widget"))) return textOutput(words, "", `${label} · text of its HTML`);
   const latex = placeholder ? stringValue(outputMember(node, data, "text/latex")) : undefined;
   if (latex?.trim()) {
     const math = /^\$\$?([^$]+)\$\$?$/.exec(latex.trim())?.[1];
@@ -421,6 +460,10 @@ function outputFromData(
   if (jsonValue !== undefined) {
     const json = jsonValue.kind === "string" ? jsonValue.value : jsonOutput(jsonValue);
     return textOutput(json, "json");
+  }
+  if (view && placeholder) {
+    counters.omittedOutputs += 1;
+    return { kind: "note", text: "*[Interactive widget, such as a progress bar, not shown.]*", path };
   }
   if (omittedImages.length === 1) {
     const image = omittedImages[0]!;
@@ -478,6 +521,9 @@ const HTML_RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "i
 interface TextEdit { start: number; end: number; text: string }
 interface BracketPair { open: number; close: number; image: boolean; inlineEnd: number }
 interface TextRange { start: number; end: number }
+
+/** A definition's title that can stand in an image's own brackets: complete, on one line, and nothing that ends a table cell or closes code. */
+const INLINE_TITLE = /^([ \t]+(?:"(?:\\[^|`]|[^"\\|`])*"|'(?:\\[^|`]|[^'\\|`])*'|\((?:\\[^|`]|[^()\\|`])*\)))[ \t]*$/;
 
 function referenceKey(raw: string): string {
   return raw.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase();
@@ -796,7 +842,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
         const name = /^attachment:([^]*)$/i.exec(target.str)?.[1];
         // The first definition of a label counts.
         if (attached && target.ok && name !== undefined && !named.has(synthetic))
-          referenced.set(synthetic, { name, title: rest.slice(target.pos).split("\n", 1)[0]!.trimEnd() });
+          referenced.set(synthetic, { name, title: INLINE_TITLE.exec(rest.slice(target.pos).split("\n", 1)[0]!)?.[1] ?? "" });
         named.add(synthetic);
       }
     } else if (token.type === "fence" || token.type === "code_block" || token.type === "html_block" || token.type === "math_block") {
@@ -1150,6 +1196,8 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
   }
 
   const language = languageOf(root);
+  const widgetState = member(member(member(member(root, "metadata"), "widgets"), WIDGET_STATE), "state");
+  const widgets = new Map(widgetState?.kind === "object" ? widgetState.entries.map(entry => [entry.key, entry.value]) : []);
   const cells: Cell[] = [];
   const problems: Problem[] = [];
   let invalidCells = 0;
@@ -1234,7 +1282,7 @@ export function notebookView(text: string, size: string, lens: Lens, options: Re
             ? executionCount(member(outNode, "execution_count")) ?? executionCount(member(outNode, "prompt_number"))
             : null;
           const label = kind === "display_data" ? "**Display output**" : countValue ? `**Out [${countValue}]**` : "**Output**";
-          const output = outputFromData(outNode, member(outNode, "data"), label, outPath, counters);
+          const output = outputFromData(outNode, member(outNode, "data"), label, outPath, counters, widgets);
           if (output) outputs.push(output);
         } else if (kind === "error" || kind === "pyerr") {
           const ename = errorText(member(outNode, "ename"));

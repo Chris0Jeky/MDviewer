@@ -242,8 +242,16 @@ export function mountLibrary(host: HTMLElement): () => void {
     const item = rows.get(project.id)?.item;
     if (!item || scans.get(project.id) !== run) return;
     // The last list stays until this one is there, or the panel would lose its place in a long one.
-    item.querySelector(".shell-library-files")?.remove();
+    const last = item.querySelector(".shell-library-files");
+    const held = last?.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+    last?.remove();
     item.append(files);
+    if (!held) return;
+    // Focus stays on the same file, in the same one of the two lists that can show it.
+    const inAll = (button: Element): boolean => !!button.closest(".shell-library-all");
+    const all = inAll(held);
+    const same = [...files.querySelectorAll("button")].find(button => button.title === held.title && button.className === held.className && inAll(button) === all);
+    (same ?? rows.get(project.id)!.toggle).focus({ preventScroll: true });
   }
 
   /** Re-read the library; false when it could not be listed (the error is shown instead). */

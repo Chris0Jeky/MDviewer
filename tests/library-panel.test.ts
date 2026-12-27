@@ -84,6 +84,43 @@ describe("a project in the Library", () => {
     expect(host.querySelector(".shell-library-files")).toBeNull();
   });
 
+  it("keeps focus on the same file when a scan replaces the list under it", async () => {
+    files = [file("n7.md", 5000, { agent: true }), ...Array.from({ length: 450 }, (_, i) => file(`n${i}.md`, 1000 - i, { relative: `docs/n${i}.md` }))];
+    await expand();
+    all().click();
+    let finish = (found: unknown[]): void => { void found; };
+    const rescan = async (): Promise<void> => {
+      library.scan.mockImplementationOnce(() => new Promise(resolve => { finish = found => resolve({ files: found, truncated: false }); }));
+      window.dispatchEvent(new Event("mdviewer:library-changed"));
+      await new Promise(resolve => setTimeout(resolve, 20));
+    };
+    await rescan();
+    button(/^Show 200 more$/)!.click();
+    const before = document.activeElement as HTMLElement;
+    expect(before.title).toBe("n199.md — docs");
+    finish([file("first.md", 6000), ...files]);
+    await vi.waitFor(() => expect(before.isConnected).toBe(false));
+    expect((document.activeElement as HTMLElement).title).toBe("n199.md — docs");
+    // A list of its own: the same file also stands under Agent files.
+    await rescan();
+    [...host.querySelectorAll<HTMLElement>(".shell-library-all button")].find(node => node.title === "n7.md")!.focus();
+    finish(files);
+    await vi.waitFor(() => expect(host.textContent).not.toContain("first.md"));
+    expect(document.activeElement!.closest(".shell-library-all")).not.toBeNull();
+    expect((document.activeElement as HTMLElement).title).toBe("n7.md");
+    // The file is gone; then focus was somewhere else.
+    await rescan();
+    button(/^n7\.md/)!.focus();
+    finish(files.slice(1));
+    await vi.waitFor(() => expect(host.textContent).not.toContain("Agent files"));
+    expect(document.activeElement).toBe(button(/^board$/));
+    await rescan();
+    expect(document.activeElement).toBe(document.body);
+    finish(files);
+    await vi.waitFor(() => expect(host.textContent).toContain("Agent files"));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("marks files seen from the list on show while the library reads again", async () => {
     files = [file("a.md", 2, { unseen: true })];
     await expand();

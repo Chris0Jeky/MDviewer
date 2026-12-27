@@ -80,6 +80,7 @@ Export click → capture document id/name/text and settings NOW
 | Reader source map (`data-src`) and copy toolkit | `src/desktop/reader/{sourcemap,copy}.ts`, `src/desktop/render.ts` | `tests/reader-sourcemap.test.ts`, `tests/desktop-e2e/copy.spec.ts`, spec §14 |
 | Front matter blanking, tolerant YAML reader, lint; reader Properties card | `src/render/frontmatter.ts`, `src/desktop/reader/frontmatter.ts` | `tests/frontmatter.test.ts`, `tests/desktop-e2e/frontmatter.spec.ts`, spec §3 |
 | Fine-grained Shiki + curated grammars | `src/render/highlight.ts` | `tests/highlight.test.ts` |
+| Readable comment colours for the bundled code themes | `src/render/commentColors.ts` | `tests/contrast.test.ts`, spec §14 |
 | KaTeX options and error marking; the `$$` block rule shared with the actionable parser | `src/render/math.ts`, `src/render/mathBlock.ts` | `tests/math.test.ts`, spec §4 |
 | Footnote parsing without a document copy per note; task lists, repeated heading ids on long documents | `src/render/footnotes.ts`, `src/render/actionableGlyphs.ts` (`taskLists`), `src/render/markdown.ts` (`freeSlugs`) | `tests/long-documents.test.ts`, spec §4 |
 | Words in place of a local image that did not load | `src/render/missingImage.ts` | `tests/desktop-local-images.test.ts`, `tests/app-fence-languages.test.ts` |
@@ -90,6 +91,7 @@ Export click → capture document id/name/text and settings NOW
 | Right-to-left text (Arabic, Hebrew) | `src/render/direction.ts`, `src/export/rightToLeft.ts` | `tests/direction.test.ts`, `tests/{e2e,desktop-e2e}/right-to-left.spec.ts`; spec §4 |
 | Vector / raster PDF | `src/export/{print,download,footnoteMarkers,pageImage}.ts` | `tests/export-download.test.ts`, `tests/raster-{content-clone,styles-ready,footnote-markers,copy-size,page-image}.test.ts`, `tests/e2e/raster-cost.spec.ts` (time and bytes per page), `tests/e2e/export.spec.ts`, `tests/e2e/raster-resolution.spec.ts` (preview isolation), `tests/e2e/raster-{visual,footnotes,styles-ready}.spec.ts` (saved pixels, CSS delay/failure recovery and damage controls); spec §§5,10 and `docs/PDF_VISUAL_REGRESSION.md` |
 | Offline raster capture document and CSS ownership | `src/export/offlineCapture.ts`, `src/export/download.ts` | `tests/raster-offline-capture.test.ts`, `tests/e2e/raster-offline-frame.spec.ts`, existing saved-PDF pixels and real CSS/font cache-loss/no-save/retry in `tests/e2e/raster-{visual,styles-ready,fonts-ready}.spec.ts`; spec §§5,6,10; `docs/design/RASTER_OFFLINE_CAPTURE.md` |
+| Words of the raster PDF where the preview has them: hyphens and line ends | `src/export/hyphens.ts`, `body > boundtest` in `src/styles/app.css` | `tests/e2e/raster-text-measuring.spec.ts` |
 | Export progress and outcomes in every workspace view | `src/ui/ExportStatus.ts`, `src/app/App.ts`, `src/export/download.ts` | `tests/export-status.test.ts`, export-lifetime/download tests, `tests/e2e/export-status.spec.ts`, `tests/e2e/export-cancel.spec.ts` (#201 cancellation: `App.cancelPdfExport`, `FallbackPdfOptions.signal`, `ExportCanceled`); spec §§5,7, `docs/design/EXPORT_STATUS.md`, `RASTER_OFFLINE_CAPTURE.md` |
 | Exact source download and filename | `src/export/markdown.ts` | `tests/markdown-download.test.ts`, `tests/e2e/workspace-design.spec.ts` |
 | Shortcut letters on non-Latin layouts, and keys a browser tab keeps | `src/app/shortcutKey.ts` (`shortcutKey`, `leaveToBrowserTab`, `reachesPage`), `shownKeys` in `src/desktop/commands.ts` | `tests/shortcut-layouts.test.ts`, `tests/desktop-e2e/shell.spec.ts`; `docs/design/WEB_HOST.md` |
@@ -131,6 +133,8 @@ recordSourceHeights(content: ParentNode, area: PageArea): void; // in-context, b
 shrinkToFit(content: ParentNode, area: PageArea): void;          // Tier 3
 markOverTallSplittable(content: ParentNode, area: PageArea): void; // Tier 4 -> data-mdv-splittable
 
+// src/paginate/crossingRow.ts (onOverflow, for a table the browser left in one piece: Firefox)
+overflowFromCrossingRow(overflow: Range | undefined, rendered: Element): Range | undefined;
 // src/paginate/repeatHeader.ts (renderNode on a page's first node, then onOverflow)
 repeatTableHeaders(rendered: Node, source: Node): HTMLElement[]; // copies of <thead>, data-mdv-repeated-header
 dropCrowdingHeaders(headers, overflow, rendered, bounds, layout): Range | null | undefined; // null: no overflow left

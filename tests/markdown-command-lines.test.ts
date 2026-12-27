@@ -190,6 +190,7 @@ describe("numbers on nested lists", () => {
     ["Bullets on two digits", "10. a\n\n    ```\n    x\n   \n     \n    ```", "unordered-list"],
     ["Numbers on a nested item", "- a\n  - b\n\n    ~~~\n        \n    ~~~", "ordered-list"],
     ["Numbers on CRLF", "- a\r\n\r\n  ```\r\n    \r\n  x\r\n  ```", "ordered-list"],
+    ["Numbers on a fence after a tab", "-\tt0\n\t```\n     \n    \n\t```", "ordered-list"],
     ["Numbers on text in an item", "- a\n\n  b\n\n  ```\n     \n  ```", "ordered-list"],
   ] as const)("%s in an item keeps the spaces of the code's blank lines", (name, source, command) => {
     const code = (text: string) => /<code[^>]*>([^]*?)<\/code>/.exec(md.render(text))?.[1];

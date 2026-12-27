@@ -502,10 +502,11 @@ export class PdfDocument {
         if (M.getValue(out + 4, "i32")) at.top = float(4);
       } else {
         // The kinds that fit a width or a rectangle name a place too, and so does /XYZ written without its
-        // zoom. PDFium reports an absent number as 0.
-        const kind = P.FPDFDest_GetView(dest, out, out + 4);
-        const [left, top] = kind === FIT_RECT ? [float(1), float(4)] : kind === XYZ ? [float(1), float(2)]
-          : [0, FIT_WIDTH.has(kind) ? float(1) : 0];
+        // zoom. PDFium reports a null as 0 and writes nothing for a number that is not there: `out` says how many are.
+        const kind = P.FPDFDest_GetView(dest, out, out + 4), count = M.getValue(out, "i32");
+        const nth = (i: number): number => i <= count ? float(i) : 0;
+        const [left, top] = kind === FIT_RECT ? [nth(1), nth(4)] : kind === XYZ ? [nth(1), nth(2)]
+          : [0, FIT_WIDTH.has(kind) ? nth(1) : 0];
         if (left) at.left = left;
         if (top) at.top = top;
       }

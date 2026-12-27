@@ -96,17 +96,26 @@ export class LocalImages {
     this.urls.set(key, { url: URL.createObjectURL(blob), blob });
   }
 
-  /**
-   * Read a document's images again, for an explicit Reload: true when any file changed, and the next fill
-   * then shows it. An image whose file is the same keeps its URL, so it does not flicker.
-   */
-  async reload(token: string): Promise<boolean> {
+  /** Let go of what a reload replaced, once nothing shows it. */
+  dropReplaced(): void {
     for (const url of this.retired.splice(0)) URL.revokeObjectURL(url);
+  }
+
+  /**
+   * Read a document's images again, for an explicit Reload: `changed` when any file did, and the next fill
+   * then shows it. An image whose file is the same keeps its URL, so it does not flicker. One that cannot be
+   * read now (a program is writing it, say) stays too and is named in `unread`, unless its file is gone.
+   */
+  async reload(token: string): Promise<{ changed: boolean; unread: string[] }> {
+    this.dropReplaced();
     let changed = false;
+    const unread: string[] = [];
     for (const [key, held] of [...this.urls]) {
       if (!key.startsWith(token + "\n")) continue;
       const src = key.slice(token.length + 1);
-      const bytes = await this.read(token, src).catch(() => null);
+      let gone = false;
+      const bytes = await this.read(token, src).catch((error: unknown) => { gone = /\bmissing$/.test(String(error)); return null; });
+      if (!bytes && held && !gone) { unread.push(src); continue; }
       if (bytes ? held && await sameBytes(held.blob, bytes) : !held) continue;
       if (this.urls.get(key) !== held) continue; // released, or read by another reload, meanwhile
       changed = true;
@@ -118,7 +127,7 @@ export class LocalImages {
       else if (bytes.byteLength > this.maxBytes - this.bytesHeld) this.urls.delete(key); // the fill says so
       else this.hold(key, new Blob([bytes], { type: localImageType(src)! }));
     }
-    return changed;
+    return { changed, unread };
   }
 
   /** Whether any image under `root` is still waiting for its file. */
@@ -134,7 +143,7 @@ export class LocalImages {
   /** Revoke every blob URL. Pages still showing them lose their images, so call this only when none do. */
   release(): void {
     for (const held of this.urls.values()) if (held) URL.revokeObjectURL(held.url);
-    for (const url of this.retired.splice(0)) URL.revokeObjectURL(url);
+    this.dropReplaced();
     this.urls.clear();
     this.bytesHeld = 0;
   }

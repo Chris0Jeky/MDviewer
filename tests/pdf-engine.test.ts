@@ -59,6 +59,13 @@ describe("PDF engine (P1 open and read)", () => {
       expect(await places(["/Fit", "/XYZ null null null", "/FitH null", "/FitV 72", "/FitB"])).toEqual([undefined, undefined, undefined, undefined, undefined]);
     });
 
+    it("is only what the destination says, not what an earlier one left in memory", async () => {
+      const full = "/FitR 100 200 300 400";
+      const bare = ["/XYZ", "/FitH", "/FitBH", "/FitR", "/FitR 100"];
+      const found = await places([...bare, "/XYZ 72"].flatMap(kind => [full, kind]));
+      expect(found.filter((_, i) => i % 2)).toEqual([undefined, undefined, undefined, undefined, { x: 100, y: null }, { x: 72, y: null }]);
+    });
+
     it("counts from the top of the page as shown: turned, cropped, and never off the page", async () => {
       // Turned right by a quarter, the left edge is on top; by three quarters, the right edge.
       expect(await places(["/XYZ 72 300 0", "/FitH 300"], "/Rotate 90")).toEqual([{ x: 300, y: 72 }, { x: 300, y: null }]);

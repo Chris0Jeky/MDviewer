@@ -255,7 +255,7 @@ the File System Access API: [WEB_RECOVERY.md](WEB_RECOVERY.md). The store is sep
   (extensionless wiki names get `.md`); only `NotFoundError` becomes the missing-file batch error,
   while permission or type failures surface as access/unreadable errors. Local images support
   `png`, `jpg`/`jpeg`, `gif`, `webp` and `svg` only, cap at 20 MB, and resolve from the same
-  document binding; failures surface as `not-local`, `unsupported-type`, `unreadable` or
+  document binding; failures surface as `not-local`, `unsupported-type`, `missing` (no such file), `unreadable` or
   `too-large`. Templates are read-only, must be Markdown directly inside a granted project's
   `templates/` folder, cap at 1 MB in both raw bytes and decoded UTF-8 size, and go through the
   same permission query/request flow. Nothing in this path needs or makes a network request.

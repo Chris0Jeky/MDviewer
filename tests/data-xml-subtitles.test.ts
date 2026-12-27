@@ -303,13 +303,13 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     await expect(prepare("subtitle")).resolves.toBeUndefined();
   });
 
-  it("renders SRT cues as a timeline list with index, times and literal text", () => {
+  it("renders SRT cues as a timeline list with index, times and the words of the text", () => {
     const view = toReadable(SRT, "subtitle", { fileName: "movie.srt" });
     expect(view.problems).toEqual([]);
     expect(view.truncated).toBe(false);
     expect(view.markdown).toContain("# movie\\.srt\n");
     expect(view.markdown).toContain(`SRT · ${sizeOf(SRT)} · 3 cues · span 1:02:03\n`);
-    expect(view.markdown).toContain("- **1** · 00:01 → 00:03.500 — Hello &lt;i\\>world&lt;\\/i\\>\\.");
+    expect(view.markdown).toContain("- **1** · 00:01 → 00:03.500 — Hello world\\.");
     expect(view.markdown).toContain("- **2** · 01:02.250 → 01:05 — Second line one<br>Second line two");
     expect(view.markdown).toContain("- **3** · 1:02:03 → 1:02:04 — Long one");
     const root = rendered(view.markdown);
@@ -318,7 +318,7 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(root.querySelectorAll("h2")).toHaveLength(0);
     expect(root.querySelectorAll("ul > li")).toHaveLength(3);
     const text = textOf(root);
-    expect(text).toContain("Hello <i>world</i>."); // markup tags are shown, never interpreted
+    expect(text).toContain("Hello world."); // markup tags are dropped, never interpreted
     expect(root.querySelectorAll("i")).toHaveLength(0);
     expect(root.querySelectorAll("br")).toHaveLength(1);
   });
@@ -348,13 +348,13 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     const view = toReadable(vtt, "subtitle", { fileName: "clip.vtt" });
     expect(view.problems).toEqual([]);
     expect(view.markdown).toContain(`WebVTT · ${sizeOf(vtt)} · 2 cues · span 00:05 · 1 note · 1 style block · 1 region\n`);
-    expect(view.markdown).toContain("- **intro** · 00:01 → 00:03.500 (align\\:start position\\:10\\%) — &lt;v Roger\\>Hello &amp; welcome");
+    expect(view.markdown).toContain("- **intro** · 00:01 → 00:03.500 (align\\:start position\\:10\\%) — Roger\\: Hello &amp; welcome");
     expect(view.markdown).toContain("- **2** · 00:05 → 00:06 — Second");
     const root = rendered(view.markdown);
     clean(root);
     expect(root.querySelectorAll("ul > li")).toHaveLength(2);
     const text = textOf(root);
-    expect(text).toContain("<v Roger>Hello & welcome");
+    expect(text).toContain("Roger: Hello & welcome");
     expect(root.querySelectorAll("v")).toHaveLength(0);
     // Skipped blocks are counted, never shown as cues.
     expect(text).not.toContain("a note");
@@ -398,9 +398,9 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     const vtt = "WEBVTT\nKind: captions\nLanguage: en\n\n00:00:00.000 --> 00:00:02.000 align:start\n \nhello<00:00:00.500><c> world</c>\n\n00:00:02.000 --> 00:00:03.000\nhello world\n \n\n00:00:03.000 --> 00:00:04.000\nbye\n";
     const view = toReadable(vtt, "subtitle", { fileName: "auto.en.vtt" });
     expect(view.problems).toEqual([]);
-    expect(textOf(rendered(view.markdown))).toContain("hello<00:00:00.500><c> world</c>");
+    expect(textOf(rendered(view.markdown))).toContain("— hello world"); // no time inside the words
     expect(view.markdown).toContain("3 cues · span 00:04");
-    expect(view.markdown).toContain("— hello world\n");
+    expect(view.markdown.match(/— hello world\n/g)).toHaveLength(2); // the next cue repeats the line, as the file does
     // Spaces still part two cues when no empty line does.
     const spaced = toReadable("WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n \nintro\n00:02.000 --> 00:03.000\nTwo\n  \n00:03.000 --> 00:04.000\nThree\n", "subtitle", { fileName: "s.vtt" });
     expect(spaced.problems).toEqual([]);
@@ -524,6 +524,49 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     expect(invalid.problems).toHaveLength(100);
     expect(invalid.markdown).toContain("invalid document");
     expect(invalid.markdown).toContain("Line 1, column 1: Cue has no timing line");
+  });
+
+  describe("markup inside a cue", () => {
+    /** The text shown for each cue. */
+    const words = (fileName: string, ...cues: string[]): string[] => {
+      const head = fileName.endsWith(".vtt") ? "WEBVTT\n\n" : "";
+      const view = toReadable(head + cues.map((cue, i) => `${i + 1}\n00:00:0${i},000 --> 00:00:0${i + 1},000\n${cue}\n`).join("\n"), "subtitle", { fileName });
+      const root = rendered(view.markdown);
+      clean(root);
+      expect(root.querySelectorAll("li *:not(strong, br, p)")).toHaveLength(0);
+      return Array.from(root.querySelectorAll("li"), li => textOf(li).replace(/^.*? — /s, "").trim());
+    };
+
+    it("goes in WebVTT, and a voice tag leaves its speaker", () => {
+      expect(words("a.vtt",
+        "<00:00:00.100><c.colorE5E5E5> one</c><01:00:00.500><c> two</c>",
+        "<v.loud Tom &amp; Jerry>Hi</v> <v Ann:>Hello <i.big>there</i>",
+        "<b>a</b><u>b</u><ruby>c<rt>d</rt></ruby> <lang en-GB>colour</lang><v>e</v>",
+      )).toEqual(["one two", "Tom & Jerry: Hi Ann: Hello there", "abcd coloure"]);
+    });
+
+    it("goes in SRT", () => {
+      expect(words("a.srt", '<font color="#ffff00"><i>Look</i></font> <B>out</B><u>!</u>', "<font face=Arial size=3>x</font>")).toEqual(["Look out!", "x"]);
+    });
+
+    it("stays when it is not markup of that format", () => {
+      const odd = ["x < y > z <3 <img src=x onerror=alert(1)>", "<i love you> <font of wisdom> <script>1</script>", "<00:00> <c", "{\\an8}"];
+      expect(words("a.srt", ...odd, "<v Ann>Hi <c>you</c> &lt;")).toEqual([...odd, "<v Ann>Hi <c>you</c> &lt;"]);
+      expect(words("a.vtt", ...odd, "<lang the old one> <font color=red>")).toEqual([...odd, "<lang the old one> <font color=red>"]);
+    });
+
+    it("decodes WebVTT's entities once, after the tags, into plain text", () => {
+      expect(words("a.vtt", "&lt;i&gt;a&lt;/i&gt; &amp;lt; &lrm;b&rlm;&nbsp;c &copy;", "&lt;img src=x onerror=alert(1)&gt; # &lt;v Bob&gt;"))
+        .toEqual(["<i>a</i> &lt; \u200Eb\u200F\u00A0c &copy;", "<img src=x onerror=alert(1)> # <v Bob>"]);
+    });
+
+    it("is read in linear time", () => {
+      const read = (cue: string, fileName: string) => toReadable(`WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n${cue}end\n`, "subtitle", { fileName });
+      const hostile = ["<v ".repeat(60_000), `<v${" ".repeat(180_000)}`, `<font ${"=".repeat(180_000)}`, `<lang${" ".repeat(180_000)}`, `<${"1".repeat(180_000)}`];
+      const started = performance.now();
+      for (const cue of hostile) for (const fileName of ["a.srt", "a.vtt"]) expect(read(cue, fileName).markdown).toContain("end");
+      expect(performance.now() - started).toBeLessThan(5000); // about 0.3 s; quadratic, one alone takes longer
+    });
   });
 
   it("never lets subtitle text create Markdown or HTML structure", () => {

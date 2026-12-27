@@ -23,7 +23,7 @@ import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { expandedProjects, setLibraryOpener } from "./library";
 import { headingText, retargetSectionLinks } from "../render/buildSource";
-import { markUnloaded } from "../render/missingImage";
+import { imageName, markUnloaded } from "../render/missingImage";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
 import { dataDocumentKind, dataLabelOf, prepareRenderText, renderTextOf, showAllOf, showMoreOf } from "../app/renderText";
@@ -658,7 +658,7 @@ function showPdf(): void {
     ...(kept ? { session: kept } : {}),
     onSession: session => { pdfSessions.set(tab.id, session); },
     onDirty: dirty => { tab.dirty = dirty || !!tab.made; syncDocuments(); },
-    onJump: () => { forwardStack.length = 0; },
+    onJump: endForward,
     status: text => { current.status = text; if (pdfView?.id === tab.id && pdfShown()) announce(text); },
   }));
   const current = { id: tab.id, view, abort, status: `Opening ${tab.name}…` };
@@ -1486,15 +1486,18 @@ async function followChange(token: string): Promise<void> {
 
 /**
  * An explicit Reload reads the pictures of a document again too: a chart can change while the text that
- * shows it does not. True when one did.
+ * shows it does not. `note` names, for the notice, those that could not be read.
  */
-async function reloadImages(doc: SaveTarget, token: string): Promise<boolean> {
+async function reloadImages(doc: SaveTarget, token: string): Promise<{ changed: boolean; note: string }> {
   const images = doc.owner === "workspace" ? workspaceImages : renderedReaderId === doc.id ? readerImages : null;
-  if (!images || !await images.reload(token)) return false;
-  if (doc.owner === "workspace") {
+  const { changed, unread } = await images?.reload(token) ?? { changed: false, unread: [] };
+  if (changed && doc.owner === "workspace") {
     if (workspaceImages === images && !changingMode) app?.invalidateRender(); // the pages measure them
-  } else if (renderedReaderId === doc.id) void loadLocalImages(content, token, renderGeneration);
-  return true;
+  } else if (changed && renderedReaderId === doc.id) {
+    void loadLocalImages(content, token, renderGeneration).then(() => { readerImages.dropReplaced(); });
+  }
+  const names = unread.slice(0, 3).map(imageName).join(", ") + (unread.length > 3 ? ` and ${unread.length - 3} more` : "");
+  return { changed, note: names && ` Could not read ${names} again; the page keeps what it showed.` };
 }
 
 // Tokens with an explicit Reload in flight: a second click waits for the first.
@@ -1524,9 +1527,11 @@ async function reloadFromDisk(): Promise<void> {
     report(`You edited ${target.name} while it reloaded. Your edits are kept; choose Reload again to replace them.`);
   } else if (result?.outcome === "changed" && result.text !== null && docs.applyReload(now, { ...result, text: result.text })) {
     refollowed.delete(token);
-    if (now.owner === "workspace") void reloadImages(now, token);
-    else if (docs.reader.activeId === now.id) void render(); // a full render reads the pictures again
-    report(`Reloaded ${target.name} from disk.`);
+    if (now.owner === "reader" && docs.reader.activeId === now.id) void render(); // a full render reads the pictures again
+    const done = `Reloaded ${target.name} from disk.`;
+    report(done);
+    const before = noticeGeneration;
+    if (now.owner === "workspace") void reloadImages(now, token).then(({ note }) => { if (note && before === noticeGeneration) report(done + note); });
   } else if (result?.outcome === "appended" && !now.dirty && docs.applyAppend(now, result)) {
     refollowed.delete(token);
     if (now.owner === "reader" && docs.reader.activeId === now.id) void render();
@@ -1535,9 +1540,9 @@ async function reloadFromDisk(): Promise<void> {
     docs.markDisk(token, "synced");
     syncDocuments();
     const before = noticeGeneration;
-    const pictures = await reloadImages(now, token);
+    const { changed, note } = await reloadImages(now, token);
     // Reading them takes a moment: a newer notice stays.
-    if (before === noticeGeneration) report(pictures ? `Reloaded the pictures in ${target.name} from disk.` : `${target.name} already matches the file on disk.`);
+    if (before === noticeGeneration) report((changed ? `Reloaded the pictures in ${target.name} from disk.` : `${target.name} already matches the file on disk.`) + note);
   } else if (result?.outcome === "missing") {
     docs.markDisk(token, "missing");
     report(`${target.name} was moved or deleted. Your text is still open. ${SAVE_AS_HINT}`);
@@ -1882,12 +1887,15 @@ function leftAt(id: string): Visit {
   rememberReaderPosition();
   return { id, reader: docs.reader.positions.get(id)?.reader };
 }
+/** A new step or jump, wherever it is made, leaves nothing to go forward to: not in a PDF left by Back either. */
+function endForward(): void {
+  forwardStack.length = 0;
+  for (const { jumps } of pdfSessions.values()) jumps.forward.length = 0;
+}
 function visit(id: string, from: string | null): void {
   if (!from || from === id) return;
   backStack.push(leftAt(from));
-  forwardStack.length = 0;
-  const jumps = pdfSessions.get(from)?.jumps;
-  if (jumps) jumps.forward.length = 0;
+  endForward();
   if (backStack.length > 100) backStack.shift();
 }
 type Direction = "back" | "forward";

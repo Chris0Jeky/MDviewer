@@ -5,8 +5,8 @@ import type { Problem, Readable, ReadableOptions } from "./types";
 /**
  * SubRip (`.srt`) and WebVTT (`.vtt`) subtitles as a readable timeline (READABLE_DATA.md, D7).
  * Cues become one bullet each: its index or identifier, its start and end times, any cue
- * settings, and its text (line breaks shown as `<br>`, markup tags shown literally, never
- * interpreted). The overview counts every cue and gives the span of the valid ones; WebVTT
+ * settings, and its text (line breaks shown as `<br>`, the format's own markup tags left out, never
+ * interpreted, anything else in angle brackets kept). The overview counts every cue and gives the span of the valid ones; WebVTT
  * `NOTE`, `STYLE` and `REGION` blocks are skipped and counted. Invalid cue blocks are counted
  * in the overview and listed with line and column in a Problems section; text cut off from its
  * cue by a blank line is one of them, and still shown with that cue. A file with no valid
@@ -184,6 +184,24 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
   return { cues, problems, problemCount, invalidCues, notes, styles, regions };
 }
 
+/**
+ * The tags each format defines, which only style or time the words. Whatever else stands in angle brackets
+ * is text, also a tag's name followed by words it cannot have (`<i love you>`).
+ */
+const SRT_TAG = /<\/?[biu]\s*>|<\/?font\s*>|<font\s[^<>=]*=[^<>]*>/gi;
+const VTT_MARKUP = /<(?:\d+:)?\d\d:\d\d\.\d{3}>|<\/?(?:[bciuv]|ruby|rt|lang)(?:\.[^\s<>]*)?\s*>|<lang(?:\.[^\s<>]*)?\s+[\w-]+\s*>|<v(?:\.[^\s<>]*)?\s([^<>]+)>|&(?:lt|gt|amp|nbsp|lrm|rlm);/gi;
+const ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&nbsp;": "\u00A0", "&lrm;": "\u200E", "&rlm;": "\u200F" };
+
+/** The words of a cue, as text: a voice tag leaves the name of who speaks. */
+function cueWords(text: string, format: "srt" | "vtt"): string {
+  if (format === "srt") return text.replace(SRT_TAG, "").trim();
+  return text.replace(VTT_MARKUP, (found: string, speaker?: string) => {
+    if (speaker === undefined) return ENTITIES[found.toLowerCase()] ?? "";
+    const name = cueWords(speaker, format).replace(/\s+/g, " ").replace(/:$/, "");
+    return name && `${name}: `;
+  }).trim();
+}
+
 function clock(millis: number): string {
   const total = Math.max(0, Math.floor(millis));
   const hours = Math.floor(total / 3_600_000);
@@ -242,7 +260,7 @@ export function subtitleView(text: string, size: string, lens: Lens, options: Re
     shown++;
     const label = cue.label ?? String(index + 1);
     const settings = cue.settings ? ` (${cellText(cue.settings)})` : "";
-    const body = cue.text.trim();
+    const body = cueWords(cue.text, format);
     const content = body ? ` — ${cellText(body)}` : "";
     lens.line(`- **${cellText(label)}** · ${clock(cue.start)} → ${clock(cue.end)}${settings}${content}`, `$[${index}]`);
   }
