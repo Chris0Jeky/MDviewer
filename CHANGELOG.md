@@ -110,6 +110,8 @@ On the website now; in the Windows app with the next release.
   section's title has its triangle again instead of a stray "1." [#548].
 - On Windows, copies of unsaved text no longer pause because a virus scanner or a backup is reading the app's list of
   copies at that moment [#566].
+- Long paragraphs no longer lose up to three lines at the foot of a page. It happened in the preview and both PDFs where a
+  page ended inside a hyphenated word. Such a word is now broken between syllables [#569].
 
 ## [1.0.0] — 2026-12-24
 
