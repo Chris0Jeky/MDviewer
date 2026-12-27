@@ -369,8 +369,9 @@ function paintSectionMarkers(sheet: HTMLElement): void {
   const doc = sheet.ownerDocument;
   for (const title of sheet.querySelectorAll<HTMLElement>("summary")) {
     const { display, listStyleType } = doc.defaultView!.getComputedStyle(title);
-    if (display !== "list-item") continue;
     const triangle = TRIANGLES[listStyleType];
+    // A bullet or number the author chose is one the renderer draws.
+    if (display !== "list-item" || !(triangle || listStyleType === "none")) continue;
     const marker = doc.createElement("span");
     marker.setAttribute("aria-hidden", "true");
     if (triangle) title.prepend(marker); // empty yet, it stands where the words start
