@@ -74,6 +74,106 @@ const reallyRender = async (): Promise<void> => {
   const actual = await vi.importActual<typeof import("../src/desktop/render")>("../src/desktop/render");
   boundary.render.mockImplementation(actual.renderReaderDocument);
 };
+describe("links to a section of the same document", () => {
+  const scroller = () => document.getElementById("reader-scroll")!;
+  const links = () => [...document.querySelectorAll<HTMLAnchorElement>("#reader-document > p a")];
+  const TEXT = "# Guide\n\n[one](#one) [two](#two) [lost](#nowhere) [far](far.md)\n\n## One\n\nText\n\n## Two\n\nText\n";
+  // A browser scrolls to the section; jsdom only changes the address.
+  const follow = (index: number, top: number): void => { links()[index]!.click(); scroller().scrollTop = top; };
+
+  beforeEach(async () => {
+    await reallyRender();
+    boundary.open.mockResolvedValueOnce(batch("guide.md", TEXT, "a".repeat(32)));
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(links().length).toBe(4));
+    await vi.waitFor(() => expect(document.getElementById("reader-document")!.getAttribute("aria-busy")).toBe("false"));
+  });
+
+  it("Back returns to where each was followed, with the focus on the link, and Forward goes on", () => {
+    scroller().scrollTop = 30;
+    follow(0, 500);
+    follow(1, 900);
+    links()[2]!.click(); // names nothing: no step
+    alt("ArrowLeft");
+    expect([scroller().scrollTop, document.activeElement]).toEqual([500, links()[1]]);
+    alt("ArrowLeft");
+    expect([scroller().scrollTop, document.activeElement]).toEqual([30, links()[0]]);
+    alt("ArrowLeft");
+    expect(scroller().scrollTop).toBe(30);
+    alt("ArrowRight");
+    expect(scroller().scrollTop).toBe(500);
+    alt("ArrowRight");
+    expect(scroller().scrollTop).toBe(900);
+    alt("ArrowLeft");
+    follow(0, 510); // a new step: nothing lies ahead
+    alt("ArrowRight");
+    expect(scroller().scrollTop).toBe(510);
+  });
+
+  it("the steps go on through a link to another document", async () => {
+    follow(0, 500);
+    boundary.openRelative.mockResolvedValueOnce(batch("far.md", "# Far\n", "b".repeat(32)));
+    links()[3]!.click();
+    await vi.waitFor(() => expect(document.title).toContain("far.md"));
+    alt("ArrowLeft");
+    await vi.waitFor(() => expect(document.title).toContain("guide.md"));
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
+    alt("ArrowLeft");
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("the browser's own Back and Forward are the same steps", async () => {
+    window.location.hash = ""; // an earlier test may have left this very address
+    await vi.waitFor(() => expect(window.history.state?.mdvStep).toBeTypeOf("number"));
+    const before = window.history.state.mdvStep as number;
+    follow(0, 500);
+    await vi.waitFor(() => expect(window.history.state?.mdvStep).toBe(before + 1));
+    window.history.back();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    window.history.forward();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
+  });
+
+  it("the same link followed again is a step of its own for the browser too", async () => {
+    window.location.hash = "";
+    await vi.waitFor(() => expect(window.history.state?.mdvStep).toBeTypeOf("number"));
+    const step = () => window.history.state?.mdvStep as number;
+    const before = step();
+    follow(0, 500);
+    await vi.waitFor(() => expect(step()).toBe(before + 1));
+    alt("ArrowLeft");
+    follow(0, 500);
+    await vi.waitFor(() => expect(step()).toBe(before + 2));
+    follow(1, 900);
+    await vi.waitFor(() => expect(step()).toBe(before + 3));
+    links()[2]!.click(); // names nothing: no entry either
+    window.history.back();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
+    window.history.back();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    window.history.forward();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
+    expect(step()).toBe(before + 2);
+  });
+
+  it("the palette finds a section by its title", async () => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function () { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    const input = await vi.waitFor(() => { const found = document.querySelector<HTMLInputElement>(".shell-palette-input"); expect(found).not.toBeNull(); return found!; });
+    const options = () => [...document.querySelectorAll(".shell-palette-option")].map(option => option.textContent);
+    expect(options().filter(text => text!.endsWith("Section"))).toEqual([]); // hundreds, in a long document
+    input.value = "two";
+    input.dispatchEvent(new Event("input"));
+    expect(options()).toContain("TwoSection");
+    const at = options().indexOf("TwoSection");
+    document.querySelectorAll(".shell-palette-option")[at]!.dispatchEvent(new Event("pointerdown", { cancelable: true }));
+    await vi.waitFor(() => expect(window.location.hash).toBe("#two"));
+    alt("ArrowLeft");
+    expect(document.getElementById("reader-outline")!.contains(document.activeElement)).toBe(false); // never was there
+  });
+});
+
 describe("links to a section of another document", () => {
   // jsdom has no layout: a section "is" at 100 px per element before it, and scrolling to it puts it at the top.
   const place = (target: Element): number => 100 * [...document.querySelectorAll("#reader-document *")].indexOf(target);
@@ -158,6 +258,29 @@ describe("links to a section of another document", () => {
     await follow("l1", batch("guide.md", "ignored", "d".repeat(32)), "guide.md");
     await vi.waitFor(() => expect(top()).toBe(at("#one")));
     expect(tabTexts()).toEqual(["guide.md", "next.md"]);
+    alt("ArrowLeft"); // a step inside the document, though the link names its file
+    expect([document.title.includes("guide.md"), top()]).toEqual([true, 30]);
+  });
+
+  it("Back pressed again before the document is painted makes both steps", async () => {
+    // A document with a picture of its own is painted anew when it is shown again.
+    boundary.readAsset.mockRejectedValueOnce("unreadable").mockRejectedValueOnce("unreadable");
+    await openLinks("#one", "next.md", "x.md) ![p](p.png");
+    const reader = document.getElementById("reader-scroll")!;
+    reader.scrollTop = 40;
+    link("l0").click();
+    reader.scrollTop = 500;
+    await follow("l1", next(), "next.md");
+    alt("ArrowLeft");
+    expect(document.getElementById("reader-document")!.getAttribute("aria-busy")).toBe("true");
+    alt("ArrowLeft");
+    await settled();
+    expect(shown()).toContain("Guide");
+    expect(top()).toBe(40);
+    alt("ArrowRight");
+    expect(top()).toBe(500);
+    alt("ArrowRight");
+    await vi.waitFor(() => expect(document.title).toContain("next.md"));
   });
 
   it("says when the section is missing and shows the document from the top", async () => {

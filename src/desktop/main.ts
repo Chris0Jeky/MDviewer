@@ -31,6 +31,8 @@ import { patchDocument } from "./reader/patch";
 import { liveDelay } from "./reader/pace";
 import type { EditorController, SplitterController } from "./edit";
 import { mountSelectionCopy } from "./reader/copy";
+import { mountOutlineCursor } from "./reader/outlineCursor";
+import { keepPlace, placeIn, showPlace, type Place } from "./reader/place";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
 import { setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
@@ -65,6 +67,8 @@ const saveState = element("reader-save-state");
 const panel = element("shell-panel");
 const panelToggle = element<HTMLButtonElement>("shell-panel-toggle");
 const returnButton = element<HTMLButtonElement>("reader-return");
+const outlineCursor = mountOutlineCursor(scroll, content, outline);
+const keepingPlace = keepPlace(scroll, content);
 const settings = loadSettings();
 /** The shell runs in a browser: words, commands and shortcuts of Windows do not belong there. */
 const inBrowser = native.recovery?.browser === true;
@@ -535,7 +539,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   renderChain = renderChain.catch(() => undefined).then(async () => {
     if (current !== renderGeneration) return;
     const startedAt = performance.now();
-    const position = patching ? undefined : docs.reader.positions.get(doc.id)?.reader;
+    let position = patching ? undefined : docs.reader.positions.get(doc.id)?.reader;
     const restore = (): void => {
       const previousBehavior = scroll.style.scrollBehavior;
       scroll.style.scrollBehavior = "auto";
@@ -548,6 +552,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
     // Text first: the document is readable, navigable and scrollable from this point;
     // code and diagrams upgrade in place afterwards.
     const show = (from: HTMLElement): void => {
+      if (!patching) position = docs.reader.positions.get(doc.id)?.reader; // Back may have gone on meanwhile
       // Patching keeps the loaded images (readerImages); a full render releases them.
       if (patching) outline.replaceChildren();
       else releaseImages();
@@ -887,6 +892,7 @@ function buildOutline(): void {
     outline.append(link);
   }
   if (!outline.childElementCount) outline.textContent = "This document has no headings.";
+  outlineCursor.refresh();
 }
 
 /**
@@ -1291,7 +1297,7 @@ openFolderEmpty.addEventListener("click", () => {
 function resizeText(delta: number): void {
   if (pdfShown()) { void pdfView?.view.then(view => view.zoomBy(delta), () => undefined); return; }
   textSize = clampReaderTextSize(textSize + delta);
-  content.style.setProperty("--reader-text-size", `${textSize}px`);
+  keepingPlace(() => content.style.setProperty("--reader-text-size", `${textSize}px`));
   saveSettings({ ...loadSettings(), readerTextSize: textSize });
 }
 window.addEventListener("dragover", event => {
@@ -1714,6 +1720,9 @@ registerCommand({ id: "palette.open", title: "All commands and files…", keys: 
       recent: async () => native.available
         ? (await native.library.list()).recent.slice(0, 20).map(entry => ({ id: entry.id, label: entry.name, detail: entry.dir }))
         : [],
+      // The outline's entries: headings, or a PDF's bookmarks. Choosing one is following it.
+      sections: () => [...outline.querySelectorAll<HTMLElement>("a, .pdf-outline-entry:not(:disabled)")]
+        .map(entry => ({ label: entry.textContent ?? "", run: () => entry.click() })),
       activate: activateDocument,
       openRecent: id => { void openFromLibrary(id); },
     });
@@ -1844,7 +1853,10 @@ document.addEventListener("click", event => {
   if (!anchor || !anchor.closest(".doc, #paged-output, #reader-outline")) return;
   // The pages keep a link to a file under this name (`settleLinks`), or it would print as an app address.
   const href = anchor.getAttribute("href") ?? anchor.dataset.localHref ?? "";
-  if (href.startsWith("#")) return;
+  if (href.startsWith("#")) {
+    if (!app && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !leaveBySection(anchor, href.slice(1))) event.preventDefault();
+    return; // the browser goes there
+  }
   event.preventDefault();
   if (isRelativeReference(href)) { void followRelativeLink(href); return; }
   openWebLink(href);
@@ -1887,7 +1899,8 @@ function isRelativeReference(reference: string): boolean {
 // Back/forward through documents reached by links (Alt+Left / Alt+Right). Each step keeps the place it
 // was left at: a link to a section can move a document that an earlier step still has to return to.
 // Inside a PDF the jumps made there come first (src/pdf/view.ts keeps them with the open document).
-interface Visit { id: string; reader?: { scrollTop: number; scrollLeft: number } | undefined }
+// A link to another section of the same document is a step too: `place` is where it was followed, `link` gets the focus back.
+interface Visit { id: string; reader?: { scrollTop: number; scrollLeft: number } | undefined; place?: Place; link?: HTMLElement }
 const backStack: Visit[] = [];
 const forwardStack: Visit[] = [];
 function leftAt(id: string): Visit {
@@ -1901,10 +1914,35 @@ function endForward(): void {
   for (const { jumps } of pdfSessions.values()) jumps.forward.length = 0;
 }
 function visit(id: string, from: string | null): void {
-  if (!from || from === id) return;
-  backStack.push(leftAt(from));
+  if (from && from !== id) leave(leftAt(from));
+}
+function leave(from: Visit): void {
+  backStack.push(from);
   endForward();
   if (backStack.length > 100) backStack.shift();
+}
+/** Where the document stands, for a step inside it. */
+function placeAt(id: string): Visit {
+  const place = placeIn(scroll, content);
+  return { id, place, reader: { scrollTop: place.top, scrollLeft: place.left } };
+}
+/** A link, an outline entry or the palette goes to a section of the document on screen. False when it names none. */
+function leaveBySection(link: HTMLElement, fragment: string): boolean {
+  const id = shownId();
+  if (!id || isPdfTab(id)) return true;
+  const target = sectionNamed(fragment);
+  if (!target) return false;
+  // The palette follows an outline entry for the reader, who never had the focus there.
+  const theirs = !outline.contains(link) || outline.contains(document.activeElement);
+  leave({ ...placeAt(id), ...(theirs ? { link } : {}) });
+  freshAddress(fragment);
+  if (target === content) scroll.scrollTo({ top: 0 }); // `#top`: the browser scrolls only the window for it
+  outlineCursor.aim(target);
+  return true;
+}
+/** Following a link to the address already shown would replace its entry, number and all: so that entry gives the address up. */
+function freshAddress(fragment: string): void {
+  if (decodedFragment(location.hash.slice(1)) === decodedFragment(fragment)) history.replaceState(history.state, "", location.pathname + location.search);
 }
 type Direction = "back" | "forward";
 const pdfJumps = (direction: Direction): number => (pdfShown() && pdfSessions.get(pdfs.activeId!)?.jumps[direction].length) || 0;
@@ -1918,9 +1956,22 @@ function step(stack: Visit[], other: Visit[]): void {
   if (app || changingMode) return;
   const open = new Set(openIds());
   while (stack.length) {
-    const { id, reader } = stack.pop()!;
+    const { id, reader, place, link } = stack.pop()!;
     const shown = shownId();
-    if (!open.has(id) || id === shown) continue;
+    if (!open.has(id) || (id === shown && !place)) continue;
+    if (id === shown && renderedReaderId !== id) { // not on the page yet: it will open at this step's place
+      const { scrollTop, scrollLeft } = docs.reader.positions.get(id)?.reader ?? { scrollTop: 0, scrollLeft: 0 };
+      other.push({ id, reader: { scrollTop, scrollLeft }, place: { block: null, part: 0, gap: 0, top: scrollTop, left: scrollLeft }, ...(link ? { link } : {}) });
+      if (reader) docs.reader.positions.set(id, { reader });
+      return;
+    }
+    if (id === shown) {
+      other.push({ ...placeAt(id), ...(link ? { link } : {}) });
+      outlineCursor.aim(null);
+      showPlace(scroll, place!);
+      if (stack === backStack && link?.isConnected) link.focus({ preventScroll: true }); // reading goes on where it was left
+      return;
+    }
     if (shown) other.push(leftAt(shown));
     if (reader) docs.reader.positions.set(id, { reader });
     showDocument(id);
@@ -1929,6 +1980,26 @@ function step(stack: Visit[], other: Visit[]): void {
     return;
   }
 }
+
+// The browser's own Back (a phone's gesture, a mouse button) only takes the section off the address: it does not
+// scroll the reader. Each entry carries its number, so that Back and Forward there are the same steps here.
+// `manual`: otherwise the browser then goes on to the section in that entry's address, over the place shown here.
+history.scrollRestoration = "manual";
+let historyStep = typeof history.state?.mdvStep === "number" ? history.state.mdvStep as number : 0;
+const numberEntry = (): void => history.replaceState({ ...history.state, mdvStep: historyStep }, "");
+numberEntry();
+window.addEventListener("hashchange", () => {
+  if (typeof history.state?.mdvStep === "number") return; // an entry that was there before
+  historyStep += 1;
+  numberEntry();
+});
+window.addEventListener("popstate", event => {
+  const at = event.state?.mdvStep as unknown;
+  if (typeof at !== "number" || at === historyStep) return;
+  const direction = at < historyStep ? "back" : "forward";
+  historyStep = at;
+  if (canTravel(direction)) void travel(direction);
+});
 
 /** The section a link into a document names. It waits here until that document is on the page. */
 let pendingSection: { id: string; fragment: string; request: number } | null = null;
@@ -1953,14 +2024,24 @@ function goToSection(doc: { id: string; name: string }): { target?: Element; mis
   link.setAttribute("href", `#${fragment}`);
   retargetSectionLinks(content, [link]);
   const raw = link.getAttribute("href")!.slice(1);
-  let name = raw;
-  try { name = decodeURIComponent(raw); } catch { /* Undecodable: only an id written just so matches. */ }
-  const named = (value: string): Element | null => content.querySelector(`[id="${CSS.escape(value)}"], a[name="${CSS.escape(value)}"]`);
-  const target = named(raw) ?? named(name) ?? (name.toLowerCase() === "top" ? content : null); // as in a browser
+  const target = sectionNamed(raw);
+  const name = decodedFragment(raw);
   if (!target) return { missing: `${doc.name} has no section “${name.length > 80 ? `${name.slice(0, 80)}…` : name}”.` };
   showSection(target);
+  freshAddress(raw);
   link.click();
+  outlineCursor.aim(target);
   return { target };
+}
+
+function decodedFragment(raw: string): string {
+  try { return decodeURIComponent(raw); } catch { return raw; /* Undecodable: only an id written just so matches. */ }
+}
+/** What `#raw` names in the document on screen, as a browser finds it. */
+function sectionNamed(raw: string): Element | null {
+  const named = (value: string): Element | null => content.querySelector(`[id="${CSS.escape(value)}"], a[name="${CSS.escape(value)}"]`);
+  const name = decodedFragment(raw);
+  return named(raw) ?? named(name) ?? (["", "top"].includes(name.toLowerCase()) ? content : null);
 }
 
 /** Open what `href` names from the document bound to `token`, at its section when it names one. */
@@ -1979,7 +2060,10 @@ async function openLinked(token: string, href: string, from: string | null): Pro
   pendingSection = { id: doc.id, fragment, request };
   // Already painted (the link names its own document, or a kept one): nothing else will go there.
   if (renderedReaderId !== doc.id) return;
-  const missing = goToSection(doc)?.missing;
+  const left = doc.id === before ? placeAt(doc.id) : null; // a link to its own file is a step inside it
+  const gone = goToSection(doc);
+  if (left && gone?.target) leave(left);
+  const missing = gone?.missing;
   if (missing) report([notice.textContent, missing].filter(Boolean).join(" "));
 }
 

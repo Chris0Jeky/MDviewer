@@ -28,7 +28,7 @@ test("the first document paints before the panel or palette code loads", async (
   const lazy = () => audit.requests.filter(url => /\/assets\/(?:panel|palette|library-panel)-[^/]+\.js$/.test(url));
   expect(lazy(), "no shell chunks before the first use").toEqual([]);
   await page.keyboard.press("Control+k");
-  await expect(page.getByRole("combobox", { name: "Search commands and files" })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Search commands, sections and files" })).toBeFocused();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+b");
   await expect(page.locator("#shell-panel [role=tablist]")).toBeVisible();
@@ -43,7 +43,7 @@ test("every former reader control is a command in the palette", async ({ page })
     "Sepia theme", onBrowserHost() ? "Follow the system theme" : "Follow Windows theme", "Smaller text", "Larger text", "Edit the source beside the document", "Export PDF…", "Print…", "Save a copy…",
     "Show or hide the library and outline", "Show the outline", "Copy reference (path and selected lines)"];
   await page.keyboard.press("Control+k");
-  const input = page.getByRole("combobox", { name: "Search commands and files" });
+  const input = page.getByRole("combobox", { name: "Search commands, sections and files" });
   for (const title of titles) {
     await input.fill(title);
     await expect(page.getByRole("option", { name: title }).first(), title).toBeVisible();
@@ -105,7 +105,7 @@ test("a keyboard-only walk reaches the bar, tabs, menu, panel and palette and re
   await expect(page.getByRole("button", { name: "Library and outline" })).toBeFocused();
   // Palette returns focus where it opened.
   await page.keyboard.press("Control+k");
-  await expect(page.getByRole("combobox", { name: "Search commands and files" })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Search commands, sections and files" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Library and outline" })).toBeFocused();
   // Tab keys: Delete closes the focused document.
@@ -120,7 +120,7 @@ test("a palette command that moves focus keeps it, and the others give it back",
   await readyReader(page, "Alpha");
   const run = async (title: string) => {
     await page.keyboard.press("Control+k");
-    const input = page.getByRole("combobox", { name: "Search commands and files" });
+    const input = page.getByRole("combobox", { name: "Search commands, sections and files" });
     await expect(input).toBeFocused();
     await input.fill(title);
     await input.press("Enter");
@@ -199,7 +199,7 @@ test("review fixes: modal palette, workspace Ctrl+P, narrow drawer and focus aft
   await readyReader(page, "Alpha");
   // Shortcuts never run under the open palette; it announces its result count.
   await page.keyboard.press("Control+k");
-  const input = page.getByRole("combobox", { name: "Search commands and files" });
+  const input = page.getByRole("combobox", { name: "Search commands, sections and files" });
   await expect(input).toBeFocused();
   await page.keyboard.press("Control+w");
   await expect(documentTabs(page)).toHaveCount(2);
