@@ -144,6 +144,7 @@ overflowFromCrossingRow(overflow: Range | undefined, rendered: Element): Range |
 overflowFromFloat(overflow, rendered, bounds, layout): Range | undefined; // end of a page inside a float
 // src/paginate/brokenWord.ts (onOverflow, last)
 overflowFromHyphen(overflow: Range | undefined, rendered: Element): Range | undefined; // cut a word at the browser's hyphen
+dropCrowdingHyphen(rendered: Element): void; // afterOverflowRemoved: no hyphen on a full line
 // src/paginate/repeatHeader.ts (renderNode on a page's first node, then onOverflow)
 repeatTableHeaders(rendered: Node, source: Node): HTMLElement[]; // copies of <thead>, data-mdv-repeated-header
 dropCrowdingHeaders(headers, overflow, rendered, bounds, layout): Range | null | undefined; // null: no overflow left

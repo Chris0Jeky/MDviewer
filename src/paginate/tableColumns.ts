@@ -16,6 +16,13 @@ export function measureColumns(table: HTMLTableElement): string | null {
   table.querySelectorAll(":scope > colgroup").forEach((group) => group.remove());
   const group = columnGroup(table.ownerDocument, new Array<string>(count).fill(""));
   table.prepend(group);
+  // Cells may break a word anywhere (document.css), so one very long cell takes nearly all the width and leaves
+  // the others a letter or two, on every page. Measure with whole words, unless they do not fit the page.
+  const cells = Array.from(table.rows).flatMap((row) => Array.from(row.cells));
+  for (const cell of cells) Object.assign(cell.style, { overflowWrap: "break-word", wordBreak: "normal" });
+  if (table.getBoundingClientRect().width > table.parentElement!.clientWidth + 1) {
+    for (const cell of cells) Object.assign(cell.style, { overflowWrap: "", wordBreak: "" });
+  }
   const widths = Array.from(group.children, (column) => column.getBoundingClientRect().width);
   group.remove();
   return widths.some((width) => width > 0) ? widths.join(" ") : null;

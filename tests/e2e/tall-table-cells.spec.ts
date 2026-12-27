@@ -79,6 +79,26 @@ test("the columns keep their widths on every page a tall row runs over", async (
   for (const row of widths) expect(row).toEqual(widths[0]);
 });
 
+test("a long comment in one row leaves the other columns room for their words", async ({ page }) => {
+  const comment = Array.from({ length: 420 }, (_, i) => `C${i + 1}x and`).join(" ");
+  const line = (name: string, text: string): string => `${name},open,${text}`;
+  const csv = ["customer,status,comment", ...Array(12).fill(line("Margaret", "short comment")), line("Christopher", `"${comment}"`),
+    ...Array(30).fill(line("Elizabeth", "short comment"))].join("\n");
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, csv, "comments.csv");
+  await waitForPagination(page);
+  const seen = await drawn(page);
+  expect(Object.keys(seen)).toHaveLength(420);
+  const names = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#paged-output .pagedjs_page tbody td:first-child")).filter((cell) => cell.textContent).map((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+    }),
+  );
+  expect(Math.max(...names), "lines a one-word name takes").toBe(1);
+});
+
 test("a floated table longer than a page keeps its side, and the text beside it", async ({ page }) => {
   await page.goto("/");
   await loadMarkdownIntoApp(page, table('align="right" style="width: 200px"', rows(45)).replace(/After2x/, `After2x ${"More words beside. ".repeat(300)}`), "long-float.md");

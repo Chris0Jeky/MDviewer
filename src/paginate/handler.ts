@@ -18,6 +18,7 @@
  *   onOverflow(..)          -> find the overflow of a float (floatOverflow.ts); break before a row that runs over the page's end (crossingRow.ts),
  *                              and take that header off a page it leaves no room on; break a word
  *                              where the browser hyphenated it (brokenWord.ts).
+ *   afterOverflowRemoved(..) -> take Paged.js's hyphen back where it has no room (brokenWord.ts).
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered(..)       -> count the pages added for notes, then resolve TOC leader page numbers.
  */
@@ -25,7 +26,7 @@
 import type { PageArea } from "./measure";
 import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
 import { FLOAT_SELECTOR, overflowFromFloat } from "./floatOverflow";
-import { overflowFromHyphen } from "./brokenWord";
+import { dropCrowdingHyphen, overflowFromHyphen } from "./brokenWord";
 import { overflowFromCrossingRow } from "./crossingRow";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
@@ -141,6 +142,11 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           const withoutHeaders = dropCrowdingHeaders(this.headers, found, rendered, bounds, layout);
           if (withoutHeaders === undefined) return found === overflow ? undefined : found ?? null;
           return overflowFromHyphen(overflowFromCrossingRow(withoutHeaders ?? undefined, rendered), rendered) ?? null;
+        }
+
+        /** The page is cut, and Paged.js has written its hyphen there. */
+        afterOverflowRemoved(_removed: unknown, rendered: Element): void {
+          dropCrowdingHyphen(rendered);
         }
 
         /** Stamp a stable 1-based page number on each laid-out page. */
