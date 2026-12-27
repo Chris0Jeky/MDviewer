@@ -126,6 +126,27 @@ test("code names and pictures beside a long cell keep a readable size", async ({
   expect(Math.min(...pictures), "the narrowest picture").toBeGreaterThan(150);
 });
 
+test("Chinese names and a picture sized in percent keep a readable size beside a long cell", async ({ page }) => {
+  const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAZAAAABkAQAAAACAsFvaAAAAG0lEQVR42u3BAQ0AAADCoPdPbQ8HFAAAAADwYBPsAAEwqsp8AAAAAElFTkSuQmCC"; // 400 by 100
+  const row = (words: number): string => Array.from({ length: words }, (_, i) => `N${i} reader`).join(" ");
+  const markdown = `# Title\n\n| 名称 | Picture | Notes |\n|---|---|---|\n${"| 用户认证模块 | - | short |\n".repeat(4)}` +
+    `| 用户认证模块 | <img src="${picture}" width="100%"> | ${row(400)} |\n`;
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, markdown, "names.md");
+  await waitForPagination(page);
+  const seen = await page.evaluate(() => ({
+    lines: Array.from(document.querySelectorAll("#paged-output .pagedjs_page tbody td:first-child")).filter((cell) => cell.textContent).map((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+    }),
+    pictures: Array.from(document.querySelectorAll<HTMLElement>("#paged-output .pagedjs_page td img"), (img) => img.offsetWidth),
+  }));
+  expect(Math.max(...seen.lines), "lines a name takes").toBe(1);
+  expect(seen.pictures).toHaveLength(1);
+  expect(seen.pictures[0], "the picture's width").toBeGreaterThan(120);
+});
+
 test("what cannot wrap keeps its room beside a long comment and long codes", async ({ page }) => {
   const contents = {
     "a displayed equation": "$$x_{k+1} = x_k - \\alpha\\nabla f(x_k) + \\beta (x_k-x_{k-1})$$",
