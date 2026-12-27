@@ -28,13 +28,19 @@ function escapeHtml(s: string): string {
 /** Diagrams whose grammar has no `title` line, so there it is a node or a commit called "title". */
 const UNTITLED = /^(?:flowchart|class|state|er$|mindmap|git|block|architecture|kanban)/;
 
+/** A YAML value on one line without its quotes. In code, since a pattern for it is quadratic on a long run of spaces. */
+function unquoted(value = ""): string {
+  const text = value.trim();
+  return text.length > 2 && /["']/.test(text[0]!) && text.endsWith(text[0]!) ? text.slice(1, -1) : text;
+}
+
 /** What a screen reader calls a diagram: its `accTitle`, its title, or its kind ("Flowchart diagram"). */
 function diagramName(code: string, type = "", accTitle?: string | null): string {
   if (accTitle?.trim()) return accTitle.trim();
   const front = /^\s*---[ \t]*\n([^]*?)\n[ \t]*---/.exec(code);
   // YAML may also put the title on the lines below: `title: |`.
   const below = /^title:[ \t]*[|>][-+\d]*[ \t]*((?:\n[ \t]+\S.*)*)/m.exec(front?.[1] ?? "");
-  const title = (below ? below[1]!.trim().replace(/\s+/g, " ") : /^title:[ \t]*(["']?)(\S.*?)\1[ \t]*$/m.exec(front?.[1] ?? "")?.[2])
+  const title = (below ? below[1]!.trim().replace(/\s+/g, " ") : unquoted(/^title:[ \t]*(\S.*)$/m.exec(front?.[1] ?? "")?.[1]))
     || (UNTITLED.test(type) ? undefined
       : /^[ \t]*(?:pie[ \t]+(?:showData[ \t]+)?)?title(?:[ \t]*:|[ \t])[ \t]*(\S.*)$/m.exec(code.slice(front?.[0].length ?? 0))?.[1]);
   if (title) return title.trim();

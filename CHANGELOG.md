@@ -79,7 +79,11 @@ On the website now; in the Windows app with the next release.
   restart shows the document you looked at last (after a PDF or an unsaved note: the first tab). A `.patch` file shows
   each commit's subject, author and message above its files, and notebooks show images named through a reference [#544].
 - Download PDF is much faster for long documents, because drawing a page no longer copies all the others with it. The
-  file is somewhat smaller too, with exactly the same pixels [#547].
+  file is somewhat smaller too, with exactly the same pixels [#547, #551, #552].
+- Download PDF no longer prints a hyphenated word over its neighbours or breaks a line in another place than the
+  preview, and the hyphens at line ends are there [#551].
+- In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
+  wrong" [#553].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
@@ -97,6 +101,8 @@ On the website now; in the Windows app with the next release.
   on screen. The outline marks the section you are in, and `Ctrl+K` finds a section by its title. Screen readers say a
   heading's title without the names of its two buttons, and highlighted, added and removed code lines show on the dark
   theme [#550].
+- In a narrow window, a bookmark or heading chosen while the panel opens for the first time keeps the focus, so Enter
+  goes there instead of leaving the panel open over the page [#556].
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
   section's title has its triangle again instead of a stray "1." [#548].

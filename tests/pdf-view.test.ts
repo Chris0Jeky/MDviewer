@@ -165,6 +165,26 @@ describe("Back and Forward inside a PDF", () => {
     expect([view.go("back"), number(), below(2)]).toEqual([true, "2", 0]);
   });
 
+  it("a last page seen from far out is in view when the reader comes back closer", async () => {
+    const { view } = await show(await longDocument(6, 1));
+    for (let n = 0; n < 9; n++) named("Zoom out").click();
+    // The end of the column stops the scroll, as in a browser: page 6 cannot come to the top.
+    let top = pane().scrollTop;
+    Object.defineProperty(pane(), "scrollTop", {
+      configurable: true, get: () => top,
+      set: (to: number) => {
+        const last = one(".pdf-page:last-child");
+        top = Math.max(0, Math.min(to, last.offsetTop + Number.parseFloat(last.style.height) + 16 - 600));
+      },
+    });
+    askFor(6);
+    expect(below(6)).toBeLessThan(0);
+    askFor(1);
+    for (let n = 0; n < 20; n++) named("Zoom in").click();
+    expect([view.go("back"), number()]).toEqual([true, "6"]);
+    expect(below(6)).toBeGreaterThanOrEqual(-75); // at 400%, half of the 600 px pane
+  });
+
   it("a tab switch and an edit elsewhere keep the place and the steps", async () => {
     const bytes = await longDocument(4, 1);
     const first = await show(bytes);

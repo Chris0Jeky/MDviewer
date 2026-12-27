@@ -22,27 +22,35 @@ const SOFT_STEP = 16;
  */
 function pngRows(pixels: Uint8ClampedArray, width: number, height: number): Uint8Array<ArrayBuffer> | null {
   const rows = new Uint8Array(height * (width * 3 + 1));
+  // Whole pixels: most of a page is one colour, and a pixel like the one before needs no closer look.
+  const colours = new Uint32Array(pixels.buffer, pixels.byteOffset, width * height);
   const line = width * 4;
   let to = 0;
-  for (let start = 0; start < line * height; start += line) {
+  for (let start = 0, first = 0; start < line * height; start += line, first += width) {
+    if (pixels[start + 3] !== 255) return null;
     let soft = 0;
     let hard = 0;
-    for (let at = start; at < start + line; at += 4) {
+    for (let index = first + 1; index < first + width; index++) {
+      if (colours[index] === colours[index - 1]) continue;
+      const at = index * 4;
       if (pixels[at + 3] !== 255) return null;
-      if (at === start) continue;
       const step = Math.max(Math.abs(pixels[at]! - pixels[at - 4]!), Math.abs(pixels[at + 1]! - pixels[at - 3]!),
         Math.abs(pixels[at + 2]! - pixels[at - 2]!));
       if (step > SOFT_STEP) hard++;
-      else if (step) soft++;
+      else soft++;
     }
     const shaded = soft > hard && soft > width / 20;
     rows[to++] = shaded ? 4 : 0;
+    if (!shaded) {
+      for (let at = start; at < start + line; at += 4) {
+        rows[to++] = pixels[at]!;
+        rows[to++] = pixels[at + 1]!;
+        rows[to++] = pixels[at + 2]!;
+      }
+      continue;
+    }
     for (let at = start; at < start + line; at++) {
       if (at % 4 === 3) continue;
-      if (!shaded) {
-        rows[to++] = pixels[at]!;
-        continue;
-      }
       const left = at - start >= 4 ? pixels[at - 4]! : 0;
       const up = start ? pixels[at - line]! : 0;
       const corner = start && at - start >= 4 ? pixels[at - line - 4]! : 0;

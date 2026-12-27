@@ -50,16 +50,16 @@ describe("raster capture clone isolation", () => {
     const host = document.createElement("div");
     const title = (type: string, words: string) => `<details open><summary style="display:list-item;list-style-type:${type}">${words}</summary><p>x</p></details>`;
     host.innerHTML = `<div class="pagedjs_page"><ol><li>${title("disclosure-open", "Open <b>one</b>")}</li><li>Two</li></ol>
-      ${title("disclosure-closed", "Closed")}${title("none", "Bare")}<details open><summary style="display:none"></summary></details></div>`;
+      ${title("disclosure-closed", "Closed")}${title("none", "Bare")}${title("disc", "Dotted")}<details open><summary style="display:none"></summary></details></div>`;
     document.body.append(host);
     const before = host.outerHTML;
     let sheet!: HTMLElement;
     capture.mockImplementationOnce((page, options) => simulateRasterCapture(page, options, clone => { sheet = clone.sheet; }));
     await exportPaginatedToPdf(host, DEFAULT_SETTINGS);
     const titles = [...sheet.querySelectorAll("summary")];
-    expect(titles.map(node => node.textContent)).toEqual(["▾Open one", "▸Closed", "Bare", ""]);
+    expect(titles.map(node => node.textContent)).toEqual(["▾Open one", "▸Closed", "Bare", "Dotted", ""]);
     // Nor may it count them: it numbers whatever is a list item, so the second <li> would be 3.
-    expect(titles.map(node => node.style.display)).toEqual(["block", "block", "block", "none"]);
+    expect(titles.map(node => node.style.display)).toEqual(["block", "block", "block", "list-item", "none"]);
     expect(sheet.querySelectorAll("summary > [aria-hidden]")).toHaveLength(2);
     expect(host.outerHTML).toBe(before);
   });

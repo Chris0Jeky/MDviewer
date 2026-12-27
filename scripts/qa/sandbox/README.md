@@ -33,6 +33,9 @@ node.exe large-library.mjs C:\g\new\src-tauri\target\release\bundle\nsis\MDviewe
 `measure_a_large_folder` in `src-tauri/src/search_scale_tests.rs` makes the library (`MDV_FILES=50000`, in the folder named by `MDV_SCALE_DIR`). Pack it as a tar file and
 unpack it inside the Sandbox, because a shared folder is slow and the walk changes one file.
 
+The checks that every result holds a word asked for, that every file is read and that only the opened file changes
+were added after the 1.0.0 release and have not been run yet: a first failure there can be the script, not the app.
+
 Two traps. Without a network the installer cannot fetch WebView2: if the Sandbox image has its files but not
 its registration, add the version under `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
 (`pv`). SmartScreen cannot answer without a network either, so its warning is not checked here.

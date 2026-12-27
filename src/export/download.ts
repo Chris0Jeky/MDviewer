@@ -15,6 +15,7 @@ import type Html2Canvas from "html2canvas-pro";
 import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES, IDS, PAGEDJS } from "../app/dom";
 import { getDownloadDestination } from "./destination";
+import { writeHyphens } from "./hyphens";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
 import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
@@ -368,8 +369,9 @@ function paintSectionMarkers(sheet: HTMLElement): void {
   const doc = sheet.ownerDocument;
   for (const title of sheet.querySelectorAll<HTMLElement>("summary")) {
     const { display, listStyleType } = doc.defaultView!.getComputedStyle(title);
-    if (display !== "list-item") continue;
     const triangle = TRIANGLES[listStyleType];
+    // A bullet or number the author chose is one the renderer draws.
+    if (display !== "list-item" || !(triangle || listStyleType === "none")) continue;
     const marker = doc.createElement("span");
     marker.setAttribute("aria-hidden", "true");
     if (triangle) title.prepend(marker); // empty yet, it stands where the words start
@@ -425,6 +427,7 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         // Measures settled geometry, so it runs once the fonts have loaded.
         unzoomShrunkBlocks(sheet);
         unzoomFittedMath(sheet);
+        writeHyphens(sheet);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
         paintRtlListMarkers(sheet);
