@@ -46,6 +46,11 @@ parsing; the budget is 20,000 lines, cut like the other budgets. Edit shows the 
 file is never read as Markdown, even when it looks like Markdown (an assumption the owner can
 reverse).
 
+Plain text and source-code previews count all logical lines, but keep only the requested
+prefix for display. CRLF, CR and LF each end one line. A final delimiter does not start an extra
+line. “Show all” and Edit still work from the original source; the preview is not a shortened
+copy of the document. See the [bounded-line measurements](../evidence/readable-line-tail.md).
+
 Not in version 1: log parsing (a `.log` file opens as plain text), `.svg` and raster images as
 single-image documents, and the D8 containers.
 
