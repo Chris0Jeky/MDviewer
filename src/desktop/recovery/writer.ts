@@ -14,7 +14,7 @@
  * off nothing here runs and nothing is written; turning it off deletes every copy natively.
  */
 import { RecoveryPolicy, type RecoveryTicket } from "./policy";
-import type { RecoveryEntryMeta, RecoveryHost, RecoveryStatus } from "../native";
+import type { RecoveryEntryMeta, RecoveryHost, RecoveryStageDocument, RecoveryStatus } from "../native";
 
 export interface RecoveryDocument {
   key: string;
@@ -616,7 +616,7 @@ export class RecoveryWriter {
     if (!status) return;
     // decide() admits a ticket only while the documents are listed, and calls this at once.
     const open = new Map((this.list() ?? []).map(doc => [doc.key, doc]));
-    const documents = [];
+    const documents: RecoveryStageDocument[] = [];
     for (const entry of ticket.documents) {
       const doc = open.get(entry.key);
       if (!doc) continue; // closed while admitted: the next generation drops it
