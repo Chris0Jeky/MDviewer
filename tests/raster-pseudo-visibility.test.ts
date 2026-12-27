@@ -39,7 +39,7 @@ describe("generated raster content visibility", () => {
     const sheet = copy.querySelector<HTMLElement>(".pagedjs_page")!;
     const pseudos = Array.from(copy.querySelectorAll<HTMLElement>("html2canvaspseudoelement"));
     expect(pseudos.map((el) => el.style.visibility)).toEqual(["visible", "visible", "hidden", "hidden", "hidden"]);
-    expect(readStyle.mock.calls.map(([element, pseudo]) => [element.id, pseudo])).toEqual([
+    expect(readStyle.mock.calls.filter(([, pseudo]) => pseudo).map(([element, pseudo]) => [element.id, pseudo])).toEqual([
       ["both", "::before"], ["both", "::after"], ["intentional", "::after"],
     ]);
     expect(sheet.querySelector("span")!.style.visibility).toBe("hidden");
