@@ -170,18 +170,18 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
         // A folder that cannot be looked at is not a deleted one.
         found => found?,
     };
+    // Another program may be looking at a file for a moment. One allowance for the whole deletion.
+    let mut patience = recovery::Patience::short();
     let lock = match inner.lock.take() {
         Some(lock) => lock,
-        None => RecoveryLock::acquire(dir)?,
+        None => RecoveryLock::acquire_within(dir, &mut patience)?,
     };
-    if let Err(error) = recovery::delete_all(&lock) {
+    if let Err(error) = recovery::delete_all_within(&lock, &mut patience) {
         inner.lock = Some(lock);
         return Err(error);
     }
     drop(lock);
     inner.generation = 0;
-    // Another program may be looking at them for a moment.
-    let mut patience = recovery::Patience::short();
     recovery::while_held(&mut patience, || fs::remove_file(dir.join("recovery.lock")))?;
     recovery::while_held(&mut patience, || fs::remove_dir(dir))?;
     Ok(())
@@ -447,7 +447,10 @@ pub(crate) async fn recovery_status(app: AppHandle) -> Result<RecoveryStatus, St
 /// Turn recovery on or off. Off deletes every copy and verifies it.
 #[tauri::command]
 pub(crate) async fn recovery_set(app: AppHandle, enabled: bool) -> Result<RecoveryStatus, String> {
+    // Before asking for the slot: a write may hold it while it waits for a held file.
+    let turning_off = (!enabled).then(recovery::TurningOff::begin);
     blocking(app, move |app| {
+        let _turning_off = turning_off;
         let dir = recovery_dir(app);
         let known = recovery_flags_known(app);
         with_slot(app, |inner| {

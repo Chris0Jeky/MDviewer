@@ -930,52 +930,101 @@ mod links {
         let (_root, dir) = store();
         let lock = RecoveryLock::acquire(&dir).unwrap();
         write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
-        let held = hold(&dir.join(MANIFEST), 7);
         let started = Instant::now();
-        ON_WAIT.set(Some(Box::new(move || {
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                drop(held);
-            });
-        })));
+        let held = hold(&dir.join(MANIFEST), 7);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            drop(held);
+        });
         write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
         assert!(started.elapsed().as_secs() >= 2);
         assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
     }
 
-    /// The final write has two seconds: a write under way lets go at once, and it waits briefly itself.
+    /// The clean exit has two seconds: a write under way lets go at once, and the final one waits for
+    /// half a second in all, however many steps find a file held.
     #[test]
-    fn closing_cuts_the_wait_short() {
+    fn closing_ends_a_wait_and_leaves_half_a_second_for_everything_after_it() {
         let (_root, dir) = store();
         let lock = RecoveryLock::acquire(&dir).unwrap();
         write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
         let held = hold(&dir.join(MANIFEST), 7);
         ON_WAIT.set(Some(Box::new(set_closing)));
-        let mut patience = Patience::to_write();
-        assert!(patience.wait() && !patience.wait());
-        let mut last = Patience::to_write();
-        assert_eq!(last.tries, Patience::SHORT);
-        assert!(last.wait());
-        assert!(write_generation(&lock, &[entry("a", "a.md", b"new")]).is_err());
-        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"old");
+        let started = Instant::now();
+        // Its first wait is when the app begins to close; without that it would try for three seconds.
+        assert!(write_generation(&lock, &[entry("a", "a.md", b"ordinary")]).is_err());
+        assert!(started.elapsed().as_millis() < 100 * u128::from(Patience::LONG));
+        assert_eq!(
+            signals().closing_tries.load(Ordering::Acquire),
+            Patience::SHORT
+        );
+        let waits =
+            |mut patience: Patience| std::iter::from_fn(|| patience.wait().then_some(())).count();
+        assert_eq!(
+            waits(Patience {
+                tries: 3,
+                ..Patience::short()
+            }),
+            3
+        );
+        assert_eq!(waits(Patience::to_write()), 2);
+        assert_eq!(waits(Patience::short()), 0);
         drop(held);
-        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"last")]).unwrap();
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"last");
     }
 
+    /// Turn off asks for the slot this write holds: it must not wait three seconds for it.
     #[test]
-    fn a_refused_new_manifest_is_created_again_for_a_while() {
+    fn turning_off_ends_the_wait_of_a_write() {
         let (_root, dir) = store();
         let lock = RecoveryLock::acquire(&dir).unwrap();
         write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
-        REFUSE_CREATE.set(2);
-        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
-        assert_eq!(REFUSE_CREATE.get(), 0);
-        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
-        REFUSE_CREATE.set(u32::MAX);
-        let refused = write_generation(&lock, &[entry("a", "a.md", b"newer")]);
-        assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
-        assert_eq!(REFUSE_CREATE.get(), u32::MAX - Patience::LONG - 1);
-        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+        let held = hold(&dir.join(MANIFEST), 7);
+        let request = std::rc::Rc::new(Cell::new(None));
+        let asked = request.clone();
+        ON_WAIT.set(Some(Box::new(move || {
+            asked.set(Some(TurningOff::begin()));
+        })));
+        let started = Instant::now();
+        assert!(write_generation(&lock, &[entry("a", "a.md", b"new")]).is_err());
+        assert!(started.elapsed().as_millis() < 100 * u128::from(Patience::LONG));
+        assert!(!Patience::to_write().wait());
+        // The deletion itself still waits for a held file, and later writes are patient again.
+        assert!(Patience::short().wait());
+        drop(request.take());
+        assert!(Patience::to_write().wait());
+        drop(held);
+    }
+
+    #[test]
+    fn a_refused_new_file_is_created_again_for_a_while() {
+        for prefix in [PAYLOAD_PREFIX, TEMP_PREFIX] {
+            let (_root, dir) = store();
+            let lock = RecoveryLock::acquire(&dir).unwrap();
+            write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+            REFUSE_CREATE.set((prefix, 2));
+            write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+            assert_eq!(REFUSE_CREATE.get().1, 0);
+            assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+            REFUSE_CREATE.set((prefix, u32::MAX));
+            let refused = write_generation(&lock, &[entry("a", "a.md", b"newer")]);
+            assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+            assert_eq!(REFUSE_CREATE.get().1, u32::MAX - Patience::LONG - 1);
+            assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+            REFUSE_CREATE.set(("", 0));
+        }
+    }
+
+    /// A scanner has the lock file open without sharing it when the app starts.
+    #[test]
+    fn a_lock_file_held_for_a_moment_is_still_locked() {
+        let (_root, dir) = store();
+        drop(RecoveryLock::acquire(&dir).unwrap());
+        let held = hold(&dir.join(LOCK), 1);
+        ON_WAIT.set(Some(Box::new(move || drop(held))));
+        RecoveryLock::acquire(&dir).unwrap();
+        assert!(ON_WAIT.take().is_none(), "nothing was refused");
     }
 
     #[test]

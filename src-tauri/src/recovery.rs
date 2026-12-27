@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -171,6 +172,13 @@ impl RecoveryLock {
     /// Create the directory if needed and lock it. Fails with [`RecoveryError::LockHeld`]
     /// while any other handle holds the lock, and refuses a linked directory.
     pub fn acquire(dir: &Path) -> Result<RecoveryLock, RecoveryError> {
+        Self::acquire_within(dir, &mut Patience::short())
+    }
+
+    pub fn acquire_within(
+        dir: &Path,
+        patience: &mut Patience,
+    ) -> Result<RecoveryLock, RecoveryError> {
         if fs::symlink_metadata(dir).is_err() {
             fs::create_dir_all(dir)?;
         }
@@ -184,7 +192,7 @@ impl RecoveryLock {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
         no_follow(&mut options);
-        let file = options.open(&path)?;
+        let file = while_held(patience, || options.open(&path))?;
         if !opened_regular(&file, &path) {
             return Err(RecoveryError::LinkRefused(path));
         }
@@ -413,7 +421,7 @@ fn stage_payloads(
     // Also over a damaged manifest the number only grows, so an earlier one put back is always older.
     let generation = lock.generation().saturating_add(1);
     let mut written = Vec::new();
-    match write_payloads(dir, entries, &published, &mut written) {
+    match write_payloads(dir, entries, &published, &mut written, &mut patience) {
         Ok(mut entries) => {
             entries.extend(kept);
             Ok((
@@ -444,6 +452,7 @@ fn write_payloads(
     entries: &[EntryInput<'_>],
     published: &[ManifestEntry],
     written: &mut Vec<String>,
+    patience: &mut Patience,
 ) -> Result<Vec<ManifestEntry>, RecoveryError> {
     let mut listed = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -462,13 +471,12 @@ fn write_payloads(
             Some(old) => old.file.clone(),
             None => {
                 let file = format!("{PAYLOAD_PREFIX}{}{PAYLOAD_SUFFIX}", random_hex()?);
-                let mut out = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(dir.join(&file))?;
+                let mut out = create_file(&dir.join(&file), patience)
+                    .map_err(|error| report("creating a copy", error))?;
                 written.push(file.clone());
-                out.write_all(entry.source)?;
-                out.sync_all()?;
+                out.write_all(entry.source)
+                    .and_then(|()| out.sync_all())
+                    .map_err(|error| report("writing a copy", error))?;
                 file
             }
         };
@@ -503,7 +511,7 @@ fn publish_manifest(
         )));
     }
     let temporary = dir.join(format!("{TEMP_PREFIX}{}", random_hex()?));
-    let mut out = create_list(&temporary, patience)
+    let mut out = create_file(&temporary, patience)
         .map_err(|error| report("creating the new list", error))?;
     out.write_all(&bytes)
         .and_then(|()| out.sync_all())
@@ -513,13 +521,13 @@ fn publish_manifest(
     // names them; a failure here leaves the previous generation in place.
     if let Err(error) = sync_dir(dir, SyncPoint::BeforePublish) {
         let _ = fs::remove_file(&temporary);
-        return Err(error.into());
+        return Err(report("flushing the folder", error).into());
     }
     // A rename over an existing file is atomic on NTFS and on POSIX file systems: readers see
     // the old manifest or the new one.
     if let Err(error) = replace_manifest(lock, &temporary, patience) {
         let _ = fs::remove_file(&temporary);
-        return Err(report("replacing the list", error).into());
+        return Err(error.into());
     }
     lock.generation.set(manifest.generation);
     sync_dir(dir, SyncPoint::AfterPublish).map_err(|_| RecoveryError::NotDurable {
@@ -528,16 +536,21 @@ fn publish_manifest(
     Ok(manifest.generation)
 }
 
-/// Create the temporary the new manifest is written to.
-fn create_list(path: &Path, patience: &mut Patience) -> io::Result<File> {
+/// Create a payload or the temporary the new manifest is written to.
+fn create_file(path: &Path, patience: &mut Patience) -> io::Result<File> {
     loop {
         #[cfg(test)]
-        let created = match REFUSE_CREATE.take() {
-            0 => OpenOptions::new().write(true).create_new(true).open(path),
-            left => {
-                REFUSE_CREATE.set(left - 1);
+        let created = match REFUSE_CREATE.get() {
+            (prefix, left)
+                if left > 0
+                    && path
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().starts_with(prefix)) =>
+            {
+                REFUSE_CREATE.set((prefix, left - 1));
                 Err(io::Error::from_raw_os_error(5))
             }
+            _ => OpenOptions::new().write(true).create_new(true).open(path),
         };
         #[cfg(not(test))]
         let created = OpenOptions::new().write(true).create_new(true).open(path);
@@ -560,9 +573,10 @@ fn replace_manifest(
         match replace_durably(temporary, &lock.dir().join(MANIFEST)) {
             Err(error) if replace_refused(&error) && patience.wait() => {
                 // Gone or replaced by an older one meanwhile: not written over (see `publish`).
-                lock.manifest_within(patience)?;
+                lock.manifest_within(patience)
+                    .map_err(|error| report("checking the list", error))?;
             }
-            result => return result,
+            result => return result.map_err(|error| report("replacing the list", error)),
         }
     }
 }
@@ -730,6 +744,14 @@ fn enumerate_from(
 /// a file that cannot be removed (still held open without delete sharing after a short wait, say) is
 /// reported.
 pub fn delete_all(lock: &RecoveryLock) -> Result<(), RecoveryError> {
+    delete_all_within(lock, &mut Patience::short())
+}
+
+/// The patience is shared by all files, so many held ones cost no more than one.
+pub fn delete_all_within(
+    lock: &RecoveryLock,
+    patience: &mut Patience,
+) -> Result<(), RecoveryError> {
     let dir = lock.dir();
     refuse_linked_dir(dir)?;
     let mut targets = Vec::new();
@@ -748,10 +770,8 @@ pub fn delete_all(lock: &RecoveryLock) -> Result<(), RecoveryError> {
         targets.push(item.path());
     }
     let mut failed = Vec::new();
-    // Shared by all files, so many held ones cost no more than one.
-    let mut patience = Patience::short();
     for path in &targets {
-        if while_held(&mut patience, || fs::remove_file(path)).is_err() {
+        if while_held(patience, || fs::remove_file(path)).is_err() {
             failed.push(
                 path.file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -859,48 +879,55 @@ enum Opened {
 }
 
 /// How often one operation still waits 100 ms for a file another program (a virus scanner, a backup)
-/// holds.
+/// holds. What waits here holds the slot every recovery command needs, so more urgent work ends it:
+/// see [`Signals`].
 pub struct Patience {
     tries: u32,
-    /// Give up as soon as the app closes: the final write waits for this one.
-    until_closing: bool,
+    /// Ends as soon as recovery is being turned off.
+    long: bool,
+    /// Made after the app began to close.
+    last: bool,
 }
 
 impl Patience {
-    /// The clean exit has two seconds in all, so this must stay well below that.
     const SHORT: u32 = 5;
     /// A reader that keeps the manifest for two seconds must not pause the copies.
     const LONG: u32 = 30;
 
     pub fn none() -> Self {
-        Patience {
-            tries: 0,
-            until_closing: false,
-        }
+        Self::new(0, false)
     }
 
     pub fn short() -> Self {
-        Patience {
-            tries: Self::SHORT,
-            until_closing: false,
-        }
+        Self::new(Self::SHORT, false)
     }
 
-    /// To write a generation: long while the app runs, short for the final one.
+    /// To write a generation.
     fn to_write() -> Self {
-        if closing() {
-            return Self::short();
-        }
-        Patience {
-            tries: Self::LONG,
-            until_closing: true,
-        }
+        Self::new(Self::LONG, true)
     }
 
-    /// Wait once; false when it is used up.
+    fn new(tries: u32, long: bool) -> Self {
+        let last = signals().closing.load(Ordering::Acquire);
+        Patience { tries, long, last }
+    }
+
+    /// Wait once; false when there is no more time.
     fn wait(&mut self) -> bool {
-        if self.tries == 0 || (self.until_closing && closing()) {
+        let signals = signals();
+        if self.tries == 0 || (self.long && signals.turning_off.load(Ordering::Acquire) > 0) {
             return false;
+        }
+        if signals.closing.load(Ordering::Acquire) {
+            let left = |tries: u32| tries.checked_sub(1);
+            let tries = &signals.closing_tries;
+            if !self.last
+                || tries
+                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, left)
+                    .is_err()
+            {
+                return false;
+            }
         }
         self.tries -= 1;
         #[cfg(test)]
@@ -913,30 +940,56 @@ impl Patience {
     }
 }
 
-/// The app is closing: a write under way stops waiting for held files, so that the final one, which
-/// has little time, can start.
-#[cfg(not(test))]
-static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What ends the wait of a write under way.
+struct Signals {
+    /// The app closes, once and for good. The clean exit has two seconds in all: what waits then
+    /// stops, and everything after it, the final write included, shares `closing_tries`.
+    closing: AtomicBool,
+    closing_tries: AtomicU32,
+    /// How many requests to turn recovery off are waiting or at work.
+    turning_off: AtomicU32,
+}
 
-#[cfg(not(test))]
-pub fn set_closing() {
-    CLOSING.store(true, std::sync::atomic::Ordering::Release);
+impl Signals {
+    const fn new() -> Self {
+        Signals {
+            closing: AtomicBool::new(false),
+            closing_tries: AtomicU32::new(Patience::SHORT),
+            turning_off: AtomicU32::new(0),
+        }
+    }
 }
 
 #[cfg(not(test))]
-fn closing() -> bool {
-    CLOSING.load(std::sync::atomic::Ordering::Acquire)
+fn signals() -> &'static Signals {
+    static SIGNALS: Signals = Signals::new();
+    &SIGNALS
 }
 
-/// Tests share one process: each has its own flag.
 #[cfg(test)]
-pub fn set_closing() {
-    CLOSING.set(true);
+fn signals() -> &'static Signals {
+    SIGNALS.with(|signals| *signals)
 }
 
-#[cfg(test)]
-fn closing() -> bool {
-    CLOSING.get()
+pub fn set_closing() {
+    signals().closing.store(true, Ordering::Release);
+}
+
+/// Held while recovery is being turned off, from before the slot is asked for.
+pub struct TurningOff(&'static Signals);
+
+impl TurningOff {
+    pub fn begin() -> Self {
+        let signals = signals();
+        signals.turning_off.fetch_add(1, Ordering::AcqRel);
+        TurningOff(signals)
+    }
+}
+
+impl Drop for TurningOff {
+    fn drop(&mut self) {
+        self.0.turning_off.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Say on stderr which step failed and the system's error code, never a name or a path.
@@ -1119,9 +1172,10 @@ enum SyncPoint {
 
 #[cfg(test)]
 thread_local! {
-    static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// How many times creating the new manifest is refused.
-    static REFUSE_CREATE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Tests share one process: each has its own signals.
+    static SIGNALS: &'static Signals = Box::leak(Box::new(Signals::new()));
+    /// How many times creating a file with that prefix is refused.
+    static REFUSE_CREATE: std::cell::Cell<(&'static str, u32)> = const { std::cell::Cell::new(("", 0)) };
     /// Tests act (let go of a file, say) at the first wait for a held file, in place of its sleep.
     static ON_WAIT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     /// Tests make one sync point fail to prove its error is not swallowed.
