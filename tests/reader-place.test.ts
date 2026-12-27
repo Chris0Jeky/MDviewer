@@ -62,6 +62,19 @@ it("shows the same words at the top after every block has another height", () =>
   expect(scroll().scrollTop).toBe(1075);
 });
 
+it("goes back to the summary of a section that was folded since", () => {
+  const section = get("closed");
+  section.innerHTML = "<summary data-h='30'></summary><p id='inside' data-h='400'></p>";
+  section.setAttribute("open", "");
+  to(1430);
+  const place = placeIn(scroll(), get("content"));
+  expect([place.block!.id, place.part]).toEqual(["inside", 0.25]);
+  section.removeAttribute("open");
+  to(0);
+  showPlace(scroll(), place);
+  expect(scroll().scrollTop).toBe(1300);
+});
+
 it("stays with a list item whose words stand around a bold term", () => {
   get("l2").innerHTML = "<strong data-h='20'>Term</strong> and many lines of plain text";
   to(1075);

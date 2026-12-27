@@ -50,13 +50,24 @@ export function placeIn(scroll: HTMLElement, content: Element): Place {
   return place;
 }
 
+/** `block`, or the outermost section around it that was folded since: its summary is what is left to see. */
+function shownFor(block: Element): Element {
+  let shown = block;
+  for (let closed = block.closest("details:not([open])"); closed; closed = closed.parentElement?.closest("details:not([open])") ?? null) {
+    if (!closed.querySelector(":scope > summary")?.contains(shown)) shown = closed;
+  }
+  return shown;
+}
+
 /** Show `place` again, at once. Its block may be gone since (the text was edited): then the old offset serves. */
 export function showPlace(scroll: HTMLElement, place: Place): void {
   const behavior = scroll.style.scrollBehavior;
   scroll.style.scrollBehavior = "auto";
   if (place.block?.isConnected && scroll.contains(place.block)) {
-    const box = place.block.getBoundingClientRect();
-    scroll.scrollTop += box.top + place.part * box.height + place.gap - scroll.getBoundingClientRect().top;
+    const block = shownFor(place.block);
+    const box = block.getBoundingClientRect();
+    const past = block === place.block ? place.part * box.height + place.gap : 0;
+    scroll.scrollTop += box.top + past - scroll.getBoundingClientRect().top;
   } else scroll.scrollTop = place.top;
   scroll.scrollLeft = place.left;
   scroll.style.scrollBehavior = behavior;

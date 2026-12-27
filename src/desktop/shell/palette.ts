@@ -80,7 +80,7 @@ export async function openPalette(source: PaletteSource): Promise<void> {
   const sections = source.sections?.() ?? [];
   /** Last among equals, so a command keeps the place it had, and only where the words themselves are in the title. */
   const sectionEntries = (query: string): Entry[] => !query ? [] : sections.filter(section => score(query, section.label) > 1)
-    .slice(0, MAX_SECTIONS).map(section => ({ group: "Sections", label: section.label, detail: "Section", run: section.run }));
+    .sort((a, b) => score(query, b.label) - score(query, a.label)).slice(0, MAX_SECTIONS).map(section => ({ group: "Sections", label: section.label, detail: "Section", run: section.run }));
   let recentEntries: Entry[] = [];
   let results: Entry[] = [];
   let selected = 0;
