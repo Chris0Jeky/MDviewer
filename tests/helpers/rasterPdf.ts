@@ -70,7 +70,7 @@ export function readRasterPdf(pdf: Buffer): RasterPdfPage[] {
   const trailer = source.slice(xrefOffset);
   const catalog = object(reference(trailer, "Root")).dictionary;
   const tree = object(reference(catalog, "Pages")).dictionary;
-  const unsupportedPageEffects = /\/(?:CropBox|Rotate|UserUnit|Annots|Group)\b/;
+  const unsupportedPageEffects = /\/(?:CropBox|Rotate|UserUnit|Group)\b/;
   assert.doesNotMatch(tree, unsupportedPageEffects, "no inherited page display transforms");
   const kids = tree.match(/\/Kids\s*\[([^\]]+)\]/);
   assert.ok(kids, "page tree contains pages");
@@ -82,6 +82,11 @@ export function readRasterPdf(pdf: Buffer): RasterPdfPage[] {
     const page = object(id).dictionary;
     assert.match(page, /\/Type\s*\/Page\b/);
     assert.doesNotMatch(page, unsupportedPageEffects, "no page clipping, rotation or overlays");
+    // Link areas are allowed: without a border or a look of their own they paint nothing.
+    const annotations = page.match(/\/Type \/Annot\b/g) ?? [];
+    assert.equal(page.match(/\/Type \/Annot \/Subtype \/Link \/Rect \[[^\]]+\] \/Border \[0 0 0\]/g)?.length ?? 0, annotations.length,
+      "only invisible link areas over the picture");
+    assert.doesNotMatch(page, /\/AP\b/, "no drawn annotation");
     const mediaBox = page.match(/\/MediaBox\s*\[0(?:\.0*)? 0(?:\.0*)? ([\d.]+) ([\d.]+)\]/);
     assert.ok(mediaBox, "page has a portrait MediaBox at the origin");
     const contents = object(reference(page, "Contents"));
