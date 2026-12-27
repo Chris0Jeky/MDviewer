@@ -12,6 +12,26 @@ tracks a current production baseline, durable measurements and improvements to
 measured main-thread stalls. Representative native startup, WebView2 memory and
 desktop efficiency targets remain in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
 
+## Source-editor find navigation
+
+Find results are sorted, non-overlapping UTF-16 spans. Forward navigation locates
+the first start at or after the selection end; backward navigation locates the
+last end at or before the selection start. Both wrap. Exact selection and the
+active result cue use the same ordered ranges. Finding or replacing text and
+the 10,000-result safety limit are unchanged.
+
+Local Node 24.24.0 comparison with `622ffee8`: 4,096 navigation calls per sample,
+alternating reference/candidate order, three warmups and median of nine samples.
+Indices visited were `(i * 7919) % count`, alternating direction; every third
+selection covered a match and the others were carets. All 12,288 selected indices
+matched the reference. Timings exclude searching, rendering, and keyboard dispatch.
+
+| Results | Linear lookup | Ordered lookup |
+| ---: | ---: | ---: |
+| 32 | 1.52 ms | 1.00 ms |
+| 1,000 | 8.27 ms | 0.80 ms |
+| 10,000 | 64.61 ms | 1.84 ms |
+
 For readable-data conversion before pagination, see the separate
 [JSON string benchmark and reproduction guide](qa/evidence/2026-12-26/readable-json-strings.md).
 It measures synthetic JSONL and notebook conversion, not file-open-to-paginated time.

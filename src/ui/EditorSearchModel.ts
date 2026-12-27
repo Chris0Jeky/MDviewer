@@ -47,19 +47,35 @@ export function findMatches(text: string, query: string, matchCase = false): Sea
   return { matches, limited: false };
 }
 
+/** findMatches returns ordered, nonempty, non-overlapping UTF-16 ranges. */
+function boundary(matches: readonly SourceMatch[], offset: number, byEnd = false): number {
+  let low = 0, high = matches.length;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    const match = matches[mid]!;
+    if (byEnd ? match.end <= offset : match.start < offset) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** Index of exactly the native selection, not a partial or adjacent match. */
+export function selectedMatchIndex(matches: readonly SourceMatch[], selection: SourceMatch): number {
+  const at = boundary(matches, selection.start);
+  const match = matches[at];
+  return match?.start === selection.start && match.end === selection.end ? at : -1;
+}
+
 /** Select relative to the current native selection, wrapping at either end. */
 export function nextMatch(matches: readonly SourceMatch[], selection: SourceMatch, direction: 1 | -1): number {
   if (!matches.length) return -1;
-  const current = matches.findIndex((m) => m.start === selection.start && m.end === selection.end);
-  if (current !== -1) return (current + direction + matches.length) % matches.length;
+  // A nonempty selected match is already excluded by its end (forward) or start (back).
   if (direction === 1) {
-    const next = matches.findIndex((m) => m.start >= selection.end);
-    return next === -1 ? 0 : next;
+    const at = boundary(matches, selection.end);
+    return at === matches.length ? 0 : at;
   }
-  for (let index = matches.length - 1; index >= 0; index--) {
-    if (matches[index]!.end <= selection.start) return index;
-  }
-  return matches.length - 1;
+  const after = boundary(matches, selection.start, true);
+  return (after || matches.length) - 1;
 }
 
 /** Where an offset in the old text lands after every match was replaced; inside a match, at its new end. */
