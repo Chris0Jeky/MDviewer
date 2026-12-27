@@ -15,13 +15,15 @@
  *                              the browser's own "Details" off a continued section.
  *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
  *   onOverflow(..)          -> break before a row that runs over the page's end (crossingRow.ts),
- *                              and take that header off a page it leaves no room on.
+ *                              and take that header off a page it leaves no room on; break a word
+ *                              where the browser hyphenated it (brokenWord.ts).
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered(..)       -> count the pages added for notes, then resolve TOC leader page numbers.
  */
 
 import type { PageArea } from "./measure";
 import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
+import { overflowFromHyphen } from "./brokenWord";
 import { overflowFromCrossingRow } from "./crossingRow";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
@@ -127,10 +129,10 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           bounds: DOMRect,
           layout: OverflowFinder,
         ): Range | null | undefined {
-          const found = overflowFromCrossingRow(overflow, rendered);
+          const found = overflowFromHyphen(overflowFromCrossingRow(overflow, rendered), rendered);
           const withoutHeaders = dropCrowdingHeaders(this.headers, found, rendered, bounds, layout);
           if (withoutHeaders === undefined) return found === overflow ? undefined : found;
-          return overflowFromCrossingRow(withoutHeaders ?? undefined, rendered) ?? null;
+          return overflowFromHyphen(overflowFromCrossingRow(withoutHeaders ?? undefined, rendered), rendered) ?? null;
         }
 
         /** Stamp a stable 1-based page number on each laid-out page. */
