@@ -83,6 +83,7 @@ export function readRasterPdf(pdf: Buffer): RasterPdfPage[] {
     assert.match(page, /\/Type\s*\/Page\b/);
     assert.doesNotMatch(page, unsupportedPageEffects, "no page clipping, rotation or overlays");
     // Link areas are allowed: without a border or a look of their own they paint nothing.
+    assert.doesNotMatch(page, /\/Annots\s*\[?\s*\d+ \d+ R\b/, "annotations written in the page, where they are read here");
     const annotations = page.match(/\/Type \/Annot\b/g) ?? [];
     assert.equal(page.match(/\/Type \/Annot \/Subtype \/Link \/Rect \[[^\]]+\] \/Border \[0 0 0\]/g)?.length ?? 0, annotations.length,
       "only invisible link areas over the picture");

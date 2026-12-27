@@ -59,6 +59,13 @@ it("leaves out addresses a PDF cannot follow, links without a box and what lies 
   expect(areas![1]!.y + areas![1]!.height).toBe(1);
 });
 
+it("covers only what the picture shows of a link: not what a box cuts off, nor what is left out", () => {
+  const [areas] = linkAreas(pages(
+    `<div style="overflow:hidden" data-box="0,0,30,10"><a href="https://cut.example" data-box="10,0,80,10">long</a><a href="https://gone.example" data-box="50,0,20,10">b</a></div>
+     <div data-html2canvas-ignore="true"><a href="https://ignored.example" data-box="0,20,10,10">c</a></div>`));
+  expect(areas).toEqual([{ x: 0.1, y: 0, width: expect.closeTo(0.2), height: 0.05, target: { url: "https://cut.example/" } }]);
+});
+
 it("writes the areas in the units of the page", () => {
   const link = vi.fn();
   addLinks({ link } as never, [
