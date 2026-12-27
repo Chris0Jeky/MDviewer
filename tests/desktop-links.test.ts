@@ -264,6 +264,7 @@ describe("links to a section of another document", () => {
 
   it("Back pressed again before the document is painted makes both steps", async () => {
     // A document with a picture of its own is painted anew when it is shown again.
+    boundary.readAsset.mockRejectedValueOnce("unreadable").mockRejectedValueOnce("unreadable");
     await openLinks("#one", "next.md", "x.md) ![p](p.png");
     const reader = document.getElementById("reader-scroll")!;
     reader.scrollTop = 40;
