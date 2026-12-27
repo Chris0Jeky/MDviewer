@@ -62,6 +62,15 @@ it("shows the same words at the top after every block has another height", () =>
   expect(scroll().scrollTop).toBe(1075);
 });
 
+it("names a line of code, never the Copy button that rides along beside it", () => {
+  get("p1").insertAdjacentHTML("afterend", `<div class="reader-code"><pre><code><span id="n1" data-h="20"></span><span id="n2" data-h="20"></span></code></pre><button data-h="28"></button></div>`);
+  to(630); // half way down the second line
+  const line = placeIn(scroll(), get("content"));
+  expect([line.block!.id, line.part]).toEqual(["n2", 0.5]);
+  to(650); // past the code, where the button is the last thing to start above the view
+  expect(placeIn(scroll(), get("content")).block!.id).toBe("n2");
+});
+
 it("keeps the place when the width changes, not when someone scrolled or the document starts there", () => {
   const content = get("content");
   let width = 700;

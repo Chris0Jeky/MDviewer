@@ -76,6 +76,20 @@ test("another text size or window width keeps the words that were at the top", a
   await expect.poll(async () => Math.abs(await markerAt(page, 15))).toBeLessThan(4);
 });
 
+test("another text size keeps the line of a long code block, whose Copy button rides along", async ({ page }) => {
+  const code = Array.from({ length: 160 }, (_, n) => `const step${n + 1} = ${n + 1};`).join("\n");
+  await openFiles(page, [{ name: "code.md", text: `# Code\n\n\`\`\`js\n${code}\n\`\`\`\n\n${words.repeat(40)}` }]);
+  await readyReader(page, "Code");
+  const line = page.locator("#reader-document .line", { hasText: "const step90 " });
+  await line.evaluate(node => node.scrollIntoView({ block: "start", behavior: "instant" }));
+  await settledTop(page);
+  const at = () => line.evaluate(node => Math.abs(node.getBoundingClientRect().top - document.getElementById("reader-scroll")!.getBoundingClientRect().top));
+  expect(await at()).toBeLessThan(4);
+  for (let n = 0; n < 4; n++) await page.keyboard.press("Control+=");
+  await settledTop(page);
+  expect(await at()).toBeLessThan(4);
+});
+
 test("the outline marks the section on screen and keeps it in view", async ({ page }) => {
   await openBook(page);
   await openOutline(page);

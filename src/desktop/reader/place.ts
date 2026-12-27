@@ -34,7 +34,8 @@ export function placeIn(scroll: HTMLElement, content: Element): Place {
   const place: Place = { block: null, part: 0, gap: 0, top: scroll.scrollTop, left: scroll.scrollLeft };
   if (place.top <= 0) return place; // the top of the document stays the top
   for (let holder = content; ;) {
-    const next = lastAbove(holder.children, line);
+    // The Copy button beside a code block rides down with the view, so it says nothing about the place.
+    const next = holder.matches(".reader-code") ? holder.firstElementChild : lastAbove(holder.children, line);
     if (!next) break;
     place.block = next;
     if (!next.matches(HOLDERS)) break;
