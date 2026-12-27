@@ -323,7 +323,7 @@ test.describe("Firefox: no File System Access API", () => {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+K");
     await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("Pin a project folder");
-    await expect(page.getByText("No matching command or file")).toBeVisible();
+    await expect(page.getByText("No matching command, section or file")).toBeVisible();
     await page.keyboard.press("Escape");
 
     // Opening through the fallback file input and refreshing still touches no library storage.

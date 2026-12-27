@@ -134,6 +134,28 @@ describe("links to a section of the same document", () => {
     await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
   });
 
+  it("the same link followed again is a step of its own for the browser too", async () => {
+    window.location.hash = "";
+    await vi.waitFor(() => expect(window.history.state?.mdvStep).toBeTypeOf("number"));
+    const step = () => window.history.state?.mdvStep as number;
+    const before = step();
+    follow(0, 500);
+    await vi.waitFor(() => expect(step()).toBe(before + 1));
+    alt("ArrowLeft");
+    follow(0, 500);
+    await vi.waitFor(() => expect(step()).toBe(before + 2));
+    follow(1, 900);
+    await vi.waitFor(() => expect(step()).toBe(before + 3));
+    links()[2]!.click(); // names nothing: no entry either
+    window.history.back();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
+    window.history.back();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    window.history.forward();
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(500));
+    expect(step()).toBe(before + 2);
+  });
+
   it("the palette finds a section by its title", async () => {
     HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute("open", ""); };
     HTMLDialogElement.prototype.close ??= function () { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
@@ -147,6 +169,8 @@ describe("links to a section of the same document", () => {
     const at = options().indexOf("TwoSection");
     document.querySelectorAll(".shell-palette-option")[at]!.dispatchEvent(new Event("pointerdown", { cancelable: true }));
     await vi.waitFor(() => expect(window.location.hash).toBe("#two"));
+    alt("ArrowLeft");
+    expect(document.getElementById("reader-outline")!.contains(document.activeElement)).toBe(false); // never was there
   });
 });
 
@@ -234,6 +258,8 @@ describe("links to a section of another document", () => {
     await follow("l1", batch("guide.md", "ignored", "d".repeat(32)), "guide.md");
     await vi.waitFor(() => expect(top()).toBe(at("#one")));
     expect(tabTexts()).toEqual(["guide.md", "next.md"]);
+    alt("ArrowLeft"); // a step inside the document, though the link names its file
+    expect([document.title.includes("guide.md"), top()]).toEqual([true, 30]);
   });
 
   it("says when the section is missing and shows the document from the top", async () => {

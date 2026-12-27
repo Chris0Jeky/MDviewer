@@ -51,6 +51,15 @@ test("Back returns to a link inside the document, by the shortcut and by the bro
   expect(await settledTop(page)).toBeGreaterThan(chapterTop);
   await page.goBack(); // a phone's Back, or a mouse button
   expect(await settledTop(page)).toBe(40);
+  // The link whose address is already shown, twice, then the browser's Back for each.
+  await link.click();
+  await settledTop(page);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await settledTop(page);
+  await link.click();
+  expect(Math.abs(await settledTop(page) - chapterTop)).toBeLessThan(2);
+  await page.goBack();
+  expect(await settledTop(page)).toBe(40);
   await expect(page).toHaveURL(/desktop\.html/);
 });
 
@@ -138,5 +147,6 @@ test("a heading is read as its title alone, and marked code lines show on the da
   const backgrounds = await block.evaluate(node => [".line:not(.highlighted, .diff)", ".line.highlighted", ".line.diff.add"]
     .map(name => getComputedStyle(node.querySelector(name)!).backgroundColor));
   expect(new Set(backgrounds).size).toBe(3);
+  expect(backgrounds[1]).toBe("rgba(110, 160, 255, 0.12)"); // the tint made for dark blocks
   await picture(page, "marked-lines-dark");
 });

@@ -109,6 +109,13 @@ it("marks the section on screen in the outline, and the one gone to until the re
   cursor.aim(get("c"));
   to(1190);
   expect(marked()).toEqual(["c"]);
+  scroll().dispatchEvent(new Event("scrollend")); // still on screen
+  expect(marked()).toEqual(["c"]);
+  to(500); // found by the browser's own search
+  scroll().dispatchEvent(new Event("scrollend"));
+  expect(marked()).toEqual(["b"]);
+  cursor.aim(get("c"));
+  to(1190);
   scroll().dispatchEvent(new Event("wheel"));
   to(1200);
   expect(marked()).toEqual(["d"]);

@@ -38,6 +38,12 @@ export function mountOutlineCursor(scroll: HTMLElement, content: HTMLElement, ou
     if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) release();
   });
   scroll.addEventListener("scroll", update, { passive: true });
+  // Find in the page, or the Tab key, went elsewhere: the section gone to is no longer on screen.
+  scroll.addEventListener("scrollend", () => {
+    if (!aimed) return;
+    const box = aimed.getBoundingClientRect(), view = scroll.getBoundingClientRect();
+    if (box.bottom < view.top || box.top > view.bottom) { release(); update(); }
+  });
   // Both come and go by themselves: the panel opens, another document or a redraw brings other headings.
   if (typeof ResizeObserver === "function") {
     const observer = new ResizeObserver(update);

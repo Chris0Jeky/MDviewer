@@ -1853,7 +1853,7 @@ document.addEventListener("click", event => {
   // The pages keep a link to a file under this name (`settleLinks`), or it would print as an app address.
   const href = anchor.getAttribute("href") ?? anchor.dataset.localHref ?? "";
   if (href.startsWith("#")) {
-    if (!app && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) leaveBySection(anchor, href.slice(1));
+    if (!app && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !leaveBySection(anchor, href.slice(1))) event.preventDefault();
     return; // the browser goes there
   }
   event.preventDefault();
@@ -1925,13 +1925,22 @@ function placeAt(id: string): Visit {
   const place = placeIn(scroll, content);
   return { id, place, reader: { scrollTop: place.top, scrollLeft: place.left } };
 }
-/** A link, an outline entry or the palette goes to a section of the document on screen. */
-function leaveBySection(link: HTMLElement, fragment: string): void {
+/** A link, an outline entry or the palette goes to a section of the document on screen. False when it names none. */
+function leaveBySection(link: HTMLElement, fragment: string): boolean {
   const id = shownId();
-  const target = id && !isPdfTab(id) ? sectionNamed(fragment) : null;
-  if (!target || target.contains(link)) return; // nowhere to go, or a heading's link to itself
-  leave({ ...placeAt(id!), link });
+  if (!id || isPdfTab(id)) return true;
+  const target = sectionNamed(fragment);
+  if (!target) return false;
+  // The palette follows an outline entry for the reader, who never had the focus there.
+  const theirs = !outline.contains(link) || outline.contains(document.activeElement);
+  leave({ ...placeAt(id), ...(theirs ? { link } : {}) });
+  freshAddress(fragment);
   outlineCursor.aim(target);
+  return true;
+}
+/** Following a link to the address already shown would replace its entry, number and all: so that entry gives the address up. */
+function freshAddress(fragment: string): void {
+  if (decodedFragment(location.hash.slice(1)) === decodedFragment(fragment)) history.replaceState(history.state, "", location.pathname + location.search);
 }
 type Direction = "back" | "forward";
 const pdfJumps = (direction: Direction): number => (pdfShown() && pdfSessions.get(pdfs.activeId!)?.jumps[direction].length) || 0;
@@ -1966,6 +1975,8 @@ function step(stack: Visit[], other: Visit[]): void {
 
 // The browser's own Back (a phone's gesture, a mouse button) only takes the section off the address: it does not
 // scroll the reader. Each entry carries its number, so that Back and Forward there are the same steps here.
+// `manual`: otherwise the browser then goes on to the section in that entry's address, over the place shown here.
+history.scrollRestoration = "manual";
 let historyStep = typeof history.state?.mdvStep === "number" ? history.state.mdvStep as number : 0;
 const numberEntry = (): void => history.replaceState({ ...history.state, mdvStep: historyStep }, "");
 numberEntry();
@@ -2009,6 +2020,7 @@ function goToSection(doc: { id: string; name: string }): { target?: Element; mis
   const name = decodedFragment(raw);
   if (!target) return { missing: `${doc.name} has no section “${name.length > 80 ? `${name.slice(0, 80)}…` : name}”.` };
   showSection(target);
+  freshAddress(raw);
   link.click();
   outlineCursor.aim(target);
   return { target };
@@ -2040,7 +2052,10 @@ async function openLinked(token: string, href: string, from: string | null): Pro
   pendingSection = { id: doc.id, fragment, request };
   // Already painted (the link names its own document, or a kept one): nothing else will go there.
   if (renderedReaderId !== doc.id) return;
-  const missing = goToSection(doc)?.missing;
+  const left = doc.id === before ? placeAt(doc.id) : null; // a link to its own file is a step inside it
+  const gone = goToSection(doc);
+  if (left && gone?.target) leave(left);
+  const missing = gone?.missing;
   if (missing) report([notice.textContent, missing].filter(Boolean).join(" "));
 }
 
