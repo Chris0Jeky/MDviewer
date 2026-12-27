@@ -12,6 +12,10 @@ tracks a current production baseline, durable measurements and improvements to
 measured main-thread stalls. Representative native startup, WebView2 memory and
 desktop efficiency targets remain in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
 
+For readable-data conversion before pagination, see the separate
+[JSON string benchmark and reproduction guide](qa/evidence/2026-12-26/readable-json-strings.md).
+It measures synthetic JSONL and notebook conversion, not file-open-to-paginated time.
+
 ## Reference measurement (2026-09-26)
 
 Reference machine: 13th Gen Intel i5-13600K, 32 GB RAM, Windows, headless
