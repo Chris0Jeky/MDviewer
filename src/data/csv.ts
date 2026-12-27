@@ -5,7 +5,7 @@ import type { Problem } from "./types";
 export interface CsvResult { value: Extract<JsonValue, { kind: "array" }>; rows: number; columns: number; keys: string[]; problems: Problem[] }
 
 /** Excel's own first line, `sep=;`: it names the delimiter and is not a record. */
-const DECLARED = /^"?sep=([^"\r\n])"?(?:\r\n?|\n|$)/i;
+const DECLARED = /^(?:"sep=([^"\r\n])"|sep=([^"\r\n]))(?:\r\n?|\n|$)/i;
 const CANDIDATES = [",", ";", "\t"]; // the first wins a tie, so a comma file stays one
 const SAMPLE = 65_536;
 
@@ -18,7 +18,7 @@ const SAMPLE = 65_536;
  */
 export function csvDelimiter(text: string, fileName = ""): string {
   const declared = DECLARED.exec(text.slice(0, 16));
-  if (declared) return declared[1]!;
+  if (declared) return (declared[1] ?? declared[2])!;
   if (/\.tsv$/i.test(fileName)) return "\t";
   // Per candidate: how often a record holds it, and its best evidence there (0 to 2).
   const records: { counts: number[]; weights: number[] }[] = [];

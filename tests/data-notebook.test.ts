@@ -789,6 +789,16 @@ describe("rich notebook outputs", () => {
     expect(textOf(root)).toContain("</pre><img src=x onerror=alert(4)>");
   });
 
+  it("keeps a space for a line break in a table cell, and text after a control character", () => {
+    const html = "<table><tr><td>12<br>34</td><td>5</td></tr></table>";
+    const { pre } = show([outputs(
+      display({ "text/plain": "<IPython.core.display.HTML object>", "text/html": html }),
+      { output_type: "stream", name: "stdout", text: "ready\n\u0001HEADER\ndone" },
+    )]);
+    expect(pre.join("\n")).toContain("12 34 | 5");
+    expect(pre.join("\n")).toMatch(/ready\n\W*HEADER\ndone/);
+  });
+
   it("shows the words of an HTML output whose text is only the name of an object", () => {
     const table = "<style>.a{}</style><table>\n<thead><tr><th>&nbsp;</th><th>price</th></tr></thead>\n<tbody><tr><th>0</th><td>\n 1.50 </td></tr></tbody></table>";
     const { root, pre } = show([outputs(
