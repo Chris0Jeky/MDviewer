@@ -114,7 +114,7 @@ test.describe("Chromium: a granted folder", () => {
     await project(page);
     await page.evaluate(() => { window.__folder = "proj"; });
     await page.keyboard.press("Control+K");
-    await page.getByRole("combobox", { name: "Search commands and files" }).fill("Pin a project folder");
+    await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("Pin a project folder");
     await page.keyboard.press("Enter");
     await expect(page.locator("#reader-notice")).toContainText("Project pinned to the library.");
 

@@ -1,4 +1,5 @@
 import { shortcutKey } from "../../app/shortcutKey";
+import { headingText } from "../../render/buildSource";
 import { SOURCE_ATTR, rangeOf, sectionRange, selectionRange, sliceSource, type ReaderSource } from "./sourcemap";
 
 /**
@@ -121,6 +122,12 @@ export function decorateCopy(root: HTMLElement, source: ReaderSource, fileName: 
       }),
     );
     heading.append(tools);
+    // A heading is named by all it holds: without this a screen reader says both buttons after every title.
+    const spoken = heading.cloneNode(true) as HTMLElement;
+    if (spoken.querySelector(".katex")) continue; // as plain words "1/2" would be "12"; a screen reader reads the equation itself
+    spoken.querySelector(".reader-heading-tools")!.remove();
+    spoken.querySelectorAll("img").forEach(image => image.replaceWith(image.alt));
+    heading.setAttribute("aria-label", headingText(spoken));
   }
   setSource(root, source);
 }
