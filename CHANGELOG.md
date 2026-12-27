@@ -112,7 +112,7 @@ On the website now; in the Windows app with the next release.
   copies at that moment [#566].
 - A table cell longer than a page, such as a long listing in a layout table, continues on the next pages with its columns
   in place. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
-  `align="left"` or `align="right"` show too. Firefox still refuses a document with such a long cell [#567].
+  `align="left"` or `align="right"` show too. Firefox still refuses a document with such a long cell [#568].
 
 ## [1.0.0] — 2026-12-24
 
