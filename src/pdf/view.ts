@@ -615,7 +615,8 @@ function buildView(root: HTMLElement, doc: PdfDocument, options: PdfViewOptions,
   const settle = (i: number, { x, y }: Offset): void => {
     // A page turned or replaced since can be shorter than the place kept on it: past its end is the next page.
     // The end itself is a place, give or take the pixel a browser rounds the scroll by.
-    goTo(i, (y - sizes[i]!.height) * zoom <= 1 ? y * zoom : 0);
+    // Above its top is the page before: zoomed in since, that part must not push the page itself out of the view.
+    goTo(i, (y - sizes[i]!.height) * zoom <= 1 ? Math.max(y * zoom, -scroller.clientHeight / 2) : 0);
     scroller.scrollLeft = leftOf(i) + x * zoom;
   };
   const go = (direction: "back" | "forward"): boolean => {
