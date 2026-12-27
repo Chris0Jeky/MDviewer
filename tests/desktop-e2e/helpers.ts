@@ -20,6 +20,9 @@ export const test = base.extend<{ audit: Audit }>({
     const audit: Audit = { requests: [], external: [], errors: [], allowedCsp: [] };
     page.on("request", request => audit.requests.push(request.url()));
     page.on("pageerror", error => audit.errors.push(error.message));
+    // Playwright takes over file dialogs only once someone listens, and that takes a moment: on a slow machine a test
+    // that waits for one right before Ctrl+O could miss it. Listening from the start leaves no gap.
+    page.on("filechooser", () => {});
     await page.route("**/*", route => {
       const url = new URL(route.request().url());
       if (["http:", "https:"].includes(url.protocol) && url.origin !== localOrigin) {
