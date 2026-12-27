@@ -54,20 +54,17 @@ export const ATOMIC_BLOCK_SELECTOR = [
  * short block incorrectly cloned across multiple pages.
  */
 export function stampAtomicBlocks(root: ParentNode): number {
-  const candidates = Array.from(root.querySelectorAll<HTMLElement>(ATOMIC_BLOCK_SELECTOR));
+  // A subtree inside a protected block has no outermost candidates of its own.
+  // Use nodeType rather than instanceof for elements from another document/realm.
+  if ((root as Node).nodeType === Node.ELEMENT_NODE && (root as Element).closest(ATOMIC_BLOCK_SELECTOR)) return 0;
+  let outer: Element | null = null;
   let count = 0;
-  for (const element of candidates) {
-    let ancestor = element.parentElement;
-    let nested = false;
-    while (ancestor) {
-      if (ancestor.matches(ATOMIC_BLOCK_SELECTOR)) {
-        nested = true;
-        break;
-      }
-      ancestor = ancestor.parentElement;
-    }
-    if (nested) continue;
+  // querySelectorAll returns document order. Descendants of the last retained
+  // root are contiguous; no other retained root can contain the next candidate.
+  for (const element of root.querySelectorAll<HTMLElement>(ATOMIC_BLOCK_SELECTOR)) {
+    if (outer?.contains(element)) continue;
     element.dataset.mdvAtomicId = `atomic-${++count}`;
+    outer = element;
   }
   return count;
 }

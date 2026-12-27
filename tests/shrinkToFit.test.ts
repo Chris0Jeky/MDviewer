@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ATTRS } from "../src/app/dom";
 import { SHRINK_LIMIT, type PageArea } from "../src/paginate/measure";
 import { shrinkToFit } from "../src/paginate/shrinkToFit";
@@ -44,5 +44,32 @@ describe("shrinkToFit regression pin", () => {
     expect(pre.style.zoom).toBe("");
     expect(pre.style.transform).toBe("");
     expect(pre.hasAttribute(ATTRS.shrunk)).toBe(false);
+  });
+});
+
+describe("nested layout probes", () => {
+  it("shares a bounded host across disjoint candidates and leaves no probes attached", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<blockquote data-mdv-atomic-id="q">' + "<pre>x</pre>".repeat(65) + "</blockquote>";
+    const appended = vi.spyOn(document.body, "appendChild");
+    try {
+      shrinkToFit(root, AREA);
+      expect(appended).toHaveBeenCalledTimes(3);
+      expect(document.querySelector("[data-mdv-measure]")).toBeNull();
+    } finally { appended.mockRestore(); }
+  });
+
+  it("applies the containing figure's zoom before measuring its nested listing", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<blockquote data-mdv-atomic-id="q"><figure class="code-figure"><pre>x</pre></figure></blockquote>';
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const scale = Number(this.parentElement?.closest("figure")?.getAttribute(ATTRS.shrunk)) || 1;
+      return { height: 1100 * scale, top: 0 } as DOMRect;
+    });
+    try {
+      shrinkToFit(root, AREA);
+      expect(root.querySelector("figure")!.getAttribute(ATTRS.shrunk)).toBe("0.907");
+      expect(root.querySelector("pre")!.hasAttribute(ATTRS.shrunk)).toBe(false);
+    } finally { layout.mockRestore(); }
   });
 });

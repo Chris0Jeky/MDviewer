@@ -205,3 +205,19 @@ for (const fixture of ["shrunk-nested.md", "shrunk-figure.md", "nocutoff.md"]) {
     expect(await splitShrunkOffenders(page)).toEqual([]);
   });
 }
+
+test("a floated table does not cut the quoted listing after it", async ({ page }) => {
+  const long = "long words that wrap ".repeat(6);
+  const listing = Array.from({ length: 41 }, (_, i) =>
+    `const a${i} = lookup("entry-${i}"${i % 8 === 0 ? `, "${long}"` : ""});`);
+  const quoted = ["```ts", ...listing, "```"].map(line => `> ${line}`).join("\n");
+  const floated = '> [!TIP]\n> Beside.\n> <table align="right"><tr><td><pre>npm i\nnpm test</pre></td></tr></table>';
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, `# Listings\n\n${floated}\n\nText.\n\n${quoted}\n`);
+  await waitForPagination(page);
+  // One listing slightly taller than a page: shrunk to fit, and whole on the page it starts on.
+  const pieces = await page.locator("#paged-output blockquote pre.shiki").evaluateAll(all =>
+    all.map(pre => pre.querySelectorAll(".line").length));
+  expect(pieces).toEqual([41]);
+  expect(await splitShrunkOffenders(page)).toEqual([]);
+});

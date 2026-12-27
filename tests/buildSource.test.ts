@@ -384,6 +384,26 @@ describe("awaitFontsAndImages", () => {
 });
 
 describe("stampAtomicBlocks", () => {
+  it("does not restamp a subtree already inside a keep-whole ancestor", () => {
+    const root = document.createElement("blockquote");
+    root.innerHTML = "<section><figure><img></figure><pre>x</pre></section>";
+    expect(stampAtomicBlocks(root.querySelector("section")!)).toBe(0);
+    expect(stampAtomicBlocks(root)).toBe(0);
+    expect(root.querySelector("[data-mdv-atomic-id]")).toBeNull();
+  });
+
+  it("assigns IDs in document order across separate fragment roots and deeply nested cells", () => {
+    const source = document.createDocumentFragment();
+    for (let n = 0; n < 3; n++) {
+      const node = document.createElement("section");
+      node.innerHTML = "<aside><div><p><img></p></div></aside><table><tbody><tr><td><img></td></tr></tbody></table>";
+      source.append(node);
+    }
+    expect(stampAtomicBlocks(source)).toBe(6);
+    expect([...source.querySelectorAll("[data-mdv-atomic-id]")].map(el => [el.tagName, el.getAttribute("data-mdv-atomic-id")]))
+      .toEqual(["IMG", "TABLE", "IMG", "TABLE", "IMG", "TABLE"].map((tag, i) => [tag, `atomic-${i + 1}`]));
+  });
+
   it("stamps stable ids on outermost atomic blocks only", () => {
     const root = rootOf(
       '<pre class="shiki"><code>x</code></pre><figure class="mermaid-figure"><svg></svg></figure><blockquote>q</blockquote>',
