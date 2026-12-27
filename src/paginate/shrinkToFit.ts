@@ -26,7 +26,7 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
-import { measureColumns, pinColumns } from "./tableColumns";
+import { chooseColumns, pinColumns, restoreColumns } from "./tableColumns";
 
 /** Marks a keep-whole block that may break across pages (print.css relaxes break-inside). */
 export const SPLITTABLE_ATTR = "data-mdv-splittable";
@@ -248,12 +248,12 @@ export function recordSourceHeights(content: ParentNode, area: PageArea): void {
   blocks.forEach((el, index) => {
     el.setAttribute(ATTRS.atomicSourceHeight, measured[index]!.height.toFixed(3));
     headingLead.set(el, measured[index]!.lead);
-    if (measured[index]!.tallPart) holdsTallPart.add(el);
+    if (measured[index]!.longPart) holdsLongPart.add(el);
   });
 }
 
-/** Blocks with a part taller than a page, found while their heights are recorded: others need no second layout. */
-const holdsTallPart = new WeakSet<HTMLElement>();
+/** Blocks with a long part, found while their heights are recorded: others need no second layout. */
+const holdsLongPart = new WeakSet<HTMLElement>();
 
 /**
  * Space the keep-with-next headings directly above a block take on the block's page
@@ -332,42 +332,59 @@ export function markOverTallSplittable(content: ParentNode, area: PageArea): voi
  */
 function markOverTallParts(content: ParentNode, area: PageArea): void {
   const blocks = Array.from(content.querySelectorAll<HTMLElement>(`${ATOMIC_SELECTOR}[${SPLITTABLE_ATTR}]`))
-    .filter((el) => holdsTallPart.has(el));
+    .filter((el) => holdsLongPart.has(el));
   if (blocks.length === 0) return;
   const { probes, detach } = attachProbes(blocks, area);
   const tall: HTMLElement[] = [];
-  const columns = new Map<HTMLTableElement, string | null>();
+  const columns = new Map<HTMLTableElement, string>();
   try {
-    const tables = new Map<HTMLTableElement, HTMLTableElement>();
     blocks.forEach((block, index) => {
       // The clone holds the same parts in the same document order.
-      const clones = probes[index]!.probe.querySelectorAll<HTMLElement>(PART_SELECTOR);
-      block.querySelectorAll<HTMLElement>(PART_SELECTOR).forEach((part, at) => {
-        const clone = clones[at]!;
-        if (!tallerThanPage(clone, area)) return;
-        tall.push(part);
-        if (!(part instanceof HTMLTableRowElement)) return;
-        tall.push(...part.cells);
+      const parts = Array.from(block.querySelectorAll<HTMLElement>(PART_SELECTOR));
+      const clones = Array.from(probes[index]!.probe.querySelectorAll<HTMLElement>(PART_SELECTOR));
+      // Pin first, outer tables before inner ones: the heights that count are those with the pinned columns.
+      const seen = new Set<HTMLTableElement>();
+      parts.forEach((part, at) => {
+        if (!(part instanceof HTMLTableRowElement) || !isLongPart(clones[at]!, area)) return;
+        const table = part.closest("table")!;
+        if (seen.has(table)) return;
+        seen.add(table);
         // A page that goes on in a row has no cell in place of one that spans into it from a row above, so
         // widths by column would go to the wrong cells.
-        const table = part.closest("table")!;
-        if (!table.querySelector("[rowspan]")) tables.set(table, clone.closest("table")!);
+        if (table.querySelector("[rowspan]")) return;
+        const clone = clones[at]!.closest("table")!;
+        const widths = chooseColumns(clone);
+        if (!widths) return;
+        columns.set(table, widths);
+        pinColumns(clone, widths);
+        restoreColumns(clone);
+      });
+      parts.forEach((part, at) => {
+        if (!tallerThanPage(clones[at]!, area)) return;
+        tall.push(part);
+        if (part instanceof HTMLTableRowElement) tall.push(...part.cells);
       });
     });
-    // Last: measuring the columns changes the clones.
-    for (const [table, clone] of tables) columns.set(table, measureColumns(clone));
   } finally {
     detach();
   }
   for (const part of tall) part.setAttribute(SPLITTABLE_ATTR, "tier4");
-  for (const [table, widths] of columns) if (widths) pinColumns(table, widths);
+  for (const [table, widths] of columns) pinColumns(table, widths);
+}
+
+/**
+ * Whether a part of a laid-out block is long enough to matter here. A row of more than half a page may grow past
+ * the page's end on the page itself, where the browser sizes the columns to the rows that stand there.
+ */
+function isLongPart(part: HTMLElement, area: PageArea): boolean {
+  return part.getBoundingClientRect().height > area.heightPx / 2;
 }
 
 /** Whether a part of a laid-out block is taller than a page, with the padding and border around it. */
 function tallerThanPage(part: HTMLElement, area: PageArea): boolean {
-  const height = part.getBoundingClientRect().height;
   // Reading the padding around every row of a long table would cost more than its layout.
-  return height > area.heightPx / 2 && height + atomicChrome(part) > area.heightPx + FIT_TOLERANCE_PX;
+  return isLongPart(part, area) &&
+    part.getBoundingClientRect().height + atomicChrome(part) > area.heightPx + FIT_TOLERANCE_PX;
 }
 
 /**
@@ -402,7 +419,7 @@ function recordedHeight(el: HTMLElement): number | null {
 function measureInContext(
   blocks: HTMLElement[],
   area: PageArea,
-): Array<{ height: number; lead: number; chrome: number; tallPart: boolean }> {
+): Array<{ height: number; lead: number; chrome: number; longPart: boolean }> {
   if (blocks.length === 0) return [];
   const { probes, detach } = attachProbes(blocks, area);
   try {
@@ -412,8 +429,8 @@ function measureInContext(
         height: rect.height,
         lead: first ? rect.top - first.getBoundingClientRect().top : 0,
         chrome: atomicChrome(probe),
-        tallPart: rect.height > area.heightPx &&
-          Array.from(probe.querySelectorAll<HTMLElement>(PART_SELECTOR)).some((part) => tallerThanPage(part, area)),
+        longPart: rect.height > area.heightPx &&
+          Array.from(probe.querySelectorAll<HTMLElement>(PART_SELECTOR)).some((part) => isLongPart(part, area)),
       };
     });
   } finally {

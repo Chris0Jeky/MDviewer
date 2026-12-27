@@ -25,6 +25,12 @@ const CASES: Array<[name: string, markdown: string]> = [
   ["a floated table in a section", `# Title\n\n<details><summary>More</summary>\n\n<table align="left">${rows(80)}</table>\n\n</details>\n\n${prose("After", 2)}\n`],
   ["a long listing beside a cell that spans two rows",
     table('style="width: auto"', `<tr><td rowspan="2">A1x</td><td>B1x</td></tr><tr><td>C1x</td><td>${code("L", 100)}</td></tr>`)],
+  ["a long address in a table in a cell",
+    table("", `<tr><td>N1x</td><td><table><tr><td>I1x</td><td>pending</td><td>https://example.com/${"0f9e8d7c6b5a493827/".repeat(6)} ${prose("L", 30)}</td></tr></table></td></tr>`)],
+  ["a row that is only just shorter than a page in seven columns",
+    `# Title\n\n| Name | Role | Department | Location | Manager | Reference | Comment |\n|---|---|---|---|---|---|---|\n` +
+      `${Array.from({ length: 16 }, (_, i) => `| Margaret | Engineer | Operations | London | Elizabeth | REF-${i} | ${
+        i === 15 ? Array.from({ length: 330 }, (_, j) => `L${j + 1}x reader`).join(" ") : "short comment"} |`).join("\n")}\n\n${prose("After", 2)}\n`],
   ["a floated table in a list", `# Title\n\n- item\n\n  <table align="right">${rows(80)}</table>\n\n${prose("After", 2)}\n`],
   ["a long table in a cell", table("", `<tr><td><table>${rows(80)}</table></td></tr>`)],
   [

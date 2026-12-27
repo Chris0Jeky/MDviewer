@@ -87,7 +87,7 @@ Export click → capture document id/name/text and settings NOW
 | Mermaid preparation and graceful failure | `src/render/mermaid.ts` | `tests/mermaid.test.ts`, `tests/mermaid-names.test.ts` |
 | TOC placement, unique float identity, source preparation | `src/render/buildSource.ts` | `tests/buildSource.test.ts`, `tests/footnote-targets.test.ts`, `tests/footnote-content.test.ts` |
 | Generated footnote destinations after preview | `src/paginate/footnoteLinks.ts` | `tests/footnote-targets.test.ts`, `tests/e2e/footnote-targets.spec.ts` |
-| Paged.js lifecycle, handlers, CSS, in-context measurement, shrink (Tier 3) and split (Tier 4) tiers, repeated table headers, completeness audit and recovery | `src/paginate/{paginate,handler,cssBuilder,measure,shrinkToFit,tableColumns,floatOverflow,brokenWord,repeatHeader,footnoteRoom}.ts` | `tests/paginate-completeness.test.ts`, `tests/{repeat-header,footnote-room}.test.ts`, `tests/e2e/{table-header,tall-table-cells,page-end-words}.spec.ts`, `tests/e2e/nocutoff.spec.ts`, `tests/e2e/pagination-completeness.spec.ts` |
+| Paged.js lifecycle, handlers, CSS, in-context measurement, shrink (Tier 3) and split (Tier 4) tiers, repeated table headers, completeness audit and recovery | `src/paginate/{paginate,handler,cssBuilder,measure,shrinkToFit,tableColumns,floatOverflow,brokenWord,repeatHeader,footnoteRoom}.ts` | `tests/paginate-completeness.test.ts`, `tests/{repeat-header,footnote-room,table-columns}.test.ts`, `tests/e2e/{table-header,tall-table-cells,page-end-words}.spec.ts`, `tests/e2e/nocutoff.spec.ts`, `tests/e2e/pagination-completeness.spec.ts` |
 | Right-to-left text (Arabic, Hebrew) | `src/render/direction.ts`, `src/export/rightToLeft.ts` | `tests/direction.test.ts`, `tests/{e2e,desktop-e2e}/right-to-left.spec.ts`; spec §4 |
 | Vector / raster PDF | `src/export/{print,download,footnoteMarkers,pageImage}.ts` | `tests/export-download.test.ts`, `tests/raster-{content-clone,styles-ready,footnote-markers,copy-size,page-image}.test.ts`, `tests/e2e/raster-cost.spec.ts` (time and bytes per page), `tests/e2e/export.spec.ts`, `tests/e2e/raster-resolution.spec.ts` (preview isolation), `tests/e2e/raster-{visual,footnotes,styles-ready}.spec.ts` (saved pixels, CSS delay/failure recovery and damage controls); spec §§5,10 and `docs/PDF_VISUAL_REGRESSION.md` |
 | Offline raster capture document and CSS ownership | `src/export/offlineCapture.ts`, `src/export/download.ts` | `tests/raster-offline-capture.test.ts`, `tests/e2e/raster-offline-frame.spec.ts`, existing saved-PDF pixels and real CSS/font cache-loss/no-save/retry in `tests/e2e/raster-{visual,styles-ready,fonts-ready}.spec.ts`; spec §§5,6,10; `docs/design/RASTER_OFFLINE_CAPTURE.md` |
@@ -134,7 +134,7 @@ shrinkToFit(content: ParentNode, area: PageArea): void;          // Tier 3
 markOverTallSplittable(content: ParentNode, area: PageArea): void; // Tier 4 -> data-mdv-splittable, over-tall rows and nested blocks too
 
 // src/paginate/tableColumns.ts (a table with a row over several pages keeps its column widths)
-measureColumns(table: HTMLTableElement): string | null;
+chooseColumns(table: HTMLTableElement): string | null; // the browser's widths, narrow columns raised (shareWidths)
 pinColumns(table: HTMLElement, widths: string): void; // data-mdv-columns
 restoreColumns(rendered: Node): void; // renderNode: <colgroup> on every piece
 

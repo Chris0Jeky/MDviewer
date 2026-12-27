@@ -13,7 +13,6 @@ import { PAGEDJS } from "../app/dom";
 /** What Paged.js's `hyphenateAtBreak` writes after the text it cut, and the class on that text's element. */
 const HYPHEN = "\u2011";
 const CUT_SELECTOR = ".pagedjs_hyphen";
-const TOLERANCE_PX = 2;
 
 /** The page's overflow, from the letter that really starts the next column. */
 export function overflowFromHyphen(overflow: Range | undefined, rendered: Element): Range | undefined {
@@ -37,17 +36,21 @@ export function overflowFromHyphen(overflow: Range | undefined, rendered: Elemen
 }
 
 /**
- * Take back the hyphen that Paged.js wrote at the cut, where it has no room. The browser breaks a string longer
+ * Take back the hyphen that Paged.js wrote at the cut, where it does not fit on the line. The browser breaks a string longer
  * than a line (a key, a hash, a long address) without a hyphen, so its line is full: the hyphen started a new
  * line below the page, and `widows` took the two lines before it into the hidden column.
  */
 export function dropCrowdingHyphen(rendered: Element): void {
   const text = Array.from(rendered.querySelectorAll(CUT_SELECTOR)).at(-1)?.lastChild;
-  const page = rendered.closest(`.${PAGEDJS.pageContentClass}`)?.getBoundingClientRect();
-  if (!page || !(text instanceof Text) || !text.data.endsWith(HYPHEN)) return;
+  if (!(text instanceof Text) || text.length < 2 || !text.data.endsWith(HYPHEN)) return;
   const range = text.ownerDocument.createRange();
-  range.setStart(text, text.length - 1);
-  range.setEnd(text, text.length);
-  const hyphen = range.getBoundingClientRect();
-  if (hyphen.left >= page.right || hyphen.bottom > page.bottom + TOLERANCE_PX) text.deleteData(text.length - 1, 1);
+  const box = (at: number): DOMRect | undefined => {
+    range.setStart(text, at);
+    range.setEnd(text, at + 1);
+    return Array.from(range.getClientRects()).at(-1);
+  };
+  const hyphen = box(text.length - 1);
+  const letter = box(text.length - 2);
+  // On the same line both boxes stand at the same height, in the same column.
+  if (hyphen && letter && Math.abs(hyphen.top - letter.top) > letter.height / 2) text.deleteData(text.length - 1, 1);
 }
