@@ -28,14 +28,18 @@ const share = (value: number): number => Math.min(1, Math.max(0, value));
 /** The link areas of every page, in the order of `pages`. */
 export function linkAreas(pages: readonly HTMLElement[]): LinkArea[][] {
   const papers = pages.map(page => page.getBoundingClientRect());
-  // The first element with a name is the one a link goes to, as in a browser.
+  // The first element with that id is the one a link goes to, else the first anchor of that name, as in a browser.
   let names: Map<string, { element: Element; page: number }> | undefined;
   const named = (name: string): { element: Element; page: number } | undefined => {
     if (!names) {
       names = new Map();
       for (const [page, sheet] of pages.entries()) {
-        for (const element of sheet.querySelectorAll("[id], a[name]")) {
-          for (const key of [element.id, element.getAttribute("name")]) if (key && !names.has(key)) names.set(key, { element, page });
+        for (const element of sheet.querySelectorAll("[id]")) if (element.id && !names.has(element.id)) names.set(element.id, { element, page });
+      }
+      for (const [page, sheet] of pages.entries()) {
+        for (const element of sheet.querySelectorAll("a[name]")) {
+          const name = element.getAttribute("name")!;
+          if (name && !names.has(name)) names.set(name, { element, page });
         }
       }
     }
@@ -46,7 +50,7 @@ export function linkAreas(pages: readonly HTMLElement[]): LinkArea[][] {
     try { name = decodeURIComponent(raw); } catch { /* A name with a stray % is looked up as written. */ }
     const found = named(raw) ?? named(name);
     if (!found) return ["", "top"].includes(name.toLowerCase()) ? { page: 0, top: 0 } : null;
-    if (found.element.contains(link)) return null; // a heading's link to itself
+    if (/^H[1-6]$/.test(found.element.tagName) && found.element.contains(link)) return null; // a heading's link to itself
     const paper = papers[found.page]!;
     const drawn = found.element.getClientRects().length > 0;
     return { page: found.page, top: drawn && paper.height ? share((found.element.getBoundingClientRect().top - paper.top) / paper.height) : 0 };

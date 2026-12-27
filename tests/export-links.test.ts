@@ -41,6 +41,13 @@ it("leads a section link to the page and place of its target, also on a later pa
   expect(second!.map(area => area.target)).toEqual([{ page: 0, top: 0 }]);
 });
 
+it("finds an id before an anchor of that name, and follows a link inside the section it names", () => {
+  const box = `data-box="0,0,10,10"`;
+  const [areas] = linkAreas(pages(
+    `<a name="install" data-box="0,20,0,10"></a><div id="steps" data-box="0,40,100,60"><a href="#steps" ${box}>again</a><a href="#install" ${box}>go</a></div><h2 id="install" data-box="0,100,100,20"></h2>`));
+  expect(areas!.map(area => area.target)).toEqual([{ page: 0, top: 0.2 }, { page: 0, top: 0.5 }]);
+});
+
 it("leaves out addresses a PDF cannot follow, links without a box and what lies outside the page", () => {
   const box = `data-box="0,0,10,10"`;
   const [areas] = linkAreas(pages(
