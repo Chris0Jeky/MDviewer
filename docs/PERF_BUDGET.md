@@ -113,6 +113,27 @@ goes on without a pause. In bursts of 20 keys 80 ms apart with 1.5 s between the
 redraws) and 1 MB is redrawn 2 times instead of 7. A redraw itself costs the same: about 0.4 s at 300 kB and 1.6 s at
 1 MB, mostly `insertBefore`, Markdown rendering and DOMPurify.
 
+## Stable block IDs before pagination
+
+Document-order stamping retains only outermost keep-whole blocks. Descendants of
+one such block are contiguous, so the next candidate need only be checked against
+the last retained block; a subtree whose root is already protected stamps nothing.
+A mark is still an identity for geometry checks, not a pagination instruction.
+
+Local Linux Chrome 151.0.7922.34, compared to `622ffee8`. Each synthetic group
+contains a short pre and a table with a single nested image; both sit inside the
+stated number of neutral wrappers. Per sample, clone the unmarked document,
+time only stamping, then verify its full marked DOM against the control.
+Two warmups and nine paired samples, alternating execution order; medians below.
+Exact output in all 88 executions. These are not whole-document pagination times.
+
+| Groups × wrapper depth | Stable IDs | Control | Candidate |
+| ---: | ---: | ---: | ---: |
+| 1 × 0 | 2 | below clock resolution | below clock resolution |
+| 500 × 0 | 1,000 | 22.3 ms | 13.3 ms |
+| 500 × 12 | 1,000 | 45.9 ms | 24.4 ms |
+| 1,500 × 6 | 3,000 | 45.7 ms | 30.5 ms |
+
 ## The budget
 
 - **Up to 250 kB (~170 pages):** seconds-scale on the reference machine
