@@ -114,7 +114,7 @@ On the website now; in the Windows app with the next release.
   page ended inside a hyphenated word. Such a word is now broken between syllables [#569].
 - A table cell longer than a page, such as a long listing in a layout table, continues on the next pages. Its
   last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
-  `align="left"` or `align="right"` show whole too. Firefox still refuses a document with such a long cell [#568].
+  `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
 
 ## [1.0.0] — 2026-12-24
 
