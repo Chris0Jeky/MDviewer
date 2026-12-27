@@ -55,3 +55,13 @@ varied. All 144 files and 2,259 tests passed; whole-suite elapsed time was noisy
 321.66 s. These are development-machine measurements, not hosted-CI billing savings.
 A full `vmThreads` experiment was rejected because it changed the result of tests in
 several renderer, WASM and other suites. The process pool and isolation are unchanged.
+
+The raster-copy-size regression uses the real html2canvas cloner on every page, including
+both 2-page and 30-page documents with 20 paragraphs per sheet. It reads the mounted
+copy before preparation, calls the app's clone callback on that same sheet, and stops
+before painting (jsdom has no canvas layout). Do not add a second simulated iframe or
+reparse serialized snapshots to count nodes. Across those 32 captures the old fixture
+constructed 64 iframes and reparsed 32 snapshots; the in-place fixture constructed
+32 iframes and reparsed none (Node 24.24, jsdom 31.3). This measures the test harness,
+not PDF export speed. Actual painted page equivalence is covered
+by `tests/e2e/raster-cost.spec.ts` in Chromium.
