@@ -53,6 +53,8 @@ export type RecoveryCondition =
   | { kind: "paused"; reason: "locked" | "capacity" | "full" | "write-failed" | "unavailable" | "unknown-version" }
   | { kind: "deletion-failed" };
 
+type PausedReason = Extract<RecoveryCondition, { kind: "paused" }>["reason"];
+
 export interface RecoveryWriterOptions {
   host: RecoveryHost;
   /** The open text documents, or `null` while a mode transition owns them. */
@@ -129,6 +131,10 @@ export class RecoveryWriter {
   private decideTimer: unknown = null;
   private noticeShown = false;
   private exiting = false;
+  /** Counts deletions here and changes in other tabs: one during a write that then fails may have made the room it lacked. */
+  private freed = 0;
+  /** The bytes the last refused write held: less than that is worth another try. */
+  private refusedBytes = 0;
 
   constructor(options: RecoveryWriterOptions) {
     this.host = options.host;
@@ -145,7 +151,8 @@ export class RecoveryWriter {
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
     // Another tab may have made room.
     this.host.onChange?.(room => {
-      if (this.full) void this.retry();
+      this.freed += 1;
+      if (this.stuck) void this.retry();
       else if (!room) void this.refresh();
     });
   }
@@ -167,6 +174,17 @@ export class RecoveryWriter {
   /** Paused because the browser has no room for more copies, which discarding old ones can make. */
   get full(): boolean {
     return this.condition.kind === "paused" && this.condition.reason === "full";
+  }
+
+  /** In the browser: paused because a write or a deletion was refused, which any deletion that works can end. */
+  private get stuck(): boolean {
+    return this.host.discard !== undefined && this.condition.kind === "paused"
+      && (this.condition.reason === "full" || this.condition.reason === "write-failed");
+  }
+  /** The browser deleted something: there may be room now. */
+  private deleted(): void {
+    this.freed += 1;
+    if (this.stuck) void this.retry();
   }
 
   /** Undecided entries from an earlier crash, oldest snapshot first. */
@@ -286,10 +304,7 @@ export class RecoveryWriter {
     const deleting = this.host.discard([...ids], damaged).catch(() => false);
     this.ending = Promise.all([this.ending, deleting]);
     void deleting.then(deleted => {
-      if (deleted) {
-        if (this.full) void this.retry(); // there may be room now
-        return;
-      }
+      if (deleted) { this.deleted(); return; }
       // Still there: say so, and offer them again.
       for (const id of ids) this.decided.delete(id);
       this.setCondition({ kind: "paused", reason: "write-failed" });
@@ -540,6 +555,9 @@ export class RecoveryWriter {
     }
     this.forgetClosed(open);
     this.maybeNotice(open);
+    // Shortened, saved or closed since a write was refused for its size: it may fit now.
+    if (this.host.discard && this.refusedBytes && this.condition.kind === "paused"
+      && open.reduce((sum, doc) => doc.dirty ? sum + utf8Length(doc.text) : sum, 0) < this.refusedBytes) this.policy.resume();
     this.decide();
   }
 
@@ -552,7 +570,7 @@ export class RecoveryWriter {
     if (!id || !this.host.discard) return;
     const deleting = this.host.discard([id], false).catch(() => false);
     this.ending = Promise.all([this.ending, deleting]);
-    void deleting.then(deleted => { if (deleted && this.full) void this.retry(); }); // there may be room now
+    void deleting.then(deleted => { if (deleted) this.deleted(); });
   }
 
   private maybeNotice(open: readonly RecoveryDocument[]): void {
@@ -604,6 +622,12 @@ export class RecoveryWriter {
       if (!doc) continue; // closed while admitted: the next generation drops it
       documents.push({ id: entry.recoveryId, name: doc.name, snapshotMs: ticket.at, text: doc.text });
     }
+    const { freed } = this;
+    const refused = (reason: PausedReason): void => {
+      this.refusedBytes = documents.reduce((sum, doc) => sum + utf8Length(doc.text), 0);
+      this.setCondition({ kind: "paused", reason });
+      if (this.stuck && this.freed !== freed) void this.retry();
+    };
     let staged;
     try {
       staged = await this.host.stage(status.epoch, documents, ticket.carried, ticket.final);
@@ -617,8 +641,8 @@ export class RecoveryWriter {
     if (staged.outcome !== "staged") {
       // An ordinary write overtaken by the clean exit is refused by design: not a failure.
       if (this.policy.complete(ticket, "failed") === "stale" && this.exiting) return;
-      this.setCondition({ kind: "paused", reason: staged.outcome === "refused" && (staged.code === "capacity" || staged.code === "full") ? staged.code
-        : staged.outcome === "refused" && staged.code === "unknown-version" ? "unknown-version" : "write-failed" });
+      refused(staged.outcome === "refused" && (staged.code === "capacity" || staged.code === "full" || staged.code === "unknown-version")
+        ? staged.code : "write-failed");
       return;
     }
     const verdict = this.policy.complete(ticket, "ok");
@@ -630,6 +654,7 @@ export class RecoveryWriter {
     }
     if (verdict !== "committed") return;
     if (committed.outcome === "published") {
+      this.refusedBytes = 0;
       // Not when a status asked meanwhile says it is unavailable: that pause ends with Retry.
       if (this.condition.kind === "paused" && this.policyOn()) this.setCondition({ kind: "on" });
       return;
@@ -640,7 +665,7 @@ export class RecoveryWriter {
     // Not on disk (or not durably): the previous generation stands, so this one, removals
     // included, is pending again behind a visible pause until Retry.
     this.policy.notPublished(ticket);
-    this.setCondition({ kind: "paused", reason: committed.outcome === "full" ? "full" : "write-failed" });
+    refused(committed.outcome === "full" ? "full" : "write-failed");
   }
 
   /** Another tab or Windows session changed the setting while this was written: nothing was stored, and nothing failed. */

@@ -151,7 +151,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     list: options.list,
     onCondition: condition => {
       if (saidFull && (condition.kind === "on" || condition.kind === "off")) report(condition.kind === "on" ? words.on : words.off);
-      saidFull = false;
+      if (condition.kind !== "paused") saidFull = false;
       // Recovery states are never silent: a pause or a failed deletion is reported.
       if (condition.kind === "deletion-failed") report(words.deletionFailed);
       else if (condition.kind === "paused") reportPause(condition.reason);
@@ -163,7 +163,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   });
 
   function reportPause(reason: PausedReason): void {
-    saidFull = reason === "full";
+    saidFull = reason === "full" || (saidFull && reason === "write-failed");
     report([words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" "));
   }
   function hideNotice(): void {
@@ -283,7 +283,12 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     restoring.add(id);
     let read: Awaited<ReturnType<RecoveryWriter["readOffer"]>>;
     try { read = await writer.readOffer(id); } finally { restoring.delete(id); }
-    if (read === "refused") { report(words.refused); return; }
+    if (read === "refused") {
+      // Asked again first: the storage may be gone for good (a newer MDviewer has it), which the pause then says.
+      if (words.taken) await writer.refresh();
+      if (writer.isOffered(id)) report(words.refused);
+      return;
+    }
     if (!read) {
       // Discarded, restored or turned off meanwhile: nothing to say. Otherwise it could not be read.
       if (writer.isOffered(id)) report(words.taken ?? "This recovered copy could not be read, so it was not opened. You can discard it.");

@@ -258,6 +258,7 @@ export function createWebRecovery(): RecoveryHost {
     if (!looked) return look(); // Turned off or on meanwhile.
     offered = now;
     damaged += looked.unreadable;
+    if (looked.unreadable) tell("room");
     return { ...report("ready", found.settings), entries: looked.entries, damaged };
   }
 
@@ -347,6 +348,7 @@ export function createWebRecovery(): RecoveryHost {
       staged = null;
       if (!publish) return { outcome: "abandoned" };
       const forEpoch = epoch;
+      let smaller = false;
       try {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
@@ -354,6 +356,7 @@ export function createWebRecovery(): RecoveryHost {
           if (forEpoch !== epoch || offHere || now.off || now.turns !== turns) return false;
           const records = await done(copies.getAll()) as unknown[];
           if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new DOMException("Other tabs filled the space meanwhile.", "QuotaExceededError");
+          smaller = sizeWith(records, next) < records.reduce<number>((sum, raw) => validCopy(raw) ? sum + raw.bytes : sum, 0);
           const at = Date.now();
           for (const raw of records) if (validCopy(raw) && dropped(raw, next)) { copies.delete(raw.id); texts.delete(raw.id); }
           for (const [index, doc] of documents.entries()) {
@@ -370,6 +373,7 @@ export function createWebRecovery(): RecoveryHost {
       }
       written.clear();
       for (const doc of documents) { written.set(doc.id, doc.text); offer(doc.id, null); }
+      if (smaller) tell("room");
       return { outcome: "published", leftovers: 0 };
     },
 

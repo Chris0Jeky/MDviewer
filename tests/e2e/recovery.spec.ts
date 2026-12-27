@@ -228,13 +228,22 @@ test("old copies are offered until each is restored or discarded, and make room 
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function () { throw new DOMException("full", "QuotaExceededError"); };
     const remove = IDBObjectStore.prototype.delete;
-    IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key) { IDBObjectStore.prototype.put = put; return remove.call(this, key); };
+    let refuse = true;
+    IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key) {
+      if (refuse) { refuse = false; throw new DOMException("no", "UnknownError"); }
+      IDBObjectStore.prototype.put = put;
+      return remove.call(this, key);
+    };
   });
   await editor(page).fill("new text");
   await page.clock.runFor(10_000);
   await expect(line(page)).toContainText("discard those you do not need under Recovered work");
   expect(await texts(page)).toEqual(["first old text", "second old text", "third old text"]);
   await page.screenshot({ path: test.info().outputPath("full.png") });
+  // The first Discard is refused: the copy stays on offer. The second one works, and copying goes on by itself.
+  await row.first().getByRole("button", { name: /^Discard/ }).click();
+  await expect(line(page)).toContainText("this browser refused");
+  await expect(row).toHaveCount(3);
   await row.first().getByRole("button", { name: /^Discard/ }).click();
   await page.clock.runFor(10_000);
   await eventually(() => texts(page)).toEqual(["new text", "second old text", "third old text"]);
@@ -253,6 +262,23 @@ test("old copies are offered until each is restored or discarded, and make room 
   await panel(page).getByRole("button", { name: "Discard Untitled.md" }).click();
   await expect(panel(page)).toBeHidden();
   await eventually(() => texts(page)).toEqual(["new text", "second old text"]);
+});
+
+test("Restore after a newer MDviewer took the storage says so and offers nothing it cannot open", async ({ page }) => {
+  await visit(page);
+  await editor(page).fill("kept text");
+  await eventually(() => texts(page)).toEqual(["kept text"]);
+  await page.reload();
+  await expect(panel(page)).toContainText("Untitled.md");
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("mdviewer.recovery.v1", 99);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { open.result.close(); resolve(); };
+  }));
+  await panel(page).getByRole("button", { name: /^Restore/ }).click();
+  await expect(line(page)).toContainText("does not let MDviewer keep copies");
+  await expect(panel(page)).toBeHidden();
+  expect(await texts(page)).toEqual(["kept text"]);
 });
 
 test("blocked storage says so and leaves editing alone", async ({ page }) => {

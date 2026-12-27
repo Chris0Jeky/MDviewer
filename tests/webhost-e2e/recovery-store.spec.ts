@@ -493,6 +493,11 @@ test("a tab that ends its own copy tells the others there is room", async ({ con
   await expect.poll(() => two.evaluate(() => window.rooms)).toBe(1);
   expect(await discard(one, "a"), "nothing was there any more").toBe(true);
   expect(await two.evaluate(() => [window.rooms, window.changes])).toEqual([1, 0]);
+  // A write that stores less than before says so too: a shorter text, or a document it leaves out.
+  for (const [documents, rooms] of [[[["b", "a long text"], ["c", "text"]], 1], [[["b", "short"], ["c", "text"]], 2], [[["b", "short"]], 3], [[["b", "a long text"]], 3]] as const) {
+    expect(await write(one, documents.map(([id, text]) => [id, text]))).toBe("published");
+    await expect.poll(() => two.evaluate(() => window.rooms)).toBe(rooms);
+  }
 });
 
 for (const [what, block] of [

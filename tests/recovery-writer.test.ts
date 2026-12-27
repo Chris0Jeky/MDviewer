@@ -549,6 +549,7 @@ describe("recovery writer (R3)", () => {
       let changed = (_room?: boolean): void => {};
       const store = {
         discards: [] as string[][],
+        afterStage: async (): Promise<void> => undefined,
         beforeCommit: async (): Promise<void> => undefined,
         /** What the browser answers to a discard. */
         discard: async (ids: string[]): Promise<boolean> => {
@@ -562,6 +563,7 @@ describe("recovery writer (R3)", () => {
           ...t.host.api,
           status: () => look.status(),
           onChange: callback => { changed = callback; return () => {}; },
+          stage: async (...args) => { const result = await t.host.api.stage(...args); await store.afterStage(); return result; },
           commit: async (stage, publish) => { await store.beforeCommit(); return t.host.api.commit(stage, publish); },
           discard: ids => { store.discards.push(ids); return store.discard(ids); },
         },
@@ -569,7 +571,7 @@ describe("recovery writer (R3)", () => {
         newId: () => "mine",
         onCondition: condition => t.conditions.push(condition),
       });
-      return { ...t, store, look, writer, changed: async (room?: boolean) => { changed(room); await vi.advanceTimersByTimeAsync(0); } };
+      return { ...t, store, look, writer, hear: (room?: boolean) => { changed(room); }, changed: async (room?: boolean) => { changed(room); await vi.advanceTimersByTimeAsync(0); } };
     }
     const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
     const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
@@ -924,7 +926,7 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old3"]]);
     });
 
-    it.each(["this tab", "another tab", "another tab, by saving"])("goes on copying by itself once a copy discarded in %s made room", async where => {
+    it.each(["this tab", "another tab"])("goes on copying by itself once a copy discarded in %s made room", async where => {
       const t = setupTabs({ entries: [left] }, [mine]);
       t.host.stageResult = { outcome: "refused", code: "full" };
       await t.writer.start();
@@ -932,10 +934,64 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
       t.host.stageResult = null;
       if (where === "this tab") t.writer.discard("old");
-      else if (where === "another tab") { t.host.status.entries = []; await t.changed(); }
-      else await t.changed(true);
+      else { t.host.status.entries = []; await t.changed(); }
       await vi.advanceTimersByTimeAsync(6_000);
       expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    /** A tab without room whose first Discard the browser refused. */
+    async function refusedDiscard() {
+      const t = setupTabs({ entries: [left] }, [mine]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const works = t.store.discard;
+      t.store.discard = async () => false;
+      t.writer.discard("old");
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+      t.store.discard = works;
+      t.host.stageResult = null;
+      return t;
+    }
+    it.each(["this tab discards it again", "another tab saves something"])("goes on copying after a refused discard once %s", async how => {
+      const t = await refusedDiscard();
+      if (how.startsWith("this")) t.writer.discard("old"); else await t.changed(true);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it.each(["stage", "commit"])("goes on copying when room was made while the %s that failed was under way", async at => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      const other = async () => { t.host.stageResult = null; t.store.afterStage = t.store.beforeCommit = async () => undefined; t.hear(true); };
+      if (at === "stage") {
+        t.host.stageResult = { outcome: "refused", code: "full" };
+        t.store.afterStage = other;
+      } else t.store.beforeCommit = async () => { await other(); throw new Error("refused"); };
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it.each(["full", "capacity"] as const)("tries again by itself when the text refused as %s is shortened, not when it grows", async code => {
+      const t = setupTabs({}, [{ ...mine, text: "a long text" }]);
+      t.host.stageResult = { outcome: "refused", code };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: code });
+      t.host.stageResult = null;
+      t.open.docs = [{ ...mine, text: "a longer text" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: code });
+      t.open.docs = [{ ...mine, text: "short" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["short"]);
       expect(t.writer.current).toEqual({ kind: "on" });
     });
 
