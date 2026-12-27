@@ -243,7 +243,8 @@ function streamOutput(text: string): string {
       if (row === lines.length) lines.push("");
       continue;
     }
-    if (part[0] === "\u0001") {
+    // eslint-disable-next-line no-control-regex -- as marked above; the program can print that character too
+    if (/^\u0001\d*[AB]$/.test(part)) {
       const by = (Number(part.slice(1, -1)) || 1) * (part.endsWith("A") ? -1 : 1);
       row = Math.min(Math.max(row + by, 0), lines.length - 1);
       at = Math.min(at, lines[row]!.length); // not past the line's end, or two characters could make a long line
@@ -370,6 +371,7 @@ const BLOCKS = "address, article, blockquote, caption, dd, div, dl, dt, figcapti
 function htmlText(html: string): string {
   const { body } = new DOMParser().parseFromString(html, "text/html");
   for (const node of body.querySelectorAll("script, style, template, noscript, iframe")) node.remove();
+  for (const node of body.querySelectorAll("td br, th br")) node.replaceWith(" "); // a row is one line
   for (const row of body.querySelectorAll("tr")) {
     if (!body.contains(row)) continue; // in a table inside a cell that is text by now
     row.textContent = Array.from(row.cells, cell => cell.textContent.replace(/\s+/g, " ").trim()).join(" | ");

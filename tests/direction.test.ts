@@ -125,6 +125,20 @@ describe("list markers in Download PDF", () => {
   });
 });
 
+describe("numbers of a right-to-left list in Download PDF", () => {
+  it.each([
+    ['<ol reversed start="3"><li data-item-num="3">أ</li><li data-item-num="4">ب</li><li data-item-num="5">ج</li></ol>', ["3. ", "2. ", "1. "]],
+    ['<ol start="1"><li data-item-num="1">أ</li><li value="9" data-item-num="2">ب</li><li data-item-num="3">ج</li></ol>', ["1. ", "9. ", "10. "]],
+    ['<ol start="0"><li data-item-num="0">أ</li><li data-item-num="1">ب</li></ol>', ["0. ", "1. "]],
+  ])("counts as the browser does: %s", (list, expected) => {
+    document.body.innerHTML = `<div id="sheet" style="direction:rtl">${list.replace("<ol", '<ol style="list-style-type:decimal"')}</div>`;
+    const sheet = document.getElementById("sheet")!;
+    paintRtlListMarkers(sheet);
+    expect([...sheet.querySelectorAll("[data-raster-list-marker]")].map((marker) => marker.textContent)).toEqual(expected);
+    document.body.replaceChildren();
+  });
+});
+
 describe("Latin words in a right-to-left sentence, for Download PDF", () => {
   const runs = (text: string, direction = "rtl"): string[] => {
     const sheet = document.createElement("div");

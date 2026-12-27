@@ -5,7 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
 process.env.E2E_TARGET = "preview";
 
 // A bounded, real second-engine lane for the shared authoring surface. The full
-// Chromium and native Windows suites remain the pagination/export release gates.
+// Chromium and native Windows suites remain the pagination/export release gates, but for tables:
+// Firefox alone keeps them in one piece over columns (src/paginate/crossingRow.ts).
 export default defineConfig({
   outputDir: "test-results/authoring",
   fullyParallel: true,
@@ -23,7 +24,7 @@ export default defineConfig({
     {
       name: "authoring-firefox",
       testDir: "tests/e2e",
-      testMatch: ["**/editor.spec.ts", "**/editor-formatting.spec.ts", "**/editor-edit-safety.spec.ts", "**/editor-search.spec.ts", "**/document-shortcuts.spec.ts", "**/authoring-accessibility.spec.ts", "**/export-status.spec.ts", "**/session-navigation.spec.ts", "**/preview-position-race.spec.ts", "**/input-race.spec.ts", "**/chrome-heading-scope.spec.ts"],
+      testMatch: ["**/editor.spec.ts", "**/editor-formatting.spec.ts", "**/editor-edit-safety.spec.ts", "**/editor-search.spec.ts", "**/document-shortcuts.spec.ts", "**/authoring-accessibility.spec.ts", "**/export-status.spec.ts", "**/session-navigation.spec.ts", "**/preview-position-race.spec.ts", "**/input-race.spec.ts", "**/chrome-heading-scope.spec.ts", "**/table-header.spec.ts"],
       use: { ...devices["Desktop Firefox"], baseURL: "http://localhost:5185" },
     },
     {
