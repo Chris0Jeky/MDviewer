@@ -1,6 +1,6 @@
 import { fence } from "./escape";
 import { budget, count, type Lens } from "./lens";
-import { splitLines } from "./lines";
+import { linePrefix } from "./lines";
 import type { Readable, ReadableOptions } from "./types";
 
 /**
@@ -72,17 +72,15 @@ export function codeLanguageOf(fileName: string | undefined): CodeLanguage | und
 
 export function codeView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
   const info = codeLanguageOf(options.fileName);
-  const lines = splitLines(text);
-  const max = budget(options.maxLines, 20000);
-  const shown = lines.slice(0, max);
+  const preview = linePrefix(text, budget(options.maxLines, 20000), 0);
   const format = info?.format ?? "Source code";
-  lens.line(`${format} · ${size} · ${count(lines.length, "line")}`); lens.line();
+  lens.line(`${format} · ${size} · ${count(preview.total, "line")}`); lens.line();
   // Without a known extension (direct toReadable use) it is still one literal block.
-  lens.line(fence(shown.join("\n"), info?.language ?? ""));
-  const truncated = shown.length < lines.length;
+  lens.line(fence(preview.text, info?.language ?? ""));
+  const truncated = preview.shown < preview.total;
   if (truncated) {
     lens.line();
-    lens.line(`Showing ${shown.length.toLocaleString("en-US")} of ${lines.length.toLocaleString("en-US")} lines.`);
+    lens.line(`Showing ${preview.shown.toLocaleString("en-US")} of ${preview.total.toLocaleString("en-US")} lines.`);
   }
   return { markdown: lens.finish(), problems: [], truncated, map: lens.map };
 }

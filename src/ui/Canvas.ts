@@ -268,39 +268,59 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
   // ---- page chip -------------------------------------------------------------
 
   let totalPages = 0;
+  let chipPage = -1;
+  let chipTotal = -1;
 
-  /** Every laid-out sheet, in document order. */
-  function sheets(): HTMLElement[] {
-    return Array.from(host.querySelectorAll<HTMLElement>(`.${PAGEDJS.pageClass}`));
+  /** Paged.js owns one direct stack; its direct children are the sheets in vertical order. */
+  function sheets(): HTMLCollection | undefined {
+    for (const child of host.children) {
+      if (child.classList.contains(PAGEDJS.pagesClass)) return child.children;
+    }
+    return undefined;
   }
 
   /** The 1-based number Paged.js stamped on a sheet (index fallback). */
-  function pageNumberOf(sheet: HTMLElement, index: number): number {
+  function pageNumberOf(sheet: Element, index: number): number {
     const stamped = Number(sheet.getAttribute(PAGEDJS.pageNumberAttr));
     return Number.isFinite(stamped) && stamped > 0 ? stamped : index + 1;
   }
 
-  /** The topmost sheet still intersecting the canvas viewport. */
-  function topmostVisible(): { sheet: HTMLElement; page: number; top: number; height: number } | null {
+  /** The first sheet whose painted bottom is below the viewport's 8px reading threshold. */
+  function topmostVisible(): { page: number; top: number; height: number } | null {
     const all = sheets();
-    if (all.length === 0) return null;
+    if (!all?.length) return null;
     const viewportTop = canvas.getBoundingClientRect().top;
-    let last: { sheet: HTMLElement; page: number; top: number; height: number } | null = null;
-    for (let i = 0; i < all.length; i++) {
-      const sheet = all[i]!;
-      const rect = sheet.getBoundingClientRect();
-      last = { sheet, page: pageNumberOf(sheet, i), top: rect.top - viewportTop, height: rect.height };
-      // The first sheet whose bottom is still below the viewport top owns the view.
-      if (rect.bottom > viewportTop + 8) return last;
+    const threshold = viewportTop + 8;
+    let index = 0;
+    let rect = all[0]!.getBoundingClientRect();
+    if (rect.bottom <= threshold && all.length > 1) {
+      // The column is monotone even at fractional zoom. Clamp to the final sheet when
+      // below them all. Never retain rectangles or nodes across zoom/resize/re-pagination.
+      let lo = 1;
+      let hi = all.length - 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (all[mid]!.getBoundingClientRect().bottom <= threshold) lo = mid + 1;
+        else hi = mid;
+      }
+      index = lo;
+      rect = all[index]!.getBoundingClientRect();
     }
-    return last;
+    return { page: pageNumberOf(all[index]!, index), top: rect.top - viewportTop, height: rect.height };
   }
 
   function renderChip(): void {
     const current = totalPages > 0 ? (topmostVisible()?.page ?? 1) : 0;
     const shown = Math.min(Math.max(current, totalPages > 0 ? 1 : 0), Math.max(totalPages, 0));
-    pageChipLabel.textContent = `Page ${shown} / ${totalPages}`;
-    pageChip.dataset["page"] = String(shown);
+    // Most scroll frames stay on the same page. Keep its text node and attribute intact.
+    if (shown !== chipPage || totalPages !== chipTotal) {
+      pageChipLabel.textContent = `Page ${shown} / ${totalPages}`;
+      chipTotal = totalPages;
+    }
+    if (shown !== chipPage) {
+      pageChip.dataset["page"] = String(shown);
+      chipPage = shown;
+    }
   }
 
   // rAF-throttled: scroll fires far more often than the chip can meaningfully change,
@@ -402,7 +422,7 @@ export function mountCanvas(root: HTMLElement, options: CanvasOptions): CanvasCo
   function restorePosition(position: CanvasPosition | null): void {
     if (!position) return;
     const all = sheets();
-    if (all.length === 0) return;
+    if (!all?.length) return;
     const index = Math.min(Math.max(position.page, 1), all.length) - 1;
     const sheet = all[index];
     if (!sheet) return;

@@ -12,6 +12,10 @@ tracks a current production baseline, durable measurements and improvements to
 measured main-thread stalls. Representative native startup, WebView2 memory and
 desktop efficiency targets remain in [#169](https://github.com/Chris0Jeky/MDviewer/issues/169).
 
+For readable-data conversion before pagination, see the separate
+[JSON string benchmark and reproduction guide](qa/evidence/2026-12-26/readable-json-strings.md).
+It measures synthetic JSONL and notebook conversion, not file-open-to-paginated time.
+
 ## Reference measurement (2026-09-26)
 
 Reference machine: 13th Gen Intel i5-13600K, 32 GB RAM, Windows, headless
@@ -134,6 +138,49 @@ Exact output in all 88 executions. These are not whole-document pagination times
 | 500 × 12 | 1,000 | 45.9 ms | 24.4 ms |
 | 1,500 × 6 | 3,000 | 45.7 ms | 30.5 ms |
 
+## Page-chip lookup while scrolling (2026-12-26)
+
+On a long PDF preview the chip used to collect every descendant sheet and measure sheets in
+order up to the reader's position, every scroll frame. The preview is a single vertical
+stack. Look up the first painted sheet whose bottom is more than 8 px below the viewport
+top using its ordered children. Read geometry at the current zoom; do not keep rectangles
+or old sheet references between calls. The first page still needs one sheet measurement.
+
+Local Chromium 151.0.7922.34, Vite dev server, Paged.js 0.4.3, 200 generated Markdown
+sections paginated into 31 real sheets. Numbers are **sheet rectangle reads per chip
+update**, not elapsed time, frame rate, number of browser layouts, or pagination speed.
+
+| Visible page | Main `37ad1fe`, 100% | Candidate, 100% | Candidate, 50% |
+| --- | ---: | ---: | ---: |
+| 1 | 1 | 1 | 1 |
+| 4 / 5 (opposite sides of the 8 px boundary) | 4 / 5 | 7 / 7 | 7 / 7 |
+| 18 | 18 | 7 | 7 |
+| 31 | 31 | 6 | 6 |
+
+The tradeoff is a few more reads on some early pages; deep reads are bounded by
+`ceil(log2(sheetCount)) + 2`. The test verifies each displayed number against a separate
+linear oracle on the painted page bottoms. It runs on synthetic input via the app's file
+picker and instruments the actual scroll listener. It does not qualify the native package,
+change exported sheets, or claim a wall-clock improvement.
+
+Reproduce after `npm ci` and `npx playwright install chromium`: run
+`npm run test:e2e -- --project=chromium canvas-scroll-cost.spec.ts`. Set
+`MDVIEWER_SCROLL_RECEIPT=1` to print counts. On the base revision, copying just the test
+back reproduces the failing deep-page budget.
+
+### Painting the chip only when its values change
+
+The page lookup and the DOM update are separate costs. In the same local Chromium version,
+12 real scroll events of 2 px on page 1 of a 10-sheet fixture produced **12 label replacements
+and 12 writes to `data-page`** on `1622131`, despite the chip continuing to say “Page 1 / 10”.
+With the page number and total guarded independently, the same 12 events produced **zero
+of either mutation**. Crossing onto page 2 still produced one of each; replacing the
+document at page 1 still updated the total to 1. This counts DOM changes observed on the
+chip, not browser paints or milliseconds. The live region is separate and unchanged.
+
+Reproduce with `npm run test:e2e -- --project=chromium canvas-chip-mutations.spec.ts`
+(`MDVIEWER_SCROLL_RECEIPT=1` prints the observer counts).
+
 ## The budget
 
 - **Up to 250 kB (~170 pages):** seconds-scale on the reference machine
@@ -205,5 +252,9 @@ attributes, zooms, and split markers matched after every run.
 | 129 | 151 → 23 | 16.00 → 8.60 | 48 |
 | 256 | 299 → 44 | 29.35 → 16.50 | 96 |
 
-The regression tests cover both the host-count bound and the ancestor zoom
-dependency; the `nocutoff.spec.ts` browser tests verify actual page boundaries.
+In the whole app the gain is small. On Linux Chromium 161, 150 quoted listings on 64 pages took
+67 ms before and 46 ms after in the shrink phase, of about 2.5 to 3 s of pagination.
+
+Each probe is laid out in a formatting context of its own, so a floated block cannot narrow the
+probe after it. The regression tests cover the host-count bound, the ancestor zoom dependency and,
+in `nocutoff.spec.ts`, a listing quoted after a floated table.

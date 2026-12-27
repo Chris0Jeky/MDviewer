@@ -390,7 +390,11 @@ function attachProbes(
       else shell.append(...headings, probe);
       wrapped = shell;
     }
-    host.appendChild(wrapped ?? probe);
+    // A float beside one block must not narrow the next one in the shared host.
+    const cell = document.createElement("div");
+    cell.style.display = "flow-root";
+    cell.appendChild(wrapped ?? probe);
+    host.appendChild(cell);
     return { probe, first: wrapped ? headings[0] : undefined };
   });
   document.body.appendChild(host);
