@@ -69,6 +69,23 @@ describe("reader block patching", () => {
     } finally { live.remove(); }
   });
 
+  it.each([
+    ["an earlier duplicate is deleted", "---\n\nA\n\nB\n\n---\n\nC\n\nD", "A\n\nB\n\n---\n\nC\n\nD", 0],
+    ["the first block moves to the end", "A\n\nB\n\nC\n\nD", "B\n\nC\n\nD\n\nA", 1],
+  ])("moves only what changed places when %s", async (_, before, after, moved) => {
+    const live = document.createElement("div");
+    await patch(live, before);
+    const paragraphs = new Set<Node>(live.querySelectorAll("p"));
+    const observed: MutationRecord[] = [];
+    const observer = new MutationObserver(batch => observed.push(...batch));
+    observer.observe(live, { childList: true });
+    await patch(live, after);
+    const removed = observed.concat(observer.takeRecords()).flatMap(record => [...record.removedNodes]);
+    observer.disconnect();
+    expect(removed.filter(node => paragraphs.has(node))).toHaveLength(moved);
+    expect([...live.querySelectorAll("p")].map(p => p.textContent).join("")).toBe(after.replace(/[^A-Z]/g, ""));
+  });
+
   it("emits no child-list mutations for identical markup including inter-block whitespace", async () => {
     const live = document.createElement("div");
     await patch(live, BEFORE);

@@ -9,7 +9,7 @@ import { setSource, sourceOf } from "./copy";
  *
  * Kept nodes in unchanged relative order stay attached through insertions, replacements and
  * deletions. This preserves focus and text selection inside untouched blocks (#345, #369).
- * A genuine reorder can still move a matched node; it keeps its identity, not necessarily focus.
+ * In a genuine reorder the fewest possible blocks move; those keep their identity, not focus.
  *
  * Call it as the `paint` step of `renderReaderDocument` for the SAME document and settings
  * (live reload, Edit): copy handlers keep their file name, and kept code keeps its theme, so
@@ -61,14 +61,14 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
     }
     return block;
   });
-  // An obsolete sibling must not force the whole retained suffix through insertBefore:
-  // moving an attached node can blur a descendant and collapse a live selection. Replace
-  // old slots locally; for a retained node, discard only obsolete predecessors. An actual
-  // reorder may still require moving a retained element.
+  // Moving an attached node blurs a descendant and collapses a live selection, so the longest run
+  // of kept blocks still in their old order stays where it is. Around it, a changed block takes the
+  // place of an obsolete one, and only a block that really changed places is moved.
+  const staying = longestOrdered(before, after.filter(block => retained.has(block)));
   let cursor = live.firstChild;
   for (const node of children) {
-    if (retained.has(node)) {
-      while (cursor && !retained.has(cursor)) {
+    if (staying.has(node)) {
+      while (cursor && !staying.has(cursor)) {
         const following = cursor.nextSibling;
         live.removeChild(cursor);
         cursor = following;
@@ -94,6 +94,26 @@ export function patchDocument(live: HTMLElement, next: HTMLElement, left?: reado
   const source = sourceOf(next);
   if (source) setSource(live, source);
   return replaced;
+}
+
+/** The longest run of `blocks` that stands in the same relative order in `before`. */
+function longestOrdered(before: readonly Element[], blocks: readonly Element[]): Set<Node> {
+  const position = new Map(before.map((block, i) => [block, i]));
+  const at = (i: number): number => position.get(blocks[i]!)!;
+  const ends: number[] = []; // ends[n]: the block that ends a run of n + 1 blocks earliest in `before`
+  const previous: number[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    let low = 0, high = ends.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (at(ends[mid]!) < at(i)) low = mid + 1; else high = mid;
+    }
+    previous[i] = low > 0 ? ends[low - 1]! : -1;
+    ends[low] = i;
+  }
+  const run = new Set<Node>();
+  for (let i = ends.at(-1) ?? -1; i >= 0; i = previous[i]!) run.add(blocks[i]!);
+  return run;
 }
 
 /** Whether each `<details>` came open from its text; any other state is the reader's doing. */
