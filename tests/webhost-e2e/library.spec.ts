@@ -17,7 +17,7 @@ async function openLibrary(page: Page): Promise<void> {
 
 async function runCommand(page: Page, text: string): Promise<void> {
   await page.keyboard.press("Control+K");
-  await page.getByRole("combobox", { name: "Search commands and files" }).fill(text);
+  await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill(text);
   await page.keyboard.press("Enter");
 }
 
@@ -322,7 +322,7 @@ test.describe("Firefox: no File System Access API", () => {
     await expect(page.getByRole("tab", { name: "Library" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+K");
-    await page.getByRole("combobox", { name: "Search commands and files" }).fill("Pin a project folder");
+    await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("Pin a project folder");
     await expect(page.getByText("No matching command or file")).toBeVisible();
     await page.keyboard.press("Escape");
 
