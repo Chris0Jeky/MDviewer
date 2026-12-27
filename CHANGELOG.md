@@ -13,7 +13,7 @@ On the website now; in the Windows app with the next release.
 
 - Unsaved text that the website kept for you no longer disappears after 7 days. It is offered every time you open
   MDviewer until you restore or discard it. When the space for copies is full, MDviewer says so, keeps every old copy,
-  and goes on copying once you discard one [#PR].
+  and goes on copying once you discard one [#557].
 - Text or a space after an equation on its closing `$$`, as in `$$E=mc^2$$.`, no longer turns the rest of
   the document into one red error, and text after a closing `$$` line is no longer dropped. A code block
   marked `math` now shows as an equation, as on GitHub [#521].
