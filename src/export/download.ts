@@ -15,6 +15,7 @@ import type Html2Canvas from "html2canvas-pro";
 import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES, IDS, PAGEDJS } from "../app/dom";
 import { getDownloadDestination } from "./destination";
+import { addLinks, linkAreas } from "./links";
 import { writeHyphens } from "./hyphens";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
 import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
@@ -500,6 +501,7 @@ export async function exportPaginatedToPdf(
       : DEFAULT_SCALE;
 
   const whole = dependsOnOtherPages(host);
+  const links = linkAreas(pages);
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     if (!page) continue;
@@ -511,6 +513,7 @@ export async function exportPaginatedToPdf(
       if (i > 0) pdf.addPage(settings.paperSize, "portrait");
       if (packed) addPackedPage(jsPDF, pdf, packed, `page-${i + 1}`, w, h);
       else pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, w, h, undefined, "FAST");
+      addLinks(pdf, links[i]!, w, h);
     } finally {
       // The PDF owns the encoded page; drop the full-resolution bitmap now, not at GC.
       canvas.width = canvas.height = 0;

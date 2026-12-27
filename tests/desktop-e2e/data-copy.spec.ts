@@ -61,7 +61,7 @@ test("the copy items are commands: the palette copies, and a copied reference na
   await pick(page, "Ada");
   const palette = async (title: string): Promise<void> => {
     await page.keyboard.press("Control+k");
-    const input = page.getByRole("combobox", { name: "Search commands and files" });
+    const input = page.getByRole("combobox", { name: "Search commands, sections and files" });
     await input.fill(title);
     await page.keyboard.press("Enter");
     await expect(input).toHaveCount(0);
@@ -142,7 +142,7 @@ test("the readable view of JSON saves as Markdown with its tables", async ({ pag
   await readyReader(page, "service.json");
   const saving = page.waitForEvent("download");
   await page.keyboard.press("Control+k");
-  await page.getByRole("combobox", { name: "Search commands and files" }).fill("Save readable view");
+  await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("Save readable view");
   await page.keyboard.press("Enter");
   const saved = await saving;
   expect(saved.suggestedFilename()).toBe("service.readable.md");
