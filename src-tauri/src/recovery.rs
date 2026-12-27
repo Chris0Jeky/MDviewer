@@ -919,15 +919,11 @@ impl Patience {
             return false;
         }
         if signals.closing.load(Ordering::Acquire) {
-            let left = |tries: u32| tries.checked_sub(1);
-            let tries = &signals.closing_tries;
-            if !self.last
-                || tries
-                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, left)
-                    .is_err()
-            {
+            // One at a time: whoever waits holds the slot.
+            if !self.last || signals.closing_tries.load(Ordering::Acquire) == 0 {
                 return false;
             }
+            signals.closing_tries.fetch_sub(1, Ordering::AcqRel);
         }
         self.tries -= 1;
         #[cfg(test)]
