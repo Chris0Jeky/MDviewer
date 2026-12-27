@@ -90,7 +90,7 @@ test("an edit that is undone ends its copy, and the keep command is not offered 
   await page.keyboard.press("Control+e");
   await readyReader(page, "Notes");
   await page.keyboard.press("Control+k");
-  await page.getByRole("combobox", { name: "Search commands and files" }).fill("copies of unsaved text");
+  await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("copies of unsaved text");
   await expect(page.getByRole("option", { name: "Turn off and delete copies of unsaved text" })).toBeVisible();
   await expect(page.getByRole("option", { name: "Keep copies of unsaved text" })).toHaveCount(0);
   await page.keyboard.press("Escape");
