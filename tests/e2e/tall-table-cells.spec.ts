@@ -37,6 +37,10 @@ const CASES: Array<[name: string, markdown: string]> = [
     "two long listings side by side",
     table("", `<thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td>${code("A", 120)}</td><td>${code("B", 70)}</td></tr></tbody>`),
   ],
+  // Its first page is full to a line that breaks elsewhere when the first cell is a quarter pixel narrower.
+  ["long text beside a nested table", `# Title\n\nIntro.\n\n<table><tr><td>N1x ${Array.from({ length: 700 }, (_, i) =>
+    `K${i + 1}x ${["", "the", "reader", "opens", "documentation", "about", "environment", "configuration", "and"].at((i + 2) % 9)}`,
+  ).join(" ")}</td><td><table><tr><td>I1x</td><td>${"0123456789abcdef".repeat(16)}</td></tr></table></td></tr></table>\n`],
   ["long text beside long text", table("", `<tr><td>${prose("A", 20)}</td><td>${prose("B", 30)}</td></tr>${rows(3)}`)],
 ];
 
@@ -103,6 +107,23 @@ test("a long comment in one row leaves the other columns room for their words", 
     }),
   );
   expect(Math.max(...names), "lines a one-word name takes").toBe(1);
+});
+
+test("code names and pictures beside a long cell keep a readable size", async ({ page }) => {
+  const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const markdown = `# Title\n\n| Key | Picture | Description |\n|---|---|---|\n${Array.from({ length: 8 }, (_, i) =>
+    `| \`max_connections\` | ${i === 7 ? "-" : `![bar](${picture}){width=240}`} | ${Array.from({ length: i === 7 ? 260 : 14 }, (_, j) => `D${i}n${j} reader`).join(" ")} |`,
+  ).join("\n")}\n`;
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, markdown, "options.md");
+  await waitForPagination(page);
+  const { lines, pictures } = await page.evaluate(() => ({
+    lines: Array.from(document.querySelectorAll("#paged-output .pagedjs_page td code"), (code) => code.getClientRects().length),
+    pictures: Array.from(document.querySelectorAll<HTMLElement>("#paged-output .pagedjs_page td img"), (img) => img.offsetWidth),
+  }));
+  expect(Math.max(...lines), "lines a name takes").toBe(1);
+  expect(pictures).toHaveLength(7);
+  expect(Math.min(...pictures), "the narrowest picture").toBeGreaterThan(150);
 });
 
 test("what cannot wrap keeps its room beside a long comment and long codes", async ({ page }) => {

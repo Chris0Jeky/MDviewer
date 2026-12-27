@@ -116,6 +116,25 @@ th {
   page-break-inside: avoid;
 }
 
+/* Paged.js adds a row's later cells after it has cut the page. The borders of cells collapse into half of the
+ * table's edge, so until then the edge was missing and the first cell a quarter pixel wider: a line could break
+ * elsewhere afterwards and push two lines past the page's end. The cells' own borders cover this one. */
+table[data-mdv-columns] {
+  border-inline: 1px solid transparent;
+}
+
+/* While the columns of a table with a long row are chosen (tableColumns.ts): what each column holds at its
+ * least with words whole, inline code too, and pictures at their own size. */
+[data-mdv-whole] :is(td, th),
+[data-mdv-whole] :is(td, th) * {
+  overflow-wrap: break-word !important;
+  word-break: normal !important;
+}
+
+[data-mdv-whole] img {
+  max-width: none !important;
+}
+
 /* -----------------------------------------------------------------------------
  * Wide tables (readable data: record tables of many columns). A table always reflows to
  * the page width and is never zoomed (spec section 4), so it can neither clip nor split

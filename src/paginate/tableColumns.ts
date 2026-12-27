@@ -8,44 +8,58 @@
 
 /** On a source table: the widths of its columns in px, for every piece Paged.js makes of it. */
 const COLUMNS_ATTR = "data-mdv-columns";
+/** On a laid-out clone while it is measured: print.css keeps its words whole and its pictures at full size. */
+const WHOLE_ATTR = "data-mdv-whole";
 
 /**
  * Widths for the columns of a laid-out table that together keep its width, or null where they cannot be pinned:
  * the browser reports none, or the table is wider than its place already.
  *
- * They are the browser's own, with narrow columns raised towards their longest word. Cells may break a word anywhere
- * (document.css), so one long cell takes nearly all the width and leaves the others a letter or two. Where the
- * longest words do not fit side by side (hashes, long addresses), a column is raised to an equal share at most.
+ * They are the browser's own, with narrow columns raised towards their longest word or widest picture. Cells may
+ * break a word anywhere and pictures shrink to their cell (document.css), so one long cell takes nearly all the
+ * width and leaves the others a letter or two. Where the longest words and the pictures do not fit side by side
+ * (hashes, long addresses), a column is raised to an equal share at most.
  */
 export function chooseColumns(table: HTMLTableElement): string | null {
   const count = Math.max(0, ...Array.from(table.rows, (row) =>
     Array.from(row.cells).reduce((sum, cell) => sum + cell.colSpan, 0)));
   const own = Array.from(table.querySelectorAll(":scope > colgroup"));
+  // The document's own column widths count for the browser's sizing.
+  const declared = own.flatMap((group) => (group.children.length > 0 ? Array.from(group.children) : [group]))
+    .flatMap((column) => new Array<Element>((column as HTMLTableColElement).span || 1).fill(column));
   own.forEach((group) => group.remove());
   const group = columnGroup(table.ownerDocument, new Array<string>(count).fill(""));
+  const columns = Array.from(group.children) as HTMLElement[];
+  columns.forEach((column, index) => {
+    for (const name of ["width", "style"]) {
+      const value = declared[index]?.getAttribute(name);
+      if (value) column.setAttribute(name, value);
+    }
+  });
   table.prepend(group);
-  const measure = (): number[] => Array.from(group.children, (column) => column.getBoundingClientRect().width);
+  const measure = (): number[] => columns.map((column) => column.getBoundingClientRect().width);
   const natural = measure();
   const room = natural.reduce((sum, width) => sum + width, 0);
   const cells = Array.from(table.rows).flatMap((row) => Array.from(row.cells));
   const tableStyle = table.style.cssText;
-  const cellStyles = cells.map((cell) => cell.style.cssText);
   try {
     if (!(room > 0) || table.getBoundingClientRect().width > table.parentElement!.clientWidth + 1) return null;
     Object.assign(table.style, { width: "min-content", minWidth: "0", maxWidth: "none" });
-    const hard = measure(); // what cannot wrap: an equation, `nowrap` text, a picture
-    for (const cell of cells) Object.assign(cell.style, { overflowWrap: "break-word", wordBreak: "normal" });
+    for (const column of columns) for (const name of ["width", "style"]) column.removeAttribute(name);
+    const hard = measure(); // what cannot wrap: an equation, `nowrap` text
+    table.setAttribute(WHOLE_ATTR, "");
     const words = measure();
-    cells.forEach((cell, index) => { cell.style.cssText = cellStyles[index]!; });
+    table.removeAttribute(WHOLE_ATTR);
     table.style.cssText = tableStyle;
 
     const shared = shareWidths(natural, words, hard, room);
     table.style.tableLayout = "fixed";
-    Array.from(group.children).forEach((column, index) => { (column as HTMLElement).style.width = `${shared[index]!}px`; });
+    columns.forEach((column, index) => { column.style.width = `${shared[index]!}px`; });
     // The browser's least width of a cell leaves out what some of its content needs (an inline fraction).
     const widths = cells.some(runsOverSide) ? natural : shared;
     return widths.map((width) => `${width}px`).join(" ");
   } finally {
+    table.removeAttribute(WHOLE_ATTR);
     table.style.cssText = tableStyle;
     group.remove();
     table.prepend(...own);
@@ -74,10 +88,17 @@ export function shareWidths(natural: number[], words: number[], hard: number[], 
     together ? width : Math.max(Math.min(width, room / words.length), hard[index]!));
   const lacks = natural.map((width, index) => Math.max(0, least[index]! - width));
   const spares = natural.map((width, index) => Math.max(0, Math.min(width - least[index]!, width / 2)));
-  const [missing, spare] = [total(lacks), total(spares)];
-  const moved = Math.min(missing, spare);
+  const spare = total(spares);
+  const moved = Math.min(total(lacks), spare);
   if (!(moved > 0)) return natural;
-  return natural.map((width, index) => width + (lacks[index]! / missing - spares[index]! / spare) * moved);
+  // Small lacks are made good first: a picture can be a little smaller, a name a few px short breaks.
+  const gains = lacks.map(() => 0);
+  let left = moved;
+  lacks.map((_, index) => index).sort((a, b) => lacks[a]! - lacks[b]!).forEach((index, place) => {
+    gains[index] = Math.min(lacks[index]!, left / (lacks.length - place));
+    left -= gains[index]!;
+  });
+  return natural.map((width, index) => width + gains[index]! - (spares[index]! / spare) * moved);
 }
 
 /** Pin a table's columns, a clone's or before layout a source's. The widths take the place of its own `<colgroup>`. */
