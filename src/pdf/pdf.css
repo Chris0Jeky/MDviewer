@@ -15,6 +15,8 @@
   min-width: 30px; height: 30px; padding: 0 7px; border: 0; border-radius: 6px;
   background: transparent; color: var(--reader-muted);
 }
+.pdf-view .pdf-button[hidden] { display: none; }
+.pdf-view .pdf-back { gap: 2px; padding-left: 3px; color: var(--reader-accent); font: inherit; font-variant-numeric: tabular-nums; }
 .pdf-view .pdf-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pdf-view .pdf-button:hover:not(:disabled) { background: var(--reader-hover); color: var(--reader-fg); }
 .pdf-view .pdf-button[aria-pressed="true"] { background: var(--reader-sel); color: var(--reader-fg); }

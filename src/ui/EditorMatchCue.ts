@@ -59,7 +59,7 @@ function measureMatch(input: HTMLTextAreaElement, backdrop: HTMLElement, match: 
   const properties = ["font-family", "font-size", "font-weight", "font-style",
     "font-stretch", "font-variant-ligatures", "line-height", "letter-spacing",
     "word-spacing", "tab-size", "white-space", "overflow-wrap", "word-break",
-    "padding", "text-indent", "text-transform", "direction", "text-align"];
+    "padding", "text-indent", "text-transform", "direction", "unicode-bidi", "text-align"];
   for (const property of properties) mirror.style.setProperty(property, styles.getPropertyValue(property));
   // Keep the shared authored number. Chromium can round its resolved px string
   // to a different row advance, accumulating a visible error in long sources.

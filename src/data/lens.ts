@@ -1,4 +1,4 @@
-import { cellText, fence } from "./escape";
+import { cellText, fence, proseLines } from "./escape";
 import { parseJson, type JsonValue } from "./json";
 import type { Problem, ReadableOptions } from "./types";
 
@@ -8,6 +8,11 @@ const MAX_COLUMNS = 32;
 const MAX_LEVEL = 4 + 24;
 
 const proseKeys = new Set(["description", "prompt", "content", "text", "message", "body", "summary", "instructions", "system"]);
+/** Last words of a key (`post_start_command`, `setup.sh`) whose text is code, where `# ` starts a comment. */
+const codeWords = new Set(["run", "script", "scripts", "command", "commands", "cmd", "code", "shell", "exec", "entrypoint", "snippet",
+  "sh", "bash", "zsh", "ps1", "bat", "py", "rb", "pl", "js", "ts", "lua", "sql", "yaml", "yml", "toml", "json", "ini", "conf", "cfg", "env", "properties", "dockerfile", "makefile"]);
+/** Last words of a key that say its text is Markdown, so one heading is enough. */
+const markdownWords = new Set([...proseKeys, "readme", "md", "markdown", "notes"]);
 const labels = ["name", "title", "id", "key", "label", "type"];
 const jsonNumber = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
@@ -26,8 +31,12 @@ function raw(value: JsonValue): string {
   if (value.kind === "array") return "[]";
   return value.raw;
 }
-function clearlyMarkdown(text: string): boolean {
-  return /^ {0,3}#{1,6} /m.test(text) || /^ {0,3}(?:`{3,}|~{3,})/m.test(text)
+function clearlyMarkdown(text: string, key: string): boolean {
+  const word = key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).pop() ?? "";
+  if (text.startsWith("#!") || codeWords.has(word)) return false;
+  // Anywhere else a line starting `# ` is as often a comment: a heading has blank lines around it.
+  const heading = markdownWords.has(word) ? /^ {0,3}#{1,6} /m : /(?:^|\n[ \t]*\r?\n) {0,3}#{1,6} [^\r\n]*(?:\r?\n[ \t]*(?:\r?\n|$)|$)/;
+  return heading.test(text) || /^ {0,3}(?:`{3,}|~{3,})/m.test(text)
     || (text.match(/^ {0,3}(?:[-+*]|\d+[.)])\s+\S/gm)?.length ?? 0) >= 2;
 }
 /** The instant a value names, if it does: an epoch in 2000 to 2100 (seconds or milliseconds) or a full ISO time. */
@@ -161,9 +170,9 @@ export class Lens {
     return this.prepaid === 0 && (this.stopped || this.shown >= this.maxValues);
   }
 
-  private block(value: JsonValue): boolean {
+  private block(value: JsonValue, key: string): boolean {
     return value.kind === "string" && (this.embedded.has(value)
-      || (!this.literalStrings && clearlyMarkdown(value.value)) || value.value.length > 160 || /[\r\n]/.test(value.value));
+      || (!this.literalStrings && clearlyMarkdown(value.value, key)) || value.value.length > 160 || /[\r\n]/.test(value.value));
   }
 
   private quoted(text: string): boolean {
@@ -183,12 +192,12 @@ export class Lens {
     return this.scalarText(value);
   }
 
-  private rowSized(value: JsonValue): boolean {
-    if (scalar(value)) return !this.block(value);
+  private rowSized(value: JsonValue, key: string): boolean {
+    if (scalar(value)) return !this.block(value, key);
     if (value.kind === "array") return !value.items.length || (value.items.length <= 8
-      && value.items.every(v => scalar(v) && !this.block(v)) && this.compoundLength(value) < 80);
+      && value.items.every(v => scalar(v) && !this.block(v, key)) && this.compoundLength(value) < 80);
     return value.kind === "object" && (!value.entries.length || (value.entries.length <= 4
-      && value.entries.every(e => scalar(e.value) && !this.block(e.value)) && this.compoundLength(value) < 80));
+      && value.entries.every(e => scalar(e.value) && !this.block(e.value, e.key)) && this.compoundLength(value) < 80));
   }
 
   /** Measure visible text, before Markdown escaping expands punctuation and whitespace. */
@@ -217,8 +226,9 @@ export class Lens {
     if (inside) {
       const next = this.heading("(JSON in a string)", path, level, indent);
       this.render(inside, path, level + 1, next);
-    } else if (!this.literalStrings && value.value && (proseKeys.has(key.toLowerCase()) || clearlyMarkdown(value.value))) {
-      for (const line of value.value.split(/\r\n|\r|\n/)) this.line(`${indent}> ${line}`, path);
+    } else if (!this.literalStrings && value.value && !value.value.startsWith("#!")
+      && (proseKeys.has(key.toLowerCase()) || clearlyMarkdown(value.value, key))) {
+      for (const line of proseLines(value.value)) this.line(`${indent}> ${line}`, path);
       this.line();
     } else if (/[\r\n]/.test(value.value)) {
       for (const line of fence(value.value).split(/\r\n|\r|\n/)) this.line(indent + line, path);
@@ -246,7 +256,7 @@ export class Lens {
     }
     if (value.kind === "object") {
       let table = false;
-      const fits = (entry: typeof value.entries[number]): boolean => this.rowSized(entry.value);
+      const fits = (entry: typeof value.entries[number]): boolean => this.rowSized(entry.value, entry.key);
       const rows = value.entries.filter(fits);
       const sections = value.entries.filter(e => !fits(e));
       for (const entry of [...rows, ...sections]) {
@@ -276,7 +286,7 @@ export class Lens {
       return;
     }
     if (value.items.every(scalar) && value.items.length <= 8
-      && this.compoundLength(value) < 80 && !value.items.some(v => this.block(v))
+      && this.compoundLength(value) < 80 && !value.items.some(v => this.block(v, key))
       && this.shown + value.items.length <= this.maxValues) {
       if (this.take(value.items.length)) { this.line(indent + this.compoundText(value), path); this.line(); }
       return;
@@ -284,7 +294,7 @@ export class Lens {
     for (const [index, item] of value.items.entries()) {
       if (this.exhausted()) break;
       const target = `${path}[${index}]`;
-      if (scalar(item) && !this.block(item)) {
+      if (scalar(item) && !this.block(item, key)) {
         if (!this.take()) break;
         this.line(`${indent}- ${this.inline(item, key)}`, target);
       } else {
@@ -378,7 +388,7 @@ export class Lens {
         // a prose key whose text is a block (a line break, or over 160 characters). Anything else is
         // already whole in its cell (a short "ok", or a stack trace with <br>).
         const detail = (v: JsonValue): boolean => v.kind === "string" && (this.embedded.has(v)
-          || (v.value !== "" && !this.literalStrings && (clearlyMarkdown(v.value)
+          || (v.value !== "" && !this.literalStrings && (clearlyMarkdown(v.value, key)
             || (proseKeys.has(key.toLowerCase()) && (/[\r\n]/.test(v.value) || v.value.length > 160)))));
         // Name the row as the table shows it: its line for JSON Lines, else its position.
         const rowLabel = lineColumn ? `line ${row.line}` : String(index);

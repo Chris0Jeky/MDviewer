@@ -1,8 +1,10 @@
+import { reachesPage } from "../../app/shortcutKey";
+
 /**
  * Document tabs (S3): one tab per open document, the only way documents switch in the
  * reading view. APG tabs with automatic activation: arrow keys, Home and End move and
  * select, Delete closes. The close buttons sit beside each tab (never inside a role=tab)
- * and are reachable by pointer; keyboard users close with Delete or Ctrl+W.
+ * and are reachable by pointer; keyboard users close with Delete, or Ctrl+W where the page gets it.
  */
 export interface TabItem {
   id: string;
@@ -71,7 +73,7 @@ export function mountTabs(host: HTMLElement, actions: {
       close.tabIndex = -1;
       close.disabled = disabled;
       close.setAttribute("aria-label", `Close ${item.label}`);
-      close.title = `Close ${item.label} (Ctrl+W)`;
+      close.title = `Close ${item.label}${reachesPage("Mod+W") ? " (Ctrl+W)" : ""}`;
       close.textContent = "×";
       close.addEventListener("click", event => { event.stopPropagation(); actions.close(item.id); });
       wrap.append(tab, close);

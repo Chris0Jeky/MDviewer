@@ -189,7 +189,7 @@ renderer, two hosts: the element runs `renderReaderDocument` and `decorateContro
   writes nothing and opens no menu.
 - **Per element.** Each element has its own handler, its own menus (inside its shadow root) and its
   own keyboard groups. Two elements on a page do not reach each other.
-- **Look.** The reader's stylesheets are inlined into the shadow root. Set `data-app-theme="dark"` or
+- **Look.** The reader's stylesheets are inlined into the shadow root, in the order the app loads them. Set `data-app-theme="dark"` or
   `"sepia"` on the element for another palette. The math fonts are the one thing a shadow root cannot
   hold: the bundle adds a `<link>` to its own `mdviewer-reader.css` (next to it) to the page head.
 - **What it leaves out.** The Copy buttons (they speak through the page body), the outline and every

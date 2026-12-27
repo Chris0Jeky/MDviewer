@@ -40,6 +40,26 @@ test("Find keyboard navigation retains query focus and replacements keep native 
   await expect(input).toHaveValue("cat CAT cat");
 });
 
+test("Replace all reports its count and keeps the caret and scroll position", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, "cat first\n" + "a line\n\n".repeat(150) + "cat last\n" + "a line\n\n".repeat(20), "replace.md");
+  await waitForPagination(page);
+  await page.getByRole("button", { name: "Find", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Find in Markdown" }).fill("cat");
+  const status = page.locator(".editor-search-status");
+  await expect(status).toHaveText("1 of 2 matches");
+  await page.getByRole("button", { name: "Show replace", exact: true }).click();
+  await page.getByRole("textbox", { name: "Replace with", exact: true }).fill("tiger");
+  await page.getByRole("button", { name: "Replace all", exact: true }).click();
+  await expect(status).toHaveText("Replaced 2 matches");
+  const input = page.locator("#editor-input");
+  await expect(input).toHaveValue(/^tiger first[^]*tiger last/);
+  expect(await input.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([0, 5]);
+  // Firefox scrolls a new selection into view a frame later.
+  await expect.poll(() => input.evaluate((node: HTMLTextAreaElement) => node.scrollTop)).toBeLessThan(20);
+  await expect(status).toHaveText("Replaced 2 matches");
+});
+
 test("Find reveals a deep source match and keeps the painted text aligned", async ({ page }) => {
   await page.goto("/");
   const source = "# Search notes\n\n```text\n" + "A source line with enough words to wrap in a narrow editor.\n".repeat(180) + "last-needle\n```\n";

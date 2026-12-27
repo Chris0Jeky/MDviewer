@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { findMatches, MAX_SEARCH_MATCHES, nextMatch, replaceMatches, replacementByteLength } from "../src/ui/EditorSearchModel";
+import { findMatches, MAX_SEARCH_MATCHES, nextMatch, offsetAfterReplacement, replaceMatches, replacementByteLength } from "../src/ui/EditorSearchModel";
 
 describe("source search: literal matching", () => {
   it("finds punctuation literally, without interpreting a regular expression", () => {
@@ -53,6 +53,12 @@ describe("source search: navigation", () => {
 });
 
 describe("source search: replacement construction", () => {
+  it("moves an offset with the text around it", () => {
+    // "xx-xx-" becomes "abc-abc-"
+    const matches = [{ start: 0, end: 2 }, { start: 3, end: 5 }];
+    expect([0, 1, 2, 3, 5, 6].map((offset) => offsetAfterReplacement(matches, "abc", offset))).toEqual([0, 3, 3, 4, 7, 8]);
+  });
+
   it("preflights multiplied UTF-8 size without constructing the replacement result", () => {
     const source = "x".repeat(10_000);
     expect(replacementByteLength(source, findMatches(source, "x").matches, "é".repeat(10_000)))
