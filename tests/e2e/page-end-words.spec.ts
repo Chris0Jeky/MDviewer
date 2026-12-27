@@ -58,6 +58,28 @@ const FORMS: Array<[name: string, wrap: (paragraph: string, index: number) => st
     `${index % 3 === 2 ? "> " : ""}*${paragraph.slice(0, paragraph.length / 2).trim()}* [${paragraph.slice(paragraph.length / 2).trim()}](https://example.com/)`],
 ];
 
+test("no line is lost where a page ends inside a string without hyphenation", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/");
+  let cut = 0;
+  for (let before = 10; before < 20; before++) {
+    // A key of 16 lines that crosses the page's end at another place each time.
+    const key = Array.from({ length: 1200 }, (_, i) => "0123456789abcdef"[(i * i + 7 * i + before) % 16]).join("");
+    const markdown = `# Text ${before}\n\n${Array.from({ length: before }, (_, i) => `Paragraph ${i}. ${"some words here ".repeat(9)}`).join("\n\n")}\n\nKey ${key} end.\n\nAfter.\n`;
+    await loadMarkdownIntoApp(page, markdown, `key-${before}.md`);
+    await page.waitForFunction(
+      (title) => !document.querySelector(".is-paginating") &&
+        document.querySelector("#paged-output .pagedjs_page h1")?.textContent?.includes(title),
+      `Text ${before}`,
+    );
+    const { text, outside } = await readPages(page);
+    expect(outside, `document ${before}`).toEqual([]);
+    expect(text, `document ${before}`).toContain(`Key${key}end.`);
+    cut += await page.locator("#paged-output .pagedjs_page_content .pagedjs_hyphen").count();
+  }
+  expect(cut, "pages that end inside the key").toBeGreaterThan(3);
+});
+
 for (const [name, wrap] of FORMS) {
   test(`no line is lost where a word is broken at a page's end: ${name}`, async ({ page }) => {
     test.setTimeout(90_000);

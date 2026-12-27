@@ -14,7 +14,8 @@
  *   markOverTallSplittable (Tier 4)  a splittable family (code, table, quote, callout) that
  *                         still cannot fit one page is marked `data-mdv-splittable`, which
  *                         print.css turns into `break-inside: auto`, so the browser's
- *                         fragmenter and Paged.js agree it may break at line/row boundaries.
+ *                         fragmenter and Paged.js agree it may break at line/row boundaries. So is
+ *                         a row, cell or nested block in it that is taller than a page itself.
  *
  * A keep-whole block taller than a page is physically un-keepable: leaving it
  * `break-inside: avoid` lets Chromium push it (and its keep-with-next heading) into a
@@ -25,6 +26,7 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
+import { chooseColumns, pinColumns, restoreColumns } from "./tableColumns";
 
 /** Marks a keep-whole block that may break across pages (print.css relaxes break-inside). */
 export const SPLITTABLE_ATTR = "data-mdv-splittable";
@@ -37,6 +39,9 @@ const SHRINK_SELECTOR = "pre, figure.code-figure, figure.mermaid-figure";
 
 /** Keep-whole families that can split cleanly at line, row or paragraph boundaries. */
 export const SPLITTABLE_SELECTOR = "pre, .shiki, figure.code-figure, table, blockquote, .callout";
+
+/** What a splittable block keeps whole inside itself: rows, and nested blocks of those families. */
+const PART_SELECTOR = `tr, ${SPLITTABLE_SELECTOR}`;
 
 /** Rounding slack: a block this close to the page height still fits it. */
 const FIT_TOLERANCE_PX = 2;
@@ -71,6 +76,18 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
   const all = Array.from(content.querySelectorAll<HTMLElement>(DISPLAY_MATH_SELECTOR)).filter(
     (el) => !el.parentElement?.closest(DISPLAY_MATH_SELECTOR),
   );
+  // Inline math is not fitted, but the columns of a table with a long row are measured with it (tableColumns.ts).
+  const inline = Array.from(content.querySelectorAll<HTMLElement>("table")).filter(
+    (table) => outermostTable(table) === table && table.querySelector(".katex") && !table.querySelector(DISPLAY_MATH_SELECTOR),
+  );
+  if (inline.length > 0) {
+    const { probes, detach } = attachProbes(inline, area);
+    try {
+      await mathFontsLoaded(probes.map(({ probe }) => probe));
+    } finally {
+      detach();
+    }
+  }
   if (all.length === 0) return;
   // A cell shares the width with its table's other columns (and an inner table with its outer
   // table's), which a probe of the cell's own ancestors leaves out, so math in a table is
@@ -83,17 +100,7 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
   const { probes, detach } = attachProbes(all, area);
   let scales: number[];
   try {
-    for (const { probe } of probes) probe.getBoundingClientRect();
-    if (typeof document.fonts?.ready?.then === "function") {
-      // Bounded: a font that never settles must not hold pagination; the fit then measures
-      // with the fonts that have loaded, as the page will until the rest arrive.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        document.fonts.ready.catch(() => undefined),
-        new Promise<void>((resolve) => { timer = setTimeout(resolve, MATH_FONT_WAIT_MS); }),
-      ]);
-      clearTimeout(timer);
-    }
+    await mathFontsLoaded(probes.map(({ probe }) => probe));
     scales = probes.map(({ probe }, index) => (outermostTable(all[index]!) ? 1 : fittedMathScale(probe)));
   } finally {
     detach();
@@ -103,6 +110,20 @@ export async function fitWideMath(content: ParentNode, area: PageArea): Promise<
     const fitted = fittedTableMathScales(table, blocks, area);
     blocks.forEach((el, index) => applyMathScale(el, fitted[index]!));
   }
+}
+
+/** Lay the probes out, which asks for the web fonts of their math, and wait for those. */
+async function mathFontsLoaded(probes: HTMLElement[]): Promise<void> {
+  for (const probe of probes) probe.getBoundingClientRect();
+  if (typeof document.fonts?.ready?.then !== "function") return;
+  // Bounded: a font that never settles must not hold pagination; the fit then measures
+  // with the fonts that have loaded, as the page will until the rest arrive.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    document.fonts.ready.catch(() => undefined),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, MATH_FONT_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
 }
 
 function outermostTable(el: HTMLElement): HTMLElement | null {
@@ -243,8 +264,12 @@ export function recordSourceHeights(content: ParentNode, area: PageArea): void {
   blocks.forEach((el, index) => {
     el.setAttribute(ATTRS.atomicSourceHeight, measured[index]!.height.toFixed(3));
     headingLead.set(el, measured[index]!.lead);
+    if (measured[index]!.longPart) holdsLongPart.add(el);
   });
 }
+
+/** Blocks with a long part, found while their heights are recorded: others need no second layout. */
+const holdsLongPart = new WeakSet<HTMLElement>();
 
 /**
  * Space the keep-with-next headings directly above a block take on the block's page
@@ -311,6 +336,71 @@ export function markOverTallSplittable(content: ParentNode, area: PageArea): voi
       el.setAttribute(SPLITTABLE_ATTR, "tier4");
     }
   }
+  markOverTallParts(content, area);
+}
+
+/**
+ * A block that may split still keeps its rows, cells and nested blocks whole, but one of those can be
+ * taller than a page itself (a long listing in a table cell). Nothing could then break it: Paged.js left
+ * the rest of it in a hidden overflow column, or stopped. Mark each such part splittable too.
+ *
+ * A table with such a row keeps its column widths on every page (tableColumns.ts).
+ */
+function markOverTallParts(content: ParentNode, area: PageArea): void {
+  const blocks = Array.from(content.querySelectorAll<HTMLElement>(`${ATOMIC_SELECTOR}[${SPLITTABLE_ATTR}]`))
+    .filter((el) => holdsLongPart.has(el));
+  if (blocks.length === 0) return;
+  const { probes, detach } = attachProbes(blocks, area);
+  const tall: HTMLElement[] = [];
+  const columns = new Map<HTMLTableElement, string>();
+  try {
+    blocks.forEach((block, index) => {
+      // The clone holds the same parts in the same document order.
+      const parts = Array.from(block.querySelectorAll<HTMLElement>(PART_SELECTOR));
+      const clones = Array.from(probes[index]!.probe.querySelectorAll<HTMLElement>(PART_SELECTOR));
+      // Pin first, outer tables before inner ones: the heights that count are those with the pinned columns.
+      const seen = new Set<HTMLTableElement>();
+      parts.forEach((part, at) => {
+        if (!(part instanceof HTMLTableRowElement) || !isLongPart(clones[at]!, area)) return;
+        const table = part.closest("table")!;
+        if (seen.has(table)) return;
+        seen.add(table);
+        // A page that goes on in a row has no cell in place of one that spans into it from a row above, so
+        // widths by column would go to the wrong cells.
+        if (table.querySelector("[rowspan]")) return;
+        const clone = clones[at]!.closest("table")!;
+        const widths = chooseColumns(clone);
+        if (!widths) return;
+        columns.set(table, widths);
+        pinColumns(clone, widths);
+        restoreColumns(clone);
+      });
+      parts.forEach((part, at) => {
+        if (!tallerThanPage(clones[at]!, area)) return;
+        tall.push(part);
+        if (part instanceof HTMLTableRowElement) tall.push(...part.cells);
+      });
+    });
+  } finally {
+    detach();
+  }
+  for (const part of tall) part.setAttribute(SPLITTABLE_ATTR, "tier4");
+  for (const [table, widths] of columns) pinColumns(table, widths);
+}
+
+/**
+ * Whether a part of a laid-out block is long enough to matter here. A row of more than half a page may grow past
+ * the page's end on the page itself, where the browser sizes the columns to the rows that stand there.
+ */
+function isLongPart(part: HTMLElement, area: PageArea): boolean {
+  return part.getBoundingClientRect().height > area.heightPx / 2;
+}
+
+/** Whether a part of a laid-out block is taller than a page, with the padding and border around it. */
+function tallerThanPage(part: HTMLElement, area: PageArea): boolean {
+  // Reading the padding around every row of a long table would cost more than its layout.
+  return isLongPart(part, area) &&
+    part.getBoundingClientRect().height + atomicChrome(part) > area.heightPx + FIT_TOLERANCE_PX;
 }
 
 /**
@@ -345,13 +435,19 @@ function recordedHeight(el: HTMLElement): number | null {
 function measureInContext(
   blocks: HTMLElement[],
   area: PageArea,
-): Array<{ height: number; lead: number; chrome: number }> {
+): Array<{ height: number; lead: number; chrome: number; longPart: boolean }> {
   if (blocks.length === 0) return [];
   const { probes, detach } = attachProbes(blocks, area);
   try {
     return probes.map(({ probe, first }) => {
       const rect = probe.getBoundingClientRect();
-      return { height: rect.height, lead: first ? rect.top - first.getBoundingClientRect().top : 0, chrome: atomicChrome(probe) };
+      return {
+        height: rect.height,
+        lead: first ? rect.top - first.getBoundingClientRect().top : 0,
+        chrome: atomicChrome(probe),
+        longPart: rect.height > area.heightPx &&
+          Array.from(probe.querySelectorAll<HTMLElement>(PART_SELECTOR)).some((part) => isLongPart(part, area)),
+      };
     });
   } finally {
     detach();

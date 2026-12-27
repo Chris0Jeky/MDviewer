@@ -257,12 +257,30 @@ export function auditPagination(source: ParentNode, host: HTMLElement): Paginati
       if (el.parentElement?.closest("details:not([open])") && !el.closest("summary")) continue;
       const rect = el.getBoundingClientRect();
       if (rect.height === 0) continue;
-      if (rect.left >= box.right - TOLERANCE_PX || rect.bottom > box.bottom + TOLERANCE_PX) {
+      if (rect.left >= box.right - TOLERANCE_PX || rect.bottom > box.bottom + TOLERANCE_PX || runsIntoHiddenColumn(el, box)) {
         return { problem: `a block on page ${index + 1} lies outside the page`, atomicId: atomicIdOf(el) };
       }
     }
   }
   return null;
+}
+
+/**
+ * Whether part of a block's text sits in the overflow column beside the page. The block itself starts on
+ * the page, so its own rectangle says nothing; a column that holds only its padding hides no content.
+ */
+function runsIntoHiddenColumn(el: HTMLElement, box: DOMRect): boolean {
+  const beside = (rects: DOMRectList): boolean =>
+    Array.from(rects).some((rect) => rect.height > 0 && rect.width > 0 && rect.left >= box.right - TOLERANCE_PX);
+  if (el.getClientRects().length < 2 || !beside(el.getClientRects())) return false;
+  const range = document.createRange();
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent?.trim()) continue;
+    range.selectNodeContents(node);
+    if (beside(range.getClientRects())) return true;
+  }
+  return false;
 }
 
 /**

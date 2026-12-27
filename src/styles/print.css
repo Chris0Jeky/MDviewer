@@ -65,7 +65,8 @@ blockquote {
  * fragmenter and Paged.js read this computed value, so they agree it may break.
  * Rows, lines and nested short atomics keep their own keep-whole rules, so the split
  * lands on a line/row/paragraph boundary: only a code figure's own <pre> is relaxed
- * with it (a short fence inside a split quote or callout stays whole). The height
+ * with it (a short fence inside a split quote or callout stays whole). A row, cell or
+ * nested block that is itself taller than a page is marked too. The height
  * test counts a keep-with-next heading directly above the block. Must stay after the
  * avoid rule above.
  * -------------------------------------------------------------------------- */
@@ -113,6 +114,35 @@ th {
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
   page-break-inside: avoid;
+}
+
+/* Paged.js adds a row's later cells after it has cut the page. The borders of cells collapse into half of the
+ * table's edge, so until then the edge was missing and the first cell a quarter pixel wider: a line could break
+ * elsewhere afterwards and push two lines past the page's end. The cells' own borders cover this one, `inset`
+ * being the style that loses to every other. */
+table[data-mdv-columns] {
+  border-inline: 1px inset transparent;
+}
+
+/* While the columns of a table with a long row are chosen (tableColumns.ts): what each column holds at its
+ * least with words whole, inline code too, and pictures at their own size. `keep-all` holds a Chinese, Japanese
+ * or Korean name together, and a width in percent says nothing about what a column needs. */
+[data-mdv-whole] :is(td, th),
+[data-mdv-whole] :is(td, th) * {
+  overflow-wrap: break-word !important;
+  word-break: keep-all !important;
+}
+
+[data-mdv-whole] img {
+  max-width: none !important;
+}
+
+[data-mdv-whole] img:is([width$="%"], [style*="%"]) {
+  width: auto !important;
+}
+
+[data-mdv-whole] svg:is(:not([width], [style*="width"]), [width$="%"]):not(.katex *) {
+  width: 300px !important;
 }
 
 /* -----------------------------------------------------------------------------

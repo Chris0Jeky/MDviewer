@@ -13,20 +13,24 @@
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
  *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts), and keep
  *                              the browser's own "Details" off a continued section.
+ *   renderNode(..)          -> keep the columns of a table with a row over several pages (tableColumns.ts).
  *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
- *   onOverflow(..)          -> break before a row that runs over the page's end (crossingRow.ts),
+ *   onOverflow(..)          -> find the overflow of a float (floatOverflow.ts); break before a row that runs over the page's end (crossingRow.ts),
  *                              and take that header off a page it leaves no room on; break a word
  *                              where the browser hyphenated it (brokenWord.ts).
+ *   afterOverflowRemoved(..) -> take Paged.js's hyphen back where it has no room (brokenWord.ts).
  *   afterPageLayout(pageEl) -> stamp a stable `data-page-number` on each page.
  *   afterRendered(..)       -> count the pages added for notes, then resolve TOC leader page numbers.
  */
 
 import type { PageArea } from "./measure";
 import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
-import { overflowFromHyphen } from "./brokenWord";
+import { FLOAT_SELECTOR, overflowFromFloat } from "./floatOverflow";
+import { dropCrowdingHyphen, overflowFromHyphen } from "./brokenWord";
 import { overflowFromCrossingRow } from "./crossingRow";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
+import { restoreColumns } from "./tableColumns";
 import { PAGEDJS, CLASSES } from "../app/dom";
 
 /** Set by registerHandlersOnce: how the handler reads the current printable area. */
@@ -83,6 +87,8 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
         /** The headers repeated on the page being laid out, and whether its first node is still to come. */
         private headers: HTMLElement[] = [];
         private pageStart = false;
+        /** Whether the document floats anything: most do not, and need no look at every page. */
+        private floats = false;
 
         /** Post-parse filter: undo Paged.js marking every inline-styled element hidden. */
         filter(content: ParentNode): void {
@@ -98,6 +104,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
             shrinkToFit(parsed, area);
             markOverTallSplittable(parsed, area);
           }
+          this.floats = parsed.querySelector(FLOAT_SELECTOR) !== null;
           // Last: every afterParsed that can replace source nodes has run (Paged.js's
           // own handlers registered first and only set attributes).
           indexSourceRefs(parsed);
@@ -120,6 +127,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
             this.headers = repeatTableHeaders(rendered, source);
             hideContinuedSummaries(rendered);
           }
+          restoreColumns(rendered);
           keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
         }
 
@@ -129,10 +137,16 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           bounds: DOMRect,
           layout: OverflowFinder,
         ): Range | null | undefined {
-          const found = overflowFromHyphen(overflowFromCrossingRow(overflow, rendered), rendered);
+          const seen = this.floats ? overflowFromFloat(overflow, rendered, bounds, layout) : overflow;
+          const found = overflowFromHyphen(overflowFromCrossingRow(seen, rendered), rendered);
           const withoutHeaders = dropCrowdingHeaders(this.headers, found, rendered, bounds, layout);
-          if (withoutHeaders === undefined) return found === overflow ? undefined : found;
+          if (withoutHeaders === undefined) return found === overflow ? undefined : found ?? null;
           return overflowFromHyphen(overflowFromCrossingRow(withoutHeaders ?? undefined, rendered), rendered) ?? null;
+        }
+
+        /** The page is cut, and Paged.js has written its hyphen there. */
+        afterOverflowRemoved(_removed: unknown, rendered: Element): void {
+          dropCrowdingHyphen(rendered);
         }
 
         /** Stamp a stable 1-based page number on each laid-out page. */
