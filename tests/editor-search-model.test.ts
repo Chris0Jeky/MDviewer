@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { findMatches, MAX_SEARCH_MATCHES, nextMatch, offsetAfterReplacement, replaceMatches, replacementByteLength } from "../src/ui/EditorSearchModel";
+import { findMatches, MAX_SEARCH_MATCHES, nextMatch, offsetAfterReplacement, replaceMatches, replacementByteLength, selectedMatchIndex } from "../src/ui/EditorSearchModel";
 
 describe("source search: literal matching", () => {
   it("finds punctuation literally, without interpreting a regular expression", () => {
@@ -80,5 +80,37 @@ describe("source search: replacement construction", () => {
     const source = "😀aİ a尾";
     expect(replaceMatches(source, findMatches(source, "a").matches, "")).toBe("😀İ 尾");
     expect(replaceMatches(source, [], "unused")).toBe(source);
+  });
+});
+
+describe("large ordered match lists", () => {
+  it("agrees with linear selection rules across exact, partial, adjacent and empty selections", () => {
+    const matches = findMatches("aAa xaaa 🦊 Aa", "a").matches;
+    for (let start = 0; start <= 17; start++) {
+      for (let end = start; end <= 17; end++) {
+        const selection = { start, end };
+        const current = matches.findIndex(m => m.start === start && m.end === end);
+        const forward = matches.findIndex(m => m.start >= end);
+        let backward = matches.length - 1;
+        while (backward >= 0 && matches[backward]!.end > start) backward--;
+        expect(selectedMatchIndex(matches, selection)).toBe(current);
+        expect(nextMatch(matches, selection, 1)).toBe(current >= 0 ? (current + 1) % matches.length : forward < 0 ? 0 : forward);
+        expect(nextMatch(matches, selection, -1)).toBe(current >= 0 ? (current + matches.length - 1) % matches.length : backward < 0 ? matches.length - 1 : backward);
+      }
+    }
+  });
+
+  it("reads logarithmically many ranges near the search limit", () => {
+    const ranges = findMatches("x ".repeat(MAX_SEARCH_MATCHES), "x").matches;
+    let reads = 0;
+    const matches = new Proxy(ranges, { get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    } });
+    const last = ranges[ranges.length - 1]!;
+    expect(selectedMatchIndex(matches, last)).toBe(ranges.length - 1);
+    expect(nextMatch(matches, last, 1)).toBe(0);
+    expect(nextMatch(matches, last, -1)).toBe(ranges.length - 2);
+    expect(reads).toBeLessThanOrEqual(46);
   });
 });
