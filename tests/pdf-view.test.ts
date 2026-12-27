@@ -125,6 +125,36 @@ describe("Back and Forward inside a PDF", () => {
     expect(view.go("back")).toBe(false);
   });
 
+  it("Back has a button that names its page, for a reader without a keyboard", async () => {
+    const { session } = await show(await longDocument(6, 1));
+    const back = (): HTMLElement => one(".pdf-back");
+    const name = (): string | null => back().hidden ? null : back().getAttribute("aria-label");
+    expect(name()).toBe(null);
+    askFor(2); scrollTo(pane().scrollTop + 100);
+    askFor(4);
+    askFor(5);
+    expect([name(), back().textContent]).toEqual(["Back to page 4 (Alt+Left)", "Page 4"]);
+    session.selected.add(3);
+    named("Delete").click(); // page 4 goes
+    expect(name()).toBe("Back to page 2 (Alt+Left)");
+    back().focus();
+    back().click();
+    expect([number(), below(2), name(), document.activeElement]).toEqual(["2", 100, "Back to page 1 (Alt+Left)", back()]);
+    back().click();
+    expect([number(), name(), document.activeElement]).toEqual(["1", null, pane()]); // the focus stays in the PDF
+    askFor(3);
+    back().focus();
+    session.selected.add(0);
+    named("Delete").click(); // the only page to go back to
+    expect([name(), document.activeElement]).toEqual([null, pane()]);
+  });
+
+  it("Enter held down on Delete takes one page", async () => {
+    await show(await longDocument(4, 1));
+    const enter = (repeat: boolean): boolean => named("Delete").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true }));
+    expect([enter(false), enter(true)]).toEqual([true, false]); // a prevented key does not press the button
+  });
+
   it("a page turned since is shown from its top, not the page after it", async () => {
     const { view, session } = await show(await longDocument(4, 1));
     for (let n = 0; n < 7; n++) named("Zoom in").click(); // 300%: page 2 is current even near its end
@@ -133,6 +163,26 @@ describe("Back and Forward inside a PDF", () => {
     session.selected.add(1);
     named("Rotate right").click();
     expect([view.go("back"), number(), below(2)]).toEqual([true, "2", 0]);
+  });
+
+  it("a last page seen from far out is in view when the reader comes back closer", async () => {
+    const { view } = await show(await longDocument(6, 1));
+    for (let n = 0; n < 9; n++) named("Zoom out").click();
+    // The end of the column stops the scroll, as in a browser: page 6 cannot come to the top.
+    let top = pane().scrollTop;
+    Object.defineProperty(pane(), "scrollTop", {
+      configurable: true, get: () => top,
+      set: (to: number) => {
+        const last = one(".pdf-page:last-child");
+        top = Math.max(0, Math.min(to, last.offsetTop + Number.parseFloat(last.style.height) + 16 - 600));
+      },
+    });
+    askFor(6);
+    expect(below(6)).toBeLessThan(0);
+    askFor(1);
+    for (let n = 0; n < 20; n++) named("Zoom in").click();
+    expect([view.go("back"), number()]).toEqual([true, "6"]);
+    expect(below(6)).toBeGreaterThanOrEqual(-75); // at 400%, half of the 600 px pane
   });
 
   it("a tab switch and an edit elsewhere keep the place and the steps", async () => {

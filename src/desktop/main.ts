@@ -1651,6 +1651,8 @@ function closePanel(): void {
   document.body.classList.remove("shell-panel-open");
   if (hadFocus) panelToggle.focus();
 }
+// Closing the panel hands it the focus: Enter still held down on a bookmark must not open it again.
+panelToggle.addEventListener("keydown", event => { if (event.repeat && event.key === "Enter") event.preventDefault(); });
 panelToggle.addEventListener("click", () => { if (panel.hidden) void openPanel(); else closePanel(); });
 // Below 860 px the panel is a drawer over the document: it must never hide what has focus,
 // so it closes when focus leaves it, after following a link in it, and on Escape.
@@ -1659,7 +1661,7 @@ panel.addEventListener("focusout", event => {
   if (narrow() && next && !panel.contains(next) && next !== panelToggle) closePanel();
 });
 panel.addEventListener("click", event => {
-  if (narrow() && (event.target as Element | null)?.closest("#reader-outline a, .shell-library-open")) closePanel();
+  if (narrow() && (event.target as Element | null)?.closest("#reader-outline :is(a, .pdf-outline-entry), .shell-library-open")) closePanel();
 });
 window.addEventListener("keydown", event => {
   if (event.key === "Escape" && !event.defaultPrevented && narrow() && !panel.hidden && !modalOpen()) { event.preventDefault(); closePanel(); }
