@@ -1935,6 +1935,7 @@ function leaveBySection(link: HTMLElement, fragment: string): boolean {
   const theirs = !outline.contains(link) || outline.contains(document.activeElement);
   leave({ ...placeAt(id), ...(theirs ? { link } : {}) });
   freshAddress(fragment);
+  if (target === content) scroll.scrollTo({ top: 0 }); // `#top`: the browser scrolls only the window for it
   outlineCursor.aim(target);
   return true;
 }

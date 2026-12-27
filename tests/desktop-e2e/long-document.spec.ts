@@ -4,7 +4,7 @@ import { test, expect, onBrowserHost, openFiles, readyReader } from "./helpers";
 const words = "The river stone, the lantern and the harvest ledger stay in the orchard until the copper kettle sings. ";
 const chapter = (n: number): string => [`## Chapter ${n}`, words.repeat(6), `### Notes ${n}`, `Marker${n} ${words.repeat(9)}`, words.repeat(4),
   "```js {2}\nconst kettle = 1;\nconst lantern = 2; // marked\nconst ledger = 3; // [!code ++]\n```"].join("\n\n");
-const BOOK = `# Handbook\n\n[Go to chapter 20](#chapter-20) and a note[^1].\n\n${Array.from({ length: 24 }, (_, n) => chapter(n + 1)).join("\n\n")}\n\n## Short end\n\nBye.\n\n[^1]: A footnote at the very end.\n`;
+const BOOK = `# Handbook\n\n[Go to chapter 20](#chapter-20) and a note[^1].\n\n${Array.from({ length: 24 }, (_, n) => chapter(n + 1)).join("\n\n")}\n\n## Short end\n\nBye. [Up again](#top)\n\n[^1]: A footnote at the very end.\n`;
 
 const scroller = (page: Page) => page.locator("#reader-scroll");
 const settledTop = async (page: Page): Promise<number> => {
@@ -60,7 +60,19 @@ test("Back returns to a link inside the document, by the shortcut and by the bro
   expect(Math.abs(await settledTop(page) - chapterTop)).toBeLessThan(2);
   await page.goBack();
   expect(await settledTop(page)).toBe(40);
+  await page.goBack(); // the first of the two has its own entry too: this does not leave the page
+  expect(await settledTop(page)).toBe(40);
   await expect(page).toHaveURL(/desktop\.html/);
+});
+
+test("a link to the top goes there, and Back returns", async ({ page }) => {
+  await openBook(page);
+  await scroller(page).evaluate(node => node.scrollTo({ top: node.scrollHeight, behavior: "instant" }));
+  const end = await settledTop(page);
+  await page.locator("#reader-document").getByRole("link", { name: "Up again" }).click();
+  expect(await settledTop(page)).toBe(0);
+  await page.keyboard.press("Alt+ArrowLeft");
+  expect(Math.abs(await settledTop(page) - end)).toBeLessThan(2);
 });
 
 test("another text size or window width keeps the words that were at the top", async ({ page }) => {
