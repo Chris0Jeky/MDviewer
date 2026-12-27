@@ -18,15 +18,13 @@ import { randomId, utf8Length } from "../recovery/writer";
  */
 export const RECOVERY_DB = "mdviewer.recovery.v1";
 /** The format of everything in it: raise this for any change, so an older MDviewer cannot open what it would misread. */
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 1: copies expired after 7 days. A tab that still runs it would go on deleting them.
 const COPIES = "copies";
 const TEXTS = "texts";
 const SETTINGS = "settings";
 const SETTINGS_KEY = "settings";
 const LOCK_PREFIX = "mdviewer.recovery.tab.";
 
-/** What is stored once the notice was answered. It was `true` while copies expired after 7 days: who was told that is told again. */
-const NOTICE_SEEN = "copies stay";
 /** A reloaded page can start before the browser has released the lock of the page it replaces. */
 const HANDOVER_MS = 1_500;
 /** Right after a browser crash its storage may never answer at all: then recovery pauses and says so. */
@@ -43,7 +41,7 @@ interface Copy {
   bytes: number;
   /** When the text was copied. */
   snapshotMs: number;
-  /** When its tab last wrote or restored it. Only an MDviewer from before copies stopped expiring reads it. */
+  /** When its tab last wrote or restored it. Nothing depends on its age: copies do not expire. */
   keptMs: number;
 }
 /** `turns` counts how often any tab turned recovery on or off: what was staged before that is not written after it. */
@@ -63,14 +61,13 @@ function validCopy(raw: unknown): raw is Copy {
 }
 
 function readSettings(raw: unknown): Settings {
-  const settings = raw as Partial<Record<keyof Settings, unknown>> | undefined;
+  const settings = raw as Partial<Settings> | undefined;
   return {
     off: settings?.off === true,
-    noticeSeen: settings?.noticeSeen === NOTICE_SEEN,
-    turns: Number.isSafeInteger(settings?.turns) ? settings!.turns as number : 0,
+    noticeSeen: settings?.noticeSeen === true,
+    turns: Number.isSafeInteger(settings?.turns) ? settings!.turns! : 0,
   };
 }
-const storedSettings = (settings: Settings): object => ({ ...settings, noticeSeen: settings.noticeSeen && NOTICE_SEEN });
 
 const done = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -131,7 +128,14 @@ export function createWebRecovery(): RecoveryHost {
     const attempt = within(ANSWER_MS, new Promise<IDBDatabase>((resolve, reject) => {
       // Reading the property throws where the browser blocks storage.
       const request = indexedDB.open(RECOVERY_DB, DB_VERSION);
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = event => {
+        if (event.oldVersion >= 1) {
+          // The copies stay as they are. The notice that was answered promised 7 days, so it is shown once more.
+          const settings = request.transaction!.objectStore(SETTINGS);
+          const kept = settings.get(SETTINGS_KEY);
+          kept.onsuccess = () => { if (kept.result) settings.put({ ...readSettings(kept.result), noticeSeen: false }, SETTINGS_KEY); };
+          return;
+        }
         request.result.createObjectStore(COPIES, { keyPath: "id" });
         request.result.createObjectStore(TEXTS);
         request.result.createObjectStore(SETTINGS);
@@ -289,7 +293,7 @@ export function createWebRecovery(): RecoveryHost {
         const settings = await inOne("readwrite", async stores => {
           const before = readSettings(await done(stores.settings.get(SETTINGS_KEY)));
           const next = { ...before, off: !enabled, turns: before.turns + 1 };
-          stores.settings.put(storedSettings(next), SETTINGS_KEY);
+          stores.settings.put(next, SETTINGS_KEY);
           if (!enabled) { stores.copies.clear(); stores.texts.clear(); }
           return next;
         });
@@ -307,7 +311,7 @@ export function createWebRecovery(): RecoveryHost {
 
     async noticeSeen() {
       await inOne("readwrite", async ({ settings }) => {
-        settings.put(storedSettings({ ...readSettings(await done(settings.get(SETTINGS_KEY))), noticeSeen: true }), SETTINGS_KEY);
+        settings.put({ ...readSettings(await done(settings.get(SETTINGS_KEY))), noticeSeen: true }, SETTINGS_KEY);
       });
       tell(); // Once for the person, not once for each tab.
       return true;
@@ -326,7 +330,7 @@ export function createWebRecovery(): RecoveryHost {
         const found = await inOne("readonly", async ({ copies, settings }) =>
           ({ records: await done(copies.getAll()) as unknown[], settings: readSettings(await done(settings.get(SETTINGS_KEY))) }));
         if (found.settings.off || found.settings.turns !== turns) return { outcome: "refused", code: "stale" };
-        if (sizeWith(found.records, next) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "capacity" };
+        if (sizeWith(found.records, next) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "full" };
       } catch {
         return { outcome: "failed" };
       }
@@ -348,7 +352,7 @@ export function createWebRecovery(): RecoveryHost {
           const now = readSettings(await done(settings.get(SETTINGS_KEY)));
           if (forEpoch !== epoch || offHere || now.off || now.turns !== turns) return false;
           const records = await done(copies.getAll()) as unknown[];
-          if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
+          if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new DOMException("Other tabs filled the space meanwhile.", "QuotaExceededError");
           const at = Date.now();
           for (const raw of records) if (validCopy(raw) && dropped(raw, next)) { copies.delete(raw.id); texts.delete(raw.id); }
           for (const [index, doc] of documents.entries()) {
@@ -360,8 +364,8 @@ export function createWebRecovery(): RecoveryHost {
           return true;
         });
         if (!kept) return { outcome: "stale" };
-      } catch {
-        return { outcome: "failed" };
+      } catch (error) {
+        return { outcome: (error as Partial<Error> | null)?.name === "QuotaExceededError" ? "full" : "failed" };
       }
       written.clear();
       for (const doc of documents) { written.set(doc.id, doc.text); offer(doc.id, null); }

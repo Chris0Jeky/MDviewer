@@ -123,9 +123,10 @@ export interface RecoveryStatus {
 export interface RecoveryStageDocument { id: string; name: string; snapshotMs: number; text: string }
 export type RecoveryStageResult =
   | { outcome: "staged"; stage: number }
-  | { outcome: "refused"; code: "off" | "stale" | "locked" | "capacity" | "unknown-version" | "invalid" }
+  | { outcome: "refused"; code: "off" | "stale" | "locked" | "capacity" | "full" | "unknown-version" | "invalid" }
   | { outcome: "failed" };
 export type RecoveryCommitResult =
+  | { outcome: "full" } // only the browser tells this from another failure
   | { outcome: "published"; leftovers: number }
   | { outcome: "abandoned" }
   | { outcome: "not-durable" }

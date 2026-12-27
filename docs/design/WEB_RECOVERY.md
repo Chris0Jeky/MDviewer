@@ -14,7 +14,7 @@ and nothing that is open is replaced.
 | Where | Both pages of the site: the web app (`/`) and the desktop web shell (`desktop.html`). They share one store. The embed keeps nothing |
 | What | The text and display name of each document with unsaved text. Never a file handle, path or location |
 | Unsaved means | Text that differs from the file it was opened from, or was typed, pasted or restored. A file that was only opened is not copied, and neither is the untouched sample |
-| Limits | 32 documents and 25,000,000 bytes per open tab, 80 MiB for everything kept. Over a limit, or when the browser has no room, copying pauses with a message and every copy stays; it goes on when a discarded copy makes room, or with Try again |
+| Limits | 32 documents and 25,000,000 bytes per open tab, 80 MiB for everything kept. Over a limit, or when the browser has no room, copying pauses with a message and every copy stays. Out of room, it goes on by itself when a copy is discarded in any tab; else with Try again |
 | When it goes | At once when the text is saved or downloaded, the document is closed, the copy is discarded, or recovery is turned off |
 | Expiry | None: a copy stays until its text is saved or it is deleted (the owner's choice: "until restored or deleted"). It is offered at every start; one over a week old is marked. Until 27 December 2026 copies expired 7 days after their tab was last open |
 | Notice | Shown once, the first time there is unsaved text, and once more to who was told the 7 days, with **Turn off and delete** and **OK**. It never takes focus and never blocks typing |
@@ -45,8 +45,8 @@ and lose it when the last one closes.
 - **Who deletes what.** A write deletes only copies of its own tab. What a closed tab left goes by Discard or by Turn
   off, never by a write. Two open documents with exactly the same text end their copies together when one is downloaded: the
   text is in the file.
-- **Versions.** Anything that changes the stored format raises the database version. An older MDviewer that is still open then
-  cannot open the database: it pauses, says so, and never misreads or deletes what the newer one wrote. A damaged record is
+- **Versions.** Anything that changes the stored format raises the database version. Version 2 (27 December 2026) ended
+  the expiry. An older MDviewer that is still open then cannot open the database: it pauses, says so, and never misreads or deletes what the newer one wrote. A damaged record is
   counted, never opened, and erased.
 - **Storage that is blocked, full, missing or does not answer** (10 seconds, 30 for a change) pauses recovery with a message
   in the toolbar. Editing does not depend on it.

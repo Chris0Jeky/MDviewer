@@ -19,7 +19,7 @@ export interface RecoveryWords {
   deletionFailed: string;
   /** A copy whose Restore found nothing; `null` where nobody else can have taken it. */
   taken: string | null;
-  /** Said after a pause for want of room while copies wait for a decision: they take up some of it. */
+  /** Said after `paused.full` while old copies are offered: they take up some of the room. */
   makeRoom: string | null;
   paused: Record<PausedReason, string>;
 }
@@ -39,6 +39,7 @@ export const WINDOWS_WORDS: RecoveryWords = {
   paused: {
     locked: "Recovery paused: another MDviewer window holds it.",
     capacity: "Recovery paused: over the recovery limit (32 documents, 25 MB, 80 MB on disk). Your edits are still open; save them to keep them, then run \u201cRetry recovery copies\u201d.",
+    full: "Recovery paused: no room for more copies. Your edits are still open; save them to keep them.",
     "write-failed": "Recovery paused: copies could not be written. Your edits are still open. Run \u201cRetry recovery copies\u201d to try again.",
     unavailable: "Recovery paused: the recovery folder cannot be read now. Your edits are still open; save them to keep them, or run \u201cRetry recovery copies\u201d.",
     "unknown-version": "Recovery paused: the copies were made by a newer MDviewer and are kept as they are.",
@@ -58,8 +59,9 @@ export const WEB_WORDS: RecoveryWords = {
   makeRoom: "Older copies are all still here and take up room: discard those you do not need under Recovered work, and copying goes on.",
   paused: {
     locked: "Unsaved text is not being copied now. Save it to keep it.",
-    capacity: "Unsaved text is not being copied: it is over the limit (32 documents, 25 MB, 80 MB for all tabs). It is still open; save it to keep it.",
-    "write-failed": "Unsaved text is not being copied: this browser has no room for it or refused. It is still open; save it to keep it.",
+    capacity: "Unsaved text is not being copied: it is over the limit for one tab (32 documents, 25 MB). It is still open; save it to keep it.",
+    full: "Unsaved text is not being copied: there is no room for more copies in this browser (80 MB at most). It is still open; save it to keep it.",
+    "write-failed": "Unsaved text is not being copied: this browser refused. It is still open; save it to keep it.",
     unavailable: "This browser does not let MDviewer keep copies of unsaved text. Save before you close or reload.",
     "unknown-version": "Unsaved text is not being copied: a newer MDviewer is open in this browser. Reload this page after saving.",
   },
@@ -144,10 +146,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     onCondition: condition => {
       // Recovery states are never silent: a pause or a failed deletion is reported.
       if (condition.kind === "deletion-failed") report(words.deletionFailed);
-      else if (condition.kind === "paused") {
-        const full = condition.reason === "capacity" || condition.reason === "write-failed";
-        report([words.paused[condition.reason], full && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" "));
-      }
+      else if (condition.kind === "paused") reportPause(condition.reason);
       if (condition.kind === "off") hideNotice();
       options.onChange?.();
     },
@@ -155,6 +154,9 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     onOffers: offersChanged,
   });
 
+  function reportPause(reason: PausedReason): void {
+    report([words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" "));
+  }
   function hideNotice(): void {
     const hadFocus = notice.contains(document.activeElement);
     notice.hidden = true;
@@ -183,6 +185,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   const putAway = new Set<string>();
   /** Another tab decided on something: what was put away with Later stays away, only something new shows the panel. */
   function offersChanged(): void {
+    if (writer.full) reportPause("full"); // with or without old copies to discard
     if (!notice.hidden && writer.noticeAnswered) hideNotice(); // in another tab
     if (later && writer.offers.length && writer.offers.every(offer => putAway.has(offer.id))) return;
     renderPanel();

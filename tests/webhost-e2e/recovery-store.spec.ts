@@ -370,12 +370,18 @@ function seedVersion1(page: Page, kept: number, version = 1): Promise<void> {
 
 test("copies of version 1 are read, damaged ones counted and deleted", async ({ context }) => {
   const page = await emptyPage(context);
-  const kept = Date.now() - DAY;
+  const kept = Date.now() - 30 * DAY;
   await seedVersion1(page, kept);
   const status = await start(page);
   expect(status, "who answered the notice that promised 7 days is told again").toMatchObject({ enabled: true, state: "ready", noticeSeen: false, damaged: 2 });
   expect(ids(status)).toEqual(["future", "old"]);
   expect(status.entries.find(entry => entry.id === "old")).toEqual({ id: "old", name: "notes.md", bytes: 5, snapshotMs: kept });
+  // The version that deleted copies after 7 days cannot open them any more, not even in a tab that still runs it.
+  expect(await page.evaluate(() => new Promise(resolve => {
+    const old = indexedDB.open("mdviewer.recovery.v1", 1);
+    old.onsuccess = () => resolve("opened");
+    old.onerror = event => { event.preventDefault(); resolve(old.error!.name); };
+  }))).toBe("VersionError");
   expect(await read(page, "old")).toEqual({ name: "notes.md", text: "hello" });
   expect(await write(page, [], ["old", "future"])).toBe("published");
   expect((await raw(page)).copies.map(copy => copy.id).sort()).toEqual(["future", "old"]);
@@ -387,7 +393,7 @@ test("a newer version's copies are neither read nor changed", async ({ context }
   expect(await write(old.page, [["mine", "text"]])).toBe("published");
   // The newer version upgrades while this tab is open: it lets go, then pauses.
   const newer = await emptyPage(context);
-  await seedVersion1(newer, Date.now(), 2);
+  await seedVersion1(newer, Date.now(), 3);
   const before = await raw(newer);
   expect(await old.page.evaluate(() => window.host.status())).toMatchObject({ enabled: true, state: "unavailable", entries: [] });
   expect(await write(old.page, [["mine", "more"]])).toBe("failed");
@@ -406,7 +412,7 @@ test("a write that does not fit leaves the earlier copies, and the limits hold",
       return put.apply(this, args);
     };
   });
-  expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("failed");
+  expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("full");
   expect((await raw(page)).texts).toEqual(["kept"]);
   expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("published");
   expect((await raw(page)).texts.sort()).toEqual(["replaced", "second"]);
@@ -430,11 +436,11 @@ test("a write that does not fit leaves the earlier copies, and the limits hold",
   expect(await page.evaluate(async () => {
     const { epoch } = await window.host.status();
     return window.host.stage(epoch, [{ id: "big", name: "big.md", snapshotMs: 1, text: "x".repeat(10_000_000) }], []);
-  })).toEqual({ outcome: "refused", code: "capacity" });
+  })).toEqual({ outcome: "refused", code: "full" });
   // Left behind they still count: none is dropped to make room, and a discarded one makes some.
   for (const other of pages.slice(1)) await other.close();
   const large = () => write(page, [["a", "x".repeat(10_000_000)]]);
-  expect(await large()).toBe("capacity");
+  expect(await large()).toBe("full");
   expect((await raw(page)).copies).toHaveLength(5);
   expect(await discard(page, "big0")).toBe(true);
   expect(await large()).toBe("published");

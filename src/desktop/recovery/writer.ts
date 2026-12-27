@@ -50,7 +50,7 @@ export const RECOVERY_REMINDER_MS = 7 * 24 * 60 * 60 * 1000;
 export type RecoveryCondition =
   | { kind: "off" }
   | { kind: "on" }
-  | { kind: "paused"; reason: "locked" | "capacity" | "write-failed" | "unavailable" | "unknown-version" }
+  | { kind: "paused"; reason: "locked" | "capacity" | "full" | "write-failed" | "unavailable" | "unknown-version" }
   | { kind: "deletion-failed" };
 
 export interface RecoveryWriterOptions {
@@ -143,7 +143,8 @@ export class RecoveryWriter {
     this.onNotice = options.onNotice ?? (() => {});
     this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
-    this.host.onChange?.(() => { void this.refresh(); });
+    // Another tab may have made room.
+    this.host.onChange?.(() => { void (this.full ? this.retry() : this.refresh()); });
   }
 
   /** Whether the one-time notice was answered, here or in another tab. */
@@ -158,6 +159,11 @@ export class RecoveryWriter {
 
   get current(): RecoveryCondition {
     return this.condition;
+  }
+
+  /** Paused because the browser has no room for more copies, which discarding old ones can make. */
+  get full(): boolean {
+    return this.condition.kind === "paused" && this.condition.reason === "full";
   }
 
   /** Undecided entries from an earlier crash, oldest snapshot first. */
@@ -277,8 +283,7 @@ export class RecoveryWriter {
     this.ending = Promise.all([this.ending, deleting]);
     void deleting.then(deleted => {
       if (deleted) {
-        // There may be room now for what did not fit.
-        if (this.condition.kind === "paused" && (this.condition.reason === "capacity" || this.condition.reason === "write-failed")) void this.retry();
+        if (this.full) void this.retry(); // there may be room now
         return;
       }
       // Still there: say so, and offer them again.
@@ -605,7 +610,7 @@ export class RecoveryWriter {
     if (staged.outcome !== "staged") {
       // An ordinary write overtaken by the clean exit is refused by design: not a failure.
       if (this.policy.complete(ticket, "failed") === "stale" && this.exiting) return;
-      this.setCondition({ kind: "paused", reason: staged.outcome === "refused" && staged.code === "capacity" ? "capacity"
+      this.setCondition({ kind: "paused", reason: staged.outcome === "refused" && (staged.code === "capacity" || staged.code === "full") ? staged.code
         : staged.outcome === "refused" && staged.code === "unknown-version" ? "unknown-version" : "write-failed" });
       return;
     }
@@ -628,7 +633,7 @@ export class RecoveryWriter {
     // Not on disk (or not durably): the previous generation stands, so this one, removals
     // included, is pending again behind a visible pause until Retry.
     this.policy.notPublished(ticket);
-    this.setCondition({ kind: "paused", reason: "write-failed" });
+    this.setCondition({ kind: "paused", reason: committed.outcome === "full" ? "full" : "write-failed" });
   }
 
   /** Another tab or Windows session changed the setting while this was written: nothing was stored, and nothing failed. */
