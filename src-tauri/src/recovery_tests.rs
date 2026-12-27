@@ -877,6 +877,84 @@ mod links {
         assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Damaged);
     }
 
+    /// Open a file as another program would, with that sharing (1 read, 2 write, 4 delete).
+    fn hold(path: &Path, share: u32) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
+        options.read(true).share_mode(share).open(path).unwrap()
+    }
+
+    /// A virus scanner or a backup reads the manifest while a generation is published.
+    #[test]
+    fn a_manifest_held_for_a_moment_is_still_replaced() {
+        for share in [3, 7] {
+            let (_root, dir) = store();
+            let lock = RecoveryLock::acquire(&dir).unwrap();
+            write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+            let held = hold(&dir.join(MANIFEST), share);
+            let seen = dir.clone();
+            ON_WAIT.set(Some(Box::new(move || {
+                // Until the new manifest is in place the old one stands.
+                assert_eq!(on_disk(&seen).unwrap().entries[0].source, b"old");
+                drop(held);
+            })));
+            write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+            assert!(ON_WAIT.take().is_none(), "nothing was refused");
+            assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+            assert_eq!(listing(&dir).len(), 2, "{:?}", listing(&dir));
+        }
+    }
+
+    #[test]
+    fn a_manifest_that_stays_held_fails_and_keeps_the_previous_generation() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        let started = Instant::now();
+        let refused = write_generation(&lock, &[entry("a", "a.md", b"new")]);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+        assert!(started.elapsed().as_millis() >= 100 * u128::from(PATIENCE));
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"old");
+        assert!(!listing(&dir)
+            .iter()
+            .any(|name| name.starts_with(TEMP_PREFIX)));
+        drop(held);
+        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+    }
+
+    /// A backup puts an older manifest back during the wait: it is not written over.
+    #[test]
+    fn an_older_manifest_put_back_during_the_wait_is_not_replaced() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"first")]).unwrap();
+        let older = fs::read(dir.join(MANIFEST)).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"second")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        let (path, bytes) = (dir.join(MANIFEST), older.clone());
+        ON_WAIT.set(Some(Box::new(move || {
+            drop(held);
+            fs::write(path, bytes).unwrap();
+        })));
+        let refused = write_generation(&lock, &[entry("a", "a.md", b"third")]);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+        assert_eq!(fs::read(dir.join(MANIFEST)).unwrap(), older);
+    }
+
+    #[test]
+    fn a_file_held_for_a_moment_is_still_deleted() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"a")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 3);
+        ON_WAIT.set(Some(Box::new(move || drop(held))));
+        delete_all(&lock).unwrap();
+        assert!(ON_WAIT.take().is_none(), "nothing was refused");
+        assert!(listing(&dir).is_empty());
+    }
+
     #[test]
     fn a_file_held_open_makes_deletion_fail_visibly() {
         use std::os::windows::fs::OpenOptionsExt;

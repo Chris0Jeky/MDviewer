@@ -73,7 +73,9 @@ is not written again. Files that no manifest names
 or its flush failed. While it runs, the app remembers the number of the manifest it last read or wrote: one that is
 gone or older was moved by another program, so recovery pauses and nothing is written or removed until the newest is back
 or recovery is turned off. Beyond that, a program that moves this folder's files about while MDviewer runs is outside the
-contract. Retain the
+contract. Windows refuses to replace a manifest that any other program has open, even one that only reads it
+(a virus scanner, a backup), so the replacement is tried again for up to half a second. After that the write fails visibly and
+the previous generation stands. Turning recovery off waits in the same way for a file it cannot delete. Retain the
 previous complete generation until the new one is verified. An incomplete or
 invalid generation must never supersede a valid one after restart.
 

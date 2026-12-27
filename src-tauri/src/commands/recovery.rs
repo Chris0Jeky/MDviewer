@@ -180,8 +180,10 @@ fn delete_folder(dir: &Path, inner: &mut Inner) -> Result<(), RecoveryError> {
     }
     drop(lock);
     inner.generation = 0;
-    fs::remove_file(dir.join("recovery.lock"))?;
-    fs::remove_dir(dir)?;
+    // Another program may be looking at them for a moment.
+    let mut patience = recovery::PATIENCE;
+    recovery::while_held(&mut patience, || fs::remove_file(dir.join("recovery.lock")))?;
+    recovery::while_held(&mut patience, || fs::remove_dir(dir))?;
     Ok(())
 }
 
