@@ -40,10 +40,10 @@ describe("Mermaid diagrams for screen readers", () => {
     if (by) expect(svg.querySelector(`[id="${by}"]`)?.textContent).toBe(name);
   });
 
-  it("names a diagram with a very long run of spaces in its title without freezing", async () => {
+  it("names a diagram with a very long run of spaces in its title without a pause", async () => {
     const started = performance.now();
-    await figure(`---\ntitle: a${" ".repeat(60_000)}b\n---\ngraph TD\n A-->B`);
-    expect(performance.now() - started).toBeLessThan(5_000); // the pattern before took about ten seconds
+    await figure(`---\ntitle: a${" ".repeat(45_000)}b\n---\ngraph TD\n A-->B`);
+    expect(performance.now() - started).toBeLessThan(2_500); // the pattern before took 5 s here; Mermaid refuses more than 50,000 characters
   });
 
   it("says in one line why a diagram failed, as text, above its source", async () => {
