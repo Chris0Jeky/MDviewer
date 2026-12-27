@@ -1637,11 +1637,17 @@ async function openPanel(id?: string, focus = false): Promise<void> {
   panel.hidden = false;
   panelToggle.setAttribute("aria-expanded", "true");
   document.body.classList.add("shell-panel-open");
-  panelLoading ??= import("./shell/panel").then(module => { panelHost = module.mountPanelHost(panel, id ?? null); });
+  panelLoading ??= import("./shell/panel").then(module => {
+    // The outline shows before the tabs do, and moving it under them drops the focus: a bookmark
+    // or heading reached by then keeps it, or the next Enter would land on the tab.
+    const chosen = panel.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+    panelHost = module.mountPanelHost(panel, id ?? null);
+    chosen?.focus({ preventScroll: true }); // does nothing where another tab shows
+  });
   try { await panelLoading; }
   catch (error) { panelLoading = null; closePanel(); report(`Could not open the panel: ${errorText(error)}`); return; }
   if (id) panelHost?.show(id);
-  if (focus || narrow()) panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  if (focus || (narrow() && !panel.contains(document.activeElement))) panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
 }
 function closePanel(): void {
   if (panel.hidden) return;
