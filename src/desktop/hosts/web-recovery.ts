@@ -378,7 +378,7 @@ export function createWebRecovery(): RecoveryHost {
     async discard(ids, broken) {
       if (broken) damaged = 0;
       const told = offered;
-      let gone = false;
+      let gone: boolean;
       try {
         gone = await inOne("readwrite", async ({ copies, texts }) => {
           let any = false;
