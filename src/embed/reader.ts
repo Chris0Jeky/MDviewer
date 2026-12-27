@@ -19,13 +19,16 @@ import { parseActionable, planChange, type Control, type ControlAction, type Lin
 export interface MdviewerChangeDetail { patches: LinePatch[] }
 
 // The reader's stylesheets were written for the page: in a shadow root `:root` is the host.
-const STYLES = [katexCss, readerCss, documentCss, shikiCss].join("\n")
+// Same order as src/desktop/main.ts: the reader's palette, font and size go over the document's.
+const STYLES = [katexCss, documentCss, shikiCss, readerCss].join("\n")
   .replace(/:root\[([^\]]+)\]/g, ":host([$1])")
   .replace(/:root\b/g, ":host")
   + `\n:host { display: block; contain: paint; } /* document HTML (position: fixed) never paints over the host page */
 .desktop-reader { position: relative; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--reader-fg); }
 .desktop-reader * , .desktop-reader *::before, .desktop-reader *::after { box-sizing: border-box; }
 .desktop-reader .reader-document { max-width: none; margin: 0; }
+:host([data-app-theme="dark"]) { --reader-hover: #2a3140; } /* as shell.css, which only the app loads */
+:host([data-app-theme="sepia"]) { --reader-hover: #efe7d4; }
 .embed-error { margin: 0; color: #b42318; }`;
 
 // A shadow root ignores @font-face: the math fonts must be declared in the page. The bundle's own

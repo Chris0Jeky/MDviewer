@@ -589,6 +589,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           state.projects = [];
           state.seen = [];
           state.session = [];
+          delete state.sessionActive;
           unrestored = [];
           ownedOpen = [];
           carriedEpoch = state.clearEpoch;
@@ -605,7 +606,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
     },
 
     session: {
-      async record(tokens: readonly string[]): Promise<void> {
+      async record(tokens: readonly string[], active?: string): Promise<void> {
         const inputs: OpenedInput[] = [];
         for (const token of tokens) {
           const handle = deps.tokenHandle(token);
@@ -615,6 +616,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
           for (const entry of list) if (entry.id && await sameEntry(entry.handle, handle)) return true;
           return false;
         };
+        const shown = active ? deps.tokenHandle(active) : null;
         const result = await mutate(async (state, at) => {
           const epoch = state.clearEpoch;
           const sessionEpoch = state.sessionEpoch;
@@ -689,6 +691,11 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             }
           }
           state.session = combined;
+          // The tab that recorded last says what is shown; its first file needs no note, it comes first.
+          if (openEntries.length) {
+            const entry = shown && await findEntry([combined], shown);
+            if (entry) state.sessionActive = entry.id; else delete state.sessionActive;
+          }
           return { changed: true, value: { remaining, owned: openEntries, epoch, sessionEpoch } };
         }, { bestEffort: true });
         if (result) {
@@ -727,6 +734,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             const document = await deps.restoreHandle(entry.handle, total);
             batch.documents.push(document);
             reopened.push(entry);
+            if (entry.id === state.sessionActive && document.token) batch.active = document.token;
             if (document.kind !== "pdf") {
               total += Math.max(document.bytes, new TextEncoder().encode(document.text).length);
             }
@@ -801,6 +809,7 @@ export function createBrowserLibrary(deps: BrowserLibraryDeps) {
             next.restoreOff = !restore;
             if (!restore) {
               next.session = [];
+              delete next.sessionActive;
               next.sessionEpoch += 1;
             }
             const applyChoice = (): void => {

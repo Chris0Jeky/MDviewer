@@ -15,7 +15,7 @@ export function startWorkspace(root: HTMLElement, openFilePicker: () => void, ca
   // The desktop host keeps one bounded input adapter alive across both modes.
   const app = App.init(root, {
     inputHandlers: false, openFilePicker, canRestoreDocument, createDocument,
-    layoutInitiallyOpen: false, ...(localImages ? { localImages } : {}),
+    layoutInitiallyOpen: false, opensLocalLinks: true, ...(localImages ? { localImages } : {}),
   });
   if (ownedSave) addOwnedSaveButtons(root, ownedSave);
   const detachShortcuts = mountDocumentShortcuts(root, { ownedSave: !!ownedSave });

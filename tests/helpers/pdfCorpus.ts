@@ -56,6 +56,27 @@ export function linkedDocument(): Uint8Array {
   ]);
 }
 
+/**
+ * Page 1 has a link and a bookmark per entry of `destinations`, each a destination without its page
+ * (`/XYZ 72 300 null`), to page 2: 612 x 792 pt, or as `page2` says (`/Rotate 90 /CropBox [...]`).
+ * Page 3 is plain. The first link goes through a GoTo action, the others are direct.
+ */
+export function placedDocument(destinations: string[], page2 = ""): Uint8Array {
+  const n = destinations.length, link = 7, mark = link + n;
+  const to = (i: number): string => `[4 0 R ${destinations[i]!}]`;
+  return assemble([
+    `<< /Type /Catalog /Pages 2 0 R /Outlines ${mark + n} 0 R >>`,
+    "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [${destinations.map((_, i) => `${link + i} 0 R`).join(" ")}] >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ${page2} >>`,
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    "<< /Producer (MDviewer tests) >>",
+    ...destinations.map((_, i) => `<< /Type /Annot /Subtype /Link /Rect [72 ${700 - 20 * i} 300 ${715 - 20 * i}] /Border [0 0 0] ${i ? `/Dest ${to(i)}` : `/A << /S /GoTo /D ${to(i)} >>`} >>`),
+    ...destinations.map((_, i) => `<< /Title (Mark ${i + 1}) /Parent ${mark + n} 0 R ${i ? `/Prev ${mark + i - 1} 0 R` : ""} ${i < n - 1 ? `/Next ${mark + i + 1} 0 R` : ""} /Dest ${to(i)} >>`),
+    `<< /Type /Outlines /First ${mark} 0 R /Last ${mark + n - 1} 0 R /Count ${n} >>`,
+  ]);
+}
+
 /** `pages` pages of `lines` text lines each, built by PDFium (the 300-page and 1,000-page cases). */
 export async function longDocument(pages: number, lines = 30): Promise<Uint8Array> {
   const P = await engine();

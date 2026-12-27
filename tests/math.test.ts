@@ -43,6 +43,75 @@ describe("math: block (display) rendering", () => {
   });
 });
 
+describe("math: text around display math", () => {
+  /** The top-level blocks: "math" for an equation, else tag and text (empty paragraphs left out). */
+  function blocks(src: string): string[] {
+    const { html, warnings } = render(src);
+    expect(warnings).toEqual([]);
+    return [...frag(html).children].map((el) =>
+      el.matches(".katex-block") && el.querySelector(".katex-display") ? "math" : `${el.localName}: ${(el.textContent ?? "").trim()}`)
+      .filter((block) => block !== "p: ");
+  }
+
+  it.each([
+    ["a full stop", "$$E=mc^2$$.", ["math", "p: ."]],
+    ["a clause", "$$E=mc^2$$, where\n*E* is energy", ["math", "p: , where\nE is energy"]],
+    ["an equation number", "$$E=mc^2$$ (1)", ["math", "p: (1)"]],
+    ["a trailing space", "$$E=mc^2$$ ", ["math"]],
+    ["a trailing tab", "$$E=mc^2$$\t", ["math"]],
+    ["text after a closing line", "$$\nx\n\n+ y\n$$ where x is *y*", ["math", "p: where x is y"]],
+    ["text after a last equation line", "$$x\n+ y$$, so", ["math", "p: , so"]],
+    ["a second equation after a closing line", "$$\nx\n$$ $$y$$", ["math", "math"]],
+  ])("shows the equation, then %s", (_name, src, expected) => {
+    // A following heading, then a second equation: neither may be drawn into the first.
+    expect(blocks(`${src}\n\n# Next\n\n$$a=b$$\n\nLast`)).toEqual([...expected, "h1: Next", "math", "p: Last"]);
+  });
+
+  it("ends the text where a paragraph ends", () => {
+    expect(blocks("$$x$$.\n# Next")).toEqual(["math", "p: .", "h1: Next"]);
+    expect(blocks("$$x$$ a\n$$y$$ b\n- c")).toEqual(["math", "p: a", "math", "p: b", "ul: c"]);
+    expect(blocks("Before\n$$x$$, after")).toEqual(["p: Before", "math", "p: , after"]);
+  });
+
+  it("keeps the text inside its list item, quote or callout", () => {
+    const root = frag(renderMath("- $$x$$.\n- two\n\n1. three\n\n\t$$\n\ty\n\t$$ (2)\n\n> $$z$$ (3)\n\n:::note\n$$w$$ (4)\n:::\n\nafter"));
+    expect([...root.children].map((el) => el.localName)).toEqual(["ul", "ol", "blockquote", "div", "p"]);
+    expect(root.querySelectorAll(".katex-display")).toHaveLength(4);
+    expect(root.querySelector(".katex-error")).toBeNull();
+    const items = [...root.querySelectorAll("li")];
+    expect(items.map((li) => li.querySelectorAll(".katex-display").length)).toEqual([1, 0, 1]);
+    expect(items[0]!.textContent!.trim()).toMatch(/\.$/);
+    expect(items[2]!.textContent!.trim()).toMatch(/\(2\)$/);
+    expect(root.querySelector("blockquote")!.textContent!.trim()).toMatch(/\(3\)$/);
+    expect(root.querySelector(".callout")!.textContent!.trim()).toMatch(/\(4\)$/);
+  });
+
+  it("does not end at an escaped dollar", () => {
+    expect(blocks("$$5\\$$$\n\nLast")).toEqual(["math", "p: Last"]);
+  });
+
+  it("sanitizes the text after an equation like any other", () => {
+    const { html, warnings } = render('$$x$$ <img src="https://example.test/a.png" onerror="alert(1)">');
+    expect(html).not.toMatch(/onerror|https:/);
+    expect(warnings.some((w) => w.kind === "security")).toBe(true);
+  });
+});
+
+describe("math: a math code block", () => {
+  it.each(["math", "Math", "math {#eq}"])("renders ```%s as display math, without a language warning", (info) => {
+    const { html, warnings } = render(`\`\`\`${info}\nx^2 < y\n\`\`\`\n\nafter`);
+    const root = frag(html);
+    expect(root.querySelector(".katex-display")).not.toBeNull();
+    expect(root.querySelector("pre")).toBeNull();
+    expect(root.textContent).toContain("after");
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps other languages as code", () => {
+    expect(frag(renderMath("```latex\nx^2\n```")).querySelector("pre code")).not.toBeNull();
+  });
+});
+
 describe("math: throwOnError is false (errors degrade, never abort)", () => {
   it("does not throw on malformed TeX", () => {
     expect(() => renderMath("Broken: $\\frac{1}{$ and more text")).not.toThrow();

@@ -46,7 +46,7 @@ function fixture() {
       capturePosition: () => null, restorePosition: () => {} },
   });
   const lifecycle = app as unknown as {
-    onReject(names: string[], tooLarge: string[], unreadable?: string[]): void;
+    onReject(names: string[], tooLarge: string[], unreadable?: string[], undecodable?: string[]): void;
     onTooLarge(name: string): void;
     runPipeline(reason: RenderReason): Promise<void>;
   };
@@ -106,12 +106,20 @@ describe("App ingestion notice lifetime", () => {
     expect(t.banner.textContent).toContain("image.png");
   });
 
+  it("shows the refusal of a file in another encoding", () => {
+    const t = fixture();
+    t.lifecycle.onReject([], [], [], ["sales.csv"]);
+    expect(t.banner.hidden).toBe(false);
+    expect(t.banner.textContent).toContain("sales.csv");
+    expect(t.banner.textContent).toContain("Save as UTF-8");
+  });
+
   it("labels unreadable Markdown separately from unsupported types", () => {
     const t = fixture();
     t.lifecycle.onReject([], [], ["unreadable.md"]);
     expect(t.banner.hidden).toBe(false);
     expect(t.banner.textContent).toContain("unreadable.md");
     expect(t.banner.textContent).toContain("could not be read");
-    expect(t.banner.textContent).not.toContain("only .md");
+    expect(t.banner.textContent).not.toContain("cannot edit this type");
   });
 });

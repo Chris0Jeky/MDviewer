@@ -478,7 +478,7 @@ body > boundtest {
 }
 
 .toolbar-group input[type="text"]::placeholder {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
 }
 
 .toolbar-group select:hover,

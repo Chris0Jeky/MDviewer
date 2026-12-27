@@ -124,7 +124,6 @@
 }
 
 .editor-head .editor-stat {
-  color: var(--fg-faint);
   font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
 }
@@ -308,6 +307,14 @@
   scrollbar-gutter: stable;
 }
 
+/* Each source line runs the way its first letter does, in both layers alike: a line of Arabic
+   or Hebrew starts at the right, and the caret stays on the painted text. Editor.ts sets this only
+   where such a letter is: it makes the layout of a very long line many times slower. */
+#editor-pane[data-right-to-left] .editor-highlight-code,
+:is(#app > #workspace, #reader-edit) > #editor-pane[data-right-to-left] > .editor-scroll > #editor-input {
+  unicode-bidi: plaintext;
+}
+
 /* The painted backdrop. Never interactive; scrolled programmatically from the
    textarea's scroll event so the two layers cannot drift apart. */
 :is(#app > #workspace, #reader-edit) > #editor-pane > .editor-scroll > #editor-highlight {
@@ -355,8 +362,8 @@
 }
 
 :is(#app > #workspace, #reader-edit) > #editor-pane > .editor-scroll > #editor-input::placeholder {
-  color: var(--fg-faint);
-  -webkit-text-fill-color: var(--fg-faint);
+  color: var(--fg-muted);
+  -webkit-text-fill-color: var(--fg-muted);
   opacity: 1;
 }
 

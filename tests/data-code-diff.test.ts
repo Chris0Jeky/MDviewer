@@ -590,4 +590,121 @@ describe("diff readable view (D7)", () => {
     expect(codeText(root.querySelector("pre")!)).toContain("+``` closing fence attempt");
     expect(codeText(root.querySelector("pre")!)).toContain("</code></pre><script>alert(1)</script>");
   });
+
+  describe("commits (git format-patch, git show, git log -p)", () => {
+    const patchFile = (path: string, was: string, now: string): string[] =>
+      [`diff --git a/${path} b/${path}`, "index 1..2 100644", `--- a/${path}`, `+++ b/${path}`, "@@ -1 +1 @@", `-${was}`, `+${now}`];
+    const mail = (id: string, subject: string[], body: string[], path: string): string[] => [
+      `From ${id.repeat(40)} Mon Sep 17 00:00:00 2001`, "From: Ada <ada@example.org>", "Date: Thu, 24 Dec 2026 10:00:00 +0100", ...subject,
+      "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: 8bit", "", ...body, "---",
+      ` ${path} | 2 +-`, " 1 file changed, 1 insertion(+), 1 deletion(-)", "", ...patchFile(path, "b", "c"), "-- ", "2.43.0", "",
+    ];
+    const show = (lines: string[], fileName: string): { view: ReturnType<typeof toReadable>; root: HTMLElement; outline: string[] } => {
+      const view = toReadable(lines.join("\n"), "diff", { fileName });
+      const root = rendered(view.markdown);
+      return { view, root, outline: [...root.querySelectorAll("h1, h2, h3")].map(node => `${node.tagName} ${node.textContent}`) };
+    };
+    /** What stands between a heading and the next one. */
+    const under = (root: HTMLElement, heading: string): string => {
+      let text = "";
+      const at = [...root.querySelectorAll("h2, h3")].find(node => node.textContent === heading);
+      for (let node = at?.nextElementSibling; node && !/^H[1-3]$/.test(node.tagName); node = node.nextElementSibling) text += `${node.textContent}\n`;
+      return text;
+    };
+
+    it("shows each patch of a series under its own subject, author and message", () => {
+      const { view, root, outline } = show([
+        ...mail("a", ["Subject: [PATCH 1/2] First <b>*step*</b> with a subject that is folded over", " two lines"], ["Why it is needed.", "", "- one", "- two <script>alert(1)</script>", "", "Signed-off-by: Ada <ada@example.org>"], "one.ts"),
+        ...mail("b", ["Subject: [PATCH 2/2] Second"], ["Because."], "two.ts"),
+      ], "series.patch");
+      expect(outline).toEqual(["H1 series.patch", "H2 [PATCH 1/2] First <b>*step*</b> with a subject that is folded over two lines", "H3 one.ts",
+        "H2 [PATCH 2/2] Second", "H3 two.ts"]);
+      expect(view.markdown).toContain("2 commits · 2 files · +2 −2 lines");
+      const first = under(root, outline[1]!.slice(3));
+      expect(first).toContain("Ada <ada@example.org> · Thu, 24 Dec 2026 10:00:00 +0100 · aaaaaaaaaaaa\n");
+      expect(first).toContain("Why it is needed.\n");
+      expect(first).toContain("- two <script>alert(1)</script>");
+      expect(first).toContain("one.ts | 2 +-");
+      expect(first).not.toContain("MIME-Version");
+      expect(under(root, "one.ts")).not.toContain("Second"); // it stood in the previous file's patch
+      expect(under(root, "one.ts")).not.toContain("From bbbb");
+      expect(under(root, "[PATCH 2/2] Second")).toContain("Because.");
+      expect(root.textContent).not.toContain("Unrecognised content");
+      expect(root.querySelectorAll("b, em, ul")).toHaveLength(0);
+      clean(root);
+    });
+
+    it("decodes subjects and names that git encodes for mail", () => {
+      const { root, outline } = show([
+        `From ${"c".repeat(40)} Mon Sep 17 00:00:00 2001`, "From: =?UTF-8?q?Ren=C3=A9e?= <r@example.org>", "Date: Thu, 24 Dec 2026 10:00:00 +0100",
+        "Subject: [PATCH] =?x-nope?q?=FF?= and =?UTF-8?q?un_caff=C3=A8=20=E2=80=94=20pi=C3=B9?=", " =?UTF-8?B?IGZvcnRl?=", "", "---", "", ...patchFile("a.txt", "x", "y"),
+      ], "0001.patch");
+      expect(outline[1]).toBe("H2 [PATCH] =?x-nope?q?=FF?= and un caffè — più forte");
+      expect(under(root, outline[1]!.slice(3))).toContain("Renée <r@example.org>");
+    });
+
+    it("reads headers without a space after the colon, and folded ones with their own name", () => {
+      const { root, outline } = show([
+        `From ${"c".repeat(40)} Mon Sep 17 00:00:00 2001`, "Message-ID:", " <20261224.1@example.org>", "From:Ada <ada@example.org>", "Date:", "\tThu, 24 Dec 2026 10:00:00 +0100",
+        "Subject:Fix the leak", "Message-Id:", " <2@example.org>", "", "Why.", "---", "", ...patchFile("a.txt", "x", "y"),
+      ], "0001.patch");
+      expect(outline).toEqual(["H1 0001.patch", "H2 Fix the leak", "H3 a.txt"]);
+      expect(under(root, "Fix the leak")).toBe("Ada <ada@example.org> · Thu, 24 Dec 2026 10:00:00 +0100 · cccccccccccc\nWhy.\n");
+    });
+
+    it("keeps a commit that a mail quotes in the mail's message", () => {
+      const quoted = ["This reverts:", "", "commit 1234567890ab", "Author: Bob <bob@example.org>", "Date: yesterday", "", "    Old change", "", "It broke the build."];
+      const { root, view, outline } = show([...mail("a", ["Subject: Revert it"], quoted, "one.ts"), ...mail("b", ["Subject: Next"], ["x"], "two.ts")], "series.patch");
+      expect(outline).toEqual(["H1 series.patch", "H2 Revert it", "H3 one.ts", "H2 Next", "H3 two.ts"]);
+      expect(view.markdown).toContain("2 commits · 2 files");
+      for (const line of quoted.filter(Boolean)) expect(under(root, "Revert it")).toContain(line.trim());
+    });
+
+    const commit = (id: string, header: string[], message: string[], rest: string[]): string[] =>
+      [`commit ${id.repeat(40)}${id === "d" ? " (HEAD -> main, tag: v1)" : ""}`, ...header, "Author: Ada <ada@example.org>", "Date:   Thu Dec 24 10:00:00 2026 +0100", "",
+        ...message.map(line => line && `    ${line}`), "", ...rest];
+
+    it("shows git log -p and git show commit by commit, also those without a hunk or a file", () => {
+      const { view, root, outline } = show([
+        ...commit("d", [], ["Rename the page", "", "Its old name was", "  not clear."], ["diff --git a/old.md b/new.md", "similarity index 100%", "rename from old.md", "rename to new.md", ""]),
+        ...commit("e", ["Merge: 111 222"], ["Merge branch 'topic'"], []),
+        ...commit("f", [], ["Last"], [...patchFile("x.ts", "commit x", "From y")]),
+      ], "log.diff");
+      expect(outline).toEqual(["H1 log.diff", "H2 Rename the page", "H3 new.md", "H2 Merge branch 'topic'", "H2 Last", "H3 x.ts"]);
+      expect(view.markdown).toContain("3 commits · 2 files · +1 −1 lines");
+      expect(under(root, "Rename the page")).toMatch(/^Ada <ada@example\.org> · Thu Dec 24 10:00:00 2026 \+0100 · dddddddddddd \(HEAD -> main, tag: v1\)\nIts old name was/);
+      expect(under(root, "Rename the page")).toContain("  not clear."); // its own indent stays
+      expect(under(root, "Merge branch 'topic'")).toContain("Merge: 111 222");
+      expect(under(root, "new.md")).not.toContain("Merge");
+      expect(under(root, "x.ts")).toContain("-commit x\n+From y");
+    });
+
+    it("reads a message only where a commit starts", () => {
+      const plain = [...patchFile("a.md", "b", "c"), "commit to it", "", "From here on", "From x Mon Sep 17 00:00:00 2001", "nothing", "commit abcdef1", "no author"];
+      const { view, outline } = show(plain, "plain.diff");
+      expect(outline).toEqual(["H1 plain.diff", "H2 a.md"]);
+      expect(view.markdown).toContain("Diff · ");
+      expect(view.markdown).not.toContain("commits");
+      expect(view.markdown).toContain("commit abcdef1\nno author\n```");
+    });
+
+    it("counts a message in the line budget, and stays linear", () => {
+      const series = [...mail("a", ["Subject: Long"], Array.from({ length: 50 }, (_, i) => `line ${i}`), "a.ts"), ...mail("b", ["Subject: Never shown"], ["x"], "b.ts")];
+      const cut = toReadable(series.join("\n"), "diff", { fileName: "cut.patch", maxLines: 20 });
+      expect(cut.truncated).toBe(true);
+      expect(cut.markdown).toContain("line 11");
+      expect(cut.markdown).not.toContain("line 12");
+      expect(cut.markdown).not.toContain("Never shown");
+      expect(cut.markdown).toMatch(/Showing 20 of \d+ lines\./);
+      const started = performance.now();
+      const starts = toReadable("commit abcdef1\nAuthor: a\n\n".repeat(60_000), "diff", { fileName: "many.diff" });
+      expect(starts.markdown).toContain("60,000 commits");
+      expect(starts.truncated).toBe(true);
+      toReadable("commit abcdef1\n".repeat(100_000), "diff", { fileName: "bare.diff" });
+      toReadable(`From x Mon Sep 17 00:00:00 2001\nSubject: a\n${" b\n".repeat(100_000)}`, "diff", { fileName: "fold.diff" });
+      toReadable(`From x Mon Sep 17 00:00:00 2001\nSubject: a\n\nx${" ".repeat(200_000)}y\n---\nz${" ".repeat(200_000)}y`, "diff", { fileName: "spaces.diff" });
+      toReadable(`From x Mon Sep 17 00:00:00 2001\nSubject: ${"=?UTF-8?q?".repeat(100_000)}`, "diff", { fileName: "words.diff" });
+      expect(performance.now() - started).toBeLessThan(5_000);
+    });
+  });
 });

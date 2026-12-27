@@ -34,6 +34,21 @@ export function apply(doc: PdfDocument, edit: PdfEdit): void {
   }
 }
 
+/** `ids` as `edit` leaves the pages they stand for, with the ids of the pages it adds. */
+function rearrange(ids: readonly number[], edit: PdfEdit, added: readonly number[]): number[] {
+  const insert = (at: number): number[] => [...ids.slice(0, at), ...added, ...ids.slice(at)];
+  switch (edit.op) {
+    case "move": case "delete": {
+      const pages = new Set(edit.pages);
+      const rest = ids.filter((_, i) => !pages.has(i));
+      return edit.op === "delete" ? rest : [...rest.slice(0, edit.to), ...ids.filter((_, i) => pages.has(i)), ...rest.slice(edit.to)];
+    }
+    case "duplicate": return insert(Math.max(...edit.pages) + 1);
+    case "rotate": return [...ids];
+    default: return insert(edit.at);
+  }
+}
+
 /** A short past-tense description for status lines and the Undo button's name. */
 export function describe(edit: PdfEdit): string {
   const n = "pages" in edit ? edit.pages.length : 1;
@@ -52,6 +67,10 @@ export function describe(edit: PdfEdit): string {
 export class Journal {
   private entries: PdfEdit[] = [];
   private cursor = 0;
+  /** Per entry, the ids of the pages it added; the original's are 0 to `base` - 1. An id is never given twice. */
+  private added: number[][] = [];
+  private base = 0;
+  private nextId = 0;
 
   constructor(readonly original: Uint8Array, private readonly password = "") {}
 
@@ -68,10 +87,22 @@ export class Journal {
     const held = this.entries.slice(0, this.cursor).reduce((sum, e) => sum + ("bytes" in e ? e.bytes.length : 0), 0);
     if ("bytes" in edit && held + edit.bytes.length > MAX_JOURNAL_BYTES) throw new Error("The inserted files would exceed 400 MB. Save a copy first.");
     if (this.cursor >= MAX_JOURNAL) throw new Error(`At most ${MAX_JOURNAL} changes can be undone. Save a copy to continue.`);
+    const before = doc.pageCount;
     apply(doc, edit);
-    this.entries.length = this.cursor;
+    if (!this.nextId) this.nextId = this.base = before; // the first edit ever is made on the original
+    this.entries.length = this.added.length = this.cursor;
     this.entries.push(edit);
+    this.added.push(Array.from({ length: Math.max(0, doc.pageCount - before) }, () => this.nextId++));
     this.cursor += 1;
+  }
+
+  /**
+   * Which page is where now, as one id per page of `doc` (the live document). An id stays with its page
+   * through moves, deletes, undo and redo, so a place kept by id is never taken for another page's.
+   */
+  pageIds(doc: PdfDocument): number[] {
+    const original = Array.from({ length: this.cursor ? this.base : doc.pageCount }, (_, i) => i);
+    return this.applied.reduce<number[]>((ids, edit, n) => rearrange(ids, edit, this.added[n]!), original);
   }
 
   /** Reopen the original and replay up to the new cursor; the caller closes the old document. */

@@ -180,6 +180,45 @@ describe("source Find and Replace", () => {
     expect(button("Replace all").disabled).toBe(true);
   });
 
+  it("says how many it replaced, and leaves the caret and the scroll where they were", async () => {
+    const status = () => root.querySelector('[role="status"]')?.textContent;
+    editor.setDocument({ name: "long.md", text: `cat\nhere\n${"line\n".repeat(50)}cat` });
+    button("Find").click();
+    await query("cat");
+    button("Show replace").click();
+    editor.input.setSelectionRange(5, 7);
+    editor.input.scrollTop = 40;
+    // Browsers scroll to the end of inserted text; jsdom lays nothing out, so do it here.
+    editor.input.addEventListener("input", () => { editor.input.scrollTop = 900; }, { once: true });
+    field("Replace with").value = "tiger";
+    button("Replace all").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(editor.input.value.startsWith("tiger\nhere\n")).toBe(true);
+    expect(selected()).toBe("er");
+    expect(editor.input.scrollTop).toBe(40);
+    // The browser reports the restored selection later; that must not wipe the result.
+    editor.input.dispatchEvent(new Event("select"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(status()).toBe("Replaced 2 matches");
+    editor.input.value += "!";
+    editor.input.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(status()).toBe("No matches");
+  });
+
+  it("counts one replacement as one, also when the new text matches again", async () => {
+    editor.setDocument({ name: "one.md", text: "a cat" });
+    button("Find").click();
+    await query("cat");
+    button("Show replace").click();
+    field("Replace with").value = "cats";
+    button("Replace all").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Replaced 1 match");
+    button("Next match").click();
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("1 of 1 match");
+  });
+
   it("refreshes against the new source and never edits ranges from a previous document", async () => {
     button("Find").click();
     await query("cat");

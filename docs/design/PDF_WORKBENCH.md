@@ -202,6 +202,25 @@ at the first match; backward starts at the last. While the scan is working, navi
 latest direction once the complete result is ready; a partial count is never shown. Escape clears
 the search without moving the page. This searches the open PDF locally, not the document library.
 
+## Links and bookmarks
+
+A link or bookmark goes to the place its destination names, not just to the page: that place comes to
+the top of the view, on the page as it is shown (turned and cropped). `/XYZ`, `/FitH`, `/FitBH` and
+`/FitR` name one; the other kinds go to the top of the page. The reader's zoom stays, whatever the
+destination asks for. Zoomed in, the view moves sideways only when the place is beside it or right at
+its right edge. The engine keeps the place in the page's own coordinates and turns it into a view
+position (`viewPoint`) when it is followed, because that needs the page loaded and a file can have
+thousands of bookmarks.
+
+Back and Forward (`Alt+Left`, `Alt+Right`, the palette) return to the page, the place on it and the
+side the reader left by a link, a bookmark or the page number field, at the zoom they have now. The
+steps inside the PDF on screen come first, then those between open documents, where a PDF tab counts
+like any other. A new jump, or leaving by a tab, ends Forward everywhere: in every open PDF and between
+the documents. Scrolling, find and thumbnails are not steps. The steps (at most 100) live in the tab's
+`PdfSession` and go when the PDF closes. Each names its page by an id that stays with the page through
+moves, deletes, undo and redo (`Journal.pageIds`), so an edit cannot turn it into another page; a step
+to a deleted page is skipped.
+
 ## CSP decision
 
 **`worker-src` stays `'none'`.** PDFium runs on the main thread with no worker (E4, E6): one page
@@ -251,6 +270,7 @@ extended `tests/desktop-csp.test.ts`; it is not assumed now.
 | Concurrent native PDF reads | 2 (further calls wait asynchronously) | `commands/pdf.rs` read slots |
 | Open PDF tabs / host PDF tokens | 16, released on page (re)load | `PdfTabs`; native PDF registry |
 | Saved PDF size | 200 MB; an incremental save that would pass it is offered as a full rewrite (which drops earlier revisions) or refused | native `save_pdf`; web before download |
+| Zoom | 25% to 400%; a step goes to the next one below or above the zoom shown, also from the odd zooms Fit gives | P1 view |
 | One page bitmap | 16,384 px per side and 32 million pixels; the zoom clamps to fit | `src/pdf` engine |
 | Pages rendered at once | visible pages plus one screen ahead, at most 12 live bitmaps; others released. A hidden PDF releases them after 10 s ("Weight") | P1 view |
 | Pages | no hard cap; 1,000 pages must stay responsive (P1 proof) | — |

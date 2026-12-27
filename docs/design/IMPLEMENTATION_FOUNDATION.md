@@ -425,6 +425,9 @@ coercing, because `Number(null) === 0` would silently collapse the pane).
 760 px or less always starts with the panel closed and does not change the stored choice; the
 desktop workspace always starts with it closed.
 
+`readerTextSize` is the desktop reader's text size (**Smaller text**, **Larger text**) in px, 13 to 26, by default 17. It
+is kept for the next launch and changes the reading view only, never the pages or the PDF.
+
 ## 10. Testing strategy
 
 - **Unit (Vitest + jsdom)**: pure functions and DOM-structure assertions — settings round-trip,

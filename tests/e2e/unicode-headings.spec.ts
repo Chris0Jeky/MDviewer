@@ -72,3 +72,28 @@ test.describe("Unicode heading ids, TOC and PDF links (#204)", () => {
     for (const link of links) expect(destinations.has(link.id), `link target ${link.id} exists`).toBe(true);
   });
 });
+
+test("section links written for GitHub work in the preview and the Print PDF", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, ["# Doc", "[one](#1-set-up) [two](#1-set-up-1)", FILLER, FILLER, "## 1. Set up", FILLER, FILLER, "##### 1. Set up", "End."].join("\n\n"));
+  await waitForPagination(page);
+  const targets = await page.evaluate(() => {
+    const host = document.getElementById("paged-output")!;
+    const pages = Array.from(host.querySelectorAll(".pagedjs_page"));
+    const sheetOf = (el: Element) => pages.indexOf(el.closest(".pagedjs_page")!);
+    const headings = Array.from(host.querySelectorAll("h2, h5"));
+    return Array.from(host.querySelectorAll("p a[href^='#']"), (link, index) => {
+      const id = decodeURIComponent(link.getAttribute("href")!.slice(1));
+      const target = host.querySelector(`[id="${id}"]`);
+      return { id, inHeading: !!target && headings[index]!.contains(target), sheet: target ? sheetOf(target) : -1 };
+    });
+  });
+  expect(targets.map((target) => target.inHeading)).toEqual([true, true]);
+  expect(targets[1]!.sheet).toBeGreaterThan(targets[0]!.sheet);
+
+  const { destinations, links } = readPdfLinks(await page.pdf({ printBackground: true, preferCSSPageSize: true }));
+  for (const { id, sheet } of targets) {
+    expect(links.some((link) => link.id === id), `link to ${id}`).toBe(true);
+    expect(destinations.get(id), `destination for ${id}`).toBe(sheet);
+  }
+});

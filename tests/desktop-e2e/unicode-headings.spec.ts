@@ -43,3 +43,17 @@ test("reader TOC and outline entries navigate to Unicode and duplicate headings"
     await page.locator("#reader-scroll").evaluate(el => el.scrollTo({ top: 0, behavior: "instant" }));
   }
 });
+
+test("section links written for GitHub reach numbered, emoji and deep headings", async ({ page }) => {
+  const links = "[one](#1-set-up) [two](#-features) [three](#1-set-up-1)";
+  const text = ["# GitHub links", links, FILLER, "## 1. Set up", FILLER, "## 🚀 Features", FILLER, "##### 1. Set up", FILLER].join("\n\n");
+  await openFiles(page, [{ name: "github-links.md", text }]);
+  await readyReader(page, "GitHub links");
+  const doc = page.locator("#reader-document");
+  for (const [name, heading] of [["one", "h2 >> nth=0"], ["two", "h2 >> nth=1"], ["three", "h5"]] as const) {
+    await doc.getByRole("link", { name, exact: true }).click();
+    await expect(doc.locator(heading)).toBeInViewport();
+    await page.locator("#reader-scroll").evaluate(el => el.scrollTo({ top: 0, behavior: "instant" }));
+    await expect(doc.locator(heading)).not.toBeInViewport();
+  }
+});
