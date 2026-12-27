@@ -6,7 +6,6 @@
  *
  *   fitWideMath           display math wider than the column is zoomed to the column width
  *                         (after KaTeX's web fonts have loaded), so it is never clipped.
- *   unfloatOverTall       a float taller than a page is laid out as a block.
  *   recordSourceHeights   measure every keep-whole block IN CONTEXT (same `.doc` styles,
  *                         same ancestor insets, the printable width) and record it.
  *   shrinkToFit (Tier 3)  a code block or diagram that overflows one page only modestly
@@ -43,9 +42,6 @@ export const SPLITTABLE_SELECTOR = "pre, .shiki, figure.code-figure, table, bloc
 
 /** What a splittable block keeps whole inside itself: rows, and nested blocks of those families. */
 const PART_SELECTOR = `tr, ${SPLITTABLE_SELECTOR}`;
-
-/** What a document can float: the sanitizer keeps `align` on a table and inline styles. */
-const FLOAT_SELECTOR = "table[align], [style*='float' i]";
 
 /** Rounding slack: a block this close to the page height still fits it. */
 const FIT_TOLERANCE_PX = 2;
@@ -242,27 +238,6 @@ function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: 
 }
 
 /**
- * A float adds no height to the block around it, so on a page that only continues one, that block's box
- * is empty: Paged.js took it for a page with room left and never found where the float runs over. Nothing
- * stands beside a float that fills its page anyway, so one taller than a page is laid out as a block.
- */
-export function unfloatOverTall(content: ParentNode, area: PageArea): void {
-  const floats = Array.from(content.querySelectorAll<HTMLElement>(FLOAT_SELECTOR));
-  if (floats.length === 0) return;
-  const { probes, detach } = attachProbes(floats, area);
-  let tall: boolean[];
-  try {
-    tall = probes.map(({ probe }) =>
-      getComputedStyle(probe).float !== "none" && probe.getBoundingClientRect().height > area.heightPx);
-  } finally {
-    detach();
-  }
-  floats.forEach((el, index) => {
-    if (tall[index]) el.style.setProperty("float", "none", "important");
-  });
-}
-
-/**
  * Record each outermost keep-whole block's natural height as `data-mdv-source-height`.
  * Paged.js copies the attribute to every fragment, so E2E can tell a genuine over-tall
  * split from a duplicated short block, and the tiers below read it instead of re-measuring.
@@ -373,7 +348,10 @@ function markOverTallParts(content: ParentNode, area: PageArea): void {
         tall.push(part);
         if (!(part instanceof HTMLTableRowElement)) return;
         tall.push(...part.cells);
-        tables.set(part.closest("table")!, clone.closest("table")!);
+        // A page that goes on in a row has no cell in place of one that spans into it from a row above, so
+        // widths by column would go to the wrong cells.
+        const table = part.closest("table")!;
+        if (!table.querySelector("[rowspan]")) tables.set(table, clone.closest("table")!);
       });
     });
     // Last: measuring the columns changes the clones.

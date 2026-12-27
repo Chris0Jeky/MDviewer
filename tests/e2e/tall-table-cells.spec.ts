@@ -5,7 +5,7 @@ import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
  * A table cell can hold more than a page: a long listing in a layout table, a whole section in one cell.
  * Rows and cells were always kept whole, so nothing could break such a row. The rest of it stood in a hidden
  * overflow column and the document was shown as complete, or the document was refused. A table with
- * `align="left"` that needed a third page was refused too, whatever its rows held.
+ * `align="left"` that needed a third page was refused too, or lost its rows, whatever they held.
  */
 
 const code = (name: string, lines: number): string =>
@@ -21,6 +21,10 @@ const CASES: Array<[name: string, markdown: string]> = [
   ["a long listing in a cell", table("", `<tr><td>${code("L", 120)}</td></tr>`)],
   ["a long listing in a floated, fixed-width table", table('align="left" width="300"', `<tr><td>${code("L", 120)}</td></tr>`)],
   ["many rows in a floated table", table('align="left" width="300"', rows(80))],
+  ["a long listing in a floated table that needs five pages", table('align="left"', `<tr><td>${code("L", 200)}</td></tr>`)],
+  ["a floated table in a section", `# Title\n\n<details><summary>More</summary>\n\n<table align="left">${rows(80)}</table>\n\n</details>\n\n${prose("After", 2)}\n`],
+  ["a long listing beside a cell that spans two rows",
+    table('style="width: auto"', `<tr><td rowspan="2">A1x</td><td>B1x</td></tr><tr><td>C1x</td><td>${code("L", 100)}</td></tr>`)],
   ["a floated table in a list", `# Title\n\n- item\n\n  <table align="right">${rows(80)}</table>\n\n${prose("After", 2)}\n`],
   ["a long table in a cell", table("", `<tr><td><table>${rows(80)}</table></td></tr>`)],
   [
@@ -73,6 +77,23 @@ test("the columns keep their widths on every page a tall row runs over", async (
   );
   expect(widths.length).toBeGreaterThan(2);
   for (const row of widths) expect(row).toEqual(widths[0]);
+});
+
+test("a floated table longer than a page keeps its side, and the text beside it", async ({ page }) => {
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, table('align="right" style="width: 200px"', rows(45)).replace(/After2x/, `After2x ${"More words beside. ".repeat(300)}`), "long-float.md");
+  await waitForPagination(page);
+  const second = await page.evaluate(() => {
+    const content = document.querySelectorAll("#paged-output .pagedjs_page_content")[1]!;
+    const box = content.getBoundingClientRect();
+    const float = content.querySelector("table")!.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(content.querySelector("p")!);
+    const line = range.getClientRects()[0]!;
+    return { gapRight: box.right - float.right, line: [line.right <= float.left, line.top < float.bottom] };
+  });
+  expect(second.gapRight).toBeLessThan(2);
+  expect(second.line, "text beside the table").toEqual([true, true]);
 });
 
 test("a short floated table keeps its place beside the text", async ({ page }) => {
