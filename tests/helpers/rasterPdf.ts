@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { crc32, inflateSync } from "node:zlib";
+import type { Page } from "@playwright/test";
 
 export interface RasterPdfPage {
   width: number;
@@ -141,4 +142,57 @@ function chunk(type: string, data: Buffer): Buffer {
   const checksum = Buffer.alloc(4);
   checksum.writeUInt32BE(crc32(body));
   return Buffer.concat([length, body, checksum]);
+}
+
+/** The page's RGB pixels as every PDF reader sees them: rows inflated and their PNG filters undone. */
+export function rasterPixels({ width, height, png }: RasterPdfPage): Buffer {
+  // `readRasterPdf` wrapped the PDF's own stream: signature, IHDR, one IDAT, IEND.
+  const rows = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+  const line = width * 3;
+  const pixels = Buffer.alloc(line * height);
+  for (let y = 0; y < height; y++) {
+    const filter = rows[y * (line + 1)]!;
+    for (let x = 0; x < line; x++) {
+      const at = y * line + x;
+      const left = x >= 3 ? pixels[at - 3]! : 0;
+      const up = y ? pixels[at - line]! : 0;
+      const corner = y && x >= 3 ? pixels[at - line - 3]! : 0;
+      let guess = 0;
+      if (filter === 1) guess = left;
+      else if (filter === 2) guess = up;
+      else if (filter === 3) guess = (left + up) >> 1;
+      else if (filter === 4) {
+        const toLeft = Math.abs(up - corner);
+        const toUp = Math.abs(left - corner);
+        const toCorner = Math.abs(left + up - 2 * corner);
+        guess = toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
+      }
+      pixels[at] = rows[y * (line + 1) + 1 + x]! + guess;
+    }
+  }
+  return pixels;
+}
+
+/** A part of a page, as shares of its size. */
+export interface Region { x: number; y: number; width: number; height: number }
+
+/** Dark pixels of `png` inside each region (shares of the picture's size). */
+export async function ink(page: Page, png: Buffer, regions: Region[]): Promise<number[]> {
+  return page.evaluate(async ({ data, regions }) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    return regions.map((region) => {
+      const { data } = context.getImageData(Math.ceil(region.x * canvas.width), Math.ceil(region.y * canvas.height),
+        Math.floor(region.width * canvas.width), Math.floor(region.height * canvas.height));
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4) if (Math.max(data[at]!, data[at + 1]!, data[at + 2]!) < 180) dark++;
+      return dark;
+    });
+  }, { data: `data:image/png;base64,${png.toString("base64")}`, regions });
 }

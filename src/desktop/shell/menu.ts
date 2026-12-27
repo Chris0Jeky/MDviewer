@@ -1,4 +1,4 @@
-import { isEnabled, listCommands, runCommand, type Command } from "../commands";
+import { isEnabled, listCommands, runCommand, shownKeys, type Command } from "../commands";
 
 /**
  * The More menu (S3): an APG menu button whose items are registered commands, so the
@@ -66,7 +66,7 @@ export function mountMenu(button: HTMLButtonElement, menu: HTMLElement, entries:
       title.className = "shell-menu-title";
       title.textContent = command.title;
       element.append(check, title);
-      const keys = command.keys?.[0];
+      const keys = shownKeys(command);
       if (keys) {
         const hint = document.createElement("span");
         hint.className = "shell-menu-keys";

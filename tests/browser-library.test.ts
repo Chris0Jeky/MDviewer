@@ -507,6 +507,31 @@ describe("browser library: metadata, pins, projects and seen marks (W5)", () => 
 });
 
 describe("browser library: session restore and permission (W5)", () => {
+  it("names the document that was shown last, and forgets it with the session", async () => {
+    const store = new MemoryStore();
+    const ids = { value: 0 };
+    const clock = { value: 1_000 };
+    const handles = ["a.md", "b.md", "c.md"].map(name => new FakeFileHandle(name, encoder.encode(`# ${name}\n`)));
+    const first = makeHost(store, { idSeq: ids, clock });
+    handles.forEach((handle, index) => first.bind(`t${index}`, handle));
+    await first.library.session.record(["t0", "t1", "t2"], "t1");
+    const second = makeHost(store, { idSeq: ids, clock });
+    const batch = await second.library.session.restore();
+    expect(batch.documents.map(doc => doc.name)).toEqual(["a.md", "b.md", "c.md"]);
+    expect(batch.active).toBe(batch.documents[1]!.token);
+    // One that needs permission again is not there to show: the first one is.
+    handles[1]!.queryResult = "prompt";
+    expect(await makeHost(store, { idSeq: ids, clock }).library.session.restore()).not.toHaveProperty("active");
+    handles[1]!.queryResult = "granted";
+    // The first document needs no note: hosts and stores without one show it.
+    await second.library.session.record(batch.documents.map(doc => doc.token!));
+    expect(store.state).not.toHaveProperty("sessionActive");
+    await second.library.session.record(batch.documents.map(doc => doc.token!), batch.documents[2]!.token!);
+    expect(store.state).toHaveProperty("sessionActive");
+    await second.library.clear();
+    expect(store.state).not.toHaveProperty("sessionActive");
+  });
+
   it("queries permission during restore, never prompts, carries blocked files, and restores after re-grant", async () => {
     const store = new MemoryStore();
     const ids = { value: 0 };

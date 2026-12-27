@@ -89,8 +89,7 @@ describe("reader syntax highlighting admission", () => {
   });
 
   it("preserves plaintext metadata highlighting", async () => {
-    // A trailing {...} is consumed by markdown-it-attrs before highlighting.
-    // Keep a trailing metadata word so this exercises actual Shiki metadata.
+    // Lines and a metadata word together (tests/attributes.test.ts has the lines alone).
     const source = "# Marked\n\n```text {2} title=example\nalpha\nbeta\n```";
     const eager = renderMarkdown(createMarkdown(await getHighlighter(), DEFAULT_SETTINGS), source);
     const reference = document.createElement("div");

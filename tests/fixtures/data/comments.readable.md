@@ -1,5 +1,5 @@
 # comments\.jsonc
-JSON · 60 B · object with 2 keys
+JSON · 60 B · object with 2 keys · 2 comments not shown (see Edit)
 
 Parsed as JSON with comments and trailing commas.
 

@@ -1,4 +1,4 @@
-import { parseCsv } from "./csv";
+import { csvDelimiter, parseCsv } from "./csv";
 import { parseJson, type JsonValue } from "./json";
 import { parseToml } from "./toml";
 import type { DataKind } from "./types";
@@ -38,7 +38,7 @@ function list(items: JsonValue[]): JsonValue {
  * JSON expanded inside a string still selects that string at its own path; its displayed children
  * are not paths into the parsed file and return undefined. Text has no parsed values.
  * YAML requires `await prepare("yaml")`, just as toReadable does, and throws if unprepared.
- * CSV takes its delimiter from `fileName` as toReadable does: a tab for `.tsv`, else a comma.
+ * CSV takes its delimiter as toReadable does (`csvDelimiter`), so a path names the same cell in both.
  * JSON Lines keeps bad records' indices: those records, and a root containing any, are undefined.
  */
 export function valueAt(text: string, kind: DataKind, path: string, fileName = ""): JsonValue | undefined {
@@ -63,7 +63,7 @@ export function valueAt(text: string, kind: DataKind, path: string, fileName = "
       break;
     }
     case "toml": value = parseToml(text).value; break;
-    case "csv": value = parseCsv(text, /\.tsv$/i.test(fileName) ? "\t" : ",").value; break;
+    case "csv": value = parseCsv(text, csvDelimiter(text, fileName)).value; break;
   }
   for (const part of parts) {
     if (typeof part === "number") value = value?.kind === "array" ? value.items[part] : undefined;

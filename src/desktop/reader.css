@@ -1,5 +1,6 @@
-:root { --reader-bg: #f6f7f9; --reader-paper: #fff; --reader-fg: #202a38; --reader-muted: #5a6579; --reader-line: #dce2e9; --reader-accent: #3156a6; }
-:root[data-app-theme="dark"] { --reader-bg: #181c23; --reader-paper: #202630; --reader-fg: #e1e6ee; --reader-muted: #a3adbc; --reader-line: #394351; --reader-accent: #a7c3ff; }
+/* color-scheme: scroll bars and native controls take the theme shown, not the system's (as app.css). */
+:root { color-scheme: light; --reader-bg: #f6f7f9; --reader-paper: #fff; --reader-fg: #202a38; --reader-muted: #5a6579; --reader-line: #dce2e9; --reader-accent: #3156a6; }
+:root[data-app-theme="dark"] { color-scheme: dark; --reader-bg: #181c23; --reader-paper: #202630; --reader-fg: #e1e6ee; --reader-muted: #a3adbc; --reader-line: #394351; --reader-accent: #a7c3ff; }
 :root[data-app-theme="sepia"] { --reader-bg: #eee8db; --reader-paper: #faf5e9; --reader-fg: #433b2d; --reader-muted: #6b5f4b; --reader-line: #d8cbb6; --reader-accent: #79501d; }
 body.desktop-reader { margin: 0; height: 100dvh; overflow: hidden; display: block; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--reader-fg); background: var(--reader-bg); }
 /* Match the lazy workspace's reset from the first reader render. Otherwise its
@@ -30,8 +31,23 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 .reader-document > :is(h1,h2,h3,h4) { scroll-margin-top: 20px; }
 /* Long lines wrap so a code block never widens the page or scrolls sideways (reader only). */
 .reader-document pre, .reader-document pre > code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.reader-document .callout, .reader-document .mermaid-figure, .reader-document .katex-error { color: #202a38; }
+.reader-document .callout { color: var(--reader-fg); }
+.reader-document .mermaid-figure, .reader-document .katex-error { color: #202a38; }
+/* Dark: a callout is a deep tint of its hue near the page, so what stands in it keeps the dark theme's colours. Its box is
+   the paper there: task boxes and the edges a wide table fades into are painted with it. The pages keep the pale boxes. */
+:root[data-app-theme="dark"] .reader-document .callout { --reader-paper: var(--callout-bg); --callout-accent: #8b95a5; --callout-bg: #2a313c; --callout-title-fg: #c1cbd8; }
+:root[data-app-theme="dark"] .reader-document .callout-note { --callout-accent: #6f9bf5; --callout-bg: #1e2b45; --callout-title-fg: #9dbdff; }
+:root[data-app-theme="dark"] .reader-document .callout-tip { --callout-accent: #35a99a; --callout-bg: #18332f; --callout-title-fg: #6fd3c4; }
+:root[data-app-theme="dark"] .reader-document .callout-warning { --callout-accent: #d18f35; --callout-bg: #372c1a; --callout-title-fg: #f2bd6b; }
+:root[data-app-theme="dark"] .reader-document :is(.callout-danger, .callout-caution) { --callout-accent: #e5736b; --callout-bg: #3d2527; --callout-title-fg: #ffa89c; }
+:root[data-app-theme="dark"] .reader-document .callout-important { --callout-accent: #a383f0; --callout-bg: #2d2746; --callout-title-fg: #c9b0ff; }
+:root[data-app-theme="dark"] .reader-document mark { color: #111827; } /* on a pale colour of its own */
+:root[data-app-theme="dark"] .reader-document mark:not([style*="background"]) { background: #54430f; color: var(--reader-fg); }
+:root[data-app-theme="dark"] .reader-document :is(.katex-error, .katex-error *) { color: #ff9c8f !important; } /* over KaTeX's inline red, made for white */
 .reader-document figure.mermaid-figure { background: white; border-radius: 6px; padding: 12px; }
+/* A diagram is drawn for white paper; where one failed there is only text. */
+:root[data-app-theme="dark"] .reader-document figure.mermaid-figure:has(> .diagram-error) { background: none; color: inherit; }
+:root[data-app-theme="dark"] .reader-document figure.mermaid-figure .diagram-error { border-color: #6b3a3c; border-left-color: #e5736b; background: #3d2527; color: #ffa89c; }
 .reader-document tbody tr:nth-child(even) { background: transparent; }
 /* A wide table scrolls inside its own box (render.ts wrapTables); the card and the page never do.
    Six or more columns keep each cell on a natural line (capped at 22em, so one long cell wraps) instead of
@@ -75,7 +91,7 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 .reader-document .reader-heading-tool.is-copied { opacity: 1; color: var(--reader-accent); }
 .reader-document .reader-heading-tool.is-copied .reader-copied { display: none; }
 .reader-document :is(.reader-copy, .reader-heading-tool) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-.reader-heading-tools { display: inline-flex; gap: 4px; margin-left: 10px; vertical-align: middle; }
+.reader-heading-tools { display: inline-flex; gap: 4px; margin-inline-start: 10px; vertical-align: middle; }
 .reader-document .reader-heading-tool { width: 24px; height: 24px; border-color: transparent; }
 .reader-code:is(:hover, :focus-within) .reader-copy, :is(h1,h2,h3,h4,h5,h6):is(:hover, :focus-within) .reader-heading-tool { opacity: 1; }
 .reader-document :is(.reader-copy, .reader-heading-tool):hover { color: var(--reader-accent); }
@@ -85,13 +101,20 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .reader-document .reader-copy, .reader-document .reader-heading-tool, .reader-toast { transition: none; } }
 @media (forced-colors: active) { .reader-document .reader-copy, .reader-document .reader-heading-tool { opacity: 1; } .reader-toast { border: 1px solid CanvasText; } }
 /* Actionable Markdown (A1, static): field labels and front matter chips. */
-.reader-document .am-field-key { display: inline-block; min-width: 6.5em; margin-right: .6em; color: var(--reader-muted); font-size: .85em; font-weight: 600; letter-spacing: .02em; }
+.reader-document .am-field-key { display: inline-block; min-width: 6.5em; margin-inline-end: .6em; color: var(--reader-muted); font-size: .85em; font-weight: 600; letter-spacing: .02em; }
 .am-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 1em; }
 .am-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 10px; border: 1px solid var(--reader-line); border-radius: 999px; font-size: 13px; color: var(--reader-fg); background: var(--reader-paper); }
 .am-chip-key { color: var(--reader-muted); font-size: 12px; }
 .am-chip-value { font-weight: 600; }
 .am-chip.am-off { border-style: dashed; border-color: #b45309; }
+/* Dark: the boxes take the page behind them, so what document.css draws in them for white paper is drawn again in light
+   colours. */
 :root[data-app-theme="dark"] .reader-document .am-box, :root[data-app-theme="dark"] .reader-document .am-radio { background-color: var(--reader-paper); }
+:root[data-app-theme="dark"] .reader-document .task-list-item input[type="checkbox"] { background-color: var(--reader-paper); }
+:root[data-app-theme="dark"] .reader-document .am-radio.am-checked { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.5' fill='%23a7c3ff'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .am-box[data-mark="/"] { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 16 L16 0 L16 16 Z' fill='%23a7c3ff'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .am-box[data-mark="!"] { border-color: #ff9c8f; background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5 V9.5' stroke='%23ff9c8f' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='13' r='1.5' fill='%23ff9c8f'/%3E%3C/svg%3E"); }
+:root[data-app-theme="dark"] .reader-document .am-box[data-mark="?"] { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M5.2 5.6 a2.9 2.9 0 1 1 4 2.7 c-1 .5-1.2 1-1.2 2' fill='none' stroke='%23a3adbc' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='13.3' r='1.3' fill='%23a3adbc'/%3E%3C/svg%3E"); }
 .reader-empty { max-width: 540px; margin: clamp(30px, 10vh, 110px) auto; }
 .reader-empty h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.2; letter-spacing: -1px; margin: 18px 0; }
 .reader-empty p { font-size: 16px; color: var(--reader-muted); }
@@ -104,7 +127,7 @@ body > #desktop-workspace > #app { min-height: 0; flex: 1; width: 100%; }
 .reader-workspace-bar { display: flex; align-items: center; gap: 15px; padding: 7px 12px; border-bottom: 1px solid var(--reader-line); color: var(--reader-muted); background: var(--reader-paper); font-size: 12px; flex: none; }
 @media print { .reader-workspace-bar, .reader-notice, .reader-toast, body > #reader-shell, .reader-skip { display: none !important; } body > #desktop-workspace, body > #desktop-workspace > #app { height: auto !important; display: block !important; } }
 /* Actionable controls (A3): real buttons with 24 px targets over the static glyphs' position. */
-.desktop-reader .reader-document :is(.am-mark, .am-choice) { position: absolute; left: -5px; top: calc(.3em - 5px); width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.desktop-reader .reader-document :is(.am-mark, .am-choice) { position: absolute; inset-inline-start: -5px; top: calc(.3em - 5px); width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 .desktop-reader .reader-document :is(.am-mark, .am-choice):hover { background: var(--reader-hover, #eceff3); }
 .reader-document :is(.am-mark, .am-choice) :is(.am-box, .am-radio) { position: static; }
 .reader-document .am-box[data-mark=" "] { background-image: none; }

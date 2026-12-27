@@ -472,3 +472,38 @@ describe("hint follow-ups (#296)", () => {
     expect(view.markdown).not.toContain("## 0: description");
   });
 });
+
+describe("comments in scripts are not headings", () => {
+  const readable = (value: unknown) => toReadable(JSON.stringify(value), "json");
+  const view = async (text: string): Promise<string> => { await prepare("yaml"); return toReadable(text, "yaml").markdown; };
+
+  it("shows a workflow step's script as written", async () => {
+    const md = await view("steps:\n  - name: Test\n    with: {a: {b: 1}}\n    run: |\n      # install first\n      npm ci\n\n      # then test\n\n      npm test\n  - with: {a: {b: 1}}\n    run: |\n      - a\n      - b\n");
+    expect(md).not.toContain("> ");
+    expect(md).toContain("```\n# install first\nnpm ci\n\n# then test\n\nnpm test\n");
+    expect(md).toContain("```\n- a\n- b\n");
+  });
+
+  it.each(["setup.sh", "postStartCommand", "before_script", "nginx.conf", "main.py"])("treats text under %s as code", key => {
+    const md = readable({ [key]: "# one\n\nfoo\n\n## two\n" }).markdown;
+    expect(md).toContain("```\n# one\n\nfoo\n\n## two\n");
+    expect(md).not.toContain("> ");
+  });
+
+  it("treats text under any key as code when it starts with #!, and when its # lines are comments", () => {
+    for (const key of ["install", "description", "content"]) {
+      expect(readable({ [key]: "#!/bin/sh\n# Install\napt-get install foo\n" }).markdown, key).toContain("```\n#!/bin/sh\n# Install\n");
+    }
+    expect(readable({ install: "# deps\nnpm ci\n\n# run\nnpm start" }).markdown).toContain("```\n# deps\nnpm ci\n");
+    // In a table's cell too: no detail section for it.
+    expect(readable([{ id: 1, run: "# deps\nnpm ci" }]).markdown).not.toContain("> # deps");
+  });
+
+  it("still renders a real Markdown body", () => {
+    const readme = "# Title\n\nSome text.\n\n## Use\n\n- one\n- two\n";
+    for (const key of ["readme", "README.md", "page"]) expect(readable({ [key]: readme }).markdown, key).toContain("> # Title\n> \n> Some text.");
+    const system = "# Role\nYou help.\n\n## Rules\nBe brief.";
+    for (const key of ["system_prompt", "systemPrompt", "releaseNotes"]) expect(readable({ [key]: system }).markdown, key).toContain("> # Role\n> You help.");
+    expect(readable({ page: "Intro\r\n\r\n## Part\r\n\r\nText" }).markdown).toContain("> ## Part");
+  });
+});

@@ -173,6 +173,13 @@ body {
   flex-direction: column;
 }
 
+/* Download PDF: html2canvas-pro puts a 123px <boundtest> box in the body and reads its height back
+ * through a Range. In this column the box shrank, so the library took Ranges for broken and laid the
+ * whole copy out again for every single word. */
+body > boundtest {
+  flex: none;
+}
+
 [data-pulseboard-bar] {
   flex: 0 0 auto;
 }
@@ -471,7 +478,7 @@ body {
 }
 
 .toolbar-group input[type="text"]::placeholder {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
 }
 
 .toolbar-group select:hover,

@@ -125,6 +125,12 @@ describe("settings: migrateSettings", () => {
     for (const bad of [undefined, "no", 0, null] as unknown[]) expect(migrateSettings({ layoutOpen: bad }).layoutOpen).toBe(true);
   });
 
+  it("keeps the reader's text size within reach of its commands, and the default for a damaged one", () => {
+    expect(migrateSettings({ readerTextSize: 21 }).readerTextSize).toBe(21);
+    expect([500, -3].map(readerTextSize => migrateSettings({ readerTextSize }).readerTextSize)).toEqual([26, 13]);
+    for (const bad of [undefined, "20", NaN, null] as unknown[]) expect(migrateSettings({ readerTextSize: bad }).readerTextSize).toBe(17);
+  });
+
   // BUG-9: titlePage drives a CSS branch in buildStylesheet, so it is validated rather
   // than spread — a truthy non-boolean must not reach the stylesheet builder.
   it("defaults titlePage to true for a store written before the setting existed", () => {

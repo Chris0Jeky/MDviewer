@@ -11,7 +11,7 @@ function deferred<T>() {
 
 function file(name: string, text: Promise<string>): File {
   const result = new File(["x"], name, { type: "text/markdown" });
-  Object.defineProperty(result, "text", { value: vi.fn(() => text) });
+  Object.defineProperty(result, "arrayBuffer", { value: vi.fn(async () => new TextEncoder().encode(await text).buffer) });
   return result;
 }
 
@@ -79,8 +79,8 @@ describe("async ingestion focus", () => {
     expect(t.store.openDocs.map((doc) => doc.name)).toEqual(["first.md", "last.md"]);
     expect(t.store.active?.name).toBe("first.md");
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(declined.text).not.toHaveBeenCalled();
-    expect(t.onReject).toHaveBeenCalledWith(["image.png"], [], []);
+    expect(declined.arrayBuffer).not.toHaveBeenCalled();
+    expect(t.onReject).toHaveBeenCalledWith(["image.png"], [], [], []);
   });
 
   it.each(["switch", "switch back", "edit", "close"])("preserves user context after a %s during a slow read", async (action) => {
@@ -144,7 +144,7 @@ describe("async ingestion focus", () => {
     await settle();
     expect(t.store.activeId).toBe(current.id);
     expect(t.store.openDocs.map((doc) => doc.name)).toEqual(["current.md", "old.md"]);
-    expect(declined.text).not.toHaveBeenCalled();
+    expect(declined.arrayBuffer).not.toHaveBeenCalled();
     expect(t.onReject).not.toHaveBeenCalled();
   });
 
@@ -164,7 +164,7 @@ describe("async ingestion focus", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(t.onReject).not.toHaveBeenCalled();
     expect(onLargeFile).not.toHaveBeenCalled();
-    expect(next.text).not.toHaveBeenCalled();
+    expect(next.arrayBuffer).not.toHaveBeenCalled();
   });
 
   it("does not read a file when its confirmation resolves after teardown", async () => {
@@ -177,7 +177,7 @@ describe("async ingestion focus", () => {
     confirmation.resolve(true);
     await settle();
     expect(t.store.openDocs).toEqual([]);
-    expect(large.text).not.toHaveBeenCalled();
+    expect(large.arrayBuffer).not.toHaveBeenCalled();
   });
 
   it("a newer paste keeps focus when an older file finishes", async () => {

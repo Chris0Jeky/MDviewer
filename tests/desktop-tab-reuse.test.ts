@@ -20,6 +20,7 @@ const ready = () => document.getElementById("reader-document")!.getAttribute("ar
 
 beforeEach(async () => {
   vi.resetModules();
+  localStorage.clear();
   for (const mock of Object.values(boundary)) mock.mockReset();
   boundary.pending.mockResolvedValue({ documents: [], errors: [], canceled: false });
   boundary.render.mockImplementation(async (text: string) => {
@@ -93,6 +94,36 @@ describe("tab switch reuse", () => {
     renders = boundary.render.mock.calls.length;
     tab("a.md").click();
     await vi.waitFor(() => expect(boundary.render.mock.calls.length).toBeGreaterThan(renders)); // rendered again
+  });
+
+  it("still swaps after a text size change, and the size is there at the next launch", async () => {
+    const page = () => document.getElementById("reader-document")!;
+    const size = () => page().style.getPropertyValue("--reader-text-size");
+    const press = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(size()).toBe("17px");
+    boundary.open.mockResolvedValueOnce({ documents: [{ name: "a.md", text: "# A", bytes: 3 }, { name: "b.md", text: "# B", bytes: 3 }], errors: [], canceled: false });
+    document.getElementById("reader-open")!.click();
+    await vi.waitFor(() => expect(tabTexts()).toHaveLength(2));
+    await vi.waitFor(() => expect(ready()).toBe(true));
+    const first = shown();
+    tab(first === "# A" ? "b.md" : "a.md").click();
+    await vi.waitFor(() => expect(shown()).not.toBe(first));
+    await vi.waitFor(() => expect(ready()).toBe(true));
+    for (const key of ["=", "=", "=", "-"]) press(key);
+    expect(size()).toBe("19px");
+    const renders = boundary.render.mock.calls.length;
+    tab(first === "# A" ? "a.md" : "b.md").click();
+    await vi.waitFor(() => expect(shown()).toBe(first));
+    expect(boundary.render).toHaveBeenCalledTimes(renders);
+
+    removeListeners.splice(0).forEach(remove => remove());
+    vi.resetModules();
+    document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+    await import("../src/desktop/main");
+    expect(size()).toBe("19px");
+    for (let i = 0; i < 20; i++) press("=");
+    expect(size()).toBe("26px");
+    expect(JSON.parse(localStorage.getItem("mdviewer.settings.v1")!)).toMatchObject({ readerTextSize: 26, screenTheme: "light" });
   });
 
   it("does not keep a page whose code never got its colours", async () => {

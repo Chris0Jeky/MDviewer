@@ -3,7 +3,7 @@ import { inflateSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { openPdf, type PdfDocument } from "../src/pdf/engine";
-import { Journal } from "../src/pdf/journal";
+import { Journal, type PdfEdit } from "../src/pdf/journal";
 import { encrypted, engine, linkedDocument, longDocument, tinyPng } from "./helpers/pdfCorpus";
 
 beforeAll(async () => { await engine(); });
@@ -137,6 +137,40 @@ describe("PDF pages (P2, lossless)", () => {
     expect(journal.canRedo).toBe(false);
     expect(journal.applied.map(edit => edit.op)).toEqual(["move", "rotate"]);
     doc.close();
+  });
+
+  it("journal: a page keeps its id through every kind of edit, undo and redo, and no two pages share one", async () => {
+    const original = await longDocument(6, 1);
+    const journal = new Journal(original);
+    let doc = await openPdf(original);
+    const step = async (next: Promise<PdfDocument>): Promise<void> => { const old = doc; doc = await next; old.close(); };
+    try {
+      expect(journal.pageIds(doc)).toEqual([0, 1, 2, 3, 4, 5]);
+      const edits: PdfEdit[] = [
+        { op: "move", pages: [4, 1], to: 2 }, { op: "rotate", pages: [0], quarterTurns: 1 }, { op: "delete", pages: [5, 0] },
+        { op: "insertPdf", at: 1, bytes: await longDocument(2, 1), name: "x.pdf" }, { op: "duplicate", pages: [0, 3] },
+        { op: "insertBlank", at: 0, width: 100, height: 100 }, { op: "insertImage", at: 9, bytes: tinyPng(), kind: "png", width: 4, height: 4, name: "p" },
+        { op: "delete", pages: [2, 8] }, { op: "move", pages: [6], to: 0 },
+      ];
+      /** The pages of the original by their text, whatever else is there; and one id for every page. */
+      const check = (): void => {
+        const ids = journal.pageIds(doc);
+        expect(ids).toHaveLength(doc.pageCount);
+        expect(new Set(ids).size).toBe(ids.length);
+        const texts = order(doc);
+        ids.forEach((id, i) => { if (id < 6) expect(texts[i]).toBe(id + 1); });
+      };
+      const seen: number[][] = [journal.pageIds(doc)];
+      for (const edit of edits) { journal.record(doc, edit); check(); seen.push(journal.pageIds(doc)); }
+      expect(seen[1]).toEqual([0, 2, 1, 4, 3, 5]);
+      for (let n = edits.length - 1; n >= 0; n--) { await step(journal.undo()); expect(journal.pageIds(doc)).toEqual(seen[n]); }
+      await step(journal.redo());
+      expect(journal.pageIds(doc)).toEqual(seen[1]);
+      // Another edit in place of the undone ones: its page is not one that was there before.
+      journal.record(doc, { op: "insertBlank", at: 0, width: 100, height: 100 });
+      expect(seen.flat()).not.toContain(journal.pageIds(doc)[0]);
+      check();
+    } finally { doc.close(); }
   });
 
   it("a failed edit records nothing", async () => {

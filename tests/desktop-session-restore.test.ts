@@ -69,6 +69,22 @@ describe("desktop session restore", () => {
     await vi.waitFor(() => expect(shown()).toBe("# a.md"));
   });
 
+  it("shows the document that was shown last, in its old place among the tabs, and remembers which that is", async () => {
+    await boot(empty, { ...batch(["a.md", "b.md", "c.md"], 2), active: token(3) });
+    await vi.waitFor(() => expect(shown()).toBe("# b.md"));
+    expect(options()).toEqual(["a.md", "b.md", "c.md"]);
+    await vi.waitFor(() => expect(boundary.record).toHaveBeenCalledWith([token(2), token(3), token(4)], token(3)), { timeout: 2000 });
+    const tabs = document.querySelectorAll<HTMLElement>('#shell-tabs [role="tab"]');
+    tabs[2]!.click(); // switching tabs changes nothing in the open set, and is still remembered
+    await vi.waitFor(() => expect(boundary.record).toHaveBeenLastCalledWith([token(2), token(3), token(4)], token(4)), { timeout: 2000 });
+  });
+
+  it("a launch file stays in front of the document that was shown last", async () => {
+    await boot(batch(["launched.md"], 1), { ...batch(["a.md", "b.md"], 2), active: token(3) });
+    await vi.waitFor(() => expect(options()).toEqual(["launched.md", "a.md", "b.md"]));
+    expect(shown()).toBe("# launched.md");
+  });
+
   it("records the open bound files once they settle, and reports unreopenable ones once", async () => {
     await boot(batch(["one.md"], 1), { documents: [], errors: [{ name: "x.md", message: "gone" }, { name: "y.md", message: "gone" }], canceled: false });
     await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("Last session: 2 file(s) could not be reopened."));
@@ -76,6 +92,13 @@ describe("desktop session restore", () => {
     document.getElementById("reader-close")!.click();
     await vi.waitFor(() => expect(boundary.record).toHaveBeenLastCalledWith([]), { timeout: 2000 });
     expect(boundary.record.mock.calls).toEqual([[[token(1)]], [[]]]);
+  });
+
+  it("records nothing while nothing was open", async () => {
+    await boot(empty, empty);
+    await vi.waitFor(() => expect(document.documentElement.dataset.session).toBe("ready"));
+    await new Promise(resolve => setTimeout(resolve, 700)); // past the coalescing
+    expect(boundary.record).not.toHaveBeenCalled();
   });
 
   it("toggles the reopen-on-launch preference", async () => {

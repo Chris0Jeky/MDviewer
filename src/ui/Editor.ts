@@ -28,10 +28,12 @@
 import { ATTRS, CLASSES, IDS, el } from "../app/dom";
 import type { CodeThemeId } from "../app/settings";
 import { clampEditorPosition, type EditorPosition } from "../app/positions";
+import { SCREEN_COMMENTS } from "../render/commentColors";
 import { CODE_THEME_PAIRS, getHighlighter } from "../render/highlight";
+import { RIGHT_TO_LEFT } from "../render/direction";
 import { mountEditorSearch } from "./EditorSearch";
 import { mountEditorFormatting } from "./EditorFormatting";
-import type { MarkdownSelection } from "./MarkdownCommands";
+import { indentLines, type MarkdownSelection } from "./MarkdownCommands";
 
 export interface EditorController {
   /** The current textarea (`#editor-input`); reacquire after a document switch. */
@@ -252,6 +254,7 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
    * and the same reasoning, as the tokenizer.
    */
   function repaintNow(text: string): void {
+    pane.toggleAttribute("data-right-to-left", text.length <= HIGHLIGHT_MAX_CHARS && RIGHT_TO_LEFT.test(text));
     if (!text || text.length > HIGHLIGHT_MAX_CHARS) disableHighlight();
     else paintPlain(text);
   }
@@ -268,9 +271,10 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
       const pair = CODE_THEME_PAIRS[codeTheme];
       const result = hl.codeToTokens(text, {
         lang: "markdown",
-        themes: { light: pair.light, dark: pair.dark },
+        themes: { light: pair.sourceLight ?? pair.light, dark: pair.dark },
         defaultColor: "light",
         cssVariablePrefix: "--shiki-",
+        colorReplacements: SCREEN_COMMENTS,
       });
       if (destroyed || token !== highlightToken) return;
       paintTokens(result.tokens);
@@ -368,8 +372,9 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
   }
 
   /**
-   * Tab inserts a real tab instead of leaving the field. Shift+Tab and Escape still
-   * move focus out, so the pane never becomes a keyboard trap.
+   * Tab inserts a real tab instead of leaving the field. With several lines selected it
+   * indents them and Shift+Tab outdents them. Any other Shift+Tab, also when there is
+   * nothing left to outdent, moves focus out, so the pane never becomes a keyboard trap.
    *
    * `execCommand("insertText")` is deprecated but is the only insertion path browsers
    * record in a textarea's native undo stack. Rewriting `input.value` instead is a
@@ -379,10 +384,18 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
    * engines), accepting the weaker undo only when there is no alternative.
    */
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+    if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey ||
       event.isComposing || composing) {
       return;
     }
+    if (input.value.slice(input.selectionStart, input.selectionEnd).includes("\n")) {
+      const change = canEdit() ? indentLines(input.value, selection(), event.shiftKey) : null;
+      if (!change && event.shiftKey) return;
+      event.preventDefault();
+      if (change) void replaceRange(change.start, change.end, change.text, undefined, change.selection);
+      return;
+    }
+    if (event.shiftKey) return;
     event.preventDefault();
     void replaceRange(input.selectionStart, input.selectionEnd, "\t");
   };
@@ -588,7 +601,8 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
   bindInput(input);
 
   const search = mountEditorSearch(pane, head, input, highlight, {
-    replaceRange, hardLimitBytes: opts.hardLimitBytes,
+    replaceRange, capturePosition: () => capturePosition(), restorePosition: position => restorePosition(position),
+    hardLimitBytes: opts.hardLimitBytes,
   });
   const formatting = mountEditorFormatting(pane, head, input, { replaceRange, canEdit });
 
