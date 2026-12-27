@@ -924,6 +924,19 @@ describe("recovery writer (R3)", () => {
       expect(t.store.discards).toEqual([["old3"]]);
     });
 
+    it("goes on copying by itself once a discarded copy made room", async () => {
+      const t = setupTabs({ entries: [left] }, [mine]);
+      t.host.stageResult = { outcome: "refused", code: "capacity" };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "capacity" });
+      t.host.stageResult = null;
+      t.writer.discard("old");
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
     it("a discarded copy that another tab restored and went on writing is offered again when that tab closes", async () => {
       const t = setupTabs({ entries: [left] }, []);
       await t.writer.start();

@@ -14,10 +14,10 @@ and nothing that is open is replaced.
 | Where | Both pages of the site: the web app (`/`) and the desktop web shell (`desktop.html`). They share one store. The embed keeps nothing |
 | What | The text and display name of each document with unsaved text. Never a file handle, path or location |
 | Unsaved means | Text that differs from the file it was opened from, or was typed, pasted or restored. A file that was only opened is not copied, and neither is the untouched sample |
-| Limits | 32 documents and 25,000,000 bytes per open tab, 80 MiB for everything kept. Over a limit, copying pauses with a message and the last copies stay |
+| Limits | 32 documents and 25,000,000 bytes per open tab, 80 MiB for everything kept. Over a limit, or when the browser has no room, copying pauses with a message and every copy stays; it goes on when a discarded copy makes room, or with Try again |
 | When it goes | At once when the text is saved or downloaded, the document is closed, the copy is discarded, or recovery is turned off |
-| Expiry | 7 days after its tab was last open. An open tab renews its copies every five minutes; a PC that sleeps does not. An expired copy is never offered, and is erased the next time MDviewer opens, or within five minutes by a tab that is open: a site cannot run while it is closed. One already on screen can be restored until then |
-| Notice | One sentence, the first time there is unsaved text, with **Turn off and delete** and **OK**. It never takes focus and never blocks typing |
+| Expiry | None: a copy stays until its text is saved or it is deleted (the owner's choice: "until restored or deleted"). It is offered at every start; one over a week old is marked. Until 27 December 2026 copies expired 7 days after their tab was last open |
+| Notice | Shown once, the first time there is unsaved text, and once more to who was told the 7 days, with **Turn off and delete** and **OK**. It never takes focus and never blocks typing |
 | Off switch | **Turn off and delete** beside "Local session" in the web app's toolbar, and under **More** in the shell. It deletes every copy, in all tabs, and stays off |
 | Sent anywhere | Never. No message between tabs carries text or a name |
 
@@ -27,7 +27,8 @@ own download dialog, the page cannot know; the text is still open, and the next 
 The browser's "leave this page?" question stays. A copy can be a few seconds old, off, or refused.
 
 **Not covered.** Changes to a PDF. Text typed in the last seconds before a crash: a copy is made one second after typing stops, and at most
-every five seconds. Browsers may delete a site's storage by themselves; private windows share theirs
+every five seconds. Browsers may delete a site's storage by themselves (Safari after 7 days of use
+without a visit to the site), and MDviewer cannot tell that they did; private windows share theirs
 and lose it when the last one closes.
 
 ## How it works
@@ -41,7 +42,7 @@ and lose it when the last one closes.
   restore it.
 - **All or nothing.** Every change is one transaction that reads the setting first. A full disk leaves the previous copies,
   and nothing is written after any tab turned recovery off, also when it is turned on again meanwhile.
-- **Who deletes what.** A write deletes only copies of its own tab. What a closed tab left goes by Discard, by expiry or by Turn
+- **Who deletes what.** A write deletes only copies of its own tab. What a closed tab left goes by Discard or by Turn
   off, never by a write. Two open documents with exactly the same text end their copies together when one is downloaded: the
   text is in the file.
 - **Versions.** Anything that changes the stored format raises the database version. An older MDviewer that is still open then
@@ -54,10 +55,10 @@ and lose it when the last one closes.
 
 ## Proof
 
-- `tests/webhost-e2e/recovery-store.spec.ts`: the store alone, in Chromium and Firefox: tabs, claims, expiry, format change,
+- `tests/webhost-e2e/recovery-store.spec.ts`: the store alone, in Chromium and Firefox: tabs, claims, old copies, format change,
   damage, a full disk, turning off during a write.
 - `tests/e2e/recovery.spec.ts`: the web app in Chromium: reload, a killed browser, two tabs with the same file, save, discard,
-  turn off in one of two tabs, expiry, blocked and full storage.
+  turn off in one of two tabs, old copies, blocked and full storage.
 - `tests/webhost-e2e/recovery.spec.ts`: the shell, in Chromium and Firefox.
 - By hand, still to do: Safari, a phone, and a screen reader ([ACCEPTANCE.md](../qa/ACCEPTANCE.md)).
 

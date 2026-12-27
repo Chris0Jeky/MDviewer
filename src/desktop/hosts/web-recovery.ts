@@ -13,6 +13,8 @@ import { randomId, utf8Length } from "../recovery/writer";
  *
  * Every change is one transaction that reads the setting first, so nothing is written after any tab
  * turned recovery off, and a full disk leaves the previous copies as they were.
+ *
+ * A copy never expires: it stays until its text is saved, its document is closed, or someone discards it.
  */
 export const RECOVERY_DB = "mdviewer.recovery.v1";
 /** The format of everything in it: raise this for any change, so an older MDviewer cannot open what it would misread. */
@@ -23,12 +25,8 @@ const SETTINGS = "settings";
 const SETTINGS_KEY = "settings";
 const LOCK_PREFIX = "mdviewer.recovery.tab.";
 
-/** A copy left behind is deleted this long after its tab was last open. */
-export const RECOVERY_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
-/** An open tab says this often that it is still there, so its copies do not age while it is open. */
-const KEEP_ALIVE_MS = 5 * 60 * 1000;
-/** How often it looks whether that is due: timers stand still while the PC sleeps, the clock does not. */
-const KEEP_ALIVE_LOOK_MS = 60 * 1000;
+/** What is stored once the notice was answered. It was `true` while copies expired after 7 days: who was told that is told again. */
+const NOTICE_SEEN = "copies stay";
 /** A reloaded page can start before the browser has released the lock of the page it replaces. */
 const HANDOVER_MS = 1_500;
 /** Right after a browser crash its storage may never answer at all: then recovery pauses and says so. */
@@ -45,7 +43,7 @@ interface Copy {
   bytes: number;
   /** When the text was copied. */
   snapshotMs: number;
-  /** When its tab was last known to be open. */
+  /** When its tab last wrote or restored it. Only an MDviewer from before copies stopped expiring reads it. */
   keptMs: number;
 }
 /** `turns` counts how often any tab turned recovery on or off: what was staged before that is not written after it. */
@@ -65,13 +63,14 @@ function validCopy(raw: unknown): raw is Copy {
 }
 
 function readSettings(raw: unknown): Settings {
-  const settings = raw as Partial<Settings> | undefined;
+  const settings = raw as Partial<Record<keyof Settings, unknown>> | undefined;
   return {
     off: settings?.off === true,
-    noticeSeen: settings?.noticeSeen === true,
-    turns: Number.isSafeInteger(settings?.turns) ? settings!.turns! : 0,
+    noticeSeen: settings?.noticeSeen === NOTICE_SEEN,
+    turns: Number.isSafeInteger(settings?.turns) ? settings!.turns as number : 0,
   };
 }
+const storedSettings = (settings: Settings): object => ({ ...settings, noticeSeen: settings.noticeSeen && NOTICE_SEEN });
 
 const done = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -183,12 +182,6 @@ export function createWebRecovery(): RecoveryHost {
     const attempt = within(ANSWER_MS, new Promise<void>((resolve, reject) => {
       navigator.locks.request(LOCK_PREFIX + owner, { signal: AbortSignal.timeout(ANSWER_MS) }, () => {
         resolve();
-        let kept = Date.now();
-        setInterval(() => {
-          if (Math.abs(Date.now() - kept) < KEEP_ALIVE_MS) return;
-          kept = Date.now();
-          void keepAlive();
-        }, KEEP_ALIVE_LOOK_MS);
         return new Promise<void>(release => {
           // Chromium can hold a closed tab's lock for seconds, and its copies would not be offered meanwhile.
           // A page the browser may still bring back (`persisted`) keeps its lock.
@@ -221,7 +214,7 @@ export function createWebRecovery(): RecoveryHost {
     }
   }
 
-  /** The copies left behind, after the expired ones are deleted. */
+  /** The copies left behind, however old. */
   async function look(): Promise<RecoveryStatus> {
     await announce();
     // The copies first, then the tabs: a tab that opens in between is not taken for a closed one.
@@ -240,7 +233,6 @@ export function createWebRecovery(): RecoveryHost {
       if (readSettings(await done(settings.get(SETTINGS_KEY))).turns !== found.settings.turns) return null;
       const entries: RecoveryEntryMeta[] = [];
       let unreadable = 0;
-      let expired = false;
       for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
         // Decided on in another tab since, unless this tab read it for a Restore meanwhile.
@@ -252,24 +244,14 @@ export function createWebRecovery(): RecoveryHost {
           unreadable += 1;
           continue;
         }
-        const at = Date.now(); // The transaction may have waited.
-        if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
-          copies.delete(raw.id);
-          texts.delete(raw.id);
-          expired = true;
-          continue;
-        }
-        // The clock was ahead when this was kept: count from today, or it would never expire.
-        if (raw.keptMs > at) copies.put({ ...raw, keptMs: at });
         entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: raw.snapshotMs });
         now.set(raw.id, raw.owner);
       }
-      return { entries, unreadable, expired };
+      return { entries, unreadable };
     });
     if (!looked) return look(); // Turned off or on meanwhile.
     offered = now;
     damaged += looked.unreadable;
-    if (looked.expired) tell(); // Another tab may be offering it.
     return { ...report("ready", found.settings), entries: looked.entries, damaged };
   }
 
@@ -285,25 +267,6 @@ export function createWebRecovery(): RecoveryHost {
       // No storage, no locks, or a newer MDviewer's format: nothing is written, and editing goes on.
       return report("unavailable", { off, noticeSeen: true, turns: 0 }, false);
     }
-  }
-
-  /** Keep this tab's copies from ageing, and delete the ones that expired while it was open. */
-  async function keepAlive(): Promise<void> {
-    if (off || offHere) return;
-    try {
-      const live = await liveOwners();
-      const at = Date.now();
-      const expired = await inOne("readwrite", async ({ copies, texts }) => {
-        let any = false;
-        for (const raw of await done(copies.getAll()) as unknown[]) {
-          if (!validCopy(raw)) continue;
-          if (raw.owner === owner) copies.put({ ...raw, keptMs: at });
-          else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); any = true; }
-        }
-        return any;
-      });
-      if (expired) { tell(); heard(); } // This tab may be offering it too.
-    } catch { /* The next time, or the next start, tries again. */ }
   }
 
   // Other tabs hear that the setting changed or a copy was decided on; no text or name is sent.
@@ -326,7 +289,7 @@ export function createWebRecovery(): RecoveryHost {
         const settings = await inOne("readwrite", async stores => {
           const before = readSettings(await done(stores.settings.get(SETTINGS_KEY)));
           const next = { ...before, off: !enabled, turns: before.turns + 1 };
-          stores.settings.put(next, SETTINGS_KEY);
+          stores.settings.put(storedSettings(next), SETTINGS_KEY);
           if (!enabled) { stores.copies.clear(); stores.texts.clear(); }
           return next;
         });
@@ -344,7 +307,7 @@ export function createWebRecovery(): RecoveryHost {
 
     async noticeSeen() {
       await inOne("readwrite", async ({ settings }) => {
-        settings.put({ ...readSettings(await done(settings.get(SETTINGS_KEY))), noticeSeen: true }, SETTINGS_KEY);
+        settings.put(storedSettings({ ...readSettings(await done(settings.get(SETTINGS_KEY))), noticeSeen: true }), SETTINGS_KEY);
       });
       tell(); // Once for the person, not once for each tab.
       return true;

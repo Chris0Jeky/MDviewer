@@ -19,6 +19,8 @@ export interface RecoveryWords {
   deletionFailed: string;
   /** A copy whose Restore found nothing; `null` where nobody else can have taken it. */
   taken: string | null;
+  /** Said after a pause for want of room while copies wait for a decision: they take up some of it. */
+  makeRoom: string | null;
   paused: Record<PausedReason, string>;
 }
 
@@ -33,6 +35,7 @@ export const WINDOWS_WORDS: RecoveryWords = {
   notStored: "The preference could not be saved; it applies until MDviewer closes.",
   deletionFailed: "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.",
   taken: null,
+  makeRoom: null,
   paused: {
     locked: "Recovery paused: another MDviewer window holds it.",
     capacity: "Recovery paused: over the recovery limit (32 documents, 25 MB, 80 MB on disk). Your edits are still open; save them to keep them, then run \u201cRetry recovery copies\u201d.",
@@ -44,14 +47,15 @@ export const WINDOWS_WORDS: RecoveryWords = {
 
 export const WEB_WORDS: RecoveryWords = {
   sentence: "MDviewer keeps a copy of your unsaved text in this browser, so you can get it back after a reload or a crash. "
-    + "Anyone who uses this browser could read it. A copy is deleted when you save, and expires 7 days after you close MDviewer. Nothing is sent anywhere.",
-  limit: "A copy holds your text up to a few seconds before MDviewer closed, and expires 7 days after that. It is deleted when you save.",
+    + "Anyone who uses this browser could read it. A copy stays until you save the text or delete the copy, or the browser clears this site's data. Nothing is sent anywhere.",
+  limit: "A copy holds your text up to a few seconds before MDviewer closed. It stays in this browser until you discard it, or restore it and save the text.",
   turnOff: "Turn off and delete",
   on: "Copies of unsaved text are on.",
   off: "Copies of unsaved text are off, and the ones in this browser are deleted.",
   notStored: "This browser could not store the choice; it applies until you close this tab.",
   deletionFailed: "This browser could not delete the copies of unsaved text. No new ones are made in this tab. Clear this site's data in the browser settings to remove them.",
   taken: "That copy was restored or deleted in another tab.",
+  makeRoom: "Older copies are all still here and take up room: discard those you do not need under Recovered work, and copying goes on.",
   paused: {
     locked: "Unsaved text is not being copied now. Save it to keep it.",
     capacity: "Unsaved text is not being copied: it is over the limit (32 documents, 25 MB, 80 MB for all tabs). It is still open; save it to keep it.",
@@ -92,7 +96,10 @@ export interface RecoveryUi {
 function recoveredWhen(ms: number): string {
   const when = new Date(ms);
   const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
+  const today = new Date();
+  if (when.toDateString() === today.toDateString()) return time;
+  const year = when.getFullYear() === today.getFullYear() ? {} : { year: "numeric" } as const;
+  return `${when.toLocaleDateString(undefined, { day: "numeric", month: "short", ...year })}, ${time}`;
 }
 function recoveredSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -137,7 +144,10 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     onCondition: condition => {
       // Recovery states are never silent: a pause or a failed deletion is reported.
       if (condition.kind === "deletion-failed") report(words.deletionFailed);
-      else if (condition.kind === "paused") report(words.paused[condition.reason]);
+      else if (condition.kind === "paused") {
+        const full = condition.reason === "capacity" || condition.reason === "write-failed";
+        report([words.paused[condition.reason], full && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" "));
+      }
       if (condition.kind === "off") hideNotice();
       options.onChange?.();
     },

@@ -255,34 +255,6 @@ test("all tabs together stay under the limit, and a copy that is replaced does n
   expect((await raw(tabs[2]!)).copies.map(copy => copy.id).sort()).toEqual(["2", "a", "c", "e"]);
 });
 
-test("a tab that slept renews its copies within a minute", async ({ context }) => {
-  const page = await emptyPage(context);
-  await page.clock.install();
-  await start(page);
-  expect(await write(page, [["a", "text"]])).toBe("published");
-  const kept = async () => (await raw(page)).copies[0]!.keptMs as number;
-  const before = await kept();
-  // Six days pass on the clock and none on the timers.
-  await page.clock.setSystemTime(before + 6 * DAY);
-  await page.clock.runFor(61_000);
-  await expect.poll(kept).toBeGreaterThan(before + 5 * DAY);
-});
-
-test("a copy that expires while it is offered is erased, and the tab that offers it hears of it", async ({ context }) => {
-  const gone = await tab(context);
-  expect(await write(gone.page, [["left", "text"]])).toBe("published");
-  await gone.page.close();
-  const page = await emptyPage(context);
-  await page.clock.install();
-  expect(ids(await start(page))).toEqual(["left"]);
-  const changes = await page.evaluate(() => window.changes);
-  await page.clock.setSystemTime(Date.now() + 8 * DAY);
-  await page.clock.runFor(61_000);
-  await expect.poll(async () => (await raw(page)).texts).toEqual([]);
-  await expect.poll(() => page.evaluate(() => window.changes)).toBeGreaterThan(changes);
-  expect(ids(await page.evaluate(() => window.host.status()))).toEqual([]);
-});
-
 for (const what of ["the database", "the locks", "a transaction"] as const) {
   test(`${what} never answering pauses recovery instead of waiting for ever`, async ({ context }) => {
     test.slow();
@@ -348,23 +320,26 @@ test("turning off in one tab deletes every copy and stops the others", async ({ 
   expect(await write(one.page, [["one", "again"]])).toBe("published");
 });
 
-test("a copy expires seven days after its tab was last open", async ({ context }) => {
+test("copies of any age stay until they are restored or discarded", async ({ context }) => {
   const clock = Date.UTC(2026, 11, 1);
   await context.clock.install({ time: clock });
-  const { page } = await tab(context);
-  expect(await write(page, [["a", "text"]])).toBe("published");
-  // Eight days in an open tab do not count.
+  for (const id of ["first", "second", "third"]) {
+    const { page } = await tab(context);
+    expect(await write(page, [[id, `text of ${id}`]])).toBe("published");
+    await page.close();
+    await context.clock.fastForward(8 * DAY);
+  }
+  await context.clock.fastForward(400 * DAY);
+  const { page, status } = await tab(context);
+  expect(ids(status)).toEqual(["first", "second", "third"]);
+  expect(status.entries.find(entry => entry.id === "first")!.snapshotMs).toBeLessThan(clock + DAY);
+  // Nor does a tab that stays open delete them, whatever it writes itself.
+  expect(await write(page, [["mine", "new text"]])).toBe("published");
   await context.clock.fastForward(8 * DAY);
-  await expect.poll(async () => (await raw(page)).copies[0]!.keptMs).toBeGreaterThanOrEqual(clock + 8 * DAY);
-  await page.close();
-  await context.clock.fastForward(6 * DAY);
-  const early = await tab(context);
-  expect(ids(early.status)).toEqual(["a"]);
-  await early.page.close();
-  await context.clock.fastForward(2 * DAY);
-  const late = await tab(context);
-  expect(ids(late.status)).toEqual([]);
-  expect(await raw(late.page)).toMatchObject({ copies: [], texts: [] });
+  expect((await raw(page)).texts).toHaveLength(4);
+  expect(await read(page, "first")).toEqual({ name: "first.md", text: "text of first" });
+  expect(await discard(page, "second")).toBe(true);
+  expect((await raw(page)).texts.sort()).toEqual(["new text", "text of first", "text of third"]);
 });
 
 /** Written by hand as version 1 stores it. Never change this: it is what earlier visits left behind. */
@@ -398,11 +373,9 @@ test("copies of version 1 are read, damaged ones counted and deleted", async ({ 
   const kept = Date.now() - DAY;
   await seedVersion1(page, kept);
   const status = await start(page);
-  expect(status).toMatchObject({ enabled: true, state: "ready", noticeSeen: true, damaged: 2 });
+  expect(status, "who answered the notice that promised 7 days is told again").toMatchObject({ enabled: true, state: "ready", noticeSeen: false, damaged: 2 });
   expect(ids(status)).toEqual(["future", "old"]);
   expect(status.entries.find(entry => entry.id === "old")).toEqual({ id: "old", name: "notes.md", bytes: 5, snapshotMs: kept });
-  const ahead = (await raw(page)).copies.find(copy => copy.id === "future")!;
-  expect(ahead.keptMs, "a clock that was ahead does not keep a copy for ever").toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
   expect(await read(page, "old")).toEqual({ name: "notes.md", text: "hello" });
   expect(await write(page, [], ["old", "future"])).toBe("published");
   expect((await raw(page)).copies.map(copy => copy.id).sort()).toEqual(["future", "old"]);
@@ -458,6 +431,13 @@ test("a write that does not fit leaves the earlier copies, and the limits hold",
     const { epoch } = await window.host.status();
     return window.host.stage(epoch, [{ id: "big", name: "big.md", snapshotMs: 1, text: "x".repeat(10_000_000) }], []);
   })).toEqual({ outcome: "refused", code: "capacity" });
+  // Left behind they still count: none is dropped to make room, and a discarded one makes some.
+  for (const other of pages.slice(1)) await other.close();
+  const large = () => write(page, [["a", "x".repeat(10_000_000)]]);
+  expect(await large()).toBe("capacity");
+  expect((await raw(page)).copies).toHaveLength(5);
+  expect(await discard(page, "big0")).toBe(true);
+  expect(await large()).toBe("published");
 });
 
 for (const [what, block] of [

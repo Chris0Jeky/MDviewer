@@ -276,7 +276,11 @@ export class RecoveryWriter {
     const deleting = this.host.discard([...ids], damaged).catch(() => false);
     this.ending = Promise.all([this.ending, deleting]);
     void deleting.then(deleted => {
-      if (deleted) return;
+      if (deleted) {
+        // There may be room now for what did not fit.
+        if (this.condition.kind === "paused" && (this.condition.reason === "capacity" || this.condition.reason === "write-failed")) void this.retry();
+        return;
+      }
       // Still there: say so, and offer them again.
       for (const id of ids) this.decided.delete(id);
       this.setCondition({ kind: "paused", reason: "write-failed" });
