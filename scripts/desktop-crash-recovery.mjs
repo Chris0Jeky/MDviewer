@@ -247,7 +247,7 @@ async function restore(app, name, text) {
 async function command(app, title) {
   await app.page.locator("#reader-shell > footer").click(); // in the editor Ctrl+K makes a link
   await app.page.keyboard.press("Control+k");
-  await app.page.getByRole("combobox", { name: "Search commands and files" }).fill(title);
+  await app.page.getByRole("combobox", { name: "Search commands, sections and files" }).fill(title);
   await app.page.getByRole("option", { name: title }).first().click();
 }
 

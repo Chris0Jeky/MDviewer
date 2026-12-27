@@ -52,3 +52,13 @@ it("gives focus back when dismissed", async () => {
   document.querySelector<HTMLDialogElement>(".shell-palette")!.dispatchEvent(new Event("close"));
   expect(document.activeElement).toBe(node("doc"));
 });
+
+it("lists a section whose title starts with the query, however many others only contain it", async () => {
+  const labels = [...Array.from({ length: 60 }, (_, at) => `Part ${at}: introduction`), "Introduction"];
+  await openPalette({ documents: () => [], recent: async () => [], activate: () => {}, openRecent: () => {}, sections: () => labels.map(label => ({ label, run: () => {} })) });
+  const input = document.querySelector<HTMLInputElement>(".shell-palette-input")!;
+  input.value = "introduction";
+  input.dispatchEvent(new Event("input"));
+  expect(document.querySelector('[role="option"]')?.textContent).toMatch(/^Introduction/);
+  document.querySelector<HTMLDialogElement>(".shell-palette")!.dispatchEvent(new Event("close"));
+});

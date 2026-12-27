@@ -26,6 +26,7 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 .reader-outline a { display: block; color: var(--reader-muted); font-size: 12px; text-decoration: none; padding: 6px 8px; border-radius: 5px; overflow-wrap: anywhere; }
 .reader-outline a:hover { color: var(--reader-accent); background: var(--reader-paper); }
 .reader-outline a[data-level="H3"] { padding-left: 20px; }
+.reader-outline a[aria-current] { color: var(--reader-fg); background: var(--reader-sel); box-shadow: inset 3px 0 0 var(--reader-accent); }
 .reader-scroll { flex: 1; min-width: 0; overflow: auto; padding: 30px clamp(14px, 4vw, 52px); scroll-behavior: smooth; }
 .reader-document { --doc-font-size: var(--reader-text-size, 17px); --doc-fg: var(--reader-fg); --doc-heading: var(--reader-fg); --doc-link: var(--reader-accent); --doc-fg-muted: var(--reader-muted); --doc-border: var(--reader-line); --doc-rule: var(--reader-line); max-width: 900px; margin: 0 auto; background: var(--reader-paper); padding: clamp(22px, 4vw, 50px); box-sizing: border-box; border: 1px solid var(--reader-line); border-radius: 8px; font-family: system-ui, "Segoe UI", sans-serif; hyphens: manual; }
 .reader-document > :is(h1,h2,h3,h4) { scroll-margin-top: 20px; }
@@ -67,7 +68,15 @@ body > #reader-shell { height: 100%; display: flex; flex-direction: column; }
 :root[data-app-theme="dark"] .reader-document { --doc-code-bg: #2c3441; --doc-quote-fg: #c1cbd8; --doc-quote-bar: #59677b; }
 :root[data-app-theme="dark"] .reader-document :not(pre) > code { color: #ffb1cb; }
 :root[data-app-theme="sepia"] .reader-document:not([data-code-theme="nord"]) .shiki { background-color: var(--reader-paper) !important; } /* paper, as light shows white on white; Nord stays dark in both variants */
-:root[data-app-theme="dark"] .reader-document .shiki, :root[data-app-theme="dark"] .reader-document .shiki span { color: var(--shiki-dark) !important; background-color: var(--shiki-dark-bg) !important; }
+:root[data-app-theme="dark"] .reader-document .shiki, :root[data-app-theme="dark"] .reader-document .shiki span { color: var(--shiki-dark) !important; }
+:root[data-app-theme="dark"] .reader-document .shiki { background-color: var(--shiki-dark-bg) !important; }
+/* Marked, added and removed lines: the bands made for white paper do not show on a dark block (Nord is dark in every theme).
+   A pale tint keeps the code's own colours readable; the edge says the rest. */
+:is(:root[data-app-theme="dark"] .reader-document, .reader-document[data-code-theme="nord"]) .shiki .line.highlighted { background-color: rgb(110 160 255 / .12); box-shadow: inset 3px 0 0 #6ea0ff; }
+:is(:root[data-app-theme="dark"] .reader-document, .reader-document[data-code-theme="nord"]) .shiki .line.diff.add { background-color: rgb(63 185 80 / .14); }
+:is(:root[data-app-theme="dark"] .reader-document, .reader-document[data-code-theme="nord"]) .shiki .line.diff.remove { background-color: rgb(248 100 90 / .14); }
+:is(:root[data-app-theme="dark"] .reader-document, .reader-document[data-code-theme="nord"]) .shiki .line.diff.add::before { color: #56d364; }
+:is(:root[data-app-theme="dark"] .reader-document, .reader-document[data-code-theme="nord"]) .shiki .line.diff.remove::before { color: #ff9a92; }
 .reader-properties { margin: 0 0 1.4em; border: 1px solid var(--reader-line); border-radius: 6px; font-size: 13px; color: var(--reader-muted); }
 .reader-properties-summary { cursor: pointer; padding: 6px 10px; display: flex; gap: 10px; align-items: baseline; font-weight: 600; }
 .reader-properties-meta { font-weight: 400; }

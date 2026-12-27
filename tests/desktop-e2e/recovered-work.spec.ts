@@ -123,7 +123,7 @@ test("Discard all discards every entry; Later keeps them and the palette shows t
   expect(await published(page)).toBeNull();
 
   await page.keyboard.press("Control+k");
-  await page.getByRole("combobox", { name: "Search commands and files" }).fill("Show recovered work");
+  await page.getByRole("combobox", { name: "Search commands, sections and files" }).fill("Show recovered work");
   await page.getByRole("option", { name: "Show recovered work" }).first().click();
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Discard all recovered documents" }).click();
