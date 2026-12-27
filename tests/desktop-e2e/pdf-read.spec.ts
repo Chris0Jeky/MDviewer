@@ -276,6 +276,26 @@ test("on a phone a bookmark closes the panel over the page, and a button goes ba
   await expect(back).toHaveCount(0);
 });
 
+test("a bookmark chosen while the panel is still loading keeps the focus, and Enter opens it (#555)", async ({ page }) => {
+  test.skip(onBrowserHost(), "the browser host opens the panel on the Library, so the bookmarks go out of view");
+  await page.setViewportSize({ width: 390, height: 780 });
+  await openPdfFile(page, "linked.pdf", linkedDocument());
+  const reader = view(page), panel = page.locator("#shell-panel");
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  let load = (): void => {};
+  const held = new Promise<void>(resolve => { load = resolve; });
+  await page.route(/\/assets\/panel-[^/]+\.js$/, async route => { await held; await route.continue(); });
+  await page.locator("#shell-panel-toggle").click();
+  const bookmark = panel.getByRole("button", { name: "Second page" });
+  await bookmark.focus();
+  load();
+  await expect(panel.getByRole("tab", { name: "Outline", exact: true })).toBeVisible();
+  await expect(bookmark).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeHidden();
+  await expect(reader.getByRole("spinbutton", { name: "Page number" })).toHaveValue("2");
+});
+
 test("Enter held down on Delete takes one page of a PDF", async ({ page }) => {
   await openPdfFile(page, "long.pdf", await longDocument(6, 1));
   const pages = view(page).locator(".pdf-page");
