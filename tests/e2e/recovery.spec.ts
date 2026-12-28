@@ -244,7 +244,8 @@ test("full storage says so, keeps the last copy and recovers with Try again", as
     (window as unknown as { free(): void }).free = () => { IDBObjectStore.prototype.put = put; };
   });
   await editor(page).fill("small and more");
-  await expect(line(page)).toContainText("no room for it");
+  // The failed copy is tried five seconds after "small" was stored, which is the whole default wait.
+  await expect(line(page)).toContainText("no room for it", { timeout: 15_000 });
   expect(await texts(page)).toEqual(["small"]);
   await editor(page).fill("small and more again");
   await expect(page.locator("#paged-output")).toContainText("small and more again");
