@@ -309,6 +309,7 @@ proseLines(text: string): string[];                      // prose shown as Markd
 // src/data/{code,diff,lines}.ts (D7): source code by extension and unified/git diffs
 splitLines(text: string): string[];                      // CRLF/LF/CR; a final break ends the last line; empty text: []
 CODE_EXTENSIONS: readonly string[]; CODE_LANGUAGES: Readonly<Record<string, { language: string; format: string }>>;
+plainTextView(text, size, lens, options): Readable;      // shared literal layout, plain-text source-map convention
 codeView(text, size, lens, options): Readable;           // one fenced block in the bundled Shiki language, maxLines cut
 diffView(text, size, lens, options): Readable;           // per-file sections, stats, fenced ```diff blocks, maxLines cut
 

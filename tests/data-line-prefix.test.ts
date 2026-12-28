@@ -29,6 +29,18 @@ describe("budgeted line previews", () => {
     }
   });
 
+  it("keeps the distinct empty-file and source-map contracts on the shared literal layout", () => {
+    for (const kind of ["text", "code"] as const) {
+      const empty = toReadable("", kind);
+      expect(empty.markdown).toContain(kind === "text" ? "Plain text · 0 B · 1 line" : "Source code · 0 B · 0 lines");
+      const result = toReadable("sample\r\nlast", kind, { fileName: "sample.py", maxLines: 1 });
+      expect(result.markdown).toContain(kind === "text" ? "\n```\nsample\n```" : "\n```python\nsample\n```");
+      expect([...result.map]).toEqual(kind === "text"
+        ? [[1, "$"], [4, "line 1"], [5, "line 1"], [6, "line 1"]]
+        : [[1, "$"]]);
+    }
+  });
+
   for (const [kind, fileName] of [["text", "events.log"], ["code", "events.py"]] as const) {
     it(`shows only the literal prefix and still counts the omitted tail for ${kind}`, () => {
       const source = "α  \r\n\n```\r" + "unshown\n".repeat(999) + "last";

@@ -71,12 +71,21 @@ export function codeLanguageOf(fileName: string | undefined): CodeLanguage | und
 }
 
 export function codeView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
-  const info = codeLanguageOf(options.fileName);
-  const preview = linePrefix(text, budget(options.maxLines, 20000), 0);
-  const format = info?.format ?? "Source code";
-  lens.line(`${format} · ${size} · ${count(preview.total, "line")}`); lens.line();
-  // Without a known extension (direct toReadable use) it is still one literal block.
-  lens.line(fence(preview.text, info?.language ?? ""));
+  // Direct toReadable calls without a known extension still get a literal, unlabelled fence.
+  const style = codeLanguageOf(options.fileName) ?? { format: "Source code", language: "" };
+  return fencedPreview(text, size, lens, options, style);
+}
+
+export function plainTextView(text: string, size: string, lens: Lens, options: ReadableOptions): Readable {
+  return fencedPreview(text, size, lens, options, "plain");
+}
+
+/** Shared literal-block layout. Only plain text maps fence lines back to line 1 and counts an empty source as one line. */
+function fencedPreview(text: string, size: string, lens: Lens, options: ReadableOptions, style: CodeLanguage | "plain"): Readable {
+  const plain = style === "plain";
+  const preview = linePrefix(text, budget(options.maxLines, 20000), plain ? 1 : 0);
+  lens.line(`${plain ? "Plain text" : style.format} · ${size} · ${count(preview.total, "line")}`); lens.line();
+  lens.line(fence(preview.text, plain ? "" : style.language), plain ? "line 1" : undefined);
   const truncated = preview.shown < preview.total;
   if (truncated) {
     lens.line();

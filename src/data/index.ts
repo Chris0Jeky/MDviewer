@@ -1,4 +1,3 @@
-import { linePrefix } from "./lines";
 import { cellText, fence } from "./escape";
 import { conversationList, conversationOverview, conversationRecord, isConversation, renderConversation } from "./conversation";
 import { parseJson, type ParseResult } from "./json";
@@ -7,7 +6,7 @@ import { csvDelimiter, parseCsv } from "./csv";
 import { parseToml } from "./toml";
 import { MAX_YAML_DOCUMENTS, parseYaml, prepareYaml } from "./yaml";
 import { htmlView } from "./html";
-import { CODE_LANGUAGES, codeView } from "./code";
+import { CODE_LANGUAGES, codeView, plainTextView } from "./code";
 import { diffView } from "./diff";
 import { xmlView } from "./xml";
 import { subtitleView } from "./subtitle";
@@ -60,7 +59,7 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
   const lens = new Lens(options);
   const problems: Problem[] = [];
   lens.line(`# ${cellText(options.fileName ?? "Data")}`, "$");
-  if (kind === "text") return plainText(text, options, lens);
+  if (kind === "text") return plainTextView(text, size(text), lens, options);
   if (kind === "html") return htmlView(text, size(text), lens);
   if (kind === "code") return codeView(text, size(text), lens, options);
   if (kind === "diff") return diffView(text, size(text), lens, options);
@@ -261,18 +260,4 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
     for (const line of problemLines(problems)) lens.line(`- ${line}`, "$");
   }
   return { markdown: lens.finish(), problems, truncated: lens.truncated, map: lens.map };
-}
-
-/**
- * Plain text is never interpreted: it is set as one fenced block with no info string, which
- * Markdown leaves literal (no escaping needed) and which keeps every line break, blank line and
- * space exactly. The app's code blocks wrap and paginate (Tier 4 splits a long one).
- */
-function plainText(text: string, options: ReadableOptions, lens: Lens): Readable {
-  const preview = linePrefix(text, budget(options.maxLines, 20000), 1);
-  lens.line(`Plain text · ${size(text)} · ${count(preview.total, "line")}`); lens.line();
-  lens.line(fence(preview.text), "line 1");
-  const truncated = preview.shown < preview.total;
-  if (truncated) { lens.line(); lens.line(`Showing ${preview.shown.toLocaleString("en-US")} of ${preview.total.toLocaleString("en-US")} lines.`); }
-  return { markdown: lens.finish(), problems: [], truncated, map: lens.map };
 }
