@@ -167,7 +167,10 @@ content (the common chat-message shape), or agent transcript records that wrap s
 - One section per turn, labelled by role, with its time when present.
 - A turn carrying only tool results is headed as a tool result, with its actual role in parentheses.
 - Message text is rendered as Markdown.
-- Tool calls, tool results and thinking are collapsed, each with its name and a one-line summary.
+- Tool calls, tool results and thinking are collapsed. Call summaries flatten line breaks; result
+  summaries stop at the first one. Both read at most 80 Unicode code points for display, with an
+  ellipsis if more follows on that line (or, for calls, in the input). Thinking reports the full
+  code-point count. Expanding the part still shows the full body.
 - An OpenAI-style assistant turn with `tool_calls` and no content is a turn; its calls are counted
   by function name.
 - The overview counts turns and tool calls by name, and gives the time span (earliest to latest

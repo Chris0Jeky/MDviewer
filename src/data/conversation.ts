@@ -50,9 +50,28 @@ export function conversationList(value: JsonValue): ArrayValue | undefined {
   return list?.kind === "array" && isConversation(list.items) ? list : undefined;
 }
 
-function clip(text: string): string {
-  const chars = Array.from(text);
-  return chars.length > 80 ? chars.slice(0, 80).join("") + "…" : text;
+/** Read only the 80 displayed Unicode code points (and the next delimiter). A call flattens
+ * line breaks; a result stops at the first one. Its expanded body is always rendered separately. */
+function toolPreview(text: string, firstLine: boolean): string {
+  let end = 0;
+  for (let n = 0; n < 80 && end < text.length; n++) {
+    const cp = text.codePointAt(end)!;
+    if (cp === 13 || cp === 10) {
+      if (firstLine) break;
+      end += cp === 13 && text.charCodeAt(end + 1) === 10 ? 2 : 1;
+    } else {
+      end += cp > 0xffff ? 2 : 1;
+    }
+  }
+  const prefix = text.slice(0, end);
+  const more = end < text.length && !(firstLine && (text[end] === "\n" || text[end] === "\r"));
+  return (firstLine ? prefix : prefix.replace(/\r\n|\r|\n/g, " ")) + (more ? "…" : "");
+}
+
+function codePointCount(text: string): number {
+  let count = 0;
+  for (let at = 0; at < text.length; at += text.codePointAt(at)! > 0xffff ? 2 : 1) count++;
+  return count;
 }
 
 function firstString(value: JsonValue | undefined): string | undefined {
@@ -224,10 +243,9 @@ function part(lens: Lens, value: JsonValue, path: string): void {
     else lens.renderLiteral(body!, childPath(path, field));
   } else {
     const name = string(member(value, "name")) ?? "(unnamed)";
-    const first = firstString(body) ?? "";
-    const label = type === "tool_use" ? `Tool call: ${name} · ${clip(first.replace(/\r\n|\r|\n/g, " "))}`
-      : type === "tool_result" ? `Tool result${string(member(value, "name")) !== undefined ? `: ${name}` : ""} · ${clip(first.split(/\r\n|\r|\n/, 1)[0]!)}`
-      : `Thinking · ${count(Array.from(string(body) ?? "").length, "character")}`; // code points, not UTF-16 units
+    const label = type === "tool_use" ? `Tool call: ${name} · ${toolPreview(firstString(body) ?? "", false)}`
+      : type === "tool_result" ? `Tool result${string(member(value, "name")) !== undefined ? `: ${name}` : ""} · ${toolPreview(firstString(body) ?? "", true)}`
+      : `Thinking · ${count(codePointCount(string(body) ?? ""), "character")}`;
     details(lens, label, path, () => {
       if (body!.kind === "string") {
         if (lens.take(lens.count(body!))) { lens.line(fence(body!.value), childPath(path, field)); lens.line(); }

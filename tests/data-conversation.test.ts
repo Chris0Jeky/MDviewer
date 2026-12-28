@@ -146,6 +146,29 @@ describe("conversation layout and fidelity", () => {
     expect(result.truncated).toBe(false);
   });
 
+  it("keeps the 80-character boundary after normalising calls but before a result's newline", () => {
+    const values = ["", "A".repeat(80), "😀".repeat(79) + "\r\nZ", "a".repeat(80) + "\r\nmore",
+      "x".repeat(79) + "😀z", "one\rtwo\nthree", "a\u0301".repeat(42)];
+    const oldLabel = (text: string): string => {
+      const all = Array.from(text);
+      return all.length > 80 ? all.slice(0, 80).join("") + "…" : text;
+    };
+    const blocks = values.flatMap(value => [
+      { type: "tool_use", name: "Preview", input: value },
+      { type: "tool_result", name: "Preview", content: value },
+      { type: "thinking", thinking: value },
+    ]);
+    const result = view([user, { role: "assistant", content: blocks }]);
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdown(createMarkdown(null, DEFAULT_SETTINGS), result.markdown).html;
+    const labels = Array.from(root.querySelectorAll("summary"), el => el.textContent);
+    for (const value of values) {
+      expect(labels).toContain("Tool call: Preview · " + oldLabel(value.replace(/\r\n|\r|\n/g, " ")));
+      expect(labels).toContain("Tool result: Preview · " + oldLabel(value.split(/\r\n|\r|\n/, 1)[0]!));
+      expect(labels).toContain(`Thinking · ${Array.from(value).length} characters`);
+    }
+  });
+
   it("keeps only message text on the deliberate Markdown path", () => {
     const result = view([user, { role: "assistant", content: [
       { type: "tool_use", name: "Read", input: { description: "# Input\n\n**Literal**" } },
