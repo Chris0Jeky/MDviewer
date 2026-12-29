@@ -120,7 +120,9 @@ function isSecretKey(key: string): boolean {
 }
 
 /** Names of lists of secrets (`api_keys`, `tokens`): on one line they are as often a count or a list of names. */
-const isSecretList = (key: string): boolean => isSecretKey(splitCamel(key).toLowerCase().replace(/(?<=[a-rt-z])s(?![a-z0-9])/g, ""));
+/** Names that a secret can have besides those of `isSecretKey`, looked at only where text goes on over several lines. */
+const MORE_SECRETS = /^-*(?:auth-?keys?|pw|pin|root-?pw|user-?pass|store-?pass|key-?pass|creds|logins|passes|seed|mnemonic)$|(?:recovery|backup)[\s_-]?codes?$/i;
+const isSecretList = (key: string): boolean => MORE_SECRETS.test(key) || isSecretKey(splitCamel(key).toLowerCase().replace(/(?<=[a-rt-z])s(?![a-z0-9])/g, ""));
 
 const isSpace = (char: string): boolean => /\s/u.test(char);
 const isSchemeChar = (char: string): boolean =>
@@ -620,7 +622,7 @@ const keyOf = (line: string): string => splitIniLine(line, "INI")?.keyRaw ?? "";
 /** A pinned package whose name asks for no value: `google-auth>=2.0`. */
 function isRequirement(line: string): boolean {
   const name = /^([\w.-]+)(?:\[[\w.,-]*\])?\s*(?:[<>]=?|[~!=]=)\s*\d[\d.*]*(?:$|\s*[,;])/.exec(line)?.[1];
-  return !!name && !secretNameAt(name, name.length);
+  return !!name && !secretNameAt(name.replace(/[_-]v?\d+$|[_-](?:prod|dev|test|live)$/i, ""), name.length);
 }
 
 /**
@@ -633,6 +635,7 @@ function asksForSecret(line: string, next: string): boolean {
   if (secretNameAt(line, line.length)) return true;
   if (isRequirement(line)) return false;
   if (splitFirst(next)?.keyRaw) return false;
+  if (/^\S+$/.test(next) && (/(?:^|\s)-[pPaAwW][\s\\]*$/.test(line.slice(-20)) || (/^[#;]/.test(line) && /\s/.test(line) && namesSecret(line)))) return true;
   let at = line.length;
   while (at > 0 && /[\s\\"']/.test(line.charAt(at - 1))) at--;
   if (hasValueSecret(line.slice(Math.max(0, at - 200), at) + next)) return true;
@@ -643,8 +646,16 @@ function asksForSecret(line: string, next: string): boolean {
   return (open('"') || open("'")) && redactSecretSegments(line).text !== line;
 }
 
+const SECRET_SECTION = /^(?:secrets?|tokens?|passwords?|credentials|api[ _-]?keys?)$/i;
+
+/** Whether any word of a comment names a secret: `# password for the live shop`. */
+const namesSecret = (comment: string): boolean => [...comment.matchAll(/[\w-]+/g)].some(([word]) => !PACKAGE_WORDS.has(word.toLowerCase()) && isSecretList(word));
+
 /** A line such as `api_keys = a,` whose list goes on. */
 const opensSecretList = (line: string): boolean => /[,\\]/.test(line.slice(-1)) && isSecretList(keyOf(line));
+
+/** A lone word like the common tokens: letters among digits, a UUID, or 20 characters of both cases with digits. */
+const LOOKS_RANDOM = /^["']?(?:(?=\D*\d\D*\d)(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9]{12,}|[\dA-Fa-f]{8}(?:-[\dA-Fa-f]{4}){3}-[\dA-Fa-f]{12}|(?=\D*\d)(?=[^A-Z]*[A-Z])(?=[^a-z]*[a-z])[\w-]{20,})["']?,?$/;
 
 /**
  * Whether a further line of a value would be masked as an entry, names a secret that the next line holds, or is a
@@ -655,6 +666,8 @@ function holdsSecret(line: string, format: Format): boolean {
   if (!splitFirst(line)?.keyRaw && redactSecretSegments(line).text !== line) return true; // `= x token=abc` was a problem too
   const split = splitIniLine(line.replace(/^[=:\s]+/, ""), format);
   if (split) return isSecretKey(unescapeKey(split.keyRaw)) || opensSecretList(line) || hasValueSecret(line) || hasValueSecret(split.valueRaw);
+  if (/^-p(?!\d{1,5}(?::|$))\S{3,}$/.test(line)) return true; // `mysqldump … -pPASSWORD`
+  if (LOOKS_RANDOM.test(line)) return true;
   return hasValueSecret(line) || (!line.startsWith("-") && secretNameAt(line, line.length))
     || (line.match(/[A-Za-z0-9+]{20,}/g) ?? []).some(run => /[A-Za-z]/.test(run)
       && (run.replace(/\D/g, "").length > 2 || (run.length > 31 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run))));
@@ -703,7 +716,7 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
   const addMore = (entry: Entry, line: string): void => {
     entry.more ??= [];
     if (line && entry.hidden === undefined && !(/^\w+,?$/.test(line) && listsNames(entry.key, current.name))
-      && (asksForSecret(entry.last ?? "", line) || holdsSecret(line, format))) {
+      && (asksForSecret(entry.last ?? "", line) || holdsSecret(line, format) || (/^\S+$/.test(line) && SECRET_SECTION.test(current.name ?? "")))) {
       entry.hidden = line.includes("PRIVATE KEY") && line.includes("END ") ? -1 : entry.more.length;
     }
     entry.more.push(line);
@@ -816,7 +829,7 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       : trimmed.startsWith("#") || trimmed.startsWith(";");
     if (isComment) {
       comments += 1;
-      if (open && secretNameAt(trimmed, trimmed.length)) open.entry.last = trimmed; // `# the API token` above it
+      if (open && (secretNameAt(trimmed, trimmed.length) || namesSecret(trimmed))) open.entry.last = trimmed; // `# the API token` above it
       continue;
     }
     before = trimmed;

@@ -887,6 +887,20 @@ describe("INI and conf lines as their programs read them", () => {
     expect(cells("a.ini", "dir = data\\", "port = 1")).toEqual([["dir", "data\\"], ["port", "1"]]);
   });
 
+  it("masks lone words that could be secrets: a password option, a comment or heading that says so, the shape of a token", () => {
+    const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    expect(cells("a.conf", "[Service]", "ExecStart=/usr/bin/mysqldump -u root \\", "  --all-databases \\", "  -phunter2zz", "Exec=redis-cli -a \\", "  hunter2zz")).toEqual([
+      ["ExecStart", "/usr/bin/mysqldump -u root --all-databases HIDDEN:-phunter2zz"], ["Exec", "redis-cli -a HIDDEN:hunter2zz"],
+    ]);
+    for (const lines of [["stripe =", "  # secret key (rotated in May)", "  hunter2zz"], ["recovery_codes =", "  8f3k", "  22mx"], ["[tokens]", "github =", "  abc"],
+      ["id =", `  ${uuid}`], ["x =", "  MADEUPTOKEN12"], ["x =", "  made-Up_token-ABC-0123"], ["command =", "  app --authkey", "  abc"], ["deps =", "  api_token_v1==12345678"]]) {
+      expect(JSON.stringify(cells("a.ini", ...lines)), lines.join("|")).toContain("HIDDEN");
+    }
+    for (const lines of [["passenv =", "  API_TOKEN", "  HOME"], ["deps =", "  pytest", "  python3-dev", "  -e.", "  base64io==1.0.3", "  tests/unit_2024"], ["ports =", "  -p8080", "  8080"], ["cmd =", "  x", "  # run the tests", "  y"]]) {
+      expect(JSON.stringify(cells("a.ini", ...lines)), lines.join("|")).not.toContain("HIDDEN");
+    }
+  });
+
   it("reads a section heading with a comment after it", () => {
     const lines = ["[a]", "x = 1", "[b] ; second", "y = 2", "[mysqld]   # server [main]", "z = 3", "[c];d", '[branch "x] ; y"]', "[e[1]] # f"];
     expect(headings("my.ini", ...lines.flatMap(line => line.includes("=") ? [line] : [line, "k = v"]))).toEqual(["a", "b", "mysqld", "c", 'branch "x] ; y"', "e[1]"]);
