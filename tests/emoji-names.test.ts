@@ -33,6 +33,7 @@ describe("names of emoji", () => {
 
   it("leaves code, addresses and what is escaped alone", () => {
     expect(words("`:rocket:` <code>:rocket:</code> <kbd>:x:</kbd> :x:")).toBe(":rocket: :rocket: :x: ❌");
+    expect(words("Text <code><kbd>x</kbd> :rocket:</code> :x:")).toBe("Text x :rocket: ❌");
     expect(words("```\n:rocket:\n```")).toBe(":rocket:");
     expect(words("<pre>:rocket:</pre>")).toBe(":rocket:");
     expect(words("\\:rocket:")).toBe(":rocket:");

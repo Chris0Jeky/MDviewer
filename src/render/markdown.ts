@@ -139,10 +139,10 @@ function replacements(md: MarkdownIt): void {
       const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
       const typed = heading && githubSlug(typedText(token.children));
       let autolink = false;
-      let code = false; // between raw `<code>` tags
+      let code = 0; // raw `<code>` tags still open
       for (const child of token.children) {
         const tag = child.type === "html_inline" ? /^<(\/?)(?:code|pre|kbd|samp|tt)\b/i.exec(child.content) : null;
-        if (tag) code = !tag[1];
+        if (tag) code = Math.max(0, code + (tag[1] ? -1 : 1));
         if (child.info === "auto") autolink = child.type === "link_open";
         if (child.type === "image") for (const word of child.children ?? []) if (word.type === "text") word.content = nameEmoji(word.content);
         if (child.type !== "text" || autolink) continue;
