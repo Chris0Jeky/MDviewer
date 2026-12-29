@@ -510,7 +510,7 @@ function cellLineCount(cell: Cell): number {
 
 // Match the reader's block parser (CommonMark plus the callout container and KaTeX math
 // plugins) so a cell that closes one of those blocks is not mistaken for an unclosed one.
-const BOUNDARY_PARSER = createMarkdown(null, DEFAULT_SETTINGS).set({ typographer: false }); // as the view is rendered
+const BOUNDARY_PARSER = createMarkdown(null, DEFAULT_SETTINGS);
 const BOUNDARY_PROBE = "mdviewer-cell-boundary-probe-9f3c2";
 const ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 const HTML_VOID = new Set([
@@ -792,6 +792,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
   const attached = /attachment:/i.test(source);
   if (!attached && (!source.includes("[") || !source.includes("]"))) return lines.slice();
   const blockTokens: Token[] = [];
+  BOUNDARY_PARSER.set({ typographer: false }); // as the view is rendered: there `!!! note` opens no box
   BOUNDARY_PARSER.block.parse(source, BOUNDARY_PARSER, {}, blockTokens);
   const defined = new Map<string, string>();
   // Footnote labels are matched exactly (markdown-it-footnote does not normalize them) and are

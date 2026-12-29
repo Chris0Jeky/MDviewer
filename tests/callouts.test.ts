@@ -87,9 +87,9 @@ describe("note boxes of other tools", () => {
     expect([...shown.querySelectorAll<HTMLElement>("[role=checkbox], .am-box")].length).toBeGreaterThanOrEqual(4);
   });
 
-  it("a title with more than plain text is one element in its row", () => {
+  it("a title is one element in its row", () => {
     const titles = render("> [!info] **Bold**: `code` and [a link](a.md)\n> a\n\n> [!info] Plain title\n> b").querySelectorAll(".callout-title");
-    expect([...titles].map(title => [...title.childNodes].map(node => node.nodeName))).toEqual([["SPAN"], ["#text"]]);
+    expect([...titles].map(title => [...title.childNodes].map(node => node.nodeName))).toEqual([["SPAN"], ["SPAN"]]);
     expect(titles[0]!.textContent).toBe("Bold: code and a link");
   });
 

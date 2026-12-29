@@ -180,9 +180,8 @@ function dress(open: Token, kind: string): void {
   open.tag = "div";
 }
 
-/** The title is a flex row: more than plain text goes into one element, or each word in bold is a column of its own. */
+/** The title is a flex row: its text goes into one element, or each word in bold is a column of its own. */
 function wrapTitle(title: Token, TokenClass: new (type: string, tag: string, nesting: Token["nesting"]) => Token): void {
-  if (title.children!.every((child) => child.type === "text")) return;
   title.children = [new TokenClass("callout_text_open", "span", 1), ...title.children!, new TokenClass("callout_text_close", "span", -1)];
 }
 
