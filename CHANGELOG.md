@@ -30,6 +30,8 @@ On the website now; in the Windows app with the next release.
 - Section links written for GitHub, such as `#1-set-up` or `#-features`, reach numbered, emoji, small and repeated
   headings. "(c)" and "(r)" stay letters, `www.example.com` is a link, and code blocks marked `zsh`, `golang`,
   `jsonc`, `console`, `patch` and the like have their colours [#531].
+- One very long line of minified code or base64 no longer stops the page or the editor for up to a minute: lines of code
+  of 1,000 characters or more stay without colours, and in the editor lines of 3,000 [#581].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
