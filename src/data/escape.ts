@@ -1,3 +1,4 @@
+import { opensBox } from "../render/callouts";
 import MarkdownIt from "markdown-it";
 import { delimiter } from "../render/mathBlock";
 
@@ -33,7 +34,7 @@ export function fence(text: string, language = ""): string {
 /** A thematic break, or a rule of dashes that starts no list item. */
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const QUOTE = /^ {0,3}> ?/;
-const CALLOUT = /^ {0,3}:{3,}\s*(?:note|tip|warning|danger)(?: |$)/;
+const CALLOUT = { test: opensBox };
 /** `[label]: target`, after any quote and list markers. */
 const DEFINITION = /^((?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))*)\[([^[\]]+)\]:\s*(\S*)/gm;
 /** The definitions a block starts with, each on its line with an optional title: only what the renderer surely takes for one. */

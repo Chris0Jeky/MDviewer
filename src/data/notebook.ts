@@ -792,6 +792,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
   const attached = /attachment:/i.test(source);
   if (!attached && (!source.includes("[") || !source.includes("]"))) return lines.slice();
   const blockTokens: Token[] = [];
+  BOUNDARY_PARSER.set({ typographer: false }); // as the view is rendered: there `!!! note` opens no box
   BOUNDARY_PARSER.block.parse(source, BOUNDARY_PARSER, {}, blockTokens);
   const defined = new Map<string, string>();
   // Footnote labels are matched exactly (markdown-it-footnote does not normalize them) and are
