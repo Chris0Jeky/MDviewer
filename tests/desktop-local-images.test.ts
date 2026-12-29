@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LocalImages, localImageType } from "../src/desktop/localImages";
+import { LocalImages } from "../src/desktop/localImages";
+import { localImageType } from "../src/render/localImageType";
 
 // The one loader the reader and the paginated workspace share (S6): it reads only typed relative
 // images, through the host's scoped read, and bounds what one owner holds.

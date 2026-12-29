@@ -30,6 +30,10 @@ describe("pictures that come in a light and a dark version", () => {
     ["a dark source in a format not shown here", picture(dark.replace("dark.png", "dark.avif")), ["light.png"]],
     ["the dark source for any width before one for a phone", picture(dark.replace("(p", "(max-width: 600px) and (p").replace("dark.png", "phone.png") + dark), ["light.png light", "dark.png dark"]],
     ["a dark source for wide windows, when it is the only one", picture(dark.replace("(p", "screen and (min-width: 600px) and (p")), ["light.png light", "dark.png dark"]],
+    ["the image itself before a light source for a phone", picture(["dark", "light"].map(theme => `<source media="(max-width: 600px) and (prefers-color-scheme: ${theme})" srcset="${theme}-m.png">`).join("") + dark), ["light.png light", "dark.png dark"]],
+    ["the image itself before the only light source, for a phone", picture('<source media="(prefers-color-scheme: light) and (max-width: 600px)" srcset="light-m.png">'), ["light.png"]],
+    ["the image itself as the dark one before a dark source for a phone", picture('<source media="(prefers-color-scheme: light)" srcset="day.png"><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="dark-m.png">'), ["day.png light", "light.png dark"]],
+    ["the widest file of a source listed by width", picture(dark.replace("dark.png", "d-320.png 320w, d-1280.png 1280w")), ["light.png light", "d-1280.png dark"]],
     ["a negated or a listed theme as no theme", picture(dark.replace("(p", "not all and (p") + dark.replace("(p", "print, (p")), ["light.png"]],
     ["other formats only", picture('<source type="image/webp" srcset="light.webp"><source media="(min-width: 800px)" srcset="wide.png">'), ["light.png"]],
     ["GitHub's address endings", "![Logo](light.png#gh-light-mode-only)![Logo](dark.png#gh-dark-mode-only)", ["light.png#gh-light-mode-only light", "dark.png#gh-dark-mode-only dark"]],
@@ -77,7 +81,7 @@ describe("pictures that come in a light and a dark version", () => {
   });
 
   it("shows one at a time in the reader, whatever display the document gives them", () => {
-    const { html } = show(`${picture(dark, '<img alt="Logo" src="light.png" style="display:block;margin:auto">')}
+    const { html } = show(`${picture(dark, '<img alt="Logo" src="light.png" style="display:block !important;margin:auto">')}
 
 [![B](l.png#gh-light-mode-only)](https://example.com) [![B](d.png#gh-dark-mode-only)](https://example.com)
 

@@ -9,7 +9,7 @@
 
 import DOMPurify from "dompurify";
 import { CLASSES } from "../app/dom";
-import { localImageType } from "../desktop/localImages";
+import { localImageType } from "./localImageType";
 
 export interface SanitizedHtml {
   html: string;
@@ -67,9 +67,11 @@ const SAFE_EMBEDDED_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i;
 /** A reference that loads nothing by itself: the host may read a relative one from the document's folder. */
 const isRemote = (url: string): boolean => /^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(url) && !SAFE_EMBEDDED_IMAGE.test(url);
 
-/** The addresses of a `srcset`, in order, without their sizes. One that ends in a comma has none. */
+/** The addresses of a `srcset`, in order, or with the widest first where it gives widths. One that ends in a comma has no size. */
 function srcsetUrls(srcset: string | null): string[] {
-  return Array.from((srcset ?? "").matchAll(/([^\s,]\S*),(?=\s|$)|([^\s,]\S*)[^,]*/g), (match) => (match[1] ?? match[2]!).replace(/,+$/, ""));
+  return Array.from((srcset ?? "").matchAll(/([^\s,]\S*),(?=\s|$)|([^\s,]\S*)([^,]*)/g), (match) =>
+    ({ url: (match[1] ?? match[2]!).replace(/,+$/, ""), width: Number(/^\s+(\d+)w\s*$/.exec(match[3] ?? "")?.[1] ?? 0) }))
+    .sort((a, b) => b.width - a.width).map(({ url }) => url);
 }
 
 type PictureTheme = "light" | "dark";
@@ -87,6 +89,8 @@ function sourceTheme(media: string): { theme: PictureTheme; only: boolean } | un
 /** Mark an image for one theme, with the link around it when that holds nothing else. */
 function markTheme(image: HTMLImageElement, theme: PictureTheme): void {
   image.classList.add(THEME_CLASS[theme]);
+  // The stylesheet hides it with !important, which must not meet another one.
+  if (image.style.getPropertyPriority("display")) image.style.setProperty("display", image.style.display);
   const link = image.parentElement;
   if (link?.localName === "a" && link.children.length === 1 && !link.textContent!.trim()) link.classList.add(THEME_CLASS[theme]);
 }
@@ -101,27 +105,26 @@ function settlePictures(root: DocumentFragment): number {
   let remote = 0;
   for (const picture of root.querySelectorAll("picture")) {
     const image = picture.querySelector("img");
-    const themed: Partial<Record<PictureTheme, { url: string; only: boolean }>> = {};
+    const themed: Partial<Record<PictureTheme, string>> = {};
+    let narrowDark: string | undefined; // for some widths only
     for (const source of picture.querySelectorAll("source")) {
       const urls = srcsetUrls(source.getAttribute("srcset"));
       const url = urls[0];
       const found = sourceTheme(source.getAttribute("media") ?? "");
       source.remove();
       if (urls.some(isRemote)) remote += 1;
-      // The first one in a format shown here, as a browser picks; one for a width too only when there is no other.
-      else if (found && url && localImageType(url) && (!themed[found.theme] || (found.only && !themed[found.theme]!.only))) {
-        themed[found.theme] = { url, only: found.only };
-      }
+      else if (!found || !url || !localImageType(url)) continue; // the first one in a format shown here, as a browser picks
+      else if (found.only) themed[found.theme] ??= url;
+      else if (found.theme === "dark") narrowDark ??= url;
     }
+    // The image itself is for the theme that no source names, before a source that asks for a width too.
+    if (!themed.light) themed.dark ??= narrowDark;
     if (!image || (!themed.dark && !themed.light)) continue;
-    if (image.id) { // On the picture, which shows in both themes, so a link to it works and it is there once.
-      picture.id ||= image.id;
-      image.removeAttribute("id");
-    }
-    // The image itself is for the theme that no source names.
+    if (image.id && !picture.id) picture.id = image.id; // it shows in both themes, so a link to it works
+    image.removeAttribute("id");
     for (const theme of ["dark", "light"] as const) {
       const variant = image.cloneNode() as HTMLImageElement;
-      if (themed[theme]) { variant.setAttribute("src", themed[theme].url); variant.removeAttribute("srcset"); }
+      if (themed[theme]) { variant.setAttribute("src", themed[theme]); variant.removeAttribute("srcset"); }
       image.after(variant);
       markTheme(variant, theme);
     }
