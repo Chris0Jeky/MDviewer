@@ -17,8 +17,8 @@ import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { attributeLists } from "./attributes";
-import { calloutOf, otherCallouts } from "./callouts";
 import { footnotes } from "./footnotes";
+import { calloutOf, otherCallouts } from "./callouts";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
