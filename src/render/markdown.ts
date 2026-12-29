@@ -98,6 +98,7 @@ export const githubSlug = (s: string): string =>
 const typedText = (tokens: Token[]): string =>
   tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
 
+// What has to be typed again letter by letter keeps its signs: options of commands, paths, ranges.
 /** Beside a number or alone, and not in `C++-style`, `g++-12` or the frame of a table drawn in signs. */
 const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?[$€£.]?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
 /** Three dots after a word, and not a path (`../docs`), a range (`0..n`, `main...dev`) or a spread (`...props`). */
@@ -108,10 +109,21 @@ const DASH = /([\p{L}\p{M}\p{N}.,;:!?)\]%€£°”’»》」』]|[\p{L}\p{N}.,
 const DASH_AT_START = /^--(?=[\p{L}\p{N}("'“‘«])/u;
 const DASH_AT_END = /(?<=[\p{L}\p{M}\p{N}.,;:!?)\]%"'”’»])--$/u;
 
+function dashesBesideMarks(children: Token[]): void {
+  children.forEach((child, at) => {
+    if (child.type !== "text" || !/^--|--$/.test(child.content)) return;
+    const before = children[at - 1];
+    const after = children[at + 1];
+    const closed = before && (/_close$|^(?:code_inline|math_inline|footnote_ref)$/.test(before.type) || (before.type === "html_inline" && before.content.startsWith("</")));
+    const opens = after && (/_open$|break$|^(?:code_inline|math_inline)$/.test(after.type) || (after.type === "html_inline" && !after.content.startsWith("</")));
+    if (closed) child.content = child.content.replace(DASH_AT_START, "–");
+    if (opens) child.content = child.content.replace(DASH_AT_END, "–");
+  });
+}
+
 /**
- * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?` and `!`), as markdown-it makes
- * them, but not in what has to be typed again letter by letter: options of commands, paths, ranges and `a,,b`. Nor
- * for `(c)` and `(r)`: in lettered lists and legal text those are letters.
+ * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
+ * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
  * A heading keeps GitHub's id for what was typed (`Step -- two`), which the page no longer shows.
  */
 function replacements(md: MarkdownIt): void {
@@ -122,7 +134,7 @@ function replacements(md: MarkdownIt): void {
       const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
       const typed = heading && githubSlug(typedText(token.children));
       let autolink = false;
-      for (const [at, child] of token.children.entries()) {
+      for (const child of token.children) {
         if (child.info === "auto") autolink = child.type === "link_open";
         if (child.type !== "text" || autolink) continue;
         child.content = child.content
@@ -130,18 +142,17 @@ function replacements(md: MarkdownIt): void {
           .replace(PLUS_MINUS, "±")
           .replace(ELLIPSIS, "…")
           .replace(/([?!])…/g, "$1..")
-          .replace(/([?!]){4,}/g, "$1$1$1")
+          .replace(/([?!]){4,}/g, "$1$1$1") // and a run of commas stays: `a,,b`
           .replace(/(^|[^-+|])---(?=[^-+|]|$)/gm, "$1—")
           .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
           .replace(DASH, "$1–");
-        const [previous, next] = [token.children[at - 1], token.children[at + 1]];
-        if (previous && (/_close$|^(?:code_inline|math_inline|footnote_ref)$/.test(previous.type) || (previous.type === "html_inline" && previous.content.startsWith("</")))) child.content = child.content.replace(DASH_AT_START, "–");
-        if (next && (/_open$|break$|^(?:code_inline|math_inline)$/.test(next.type) || (next.type === "html_inline" && !next.content.startsWith("</")))) child.content = child.content.replace(DASH_AT_END, "–");
       }
+      dashesBesideMarks(token.children);
       if (typed === undefined) return;
-      // A formula or a footnote number is on the page in another form than its source, and `<remote>` is there at all.
-      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref|html_inline)$/.test(t.type));
+      // A formula or a footnote number is on the page in another form than its source.
+      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref)$/.test(t.type));
       if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
+      else if (token.children.some((t) => t.type === "html_inline")) heading!.attrSet(ATTRS.githubSlug, typed); // GitHub leaves `<remote>` out
     });
   });
 }
