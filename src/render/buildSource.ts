@@ -90,6 +90,8 @@ export function buildPaginationSource(html: string, settings: Settings, keepFold
 
   doc.innerHTML = html;
   fragment.appendChild(doc);
+  // The paper is light, whatever the app's theme.
+  doc.querySelectorAll(`:is(img, a).${CLASSES.themeDarkOnly}`).forEach((image) => image.remove());
   if (!keepFolds) unfold(doc);
 
   // Order matters: point section links at their headings, synthesize/normalise the TOC against the freshly-parsed heading ids

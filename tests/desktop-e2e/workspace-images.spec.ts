@@ -36,6 +36,40 @@ function swatch(width: number, height: number): string {
 
 const TEXT = "# Pictures\n\n![A tall swatch](img/swatch.png)\n\n![Gone](img/missing.png)\n\nAfter the pictures.\n";
 
+test("a README's logo in two versions shows the one for the theme, and the pages the light one", async ({ page }) => {
+  const text = `# Logo
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/dark.png">
+  <img alt="Logo" src="img/light.png">
+</picture>
+
+![Badge](img/light.png#gh-light-mode-only) ![Badge](img/gone.png#gh-dark-mode-only)
+`;
+  await installFakeHost(page, { pending: [["readme.md", text]], assets: { "img/light.png": swatch(48, 40), "img/dark.png": swatch(48, 60) } });
+  await page.goto("/desktop.html");
+  await readyReader(page, "Logo");
+  const logo = page.locator('#reader-document img[alt="Logo"]');
+  const missing = page.locator("#reader-document .missing-image");
+  await expect(logo.nth(1)).toHaveAttribute("src", /^blob:/);
+  await expect(logo.nth(0)).toBeVisible();
+  await expect(logo.nth(1)).toBeHidden();
+  await expect(missing).toHaveCount(1);
+  await expect(missing).toBeHidden();
+  await expect(page.getByText(/Blocked/)).toHaveCount(0);
+  await page.evaluate(() => document.documentElement.setAttribute("data-app-theme", "dark"));
+  await expect(logo.nth(0)).toBeHidden();
+  await expect(logo.nth(1)).toBeVisible();
+  await expect(missing).toBeVisible();
+
+  await openPdf(page);
+  await readyWorkspace(page, text);
+  const pages = page.locator("#paged-output");
+  await expect(pages.locator('img[alt="Logo"]')).toHaveCount(1);
+  await expect(pages.locator('img[alt="Logo"]')).toBeVisible();
+  await expect(pages.locator(".missing-image")).toHaveCount(0);
+});
+
 test("the paginated workspace shows the local images the reader shows, through the same scoped read", async ({ page }) => {
   await installFakeHost(page, { pending: [["pictures.md", TEXT]], assets: { "img/swatch.png": swatch(48, 320) } });
   await page.goto("/desktop.html");

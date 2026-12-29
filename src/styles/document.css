@@ -465,6 +465,12 @@
   display: none !important;
 }
 
+/* A picture for one theme (sanitize.ts), the link around it and the words in its place. The pages are always light. */
+:root:not([data-app-theme="dark"]) .doc :is(img, a, .missing-image).theme-dark-only,
+:root[data-app-theme="dark"] .reader-document :is(img, a, .missing-image).theme-light-only {
+  display: none !important;
+}
+
 .doc .missing-image {
   padding: 0.1em 0.4em;
   border: 1px dashed currentcolor;

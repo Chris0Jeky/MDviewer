@@ -1,3 +1,4 @@
+import { CLASSES } from "../../app/dom";
 import { shortcutKey } from "../../app/shortcutKey";
 import { headingText } from "../../render/buildSource";
 import { SOURCE_ATTR, rangeOf, sectionRange, selectionRange, sliceSource, type ReaderSource } from "./sourcemap";
@@ -126,6 +127,8 @@ export function decorateCopy(root: HTMLElement, source: ReaderSource, fileName: 
     const spoken = heading.cloneNode(true) as HTMLElement;
     if (spoken.querySelector(".katex")) continue; // as plain words "1/2" would be "12"; a screen reader reads the equation itself
     spoken.querySelector(".reader-heading-tools")!.remove();
+    // A logo for each theme (sanitize.ts) is one picture, said once.
+    if (spoken.querySelector(`img.${CLASSES.themeLightOnly}`)) spoken.querySelectorAll(`img.${CLASSES.themeDarkOnly}`).forEach(image => image.remove());
     spoken.querySelectorAll("img").forEach(image => image.replaceWith(image.alt));
     heading.setAttribute("aria-label", headingText(spoken));
   }
