@@ -130,11 +130,13 @@ Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-pro
 
 **Display math.** `src/render/mathBlock.ts` replaces the KaTeX plugin's `$$` block rule, in the app's parser and in the actionable parser, so both see the same blocks. A line that starts with `$$` opens a block, and the next unescaped `$$` closes it wherever it stands on its line. Text after the closing `$$` becomes a paragraph that starts on that line (the line starts no field or checkbox). A line with more than one pair, or with text before the first `$$`, stays a paragraph with display math inside. An unclosed `$$` still runs to the end of its list item, quote or document: the notebook view depends on that to close a cell's math. A fence labelled `math` renders as display math, as on GitHub. Cover: `tests/math.test.ts`.
 
-**TeX's own brackets.** `src/render/texBrackets.ts` reads `\( ... \)` as math in a line and `\[ ... \]` as display math, in both parsers. Converters write a literal bracket the same way (`\[1\] Smith`, `\[optional\]`), so the rules take only what reads as a formula and leave the rest to the escape rule:
+**TeX's own brackets.** `src/render/texBrackets.ts` reads `\( ... \)` as math in a line and `\[ ... \]` as display math, in both parsers. Converters write a literal bracket the same way (pandoc: `\(1\) First`, `\[Alt+F4\]`), so the rules take only what reads as a formula and leave the rest to the escape rule:
 
-- Words of four letters or more, a quote, a backtick, an address, a Windows path or a regular expression such as `\d` make it text, unless it holds a TeX command of two letters or more (a path, backtick, address or `\d` stays text even then).
-- `\[ ... \]` on one line also needs a command, a relation, a sum or a raised or lowered part. With `\[` alone on its line it needs none.
-- A blank line, the end of the list item or quote, or another opening bracket before the closing one ends the search, so it stays linear. `\(c\) 2026` stays a copyright sign's letter.
+- **Beyond doubt:** a TeX command of two letters or more, or a raised or lowered part (`x^2`, `a_1`).
+- **Never:** code, an address, a Windows path, `\d` and its like; without a command also words of four letters or more, two words, and an unescaped `%`, `#`, `&`, `$`, `~` or quote.
+- **In a line:** anything related or added (`n = 5`, `a + b`). A bare `\(x\)`, `\(2\)` or `\(f(x)\)` counts only in a document that has a formula beyond doubt between such marks.
+- **Display:** always needs a relation, a sum or one of the above, never follows a word character (`dp\[i+1\]`), and without spaces inside (`\[p<0.05\]`) counts only in such a document. A reference (`\[1-3\]`) never does.
+- A blank line, the end of the list item or quote, or the same opening mark before the closing one ends the search, so it stays linear.
 
 The data views follow the same reading (`src/data/escape.ts`): a formula in a chat message passes unescaped, and a bracket of a data value that could open one is written as an entity (`&#40;`), so it stays a bracket also in a readable view saved as Markdown. Cover: `tests/tex-brackets.test.ts`.
 

@@ -144,7 +144,7 @@ export function proseLines(text: string): string[] {
       if (at === index) return rest.trimStart();
       const next = inContainers(spacedStart(lines[at] ?? ""), around);
       return next.depth === around.length ? next.rest.trimStart() : undefined;
-    }, index) : undefined;
+    }, index, false) : undefined;
     const callout = CALLOUT.test(rest);
     const alone = callout || RULE.test(rest) || /^ {0,3}#{1,6}(?: |$)/.test(rest);
     // Otherwise the line continues the paragraph, even without the paragraph's own indent.
@@ -213,7 +213,7 @@ function escapeProse(text: string, opening = false): string {
       while (starts.length && starts[starts.length - 1]! < end) starts.pop();
       if (starts.length) end = starts[starts.length - 1]! + m[0].length;
     } else if (m[0][0] === "$") end = mathsEnd(text, at, m[0].length);
-    else if (m[0] === "\\(" || m[0] === "\\[") end = Math.max(end, texSpanEnd(text, at));
+    else if (m[0] === "\\(" || m[0] === "\\[") end = Math.max(end, texSpanEnd(text, at, false)); // what only might be one has its markup escaped
     let plain = text.slice(at, end);
     // In a note's label or a heading's lines the renderer may read no link here: then a tag in its target is text.
     if (/^\](?=\((?!\s*<))/.test(plain)) plain = plain.replace(/\\[^]|<(?=[a-z/!?])/gi, c => c === "<" ? "&lt;" : c);
