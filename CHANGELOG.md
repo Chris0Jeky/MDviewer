@@ -82,6 +82,9 @@ On the website now; in the Windows app with the next release.
   file is somewhat smaller too, with exactly the same pixels [#547, #551, #552].
 - Download PDF no longer prints a hyphenated word over its neighbours or breaks a line in another place than the
   preview, and the hyphens at line ends are there [#551].
+- Code blocks labelled with a file, such as `ts:src/app.ts` or `main.py`, have their colours. Lua, SCSS, Less, Dart, Batch,
+  Objective-C, Perl, Elixir, Haskell and 22 more languages have colours too, and blocks labelled `output`, `tree` or
+  `none` no longer raise a warning [#NNN].
 - Links in Download PDF can be clicked: web and mail addresses, the contents list, footnotes and links to a section
   of the document [#558].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went

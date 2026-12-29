@@ -17,6 +17,7 @@ import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { attributeLists } from "./attributes";
+import { labelLanguage } from "./codeLabels";
 import { footnotes } from "./footnotes";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
@@ -291,7 +292,7 @@ function lineNumbers(): ShikiTransformer {
  */
 function normalizeFenceLabel(language: string): string {
   const label = language.toLowerCase().replace(/^language-/, "");
-  if (!label.startsWith("{")) return label;
+  if (!label.startsWith("{")) return labelLanguage(label);
   const braced = /^\{([a-z][^,}]*)/.exec(label)?.[1] ?? "";
   return isSupportedLanguage(braced) ? braced : "";
 }
