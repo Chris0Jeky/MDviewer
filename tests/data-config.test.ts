@@ -746,10 +746,10 @@ describe("INI and conf lines as their programs read them", () => {
 
   it("reads the lines indented below an .ini key as its value, as Python does", () => {
     expect(cells("tox.ini", "[testenv]", "deps =", "    pytest>=7", "    # a comment", "    -r requirements.txt", "", "    django: Django>=4.2", "# another", "    black==24.1",
-      "commands = pytest", "    pytest --cov=src {posargs}", "    python -m build", "passenv: CI", "  HOME", "[mypy]", "files = src,", "  a = b", "strict = true")).toEqual([
+      "commands = pytest", "    pytest --cov=src {posargs}", "    python -m build", "passenv: CI", "  HOME", "[mypy]", "files = src,", "  lib", "strict = true")).toEqual([
       ["deps", "pytest>=7\n-r requirements.txt\n\ndjango: Django>=4.2\nblack==24.1"],
       ["commands", "pytest\npytest --cov=src {posargs}\npython -m build"], ["passenv", "CI\nHOME"],
-      ["files", "src,\na = b"], ["strict", "true"],
+      ["files", "src,\nlib"], ["strict", "true"],
     ]);
     const view = toReadable("[a]\ndeps =\n  x\n  # c\n  y z\nk = v\n", "config", { fileName: "setup.ini" });
     expect(view.problems).toEqual([]);
@@ -778,6 +778,103 @@ describe("INI and conf lines as their programs read them", () => {
     ]);
   });
 
+  it.each(["a.ini", "a.conf"])("masks a PEM private key in %s from its first line", name => {
+    for (const kind of ["", "RSA ", "OPENSSH ", "ENCRYPTED "]) {
+      const pem = [`-----BEGIN ${kind}PRIVATE KEY-----`, "MIIhunter2", "Qw8=", `-----END ${kind}PRIVATE KEY-----`];
+      expect(cells(name, `provider_pem = ${pem.join("\n    ")}`, "x = 1")).toEqual([["provider_pem", `HIDDEN:${pem.join("\n")}`], ["x", "1"]]);
+      expect(cells(name, `cert =\n  ${pem.join("\n  ")}`, "x = 1")).toEqual([["cert", `HIDDEN:${pem.join("\n")}`], ["x", "1"]]);
+    }
+    expect(cells("a.conf", "cert = -----BEGIN PRIVATE KEY-----\\", "MIIhunter2\\", "Qw8=\\", "-----END PRIVATE KEY-----", "x = 1"))
+      .toEqual([["cert", "HIDDEN:-----BEGIN PRIVATE KEY----- MIIhunter2 Qw8= -----END PRIVATE KEY-----"], ["x", "1"]]);
+    // Its BEGIN line may stand in a comment; and base64 without any header looks random.
+    expect(cells(name, "cert =", "  # -----BEGIN PRIVATE KEY-----", "  MIIhunter2", "  -----END PRIVATE KEY-----")).toEqual([["cert", "HIDDEN:MIIhunter2\n-----END PRIVATE KEY-----"]]);
+    expect(cells(name, "cert =", "  MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj", "  hunter2")).toEqual([["cert", "HIDDEN:MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\nhunter2"]]);
+  });
+
+  it("masks what follows a line that ends in a secret's name", () => {
+    expect(cells("k3s.conf", "ExecStart=/bin/k3s agent --token \\", "    K10abc", "Exec=/bin/x \\", " --db-password \\", " hunter2 \\", " --port 80",
+      "Run=x --api-key=\\", "  abc", "Go=x \\", " # the token\\", " abc", "No=x --no-auth \\", "  --port 80", "Cut=x --token ab\\", "  c")).toEqual([
+      ["ExecStart", "/bin/k3s agent --token HIDDEN:K10abc"], ["Exec", "/bin/x --db-password HIDDEN:hunter2 --port 80"], ["Run", "x --api-key= HIDDEN:abc"],
+      ["Go", "HIDDEN:x abc"], ["No", "x --no-auth --port 80"], ["Cut", "x --token ab HIDDEN:c"],
+    ]);
+    expect(cells("a.ini", "addopts =", "   -ra", "   --api-key", "   abc", "command = app --token", "  abc", "run = app 'db_password':", "  abc", "u =", "  x", "  # its password", "  abc",
+      "env = \"API_TOKEN=a", "  b\"", "url = http://u:hun", "  ter2@h/x", "sh = x --token=a \\", "  b")).toEqual([
+      ["addopts", "-ra\n--api-key\nHIDDEN:abc"], ["command", "app --token\nHIDDEN:abc"], ["run", "app 'db_password':\nHIDDEN:abc"], ["u", "x\nHIDDEN:abc"],
+      ["env", '"API_TOKEN=a\nHIDDEN:b"'], ["url", "http://u:hun\nHIDDEN:ter2@h/x"], ["sh", "x --token=a \\\nHIDDEN:b"],
+    ]);
+  });
+
+  it("leaves the ordinary lists of tox.ini and setup.cfg visible", () => {
+    const lists: Array<[string, string[]]> = [
+      ["deps", ["google-auth", "python-jwt", "google-auth[aiohttp]>=2.1", "http-cookies==1.*", "requests", "-r req/auth.txt", "."]],
+      ["passenv", ["HOME", "PYPI_TOKEN", "AWS_SECRET_ACCESS_KEY", "CI"]],
+      ["commands", ["twine upload -p {env:PYPI_TOKEN}", "pytest", "curl -H $API_TOKEN", "true"]],
+      ["packages", ["app_auth", "django.contrib.auth", "tests/test_token", "app"]],
+      ["primary_keys", ["id", "name"]],
+    ];
+    for (const [key, list] of lists) expect(cells("tox.ini", "[testenv]", `${key} =`, ...list.map(line => `    ${line}`))).toEqual([[key, list.join("\n")]]);
+  });
+
+  it("masks a list of secrets of several lines, not the names that Python's logging lists", () => {
+    expect(cells("a.ini", "api_keys =", "  a", "  b", "tokens =", "  a", "admin_secrets =", "  a", "allowed_tokens = a,", "  b", "client passwords =", "  a", "keys =", "  a")).toEqual([
+      ["api_keys", "HIDDEN:a\nb"], ["tokens", "HIDDEN:a"], ["admin_secrets", "HIDDEN:a"], ["allowed_tokens", "HIDDEN:a,\nb"], ["client passwords", "HIDDEN:a"], ["keys", "HIDDEN:a"],
+    ]);
+    expect(cells("a.conf", "api_keys = a, \\", "  b", "max_tokens = 4096")).toEqual([["api_keys", "HIDDEN:a, b"], ["max_tokens", "4096"]]);
+    expect(cells("log.ini", "[loggers]", "keys = root", "[handlers]", "keys = a,b", "[formatters]", "keys =", "  a,", "  b")).toEqual([["keys", "root"], ["keys", "a,b"], ["keys", "a,\nb"]]);
+  });
+
+  it("does not show the text of a file whose only pair became a heading", () => {
+    for (const [name, first] of [["a.ini", "[vault] ; keys"], ["a.conf", "[vault]  # keys"]] as const) {
+      const view = toReadable(`${first}\nhunter2\n`, "config", { fileName: name });
+      expect(view.markdown).toContain("1 section \u00b7 0 entries \u00b7 1 comment \u00b7 1 not valid");
+      expect(view.markdown).toContain("- Line 2, column 1: ");
+      expect(view.markdown).not.toContain("hunter2");
+    }
+    // Nor of a word that a final `\\` would make a key.
+    expect(toReadable("x = 1\nhunter2\\\nabc\n", "config", { fileName: "a.conf" }).markdown).not.toMatch(/hunter2|abc/);
+  });
+
+  it("keeps the first word as the key of an inventory line, a time and a path", () => {
+    expect(cells("hosts.ini", "[all]", "node1 ansible_host=95.54.0.12 ip=10.3.0.1 etcd_member_name=etcd1", "node2 ansible_host=10.0.0.2", "node3 ip=1 ansible_ssh_pass=hunter2",
+      "node4 ansible_ssh_private_key_file=~/.ssh/x", "time 12:30", "path C:\\foo", "Full Screen=1", "line length: 88")).toEqual([
+      ["node1", "ansible_host=95.54.0.12 ip=10.3.0.1 etcd_member_name=etcd1"], ["node2", "ansible_host=10.0.0.2"], ["node3", "HIDDEN:ip=1 ansible_ssh_pass=hunter2"],
+      ["node4", "ansible_ssh_private_key_file=~/.ssh/x"], ["time", "12:30"], ["path", "C:\\foo"], ["Full Screen", "1"], ["line length", "88"],
+    ]);
+  });
+
+  it("does not take a key that is indented deeper into the value above it", () => {
+    expect(cells("a.ini", "url = http://h/?a=1", "  name = Z", "sieve = file:~/sieve;active=~/.s", "    sieve_dir = ~/s", "a = 1,", "   b = 2", "l = x", "   y", "   m = Z")).toEqual([
+      ["url", "http://h/?a=1"], ["name", "Z"], ["sieve", "file:~/sieve;active=~/.s"], ["sieve_dir", "~/s"], ["a", "1,"], ["b", "2"], ["l", "x\ny"], ["m", "Z"],
+    ]);
+    expect(cells("www.conf", "user = www-data", "   env[PATH] = /usr/bin", "   php_admin_value[memory_limit] = 32M")).toEqual([
+      ["user", "www-data"], ["env[PATH]", "/usr/bin"], ["php_admin_value[memory_limit]", "32M"],
+    ]);
+    // A list of pairs goes on: one more pair of its kind, unlike a key of the file.
+    expect(cells("tox.ini", "setenv = A = 1", "    B = 2", "set2 = A=1", "    B=2", 'environment=A="1",', '    B="2"', "deps = x", "    y", "    Z=3")).toEqual([
+      ["setenv", "A = 1\nB = 2"], ["set2", "A=1\nB=2"], ["environment", 'A="1",\nB="2"'], ["deps", "x\ny\nZ=3"],
+    ]);
+  });
+
+  it("does not join the next key to a Windows folder", () => {
+    expect(cells("a.conf", "path = data\\", "port = 1", "logs = ..\\logs\\", "b=2", "app = %APPDATA%\\foo\\", "# note", "c = 3", "root www\\", "Listen 80")).toEqual([
+      ["path", "data\\"], ["port", "1"], ["logs", "..\\logs\\"], ["b", "2"], ["app", "%APPDATA%\\foo\\"], ["c", "3"], ["root", "www\\"], ["Listen", "80"],
+    ]);
+    expect(cells("a.conf", "Environment=A=1\\", "  B=2", "ExecStart=/bin/x\\", "  --y=2")).toEqual([["Environment", "A=1 B=2"], ["ExecStart", "/bin/x --y=2"]]);
+  });
+
+  it("cuts values of very many lines at the line budget", () => {
+    const text = `[a]\nk = 1\ndeps =\n${"  x\n".repeat(20_005)}more = y\n  z\n`;
+    const view = toReadable(text, "config", { fileName: "a.ini" });
+    expect(view.truncated).toBe(true);
+    expect(view.markdown.slice(-200)).toContain("Showing 20,001 of 20,007 lines of values with several lines.");
+    expect(view.markdown.includes(`| deps | x${"<br>x".repeat(19_999)} |\n| more | y |\n`)).toBe(true); // each value keeps one line
+    const all = toReadable(text, "config", { fileName: "a.ini", maxLines: 20_007 });
+    expect(all.truncated).toBe(false);
+    expect(all.markdown.includes("Showing")).toBe(false);
+    const cut = toReadable("k =\n  a\n  token\n  hunter2\n", "config", { fileName: "a.ini", maxLines: 2 }).markdown;
+    expect(cut).toContain("| k | a<br><details><summary>Show value</summary>token</details> |");
+  });
+
   it("joins the lines of a .conf value that end in a backslash, as systemd does", () => {
     expect(cells("override.conf", "[Service]", "ExecStart=/bin/x --a \\", "    --b=1 \\", "# --old \\", "--c", "Restart=no", "Exec=\\", " /bin/y", "Name \\", "  a", "User=x \\", "", "Group=y \\", "[Install]", "Alias=z")).toEqual([
       ["ExecStart", "/bin/x --a --b=1 --c"], ["Restart", "no"], ["Exec", "/bin/y"], ["Name", "a"], ["User", "x"], ["Group", "y"], ["Alias", "z"],
@@ -801,9 +898,11 @@ describe("INI and conf lines as their programs read them", () => {
     const n = 1024 * 1024;
     const started = performance.now();
     for (const [name, text] of [["a.ini", `${"a ".repeat(n / 2)}= 1`], ["a.conf", `${"a -".repeat(n / 3)} = 1`], ["a.ini", `a =\n${"  b c\n".repeat(n / 6)}`],
-      ["a.ini", `a =\n  b\n${"\n".repeat(n)}  c`], ["a.conf", `a = b \\\n${"x \\\n".repeat(n / 4)}`], ["a.conf", "a\\\n".repeat(n / 3)], ["a.ini", `[${"] ".repeat(n / 2)}`], ["a.ini", `[${"]=".repeat(n / 2)} ;`]] as const) {
+      ["a.ini", `a =\n  b\n${"\n".repeat(n)}  c`], ["a.conf", `a = b \\\n${"x \\\n".repeat(n / 4)}`], ["a.conf", "a\\\n".repeat(n / 3)], ["a.ini", `[${"] ".repeat(n / 2)}`], ["a.ini", `[${"]=".repeat(n / 2)} ;`],
+      ["a.ini", `a = ${"b".repeat(n / 2)} = 1\n${"  c = d\n".repeat(n / 16)}`], ["a.ini", `a =\n  PRIVATE KEY${"END ".repeat(n / 4)}`], ["a.ini", `${"a".repeat(n / 2)} = 1\n${"  b=\n".repeat(n / 10)}`],
+      ["a.conf", "path = data\\\nport = 1\n".repeat(n / 23)], ["a.conf", `a = b\\\n${"# c\n".repeat(n / 4)}`]] as const) {
       toReadable(text, "config", { fileName: name });
     }
-    expect(performance.now() - started).toBeLessThan(20_000); // about 2 s; quadratic work takes minutes
+    expect(performance.now() - started).toBeLessThan(20_000); // about 4 s; quadratic work takes minutes
   }, 60_000);
 });
