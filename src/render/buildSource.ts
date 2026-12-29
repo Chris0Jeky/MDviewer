@@ -557,7 +557,23 @@ export function headingText(heading: HTMLElement): string {
   copy.querySelectorAll(HEADER_ANCHOR_SELECTOR).forEach((anchor) => {
     if (anchor.previousSibling && !/[\p{L}\p{N}]/u.test(anchor.textContent ?? "")) anchor.remove();
   });
+  if (copy.querySelector(".katex")) spellFormulas(copy);
   return (copy.textContent ?? "").trim();
+}
+
+/** KaTeX draws a fraction from the bottom up, so its text would be "21" for a half. Write `1/2`, and `√` for a root. */
+function spellFormulas(root: HTMLElement): void {
+  for (const part of Array.from(root.querySelectorAll<HTMLElement>(".mfrac, .sqrt")).reverse()) { // the inner ones first
+    if (part.classList.contains("mfrac")) {
+      if (!part.querySelector(".frac-line")) continue; // a binomial
+      const rows = Array.from(part.querySelector(".vlist")!.children, (row) => (row.textContent ?? "").replace(/\u200b/g, "")).filter(Boolean);
+      const spelled = rows.reverse().map((row) => (/^(?:[\d.]+|\p{L}+)$/u.test(row) ? row : `(${row})`));
+      if (spelled.length === 2) part.textContent = spelled.join("/");
+    } else {
+      const body = part.textContent ?? "";
+      if (!part.querySelector(".katex-root")) part.textContent = `√${body.replace(/\u200b/g, "").length > 1 ? `(${body})` : body}`;
+    }
+  }
 }
 
 /**

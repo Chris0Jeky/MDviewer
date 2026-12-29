@@ -3,7 +3,7 @@ import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { parseActionable } from "../src/render/actionable";
 import { cellText, escapeText, proseLines } from "../src/data/escape";
 import { toReadable } from "../src/data";
-import { retargetSectionLinks, retargetTocLinks } from "../src/render/buildSource";
+import { headingText, retargetSectionLinks, retargetTocLinks } from "../src/render/buildSource";
 import { renderReaderDocument } from "../src/desktop/render";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
 
@@ -49,6 +49,11 @@ describe("math between \\( \\) and \\[ \\]", () => {
     ["1. **Step:**\n   \\[\n   x = 1\n   \\]\n2. Next", ["[x = 1]"]],
     ["> \\[\n> x = 1\n> \\]", ["[x = 1]"]],
     ["a \\\\(b^2\\\\) \\(x^2\\)", ["(x^2)"]],
+    ["The force is \\(mg\\sin\\theta\\), \\(kT\\ln2\\), \\(2ab\\cos\\gamma\\), \\(np\\geq5\\)", ["(mg\\sin\\theta)", "(kT\\ln2)", "(2ab\\cos\\gamma)", "(np\\geq5)"]],
+    ["\\(\\eps\\) and \\(\\delta < \\eps\\)", ["(\\eps)", "(\\delta < \\eps)"]],
+    ["\\[ \\alpha + \\beta = \\gamma \\tag1 \\]", ["[\\alpha + \\beta = \\gamma \\tag1]"]],
+    ["\\[\n100 \\times 20% = \\boxed{20}\n\\]", ["[100 \\times 20\\% = \\boxed{20}]"]],
+    ["\\(\\frac{20}{100} = 20%\\)", ["(\\frac{20}{100} = 20\\%)"]],
   ])("reads %j", (text, expected) => {
     expect(math(text)).toEqual(expected);
   });
@@ -63,6 +68,10 @@ describe("math between \\( \\) and \\[ \\]", () => {
     "\\[App\\Models\\User\\]", "\\[CORP\\alice\\]", "\\[HKEY_LOCAL_MACHINE\\Software\\Foo\\]", "\\[\\\\server\\share\\]",
     "Settings \\[%APPDATA%\\Code\\User\\settings.json\\]", "\\[HKLM\\Software\\Microsoft\\Windows NT\\]", "\\[Program Files\\Foo Bar\\app.exe\\]",
     "\\[..\\docs\\readme.md\\]", "\\[App\\Models\\User::class\\]", "\\[R^2 = 0.95, p \\< 0.001\\]",
+    "\\[Program Files\\My_App\\bin\\]", "\\[HKCU\\Control Panel\\Desktop_Settings\\]", "\\[{app}\\bin\\]", "\\[D:\\my_app\\src\\]", "\\(see D:\\my_app\\)", "\\[D:\\my_app\\]",
+    "\\[see CORP\\svc_sql\\]", "\\[CORP\\svc_sql, CORP\\svc_web\\]", "\\[Key: HKLM\\Software\\My_App\\]", "\\[src\\my_app\\main.py:12\\]", "\\[App\\Models\\User::find_all\\]", "\\[~\\my_app\\src\\]",
+    "\\[app\\cos\\tmp\\]", "\\[releases\\beta\\]", "\\[R^2 = 0.95, p \\> .05\\]", "\\(x_1 \\> 0\\)", "\\[R^2^ = 0.95, n = 40\\]", "\\[χ^2^(1) = 4.2, p = .04\\]",
+    "\\(Mon - Fri\\)", "\\(Alt+F4\\)", "\\(2016 - 2020\\)", "\\[ Yes = 1, No = 0 \\]",
     // What the readable views of data files wrote before.
     "name \\(2\\)", "\\(50%\\)", "\\(~5\\)", "\\(#3\\)", "\\(R&D\\)", "\\($5\\)", "\\(2020\\)", "\\(EU\\)", "\\(v2\\)", "\\(at 5 pm\\)", "# Release \\(v2\\)",
     "\\(see below\\)", "\\(optional\\)", "\\(Hello\\!\\)", "\\( -name a.md -o -name b.md \\)", "\\(c\\) 2026 Example", "\\(\\d+\\)", "\\(C:\\Users\\me\\)", "\\(c:\\temp\\)", "\\(https://a.b\\)", "\\(`x`\\)",
@@ -166,6 +175,18 @@ describe("math between \\( \\) and \\[ \\]", () => {
     expect(root.querySelector("p a")?.getAttribute("href")).toBe(`#${[...root.querySelectorAll("h2")].at(-1)!.id}`);
   });
 
+  it("spells a fraction and a root in a title's text, in reading order", () => {
+    const title = (tex: string): string => headingText(page(`# Case $${tex}$ rule`).querySelector("h1")!).replace(/[\s\u200b]+/g, " ");
+    expect(["\\frac{1}{2}", "\\sqrt{2}", "\\frac{a+b}{\\sqrt{xy}}", "x^2", "\\sqrt[3]{x}"].map(title))
+      .toEqual(["Case 1/2 rule", "Case √2 rule", "Case (a+b)/(√(xy)) rule", "Case x2 rule", "Case 3x rule"]);
+  });
+
+  it("keeps a formula in the words of an image", () => {
+    const words = (text: string) => page(text).querySelector("img")?.getAttribute("alt");
+    expect(words("![Plot of \\(x^2\\)](data:image/png;base64,AAAA)")).toBe("Plot of x^2");
+    expect(words("![Plot of $x^2$ *here*](data:image/png;base64,AAAA)")).toBe("Plot of x^2 here");
+  });
+
   it("counts the lines of a formula inside a paragraph", async () => {
     const text = "Then \\[\nx = 1\n\\].\nowner:: Bob";
     const { document: shown } = await renderReaderDocument(text, DEFAULT_SETTINGS);
@@ -183,14 +204,14 @@ describe("math between \\( \\) and \\[ \\]", () => {
     expect(md.render("\\(x^2\\)")).toContain("katex");
   });
 
-  it.each(["\\(a ", "\\[a = ", "\\(a \\] ", "\\[ \\( ", "\\[\n", "\\[a\nb\n", "\\(ab \\) ", "a:\\a", "\\(a\\)`", "\\(a\\)<!-- ", "\\(a\\)\n```\n", "\\(a^2 b", "\\[ab\\cd"])(
+  it.each(["\\(a ", "\\[a = ", "\\(a \\] ", "\\[ \\( ", "\\[\n", "\\[a\nb\n", "\\(ab \\) ", "a:\\a", "\\(a\\)`", "\\(a\\)<!-- ", "\\(a\\)\n```\n", "\\(a^2 b", "\\[ab\\cd", "\\(a\\foo\\)", "^a^b", "\\(5%\\)"])(
     "takes time in step with the length of %j over and over", piece => {
       const started = performance.now();
       md.parse(piece.repeat(20_000), {});
       expect(performance.now() - started).toBeLessThan(3_000);
     });
 
-  it.each(["a", "ab ", "](.", "a b", "A", "a_", "{", "a\\b", "1 ", " ", "a(", "\\\\", "C:\\a "])("and inside one pair of brackets full of %j", piece => {
+  it.each(["a", "ab ", "](.", "a b", "A", "a_", "{", "a\\b", "1 ", " ", "a(", "\\\\", "C:\\a ", "^a", "5%", "\\alpha ", "Ab"])("and inside one pair of brackets full of %j", piece => {
     const inside = `x^2 ${piece.repeat(20_000)}`;
     const started = performance.now();
     for (const [open, close] of [["\\(", "\\)"], ["\\[", "\\]"]]) for (const start of ["", "x^2 "]) md.parse(`${open}${start}${inside.slice(4)}${close}`, {});

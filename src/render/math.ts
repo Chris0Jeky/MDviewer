@@ -14,7 +14,7 @@ import mk from "@vscode/markdown-it-katex";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { displayMath } from "./mathBlock";
-import { texBrackets } from "./texBrackets";
+import { TEX_MACROS, texBrackets } from "./texBrackets";
 
 /**
  * The declared option surface of `@vscode/markdown-it-katex` only types a subset of the
@@ -55,10 +55,7 @@ const KATEX_OPTIONS: KatexPluginOptions = {
   strict: "ignore",
   output: "html",
   trust: false,
-  macros: {
-    "\\R": "\\mathbb{R}",
-    "\\eps": "\\varepsilon",
-  },
+  macros: TEX_MACROS,
 };
 
 /**
