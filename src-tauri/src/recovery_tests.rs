@@ -122,7 +122,7 @@ fn a_write_stopped_before_the_manifest_keeps_the_previous_generation() {
     assert_eq!(found.entries[0].source, b"kept");
     // Stopping after the manifest instead: the new generation is the one enumerated, even
     // before the old files are collected.
-    publish_manifest(&lock, staged).unwrap();
+    publish_manifest(&lock, staged, &mut Patience::none()).unwrap();
     let found = on_disk(&dir).unwrap();
     assert_eq!(found.manifest, ManifestState::Valid { generation: 2 });
     assert_eq!(ids(&found), ["a", "b"]);
@@ -875,6 +875,196 @@ mod links {
         fs::rename(dir.join(MANIFEST), &real).unwrap();
         std::os::windows::fs::symlink_file(&real, dir.join(MANIFEST)).unwrap();
         assert_eq!(on_disk(&dir).unwrap().manifest, ManifestState::Damaged);
+    }
+
+    /// Open a file as another program would, with that sharing (1 read, 2 write, 4 delete).
+    fn hold(path: &Path, share: u32) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
+        options.read(true).share_mode(share).open(path).unwrap()
+    }
+
+    /// A virus scanner or a backup reads the manifest while a generation is published.
+    #[test]
+    fn a_manifest_held_for_a_moment_is_still_replaced() {
+        for share in [3, 7] {
+            let (_root, dir) = store();
+            let lock = RecoveryLock::acquire(&dir).unwrap();
+            write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+            let held = hold(&dir.join(MANIFEST), share);
+            let seen = dir.clone();
+            ON_WAIT.set(Some(Box::new(move || {
+                // Until the new manifest is in place the old one stands.
+                assert_eq!(on_disk(&seen).unwrap().entries[0].source, b"old");
+                drop(held);
+            })));
+            write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+            assert!(ON_WAIT.take().is_none(), "nothing was refused");
+            assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+            assert_eq!(listing(&dir).len(), 2, "{:?}", listing(&dir));
+        }
+    }
+
+    #[test]
+    fn a_manifest_that_stays_held_fails_and_keeps_the_previous_generation() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        let started = Instant::now();
+        let refused = write_generation(&lock, &[entry("a", "a.md", b"new")]);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+        assert!(started.elapsed().as_millis() >= 100 * u128::from(Patience::LONG));
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"old");
+        assert!(!listing(&dir)
+            .iter()
+            .any(|name| name.starts_with(TEMP_PREFIX)));
+        drop(held);
+        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+    }
+
+    /// As long as the reader held it in the runs that reproduced the failure.
+    #[test]
+    fn a_manifest_held_for_two_seconds_is_still_replaced() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let started = Instant::now();
+        let held = hold(&dir.join(MANIFEST), 7);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            drop(held);
+        });
+        write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+        assert!(started.elapsed().as_secs() >= 2);
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+    }
+
+    /// The clean exit has two seconds: a write under way lets go at once, and the final one waits for
+    /// half a second in all, however many steps find a file held.
+    #[test]
+    fn closing_ends_a_wait_and_leaves_half_a_second_for_everything_after_it() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        ON_WAIT.set(Some(Box::new(set_closing)));
+        let started = Instant::now();
+        // Its first wait is when the app begins to close; without that it would try for three seconds.
+        assert!(write_generation(&lock, &[entry("a", "a.md", b"ordinary")]).is_err());
+        assert!(started.elapsed().as_millis() < 100 * u128::from(Patience::LONG));
+        assert_eq!(
+            signals().closing_tries.load(Ordering::Acquire),
+            Patience::SHORT
+        );
+        let waits =
+            |mut patience: Patience| std::iter::from_fn(|| patience.wait().then_some(())).count();
+        assert_eq!(
+            waits(Patience {
+                tries: 3,
+                ..Patience::short()
+            }),
+            3
+        );
+        assert_eq!(waits(Patience::to_write()), 2);
+        assert_eq!(waits(Patience::short()), 0);
+        drop(held);
+        write_generation(&lock, &[entry("a", "a.md", b"last")]).unwrap();
+        assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"last");
+    }
+
+    /// Turn off asks for the slot this write holds: it must not wait three seconds for it.
+    #[test]
+    fn turning_off_ends_the_wait_of_a_write() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        let request = std::rc::Rc::new(Cell::new(None));
+        let asked = request.clone();
+        ON_WAIT.set(Some(Box::new(move || {
+            asked.set(Some(TurningOff::begin()));
+        })));
+        let started = Instant::now();
+        assert!(write_generation(&lock, &[entry("a", "a.md", b"new")]).is_err());
+        assert!(started.elapsed().as_millis() < 100 * u128::from(Patience::LONG));
+        assert!(!Patience::to_write().wait());
+        // The deletion itself still waits for a held file, and later writes are patient again.
+        assert!(Patience::short().wait());
+        drop(request.take());
+        assert!(Patience::to_write().wait());
+        drop(held);
+    }
+
+    #[test]
+    fn a_refused_new_file_is_created_again_for_a_while() {
+        for prefix in [PAYLOAD_PREFIX, TEMP_PREFIX] {
+            let (_root, dir) = store();
+            let lock = RecoveryLock::acquire(&dir).unwrap();
+            write_generation(&lock, &[entry("a", "a.md", b"old")]).unwrap();
+            REFUSE_CREATE.set((prefix, 2));
+            write_generation(&lock, &[entry("a", "a.md", b"new")]).unwrap();
+            assert_eq!(REFUSE_CREATE.get().1, 0);
+            assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+            REFUSE_CREATE.set((prefix, u32::MAX));
+            let refused = write_generation(&lock, &[entry("a", "a.md", b"newer")]);
+            assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+            assert_eq!(REFUSE_CREATE.get().1, u32::MAX - Patience::LONG - 1);
+            assert_eq!(on_disk(&dir).unwrap().entries[0].source, b"new");
+            REFUSE_CREATE.set(("", 0));
+        }
+    }
+
+    /// A scanner has the lock file open without sharing it when the app starts.
+    #[test]
+    fn a_lock_file_held_for_a_moment_is_still_locked() {
+        let (_root, dir) = store();
+        drop(RecoveryLock::acquire(&dir).unwrap());
+        let held = hold(&dir.join(LOCK), 1);
+        ON_WAIT.set(Some(Box::new(move || drop(held))));
+        RecoveryLock::acquire(&dir).unwrap();
+        assert!(ON_WAIT.take().is_none(), "nothing was refused");
+    }
+
+    #[test]
+    fn a_failure_names_the_step_and_the_code_only() {
+        let error = io::Error::from_raw_os_error(5);
+        assert_eq!(
+            failure("replacing the list", &error),
+            "MDviewer recovery: replacing the list failed, system error 5"
+        );
+    }
+
+    /// A backup puts an older manifest back during the wait: it is not written over.
+    #[test]
+    fn an_older_manifest_put_back_during_the_wait_is_not_replaced() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"first")]).unwrap();
+        let older = fs::read(dir.join(MANIFEST)).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"second")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 7);
+        let (path, bytes) = (dir.join(MANIFEST), older.clone());
+        ON_WAIT.set(Some(Box::new(move || {
+            drop(held);
+            fs::write(path, bytes).unwrap();
+        })));
+        let refused = write_generation(&lock, &[entry("a", "a.md", b"third")]);
+        assert!(matches!(refused, Err(RecoveryError::Io(_))), "{refused:?}");
+        assert_eq!(fs::read(dir.join(MANIFEST)).unwrap(), older);
+    }
+
+    #[test]
+    fn a_file_held_for_a_moment_is_still_deleted() {
+        let (_root, dir) = store();
+        let lock = RecoveryLock::acquire(&dir).unwrap();
+        write_generation(&lock, &[entry("a", "a.md", b"a")]).unwrap();
+        let held = hold(&dir.join(MANIFEST), 3);
+        ON_WAIT.set(Some(Box::new(move || drop(held))));
+        delete_all(&lock).unwrap();
+        assert!(ON_WAIT.take().is_none(), "nothing was refused");
+        assert!(listing(&dir).is_empty());
     }
 
     #[test]

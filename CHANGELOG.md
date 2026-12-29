@@ -111,6 +111,14 @@ On the website now; in the Windows app with the next release.
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
   section's title has its triangle again instead of a stray "1." [#548].
+- On Windows, copies of unsaved text no longer pause because a virus scanner or a backup is reading the app's list of
+  copies at that moment [#566].
+- Long paragraphs no longer lose up to three lines at the foot of a page. It happened in the preview and both PDFs where a
+  page ended inside a hyphenated word, or inside a string longer than a line such as a key or a long address. A word is
+  now broken between syllables [#568, #569].
+- A table cell longer than a page, such as a long listing or a long comment in a CSV file, continues on the
+  next pages. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
+  `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
 
 ## [1.0.0] — 2026-12-24
 

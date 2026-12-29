@@ -49,6 +49,26 @@ describe("auditPagination", () => {
   const page = (inner: string): string =>
     `<div class="pagedjs_page"><div class="pagedjs_page_content">${inner}</div></div>`;
 
+  it("refuses a block that starts on its page and goes on in the hidden column beside it", () => {
+    const rect = (left: number, height: number): DOMRect => new DOMRect(left, 0, 600, height);
+    const list = (...rects: DOMRect[]): DOMRectList => rects as unknown as DOMRectList;
+    const root = html(page('<pre data-ref="1" data-mdv-atomic-id="atomic-1">all of the text</pre>'));
+    root.querySelector<HTMLElement>(".pagedjs_page_content")!.getBoundingClientRect = () => rect(0, 1000);
+    const pre = root.querySelector("pre")!;
+    pre.getBoundingClientRect = () => new DOMRect(0, 0, 1700, 1000);
+    pre.getClientRects = () => list(rect(0, 1000), rect(1100, 40));
+    const text = Range.prototype.getClientRects;
+    try {
+      Range.prototype.getClientRects = () => list(rect(0, 1000), rect(1100, 20));
+      expect(auditPagination(root, root)).toEqual({ problem: "a block on page 1 lies outside the page", atomicId: "atomic-1" });
+      // Only the block's own padding runs over: nothing is hidden.
+      Range.prototype.getClientRects = () => list(rect(0, 1000));
+      expect(auditPagination(root, root)).toBeNull();
+    } finally {
+      Range.prototype.getClientRects = text;
+    }
+  });
+
   it("passes a complete run", () => {
     const source = html('<p data-ref="1">one</p><p data-ref="2">two</p>');
     const host = html(page('<p data-ref="1">one</p>') + page('<p data-ref="2">two</p>'));

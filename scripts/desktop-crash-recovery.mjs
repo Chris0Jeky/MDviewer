@@ -21,8 +21,9 @@
 import { chromium } from "@playwright/test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { createInterface } from "node:readline";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -171,15 +172,18 @@ process.on("exit", () => { if (policySet) setPolicy(null); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(1));
 
 let current = null;
+let reports = [];
 async function launch(...documents) {
   const port = await freePort();
   const debugging = `--remote-debugging-port=${port}`;
   policySet = true;
   setPolicy(`${MARK} ${debugging}`);
-  const child = spawn(exe, documents, { stdio: "ignore",
+  const child = spawn(exe, documents, { stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging } });
   const exited = new Promise(done => child.once("exit", done));
   current = { child, exited, browser: null, page: null, dialogs: [] };
+  // Which step of a copy failed, and the Windows error code. Nothing else of stderr is kept.
+  createInterface({ input: child.stderr }).on("line", line => { if (line.startsWith("MDviewer recovery: ")) reports.push(line); });
   const app = current;
   app.browser = await until("the WebView2 debugging port", () => {
     check(child.exitCode === null && child.signalCode === null, `the app ended with ${child.exitCode ?? child.signalCode} before its window was ready`);
@@ -445,7 +449,15 @@ const scenarios = {
       same(files().filter(name => name !== "recovery.lock"), before, "the files while another process holds the folder");
       holder.stdin.end("\n");
       await new Promise(done => holder.once("exit", done));
-      await command(app, "Retry recovery copies");
+      // Then a program that only reads the list, as a virus scanner does: Windows refuses to replace it meanwhile.
+      const reader = openSync(join(folder, "manifest.json"), "r");
+      try {
+        const old = new Set(payloads());
+        await command(app, "Retry recovery copies");
+        await until("the copy to be written", () => payloads().some(name => !old.has(name)));
+        await sleep(1_000);
+        check(!kept().some(entry => entry.text === "not protected yet"), "the list was replaced while it was held, so this proved nothing");
+      } finally { closeSync(reader); }
       await until("the unsaved text to be kept after Retry", () => kept().some(entry => entry.text === "not protected yet"));
       same(await offers(app), ["theirs.md"], "the entry offered after Retry");
       await crash(app);
@@ -602,6 +614,7 @@ let failed = 0;
 for (const name of chosen) {
   const started = Date.now();
   const result = { name, status: "passed" };
+  reports = [];
   try {
     check(scenarios[name], `unknown scenario ${name}`);
     clearState();
@@ -613,10 +626,12 @@ for (const name of chosen) {
     await current?.page?.screenshot({ path: join(out, `${name}.png`), timeout: 5_000 }).catch(() => undefined);
     result.files = files().map(file => `${file} ${lstatSync(join(folder, file)).size}`);
     if (current) await crash(current).catch(() => undefined);
+    await sleep(500); // the last lines of its stderr
+    result.reports = reports;
   }
   result.ms = Date.now() - started;
   metrics.scenarios.push(result);
-  console.log(`${result.status === "passed" ? "PASS" : "FAIL"} ${name} (${result.ms} ms)${result.error ? `: ${result.error}` : ""}`);
+  console.log(`${result.status === "passed" ? "PASS" : "FAIL"} ${name} (${result.ms} ms)${result.error ? `: ${[result.error, ...result.reports].join(" | ")}` : ""}`);
 }
 try { clearState(); } catch (error) { failed += 1; console.error(`Cleanup: ${error.message}`); }
 rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
