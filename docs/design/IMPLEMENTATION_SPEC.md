@@ -130,6 +130,14 @@ Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-pro
 
 **Display math.** `src/render/mathBlock.ts` replaces the KaTeX plugin's `$$` block rule, in the app's parser and in the actionable parser, so both see the same blocks. A line that starts with `$$` opens a block, and the next unescaped `$$` closes it wherever it stands on its line. Text after the closing `$$` becomes a paragraph that starts on that line (the line starts no field or checkbox). A line with more than one pair, or with text before the first `$$`, stays a paragraph with display math inside. An unclosed `$$` still runs to the end of its list item, quote or document: the notebook view depends on that to close a cell's math. A fence labelled `math` renders as display math, as on GitHub. Cover: `tests/math.test.ts`.
 
+**TeX's own brackets.** `src/render/texBrackets.ts` reads `\( ... \)` as math in a line and `\[ ... \]` as display math, in both parsers. Converters write a literal bracket the same way (`\[1\] Smith`, `\[optional\]`), so the rules take only what reads as a formula and leave the rest to the escape rule:
+
+- Words of four letters or more, a quote, a backtick, an address, a Windows path or a regular expression such as `\d` make it text, unless it holds a TeX command of two letters or more (a path, backtick, address or `\d` stays text even then).
+- `\[ ... \]` on one line also needs a command, a relation, a sum or a raised or lowered part. With `\[` alone on its line it needs none.
+- A blank line, the end of the list item or quote, or another opening bracket before the closing one ends the search, so it stays linear. `\(c\) 2026` stays a copyright sign's letter.
+
+The data views follow the same reading (`src/data/escape.ts`): a formula in a chat message passes unescaped, and a bracket of a data value that could open one is written as an entity (`&#40;`), so it stays a bracket also in a readable view saved as Markdown. Cover: `tests/tex-brackets.test.ts`.
+
 An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h1, or starts the document when no h1 exists.
 
 **Typography and bare links.** The typographer makes curly quotes, dashes, ellipses, `±` and `™`. `(c)` and `(r)` stay as typed: they are list letters and clause numbers far more often than signs (`replacements` in `src/render/markdown.ts` stands in for markdown-it's rule). Of addresses without a scheme only `www.` ones become links, as `http://`; linkify's `fuzzyLink` stays off because it takes `setup.py` for a site.

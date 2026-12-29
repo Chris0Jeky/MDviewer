@@ -134,7 +134,7 @@ const LINE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)(?:(?:\[[ x
 /** A rule, a heading's underline, a callout fence or a contents marker: no text to style. */
 const NO_TEXT = /^(?:=+|-+|([-*_])(?:[ \t]*\1){2,}|:{3,}.*|\[\[toc\]\])$/i;
 /** Markers inside a code or math block are literal, and on its fence they end the block. */
-const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*)$/;
+const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*|\\[[\]])$/;
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 /** What ends a table without a blank line, besides a quote: a list, heading, rule, code, math or callout. */
 const TABLE_END = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|`{3,}[^`]*$|~{3}|\$\$|:{3,}[ \t]*(?:(?:note|tip|warning|danger)\b|$))/;
