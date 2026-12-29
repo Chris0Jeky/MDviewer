@@ -118,7 +118,7 @@ On the website now; in the Windows app with the next release.
   `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
 - Equations written as `\( ... \)` or `\[ ... \]`, as LaTeX and most chat assistants write them, show as equations. They
   used to show as plain text in brackets, with some of their signs gone. That includes chat logs. An escaped bracket such as `\[1\]` stays a
-  bracket [#NNN].
+  bracket [#574].
 
 ## [1.0.0] — 2026-12-24
 
