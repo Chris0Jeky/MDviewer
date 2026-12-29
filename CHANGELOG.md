@@ -118,7 +118,7 @@ On the website now; in the Windows app with the next release.
   `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
 - A README's logo that comes in a light and a dark version shows the one for the theme you read in, instead of always the
   light one or both. Such pictures, and images listed in several sizes, no longer raise the notice about blocked
-  HTML [#NNN].
+  HTML [#575].
 
 ## [1.0.0] — 2026-12-24
 
