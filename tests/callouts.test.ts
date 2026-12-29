@@ -53,6 +53,7 @@ describe("note boxes of other tools", () => {
     ["> [!bug] A\n> - one\n> - two", ["danger | A | one two"]],
     ["> [!info] **A\n> B** t", ["note | **A | B** t"]],
     ["> [!info] <!-- id: x -->\n> B", ["note | Info | B"]],
+    ["> [!info]\t<!-- a --> <!-- b -->\n> B", ["note | Info | B"]],
     [":::info Use {name}\nBody\n:::", ["note | Use {name} | Body"]],
     [":::note[a]{b c}\nBody\n:::", ["note | [a]{b c} | Body"]],
     [":::info [a] and [b]\nBody\n:::", ["note | [a] and [b] | Body"]],
@@ -127,7 +128,7 @@ describe("note boxes of other tools", () => {
   });
 
   it("takes time in step with the length of one long line", () => {
-    for (const line of [`:::info {${"a=bb".repeat(3_000)}"`, `:::info {${"aa=".repeat(3_000)}`, `:::info {${".a ".repeat(3_000)}`, `:::info ${"[".repeat(9_000)}]`, `> [!info] ${"<!-- a -->".repeat(3_000)} T`]) {
+    for (const line of [`:::info {${"a=bb".repeat(3_000)}"`, `:::info {${"aa=".repeat(3_000)}`, `:::info {${".a ".repeat(3_000)}`, `:::info ${"[".repeat(9_000)}]`, `> [!info] ${"<!-- a -->".repeat(3_000)} T`, `:::info ${"{.a ".repeat(9_000)}`, `!!! note${" a".repeat(9_000)}!`, `??? note${" ".repeat(20_000)}!`]) {
       const started = performance.now();
       createMarkdown(null, DEFAULT_SETTINGS).render(line);
       proseLines(line);

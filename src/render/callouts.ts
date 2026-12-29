@@ -89,6 +89,17 @@ export const ALERT_MARKER = /^[ \t]*\[!([a-z]+)\]([-+]?)(?=$|[ \t\r\n])/i;
 /** Written as GitHub's own help writes it. Any other spelling, kind or fold sign is Obsidian's, whose first line is a title. */
 const GITHUB_ALERT = /^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)$/;
 
+function onlyComments(text: string): boolean {
+  let at = 0;
+  while (text.startsWith("<!--", at)) {
+    const end = text.indexOf("-->", at + 4);
+    if (end < 0) return false;
+    at = end + 3;
+    while (text[at] === " " || text[at] === "\t") at++;
+  }
+  return at === text.length;
+}
+
 /**
  * Obsidian's title, the rest of the marker's line in `> [!info] My title` and `> [!note]- My title`, becomes a paragraph
  * of its own before its words are read, so what follows keeps its lines even if a bold run in the title is not closed.
@@ -106,7 +117,7 @@ function calloutTitles(md: MarkdownIt): void {
       const line = newline < 0 ? inline.content : inline.content.slice(0, newline);
       const match = ALERT_MARKER.exec(line);
       const title = match ? line.slice(match[0].length).trim() : "";
-      if (!match || !calloutOf(match[1]!) || (!match[2] && GITHUB_ALERT.test(match[1]!)) || title.replace(/<!--.*?-->/g, "").trim() === "") continue;
+      if (!match || !calloutOf(match[1]!) || (!match[2] && GITHUB_ALERT.test(match[1]!)) || onlyComments(title)) continue;
       open.meta = { kind: match[1]!.toLowerCase() };
       const [paragraph, end] = [tokens[index + 1]!, tokens[index + 3]!];
       const parts = [["paragraph_open", "p", 1], ["inline", "", 0], ["paragraph_close", "p", -1]] as const;
