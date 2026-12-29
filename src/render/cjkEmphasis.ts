@@ -75,7 +75,20 @@ function encloses(src: string, open: Run, close: Run): boolean {
   return open.marks[0]!.marker === 0x2a || !LETTER.test(open.before);
 }
 
-/** Pairs neighbouring marks so that the fewest are left over, and of two ways prefers the one of Markdown's rule. */
+/** How many pairs Markdown's own rule makes of the marks, one inside another included. */
+function ownPairs(runs: Run[]): number {
+  const open: number[] = [];
+  let pairs = 0;
+  for (const { marks } of runs) {
+    if (marks[0]!.close && open.at(-1) === marks.length) {
+      open.pop();
+      pairs++;
+    } else if (marks[0]!.open) open.push(marks.length);
+  }
+  return pairs;
+}
+
+/** Pairs neighbouring marks so that the fewest are left over. Changes nothing if as many are by Markdown's rule. */
 function pair(src: string, runs: Run[]): void {
   const count = runs.length;
   if (count < 2 || runs.every(({ marks }) => marks[0]!.open && marks[0]!.close)) return;
@@ -99,7 +112,8 @@ function pair(src: string, runs: Run[]): void {
     repaired ||= !runs[i]!.marks[0]!.open || !runs[i + 1]!.marks[0]!.close;
     i++;
   }
-  if (!repaired) return;
+  // Markdown's rule can pair as many by reading one inside another: `**A。**后**B：**和**C**`. Then all of them must fit here.
+  if (!repaired || (chosen.length * 2 < count && chosen.length <= ownPairs(runs))) return;
   for (const [open, close] of chosen) {
     for (const mark of open.marks) [mark.open, mark.close] = [true, false];
     for (const mark of close.marks) [mark.open, mark.close] = [false, true];

@@ -54,6 +54,11 @@ describe("bold beside Chinese, Japanese and Korean", () => {
     ["匹配src/**/*.ts，**不包括**测试", ["strong 不包括"]],
   ])("keeps the bold words after a stray mark in %j", (text, expected) => expect(marked(text)).toEqual(expected));
 
+  it("keeps bold inside bold that Markdown already pairs", () => {
+    const shown = html("**外层 **内层**尾**“引用”**后");
+    expect(shown).toContain("<strong>外层 <strong>内层</strong>尾</strong>“引用”**后");
+  });
+
   it("changes nothing in other text", () => {
     for (const text of ["**bold**text", "a **b** c", "*a* **b***c*", "**“Quoted”** text", "x**y**z"]) {
       expect(marked(text).length, text).toBeGreaterThan(0);
