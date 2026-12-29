@@ -1,3 +1,5 @@
+import { tagEnd } from "./rawHtml";
+
 /**
  * The names GitHub gives to emoji (`:rocket:`), without its own pictures such as `:octocat:`: each emoji after its
  * names, from the npm package gemoji 8.1.0 (MIT, THIRD_PARTY_NOTICES.md).
@@ -251,8 +253,8 @@ kosovo 🇽🇰,yemen 🇾🇪,mayotte 🇾🇹,south_africa 🇿🇦,zambia �
 
 let byName: Map<string, string> | undefined;
 
-/** A run of names with no letter, digit or colon against it, so that `10:100:30` and `::warning::` stay as they are. */
-const RUN = /(?<![\w:])(?::[a-z0-9_+-]+:)+(?![\w:])/g;
+/** A run of names on its own, or before a capital (`:warning:Note`): `10:100:30`, `::warning::` and `core:window:open` stay. */
+const RUN = /(?<![\w:\]])(?::[a-z0-9_+-]+:)+(?![a-z\d_:])/g;
 
 /** The text with its emoji names as emoji. A name nobody knows stays as typed. */
 export function nameEmoji(text: string): string {
@@ -264,4 +266,53 @@ export function nameEmoji(text: string): string {
     }));
     return byName.get(name) ?? typed;
   }));
+}
+
+/** Elements whose text is shown as written, or not shown. */
+const LITERAL = new Set(["pre", "code", "kbd", "samp", "tt", "style", "script", "textarea", "svg"]);
+
+/**
+ * The same in the text of raw HTML, outside its tags and comments. A heading that changes keeps, as `attribute`, what
+ * `slugOf` makes of the text that was typed, for links written for GitHub.
+ */
+export function nameEmojiInHtml(html: string, attribute: string, slugOf: (text: string) => string): string {
+  if (nameEmoji(html) === html) return html;
+  const parts: string[] = [];
+  let literal: string | undefined;
+  let heading: { slot: number; typed: string; changed: boolean } | undefined;
+  for (let at = 0; at < html.length; ) {
+    const next = html.indexOf("<", at);
+    const text = html.slice(at, next === -1 ? undefined : next);
+    const shown = literal ? text : nameEmoji(text);
+    parts.push(shown);
+    if (heading) {
+      heading.typed += text;
+      heading.changed ||= shown !== text;
+    }
+    if (next === -1) break;
+    const comment = html.startsWith("<!--", next);
+    const [opening, slash, name] = /^<(\/?)([a-z][a-z\d-]*)/i.exec(html.slice(next, next + 24)) ?? ["<"];
+    const end = comment ? html.indexOf("-->", next) + 3 : name ? tagEnd(html, next) : next + 1;
+    if (end === Infinity || end <= next) return parts.join("") + html.slice(next); // cut off
+    const tag = name?.toLowerCase() ?? "";
+    if (literal) {
+      if (slash && tag === literal) literal = undefined;
+    } else if (!comment && /^h[1-6]$/.test(tag)) {
+      if (!slash) {
+        heading = { slot: parts.length + 1, typed: "", changed: false };
+        parts.push(opening, "", html.slice(next + opening.length, end));
+        at = end;
+        continue;
+      }
+      if (heading?.changed) {
+        const words = document.createElement("template");
+        words.innerHTML = heading.typed; // reads `&amp;`
+        parts[heading.slot] = ` ${attribute}="${slugOf(words.content.textContent ?? "")}"`;
+      }
+      heading = undefined;
+    } else if (!comment && !slash && LITERAL.has(tag)) literal = tag;
+    parts.push(html.slice(next, end));
+    at = end;
+  }
+  return parts.join("");
 }

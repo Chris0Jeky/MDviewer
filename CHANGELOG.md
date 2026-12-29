@@ -108,7 +108,7 @@ On the website now; in the Windows app with the next release.
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
   section's title has its triangle again instead of a stray "1." [#548].
-- The names GitHub gives to emoji, such as `:rocket:` and `:white_check_mark:`, show as the emoji, also in raw HTML, titles
+- The names GitHub gives to emoji, such as `:rocket:` and `:white_check_mark:`, show as the emoji, also in raw HTML
   and the contents list. Code, addresses and data files keep them as written [#576].
 - On Windows, copies of unsaved text no longer pause because a virus scanner or a backup is reading the app's list of
   copies at that moment [#566].

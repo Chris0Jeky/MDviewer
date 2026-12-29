@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
-import { nameEmoji } from "../src/render/emojiNames";
+import { nameEmoji, nameEmojiInHtml } from "../src/render/emojiNames";
 import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { retargetSectionLinks } from "../src/render/buildSource";
 import { renderReaderDocument } from "../src/desktop/render";
@@ -21,11 +21,14 @@ describe("names of emoji", () => {
     ["[:book: Docs](a.md)", "📖 Docs"],
     ["| :gb: | b |\n|:--|--:|\n| :x: | c |", "🇬🇧\nb\n\n\n\n\n❌\nc"],
     ["<h1 align=\"center\">:rocket: Name</h1>", "🚀 Name"],
+    [":warning:Note, :sparkles:New", "⚠️Note, ✨New"],
+    ["<table><tr><td><code>:x: --fast</code></td><td>:white_check_mark:</td></tr><tr><td>Slow</td><td>:x:</td></tr></table>", ":x: --fast✅Slow❌"],
+    ["<div>\n<!-- :x: --><p title=\"a > :x:\">:rocket: X <kbd>F</kbd> :bug:</p>\n</div>", "🚀 X F 🐛"],
     ["::: tip :bulb: Hint\nBody\n:::", "💡 Hint\nBody"],
   ])("shows %j", (text, shown) => expect(words(text)).toBe(shown));
 
   it.each([
-    "at 10:100:30", "::warning::x", "std::x::y", ":nobody_knows_this:", "a:b:c", ": rocket :", ":Rocket:", "key:value:", ":octocat:",
+    "at 10:100:30", "::warning::x", "std::x::y", "core:window:open", "[::1]:100: x", "a:x:B", ":nobody_knows_this:", "a:b:c", ": rocket :", ":Rocket:", "key:value:", ":octocat:",
   ])("leaves %j as typed", (text) => expect(words(text)).toBe(text));
 
   it("leaves code, addresses and what is escaped alone", () => {
@@ -54,6 +57,17 @@ describe("names of emoji", () => {
     expect([...root.querySelectorAll("p a")].map(link => link.getAttribute("href"))).toEqual([`#${id}`, `#${id}`]);
   });
 
+  it("and to one in raw HTML", () => {
+    const root = page('[go](#rocket-start--go) [too](#bug-two)\n\n<h2 align="center">:rocket: Start &amp; <b>go</b></h2>\n\n<h3>:bug: Two</h3><h3>Three</h3>');
+    retargetSectionLinks(root);
+    const [start, two, three] = [...root.querySelectorAll("h2, h3")];
+    const reached = [...root.querySelectorAll("p a")].map(link => root.querySelector(`[id="${link.getAttribute("href")!.slice(1)}"]`)?.closest("h2, h3"));
+    expect(reached).toEqual([start, two]);
+    expect(start!.textContent).toBe("🚀 Start & go");
+    expect(start!.getAttribute("align")).toBe("center");
+    expect(three!.hasAttribute("data-github-slug")).toBe(false);
+  });
+
   it("shows a data file as written, and keeps a task's controls", async () => {
     const data = await renderReaderDocument("a :x: b", DEFAULT_SETTINGS, "a.csv", undefined, { data: true });
     expect(data.document.textContent).toContain(":x:");
@@ -66,6 +80,7 @@ describe("names of emoji", () => {
     for (const piece of [":a", ":x:", ":", "::", ":nobody:", ":x:a"]) {
       const started = performance.now();
       nameEmoji(piece.repeat(100_000) + "x");
+      for (const tag of ["<a ", "<h1>", "<!--", '<a b="', "<", "<code>"]) nameEmojiInHtml(`:x:${(tag + piece).repeat(20_000)}`, "data-a", String);
       expect(performance.now() - started, piece).toBeLessThan(1_000);
     }
   });
