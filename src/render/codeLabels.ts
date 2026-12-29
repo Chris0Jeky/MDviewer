@@ -11,7 +11,8 @@ const FILES: Readonly<Record<string, string>> = { "nginx.conf": "nginx", "cmakel
 
 /** The language of a file, with or without folders and line numbers (`src/app.ts:10-20`). */
 function fileLanguage(path: string): string | undefined {
-  const name = /[^/\\]*$/.exec(path.replace(/(?::\d+(?:-\d+)?){1,2}$/, ""))![0];
+  const file = path.replace(/(?::\d+(?:-\d+)?){1,2}$/, "");
+  const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
   if (Object.hasOwn(FILES, name)) return FILES[name];
   if (/^\.env(?:\.[a-z]+)*$/.test(name)) return "dotenv";
   const extension = /.\.([a-z\d]+)$/.exec(name)?.[1];

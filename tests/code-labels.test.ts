@@ -31,6 +31,13 @@ describe("the label of a code block", () => {
     ["ts", "ts"], ["", ""], ["brainfuck", "brainfuck"], ["std::vector", "std::vector"], ["a.unknown", "a.unknown"], ["constructor", "constructor"], ["__proto__:x", "__proto__:x"],
   ])("%j is %j", (label, language) => expect(labelLanguage(label)).toBe(language));
 
+  it("is read in linear time, however long", () => {
+    const long = "a".repeat(200_000);
+    const started = performance.now();
+    for (const label of [`${long}/foo.ts`, `${long}\\foo.ts`, `${"a/".repeat(100_000)}foo.ts`, `x${":1".repeat(100_000)}/`, `x${".a".repeat(100_000)}!`, `.env${".a".repeat(100_000)}!`, `${long}:`]) labelLanguage(label);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it.each([
     ["ts:src/app.ts", "const a: number = 1; // one"],
     ["main.py", "def f(x):\n    return 'x'"],
