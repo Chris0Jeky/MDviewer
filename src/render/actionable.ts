@@ -322,6 +322,9 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
   return { controls, cycle, version, problems };
 }
 
+/** Where a comment starts in a value. `color: #fff` and `tags: #idea` are meant as values, though YAML drops them. */
+const COMMENT = /^#(?=\s|$)|[ \t]#/;
+
 /** The editable range of a front matter scalar: inside its quotes, or the plain text before a comment. */
 function scalarSpan(line: string, rest: string | undefined): [number, number] | null {
   const valueStart = rest === undefined ? line.length : line.length - rest.length;
@@ -333,7 +336,7 @@ function scalarSpan(line: string, rest: string | undefined): [number, number] | 
     return match ? [valueStart + 1, valueStart + 1 + match[1]!.length] : null;
   }
   if (/^[[{|>&*!%@`]/.test(rest)) return null;
-  const comment = rest.search(/(?:^|[ \t])#/);
+  const comment = rest.search(COMMENT);
   const plain = (comment === -1 ? rest : rest.slice(0, comment)).trimEnd();
   return [valueStart, valueStart + plain.length];
 }
@@ -453,8 +456,9 @@ export function relocate(text: string, previous: Control, previousLine: string):
 }
 
 /**
- * The control of `now` that `line` of `shown` became, when the one text was edited into the other: lines above and
- * below the edited part keep their controls, and in the edited part one is found as after an outside change.
+ * The control of `now` that `line` of `shown` became, when the one text was edited into the other. Lines above and
+ * below the edited part keep their controls, and so does a line that is all that was edited. Elsewhere in the edited
+ * part a control is found by its id, or by its words if no other line had them; never one of two that read the same.
  */
 export function carryControl(shown: string, now: string, line: number, kind: Control["kind"]): { document: ActionableDocument; control: Control } | null {
   const find = (document: ActionableDocument, at: number): Control | undefined => document.controls.find(control => control.line === at && control.kind === kind);
@@ -470,11 +474,17 @@ export function carryControl(shown: string, now: string, line: number, kind: Con
   while (top < line && before[top] === after[top]) top++;
   let bottom = 0;
   while (bottom <= before.length - line && bottom < after.length - top && before.at(-1 - bottom) === after.at(-1 - bottom)) bottom++;
-  const at = top >= line ? line : bottom > before.length - line ? line + after.length - before.length : 0;
-  const control = at ? find(document, at) : undefined;
-  if (control) return { document, control };
-  const found = relocate(now, seen, before[line - 1] ?? "");
-  return found && spanValue(found.control) === spanValue(seen) ? found : null;
+  const alone = before.length === after.length && top === line - 1 && bottom === before.length - line;
+  const at = top >= line || alone ? line : bottom > before.length - line ? line + after.length - before.length : 0;
+  const same = (control: Control | undefined): boolean => !!control && spanValue(control) === spanValue(seen);
+  if (at) {
+    const control = find(document, at);
+    return control && same(control) ? { document, control } : null;
+  }
+  const words = before[line - 1]!;
+  if (!seen.id && before.filter(text => text === words).length > 1) return null;
+  const found = relocate(now, seen, words);
+  return found && same(found.control) && found.control.line > top && found.control.line <= after.length - bottom ? found : null;
 }
 
 /** The patches that undo `patches` once they have been applied. */

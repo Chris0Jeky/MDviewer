@@ -19,7 +19,7 @@ On the website now; in the Windows app with the next release.
   comments left out; they, YAML, TOML and JSON views say how many comments they leave out [#528].
 - A click on a task, choice, field or chip changes its own line even when the text moved since the page was drawn (a new
   indent, typing beside it, another program's write), or changes nothing and says so. A menu closes when its page does,
-  a second quick click is no longer dropped, and what you typed into a field is still there after a click elsewhere [#NNN].
+  a second quick click is no longer dropped, and what you typed into a field is there again when you reopen it after a click elsewhere [#NNN].
 - When the file of an open document is deleted or moved, Save asks where to put the text, and closing it asks first;
   before, Save said there was nothing to save [#NNN].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab

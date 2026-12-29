@@ -33,11 +33,13 @@ function itemLabel(li: HTMLElement): string {
 /** Where a menu is appended: the page's body (desktop) or one element's shadow root (the embed). */
 export type MenuHost = HTMLElement | ShadowRoot;
 
-const closers = new WeakMap<Element, () => void>();
-/** Close the open menu: what it was opened on is about to be drawn again, or gone. */
-export function closeMenu(host: MenuHost): void {
-  const menu = host.querySelector(".am-menu");
-  if (menu) closers.get(menu)?.();
+const opened = new WeakMap<Element, { anchor: HTMLElement; close(): void }>();
+/** Close the open menu, if there is one: with `orphaned`, only when what it was opened on has left the page. */
+export function closeMenu(host: MenuHost, orphaned = false): boolean {
+  const menu = opened.get(host.querySelector(".am-menu") ?? document.body);
+  if (!menu || (orphaned && menu.anchor.isConnected)) return false;
+  menu.close();
+  return true;
 }
 
 /** A small menu of choices under `anchor`; digits pick, Escape returns focus. */
@@ -51,7 +53,7 @@ function openMenu(
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", title);
   const close = (refocus = true): void => { menu.remove(); document.removeEventListener("pointerdown", outside, true); if (refocus) anchor.focus(); };
-  closers.set(menu, () => close(menu.contains(scope.activeElement)));
+  opened.set(menu, { anchor, close: () => close(menu.contains(scope.activeElement)) });
   // The path, not the target: a press inside a shadow root is retargeted to its host at `document`.
   const outside = (event: Event): void => { if (!event.composedPath().includes(menu)) close(false); };
   items.forEach((item, index) => {
@@ -209,7 +211,7 @@ export function decorateControls(root: HTMLElement, actionable: ActionableDocume
       const finish = (event: Event | null): void => {
         if (done) return;
         done = true;
-        draft = null;
+        draft = event ? input.value : null; // there again if the write fails
         input.remove();
         value.hidden = false;
         value.focus();

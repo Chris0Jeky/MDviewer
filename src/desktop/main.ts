@@ -501,7 +501,8 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   if (kept && !docs.reader.documents.some(open => open.id === kept!.id)) kept = null; // closed since
   const candidate = switching ? kept : null;
   if (!patching) {
-    closeMenu(document.body); // its item is on the page that goes away
+    // Its item is on the page that goes away.
+    if (closeMenu(document.body)) content.focus({ preventScroll: true });
     // Its open <details> go over to the new blocks. A render overtaken before it painted left them for this one.
     if (!switching && renderedReaderId) leftBlocks = { id: renderedReaderId, blocks: [...content.children] };
     else if (candidate && candidate.id === docs.reader.activeId) leftBlocks = { id: candidate.id, blocks: candidate.nodes.filter(node => node instanceof Element) };
@@ -564,11 +565,12 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // From here the page shows this text, not the last completed render's. Until this render
       // completes too, nothing may keep the page under the older text (keepRendered).
       renderedState = null;
-      closeMenu(document.body); // drawn from the text before this one
       painted = { id: doc.id, text: renderedText };
       // Through the patcher even on a full render (into the emptied reader), so every block gets
       // its reuse key and the first keystroke in Edit replaces only the block it changed.
       patchDocument(content, from, patching ? undefined : leftBlocks?.blocks ?? [], !!dataLabelOf(doc.name));
+      // A block that stays holds its line; a menu opened on another was drawn from the text before this one.
+      if (closeMenu(document.body, true)) content.focus({ preventScroll: true });
       leftBlocks = null;
       // Relative images load natively into blob URLs (S6); upgrades later happen in place.
       if (native.available && doc.binding) void loadLocalImages(content, doc.binding.token, current);
@@ -1227,7 +1229,7 @@ function closeDocumentById(id: string): void {
   const doc = docs.reader.documents.find(candidate => candidate.id === id);
   if (!doc || changingMode) return;
   if (nativeSaveBusy) { report("Wait for the save to finish before closing this document."); return; }
-  if (doc.binding?.disk === "missing" ? !window.confirm(`${doc.name} was moved or deleted, so its text is only here. Close it and lose the text?`)
+  if (doc.binding?.disk === "missing" ? !window.confirm(lostFileText(doc.name))
     : doc.dirty && !window.confirm(`Discard unsaved edits to ${doc.name}?`)) return;
   ++generation;
   const wasActive = docs.reader.activeId === doc.id;
@@ -1279,7 +1281,8 @@ appRoot.addEventListener("click", event => {
     report("Wait for the save to finish before closing this document.");
     event.preventDefault(); event.stopImmediatePropagation(); return;
   }
-  if (docs.workspaceDirty(doc) && !window.confirm(`Discard unsaved edits to ${doc.name}?`)) {
+  const lost = docs.baselines.get(doc.id)?.binding?.disk === "missing";
+  if ((lost || docs.workspaceDirty(doc)) && !window.confirm(lost ? lostFileText(doc.name) : `Discard unsaved edits to ${doc.name}?`)) {
     event.preventDefault(); event.stopImmediatePropagation();
   }
 }, true);
@@ -1334,6 +1337,7 @@ async function openBound(dropped: Promise<OpenBatch | { copies: File[]; opened?:
   } catch (error) { report(`Could not open files: ${errorText(error)}`); }
 }
 
+const lostFileText = (name: string): string => `${name} was moved or deleted, so its text is only here. Close it and lose the text?`;
 const SAVE_AS_HINT = "Use Save As (Ctrl+Shift+S) to keep your text in another file.";
 function conflictText(name: string, reason: Extract<SaveResult, { outcome: "conflict" }>["reason"]): string {
   const what = reason === "missing" ? "was moved or deleted"

@@ -55,7 +55,8 @@ function label(control: Control, line: string): string {
 function alreadyDone(shown: string, now: string, control: Control, action: ControlAction): boolean {
   if (shown.split("\n").length !== now.split("\n").length) return false;
   const current = parseActionable(now).controls.find(item => item.line === control.line && item.kind === control.kind);
-  return !!current && (action.kind === "choice" || spanValue(current) === (action.kind === "mark" ? action.to : action.value));
+  const asked = action.kind === "mark" ? action.to : action.kind !== "choice" ? action.value : spanValue(control) === "x" ? " " : "x";
+  return !!current && spanValue(current) === asked;
 }
 
 interface LastSave {
@@ -77,13 +78,14 @@ export function createWriteback(deps: WritebackDeps): {
   checkOverwritten(doc: ReaderDocument): void;
   /** The Undo notice went away: an overwrite is no longer reported. */
   forget(): void;
-  /** Resolves when no host write is in flight (Edit waits for it before showing the text). */
+  /** Resolves when no host write is in flight and no click waits for one (Edit waits for it before showing the text). */
   settled(): Promise<void>;
   /** Undo the last saved change while its notice could still offer it (Ctrl+Z in the reader, #335). */
   undoLast(): boolean;
 } {
   let last: LastSave | null = null;
   let busy = false;
+  let waiting = 0;
   let inFlight: Promise<void> = Promise.resolve();
   let release = (): void => {};
   function begin(): void { busy = true; inFlight = new Promise(resolve => { release = resolve; }); }
@@ -104,7 +106,8 @@ export function createWriteback(deps: WritebackDeps): {
     if (!doc) return;
     if (from && busy) return;
     // A second click while the first is being written waits for it.
-    while (busy) await inFlight;
+    waiting++;
+    try { while (busy) await inFlight; } finally { waiting--; }
     if (!from) {
       const shown = deps.painted();
       if (shown?.id !== doc.id || deps.active()?.id !== doc.id) {
@@ -141,8 +144,10 @@ export function createWriteback(deps: WritebackDeps): {
       if (result?.outcome === "unplaced") {
         // The file changed outside. Re-derive once from its current text: only the span the reader
         // saw may change, and only if it still holds the value the reader saw.
+        // Of two lines that read the same it could be the other one.
+        const twin = !control.id && lines.filter(text => text === line).length > 1;
         const found = relocate(result.text, control, line);
-        if (!found || spanValue(found.control) !== spanValue(control)) {
+        if (!found || (twin && found.control.line !== control.line) || spanValue(found.control) !== spanValue(control)) {
           deps.report(`Could not save “${name}”: it changed in another program. Nothing was written.`);
           return;
         }
@@ -197,7 +202,7 @@ export function createWriteback(deps: WritebackDeps): {
   }
 
   return {
-    change, checkOverwritten, forget: () => { last = null; }, settled: () => inFlight,
+    change, checkOverwritten, forget: () => { last = null; }, settled: async () => { while (busy || waiting) await inFlight; },
     undoLast: () => { if (!last || busy) return false; void undo(last); return true; },
   };
 }

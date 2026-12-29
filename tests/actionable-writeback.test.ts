@@ -48,6 +48,75 @@ describe("actionable write-back", () => {
     }
   });
 
+  it("never takes a twin for the clicked line", async () => {
+    const twins = "- [ ] Gym\n- [ ] Gym\n";
+    for (const [now, after] of [["- [ ] Gym\n- [ ] Gym with Ann\n", "- [ ] Gym\n- [x] Gym with Ann\n"], ["- [ ] Gym\n- [x] Gym\n", null],
+      ["- [ ] Gym\n", null], ["- [ ] Gym\n```\n- [ ] Gym\n", null]] as const) {
+      const { doc, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: twins } });
+      await writeback.change(control(twins, 2), { kind: "mark", to: "x" });
+      expect(doc.text, now).toBe(after ?? now);
+    }
+    // Another program ticked the clicked one meanwhile.
+    const { deps, writeback } = setup(twins, { results: [{ outcome: "unplaced", text: "- [ ] Gym\n- [x] Gym\n" } as PatchResult] });
+    await writeback.change(control(twins, 2), { kind: "mark", to: "x" });
+    expect(deps.native.patchDocument).toHaveBeenCalledOnce();
+    expect(deps.report).toHaveBeenCalledOnce();
+  });
+
+  it("random edits: the clicked item changes, or none", async () => {
+    let seed = 7;
+    const random = (n: number): number => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const without = (lines: readonly string[], index: number): string => lines.filter((_, at) => at !== index).join("\n");
+    let changed = 0;
+    for (let round = 0; round < 1_500; round++) {
+      const item = (): string => `${["- ", "  - ", "1. "][random(3)]!}[ ] ${["Gym", "Call Ann", "Buy milk"][random(3)]!}`;
+      const before = Array.from({ length: 2 + random(6) }, () => random(4) ? item() : "Words.");
+      const shown = before.join("\n");
+      const clickable = parseActionable(shown).controls;
+      if (!clickable.length) continue;
+      const clicked = clickable[random(clickable.length)]!;
+      const from = clicked.line - 1;
+      const at = random(before.length);
+      const after = before.slice();
+      // Where the clicked line can be now: next to a line that reads the same, more than one edit gives this text.
+      const places = new Set<number>();
+      const kind = random(3);
+      if (kind === 0) {
+        after.splice(at, 0, random(2) ? item() : "New words.");
+        after.forEach((_, index) => { if (without(after, index) === shown) places.add(from < index ? from : from + 1); });
+      } else if (kind === 1) {
+        after.splice(at, 1);
+        before.forEach((_, index) => { if (index !== from && without(before, index) === after.join("\n")) places.add(from < index ? from : from - 1); });
+      } else {
+        after[at] += " more";
+        places.add(from);
+      }
+      const now = after.join("\n");
+      const { doc, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: shown } });
+      await writeback.change(clicked, { kind: "mark", to: "x" });
+      if (doc.text === now) continue;
+      changed++;
+      const right = [...places].map(place => after.map((text, index) => index === place ? text.replace("[ ]", "[x]") : text).join("\n"));
+      expect(right, `${shown}\n--\n${now}\n-- ${clicked.line}`).toContain(doc.text);
+    }
+    expect(changed).toBeGreaterThan(900);
+  });
+
+  it("Edit waits for the click that waits", async () => {
+    const text = "- [ ] one\n- [ ] two\n";
+    const { doc, deps, writeback } = setup(text, { painted: { id: "d1", text } });
+    vi.mocked(deps.native.patchDocument).mockImplementation(async (_, patches) => {
+      const lines = doc.text.split("\n");
+      for (const patch of patches) lines[patch.line - 1] = patch.replace;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return { outcome: "saved", generation: 1, text: lines.join("\n") };
+    });
+    void writeback.change(control(text, 1), { kind: "mark", to: "x" });
+    void writeback.change(control(text, 2), { kind: "mark", to: "x" });
+    await writeback.settled();
+    expect(doc.text).toBe("- [x] one\n- [x] two\n");
+  });
+
   it("never writes a click from one document into another", async () => {
     const { doc, deps, writeback } = setup("three words go here\n- [ ] b\n", { painted: { id: "d0", text: "- [ ] a\n" } });
     await writeback.change(control("- [ ] a\n", 1), { kind: "mark", to: "x" });

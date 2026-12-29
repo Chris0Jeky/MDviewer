@@ -106,7 +106,7 @@ function isYaml(inner: readonly string[], below: boolean): boolean {
 }
 
 function stripComment(value: string): string {
-  const at = value.search(/(?:^|[ \t])#/);
+  const at = value.search(/^#(?=\s|$)|[ \t]#/); // `#fff` alone is a value
   return (at === -1 ? value : value.slice(0, at)).trimEnd();
 }
 
