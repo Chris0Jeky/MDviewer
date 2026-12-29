@@ -6,16 +6,8 @@
  * type list and limits; neither has any other route to a file.
  */
 
+import { localImageType } from "../render/localImageType";
 import { markMissing, unmarkMissing } from "../render/missingImage";
-
-export const LOCAL_IMAGE_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-};
-
-/** The image type a reference names by its extension, or undefined for anything else. */
-export function localImageType(src: string): string | undefined {
-  return LOCAL_IMAGE_TYPES[src.split(/[?#]/, 1)[0]!.split(".").pop()?.toLowerCase() ?? ""];
-}
 
 // Bound what one owner (the reader, or one workspace) can hold: distinct images and bytes.
 export const MAX_LOCAL_IMAGES = 100;

@@ -8,6 +8,8 @@
  */
 
 import DOMPurify from "dompurify";
+import { CLASSES } from "../app/dom";
+import { localImageType } from "./localImageType";
 
 export interface SanitizedHtml {
   html: string;
@@ -32,7 +34,6 @@ const FORBID_TAGS = [
   "option",
   "video",
   "audio",
-  "source",
   "track",
 ] as const;
 
@@ -62,6 +63,78 @@ const SVG_RESOURCE_ATTRS = new Set([
 /** What a property of `document` or of a form is called; see `keptHeadingId`. */
 const PROPERTY_NAME = /^\w+$/;
 const SAFE_EMBEDDED_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i;
+
+/** A reference that loads nothing by itself: the host may read a relative one from the document's folder. */
+const isRemote = (url: string): boolean => /^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(url) && !SAFE_EMBEDDED_IMAGE.test(url);
+
+/** The addresses of a `srcset`, in order, or with the widest first where it gives widths. One that ends in a comma has no size. */
+function srcsetUrls(srcset: string | null): string[] {
+  return Array.from((srcset ?? "").matchAll(/([^\s,]\S*),(?=\s|$)|([^\s,]\S*)([^,]*)/g), (match) =>
+    ({ url: (match[1] ?? match[2]!).replace(/,+$/, ""), width: Number(/^\s+(\d+)w\s*$/.exec(match[3] ?? "")?.[1] ?? 0) }))
+    .sort((a, b) => b.width - a.width).map(({ url }) => url);
+}
+
+type PictureTheme = "light" | "dark";
+const THEME_CLASS: Record<PictureTheme, string> = { light: CLASSES.themeLightOnly, dark: CLASSES.themeDarkOnly };
+const THEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/i;
+
+/** The theme a source is for, and whether it is for narrow windows only. A list or a negation is not read. */
+function sourceTheme(media: string): { theme: PictureTheme; narrow: boolean } | undefined {
+  const found = /,|\bnot\b|\bor\b/i.test(media) ? null : THEME.exec(media);
+  return found ? { theme: found[1]!.toLowerCase() as PictureTheme, narrow: /max-|</i.test(media) } : undefined;
+}
+
+/** Mark an image for one theme, with the link around it when that holds nothing else. */
+function markTheme(image: HTMLImageElement, theme: PictureTheme): void {
+  image.classList.add(THEME_CLASS[theme]);
+  // The stylesheet hides it with !important, which must not meet another one.
+  if (image.style.getPropertyPriority("display")) image.style.setProperty("display", image.style.display);
+  const link = image.parentElement;
+  if (link?.localName === "a" && link.children.length === 1 && !link.textContent!.trim()) link.classList.add(THEME_CLASS[theme]);
+}
+
+/**
+ * A README's logo often comes in two: `<picture>` with a `<source>` for `prefers-color-scheme: dark`, or two images
+ * whose addresses end in GitHub's `#gh-dark-mode-only` and `#gh-light-mode-only`. Each image that is for one theme gets
+ * a class that hides it on the other (document.css), so a change of theme needs no new render. The app's theme decides,
+ * not the system's, which is why the `<source>` itself goes. Returns how many remote sources were dropped.
+ */
+function settlePictures(root: DocumentFragment): number {
+  let remote = 0;
+  for (const picture of root.querySelectorAll("picture")) {
+    const image = picture.querySelector("img");
+    const themed: Partial<Record<PictureTheme, string>> = {};
+    let narrowDark: string | undefined;
+    for (const source of picture.querySelectorAll("source")) {
+      const urls = srcsetUrls(source.getAttribute("srcset"));
+      const url = urls.find(localImageType); // the first one in a format shown here, as a browser picks
+      const found = sourceTheme(source.getAttribute("media") ?? "");
+      source.remove();
+      if (urls.some(isRemote)) remote += 1;
+      else if (!found || !url) continue;
+      else if (!found.narrow) themed[found.theme] ??= url;
+      else if (found.theme === "dark") narrowDark ??= url;
+    }
+    // The image itself is for the theme that no source names, before a source for a phone. Without another dark one
+    // that source is the dark one, unless the image differs from the light source and so is dark itself.
+    if (!themed.light || themed.light === image?.getAttribute("src")) themed.dark ??= narrowDark;
+    if (!image || (!themed.dark && !themed.light)) continue;
+    if (image.id && !picture.id) picture.id = image.id; // it shows in both themes, so a link to it works
+    image.removeAttribute("id");
+    for (const theme of ["dark", "light"] as const) {
+      const variant = image.cloneNode() as HTMLImageElement;
+      if (themed[theme]) { variant.setAttribute("src", themed[theme]); variant.removeAttribute("srcset"); }
+      image.after(variant);
+      markTheme(variant, theme);
+    }
+    image.remove();
+  }
+  for (const image of root.querySelectorAll("img")) {
+    const theme = /#gh-(light|dark)-mode-only$/i.exec(image.getAttribute("src") ?? "")?.[1]?.toLowerCase() as PictureTheme | undefined;
+    if (theme) markTheme(image, theme);
+  }
+  return remote;
+}
 
 function serialize(fragment: DocumentFragment): string {
   const template = document.createElement("template");
@@ -121,13 +194,29 @@ function sanitizeHtml(html: string, allowSvgStyles: boolean): SanitizedHtml {
     if (!harmless) removedCount += 1;
   }
 
+  removedCount += settlePictures(fragment);
+
   for (const element of Array.from(fragment.querySelectorAll("*"))) {
+    if (element.localName === "source") {
+      element.remove(); // of a video or audio element, which is gone
+      removedCount += 1;
+      continue;
+    }
     if (element.localName === "style" && hasUnsafeCssResource(element.textContent ?? "")) {
       element.remove();
       removedCount += 1;
       continue;
     }
 
+    if (element.localName === "img" && element.hasAttribute("srcset")) {
+      // Other sizes of the same picture. Relative ones are not blocked, only not needed.
+      const urls = srcsetUrls(element.getAttribute("srcset"));
+      if (!urls.some(isRemote)) {
+        element.removeAttribute("srcset");
+        const url = urls.find(localImageType) ?? urls[0];
+        if (!element.hasAttribute("src") && url) element.setAttribute("src", url);
+      }
+    }
     for (const attr of AUTOLOAD_ATTRS) {
       if (element.hasAttribute(attr)) {
         element.removeAttribute(attr);
@@ -151,7 +240,7 @@ function sanitizeHtml(html: string, allowSvgStyles: boolean): SanitizedHtml {
         // kept, not blocked, so it must not inflate removedCount (the warning in
         // markdown.ts reports only what was actually removed). A scheme or
         // leading-slash reference is a real removal and is counted once.
-        if (!/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(trimmed)) {
+        if (!isRemote(trimmed)) {
           element.setAttribute("data-local-src", trimmed);
         } else {
           removedCount += 1;

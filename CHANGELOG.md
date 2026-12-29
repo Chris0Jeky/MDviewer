@@ -110,6 +110,9 @@ On the website now; in the Windows app with the next release.
   section's title has its triangle again instead of a stray "1." [#548].
 - On Windows, copies of unsaved text no longer pause because a virus scanner or a backup is reading the app's list of
   copies at that moment [#566].
+- A README's logo that comes in a light and a dark version shows the one for the theme you read in, instead of always the
+  light one or both. Such pictures, and images listed in several sizes, no longer raise the notice about blocked
+  HTML [#575].
 - Long paragraphs no longer lose up to three lines at the foot of a page. It happened in the preview and both PDFs where a
   page ended inside a hyphenated word, or inside a string longer than a line such as a key or a long address. A word is
   now broken between syllables [#568, #569].
