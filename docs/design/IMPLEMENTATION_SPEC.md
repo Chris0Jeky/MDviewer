@@ -940,7 +940,7 @@ when a document asks for it. Cover: `tests/code-labels.test.ts`.
 
 Grammar modules with optional embedded languages also await the existing common workspace
 set before rendering. With the pinned grammar bundle this applies to Markdown, Ruby
-(through its HAML member), Vue, Svelte and LaTeX. It preserves previously available embedded
+(through its HAML member), Vue, Svelte, LaTeX, F# and Erlang. It preserves previously available embedded
 syntax colors without adding a separate language resolver. Workspace preparation bypasses
 this compatibility step, avoiding a dependency on its own readiness promise.
 

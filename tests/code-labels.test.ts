@@ -25,7 +25,8 @@ async function pages(label: string, code: string): Promise<{ colours: number; te
 describe("the label of a code block", () => {
   it.each([
     ["ts:src/app.ts", "ts"], ["python:main.py", "python"], ["main.py", "py"], ["src/render/a.test.tsx", "tsx"], ["app.js:10-20", "js"],
-    ["diff-js", "diff"], [".env", "env"], ["docker/dockerfile", "dockerfile"], ["c++:main.cpp", "c++"], ["mermaid:flow.mmd", "mermaid"],
+    ["diff-js", "diff"], [".env", "dotenv"], [".env.local", "dotenv"], ["c:\\src\\main.py", "py"], ["r:/a/b.ts", "ts"], ["typescript:/src/a.ts", "typescript"], ["file:src/app.ts", "ts"], ["example:notes", "text"],
+    ["nginx.conf", "nginx"], ["conf", "text"], ["app.conf", "text"], ["data.csv", "text"], ["src/a.ts:12:14", "ts"], ["a.pl", "pl"], ["cmakelists.txt", "cmake"], [".ts", ".ts"], ["docker/dockerfile", "dockerfile"], ["c++:main.cpp", "c++"], ["mermaid:flow.mmd", "mermaid"],
     ["output", "text"], ["no-highlight", "text"], ["text:notes", "text"], ["output:result", "text"], ["readme.txt", "txt"],
     ["ts", "ts"], ["", ""], ["brainfuck", "brainfuck"], ["std::vector", "std::vector"], ["a.unknown", "a.unknown"], ["constructor", "constructor"], ["__proto__:x", "__proto__:x"],
   ])("%j is %j", (label, language) => expect(labelLanguage(label)).toBe(language));

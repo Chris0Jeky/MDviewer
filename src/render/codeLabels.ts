@@ -3,8 +3,21 @@ import { isSupportedLanguage } from "./highlight";
 /** Labels for a block that is no code: it is shown as it is, and there is nothing to report. */
 const PLAIN_LABELS = new Set([
   "none", "plain", "raw", "no-highlight", "nohighlight", "output", "out", "stdout", "stderr", "result", "tree", "ascii",
-  "ascii-art", "diagram", "pseudocode", "pseudo", "csv", "tsv", "prompt", "example", "file", "filetree", "directory", "folder", "dir",
+  "ascii-art", "diagram", "pseudocode", "pseudo", "csv", "tsv", "conf", "prompt", "example", "file", "filetree", "directory", "folder", "dir",
 ]);
+
+/** Files whose name says more than their ending. */
+const FILES: Readonly<Record<string, string>> = { "nginx.conf": "nginx", "cmakelists.txt": "cmake", dockerfile: "dockerfile", makefile: "makefile", ".gitignore": "gitignore" };
+
+/** The language of a file, with or without folders and line numbers (`src/app.ts:10-20`). */
+function fileLanguage(path: string): string | undefined {
+  const name = /[^/\\]*$/.exec(path.replace(/(?::\d+(?:-\d+)?){1,2}$/, ""))![0];
+  if (Object.hasOwn(FILES, name)) return FILES[name];
+  if (/^\.env(?:\.[a-z]+)*$/.test(name)) return "dotenv";
+  const extension = /.\.([a-z\d]+)$/.exec(name)?.[1];
+  if (!extension) return undefined;
+  return isSupportedLanguage(extension) ? extension : PLAIN_LABELS.has(extension) ? "text" : undefined;
+}
 
 /**
  * The language of a fence label, in small letters. Besides a name the label can be a file (`main.py`), a language with
@@ -13,9 +26,10 @@ const PLAIN_LABELS = new Set([
 export function labelLanguage(label: string): string {
   if (isSupportedLanguage(label)) return label;
   if (PLAIN_LABELS.has(label)) return "text";
-  const named = /^([a-z][a-z\d+#-]*):(?!:)/.exec(label)?.[1];
-  if (named && (isSupportedLanguage(named) || PLAIN_LABELS.has(named))) return labelLanguage(named);
+  // Not the drive of `C:\src\main.py`.
+  const named = /^[a-z]:[\\/]/.test(label) ? undefined : /^([a-z][a-z\d+#-]*):(?!:)/.exec(label)?.[1];
+  if (named && isSupportedLanguage(named)) return named;
+  if (named && PLAIN_LABELS.has(named)) return fileLanguage(label.slice(named.length + 1)) ?? "text";
   if (label.startsWith("diff-")) return "diff";
-  const extension = /[^/\\]\.([a-z\d]+)(?::\d+(?:-\d+)?)?$/.exec(label)?.[1] ?? /(?:^|[/\\])(?:\.(env|gitignore)|(dockerfile|makefile))$/.exec(label)?.slice(1).find(Boolean);
-  return extension && isSupportedLanguage(extension) ? extension : label;
+  return fileLanguage(label) ?? label;
 }
