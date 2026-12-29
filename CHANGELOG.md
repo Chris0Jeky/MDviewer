@@ -116,6 +116,9 @@ On the website now; in the Windows app with the next release.
 - A table cell longer than a page, such as a long listing or a long comment in a CSV file, continues on the
   next pages. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
   `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
+- Equations written as `\( ... \)` or `\[ ... \]`, as LaTeX and most chat assistants write them, show as equations. They
+  used to show as plain text in brackets, with some of their signs gone. That includes chat logs. An escaped bracket such as `\[1\]` stays a
+  bracket [#574].
 
 ## [1.0.0] — 2026-12-24
 

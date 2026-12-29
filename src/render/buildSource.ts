@@ -384,7 +384,12 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
   if (nav.querySelector(`ul.${CLASSES.tocGenerated}`)) {
     const markdown = headings.filter((h) => h.querySelector(HEADER_ANCHOR_SELECTOR));
     if (markdown.length !== links.length) return;
-    links.forEach((link, index) => link.setAttribute("href", `#${markdown[index]!.id}`));
+    links.forEach((link, index) => {
+      const heading = markdown[index]!;
+      link.setAttribute("href", `#${heading.id}`);
+      // The plugin takes a heading's plain text only: "Case" for `Case $n = 1$`.
+      if (heading.querySelector(".katex")) link.textContent = headingText(heading);
+    });
     return;
   }
 
@@ -411,7 +416,7 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
     else byText.set(text, { list: [heading], next: 0 });
   }
   for (const link of broken) {
-    const bucket = byText.get((link.textContent ?? "").trim());
+    const bucket = byText.get(headingText(link));
     if (!bucket) continue;
     while (bucket.next < bucket.list.length && taken.has(bucket.list[bucket.next]!.id)) bucket.next++;
     const heading = bucket.list[bucket.next];
@@ -552,7 +557,23 @@ export function headingText(heading: HTMLElement): string {
   copy.querySelectorAll(HEADER_ANCHOR_SELECTOR).forEach((anchor) => {
     if (anchor.previousSibling && !/[\p{L}\p{N}]/u.test(anchor.textContent ?? "")) anchor.remove();
   });
+  if (copy.querySelector(".katex")) spellFormulas(copy);
   return (copy.textContent ?? "").trim();
+}
+
+/** KaTeX draws a fraction from the bottom up, so its text would be "21" for a half. Write `1/2`, and `√` for a root. */
+function spellFormulas(root: HTMLElement): void {
+  for (const part of Array.from(root.querySelectorAll<HTMLElement>(".mfrac, .sqrt")).reverse()) { // the inner ones first
+    if (part.classList.contains("mfrac")) {
+      if (!part.querySelector(".frac-line")) continue; // a binomial
+      const rows = Array.from(part.querySelector(".vlist")?.children ?? [], (row) => (row.textContent ?? "").replace(/\u200b/g, "")).filter(Boolean);
+      const spelled = rows.reverse().map((row) => (/^(?:[\d.]+|\p{L}+)$/u.test(row) ? row : `(${row})`));
+      if (spelled.length === 2) part.textContent = spelled.join("/");
+    } else {
+      const body = part.textContent ?? "";
+      if (!part.querySelector(".katex-root")) part.textContent = `√${body.replace(/\u200b/g, "").length > 1 ? `(${body})` : body}`;
+    }
+  }
 }
 
 /**

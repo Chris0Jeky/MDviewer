@@ -14,6 +14,7 @@ import mk from "@vscode/markdown-it-katex";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { displayMath } from "./mathBlock";
+import { TEX_MACROS, texBrackets } from "./texBrackets";
 
 /**
  * The declared option surface of `@vscode/markdown-it-katex` only types a subset of the
@@ -54,10 +55,7 @@ const KATEX_OPTIONS: KatexPluginOptions = {
   strict: "ignore",
   output: "html",
   trust: false,
-  macros: {
-    "\\R": "\\mathbb{R}",
-    "\\eps": "\\varepsilon",
-  },
+  macros: TEX_MACROS,
 };
 
 /**
@@ -68,6 +66,7 @@ export function registerKatex(md: MarkdownIt): void {
   const plugin = (mk as unknown as { default?: typeof mk }).default ?? mk;
   md.use(plugin as Parameters<MarkdownIt["use"]>[0], KATEX_OPTIONS);
   displayMath(md);
+  texBrackets(md);
 }
 
 /** Normalise a CSS colour through the CSSOM so `#cc0000` and `rgb(204, 0, 0)` compare equal. */

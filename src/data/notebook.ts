@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from "../app/settings";
 import { createMarkdown } from "../render/markdown";
 import { CELL_BOUNDARY, LIVE, tagEnd } from "../render/rawHtml";
 import { cellText, fence } from "./escape";
+import { texSpanEnd } from "../render/texBrackets";
 import { parseJson, type JsonValue } from "./json";
 import { budget, count, type Lens } from "./lens";
 import type { Problem, Readable, ReadableOptions } from "./types";
@@ -718,6 +719,11 @@ function scanBracketPairs(segment: string, base: number, pairs: BracketPair[], t
     const ch = segment[at]!;
     if (ch === "\\") {
       const next = segment[at + 1];
+      if (next === "(" || next === "[") {
+        const end = texSpanEnd(segment, at, false); // a formula: its brackets name nothing
+        spend(Math.max(end - at, 1));
+        if (end > at) { at = end; continue; }
+      }
       at += next !== undefined && ASCII_PUNCTUATION.includes(next) ? 2 : 1;
       continue;
     }

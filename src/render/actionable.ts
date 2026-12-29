@@ -13,6 +13,7 @@ import container from "markdown-it-container";
 import katexPlugin from "@vscode/markdown-it-katex";
 import { footnotes } from "./footnotes";
 import { displayMath } from "./mathBlock";
+import { texBrackets } from "./texBrackets";
 import { readFrontMatter, type FrontMatterEntry } from "./frontmatter";
 
 export const MARKS = [" ", "x", "/", "-", "!", "?"] as const;
@@ -129,7 +130,7 @@ function blockParser(): InstanceType<typeof MarkdownItCtor> {
     // The block structure of the app's parser: callouts and footnotes hold paragraphs, and a
     // `$$` math block holds none (tests/actionable.test.ts compares it with the app's parse).
     const katex = (katexPlugin as unknown as { default?: typeof katexPlugin }).default ?? katexPlugin;
-    parser = new MarkdownItCtor({ html: true }).use(footnotes).use(katex as unknown as (md: InstanceType<typeof MarkdownItCtor>) => void).use(displayMath);
+    parser = new MarkdownItCtor({ html: true }).use(footnotes).use(katex as unknown as (md: InstanceType<typeof MarkdownItCtor>) => void).use(displayMath).use(texBrackets);
     for (const name of ["note", "tip", "warning", "danger"]) {
       parser.use(container as unknown as (md: InstanceType<typeof MarkdownItCtor>, name: string) => void, name);
     }
