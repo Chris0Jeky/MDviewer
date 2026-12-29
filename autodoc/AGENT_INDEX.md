@@ -80,7 +80,7 @@ Export click → capture document id/name/text and settings NOW
 | What a file written for GitHub relies on: section links, `(c)`, `www.` links, fence aliases | `src/render/{markdown,buildSource,highlight}.ts` (`retargetSectionLinks`, `githubSlug`) | `tests/github-text.test.ts` |
 | Reader source map (`data-src`) and copy toolkit | `src/desktop/reader/{sourcemap,copy}.ts`, `src/desktop/render.ts` | `tests/reader-sourcemap.test.ts`, `tests/desktop-e2e/copy.spec.ts`, spec §14 |
 | Front matter blanking, tolerant YAML reader, lint; reader Properties card | `src/render/frontmatter.ts`, `src/desktop/reader/frontmatter.ts` | `tests/frontmatter.test.ts`, `tests/desktop-e2e/frontmatter.spec.ts`, spec §3 |
-| Fine-grained Shiki + curated grammars | `src/render/highlight.ts` | `tests/highlight.test.ts` |
+| Fine-grained Shiki + curated grammars | `src/render/highlight.ts` | `tests/highlight.test.ts`, `tests/code-labels.test.ts` (labels) |
 | Readable comment colours for the bundled code themes | `src/render/commentColors.ts` | `tests/contrast.test.ts`, spec §14 |
 | KaTeX options and error marking; the `$$` block rule and `\( \)`, `\[ \]`, shared with the actionable parser | `src/render/math.ts`, `src/render/mathBlock.ts`, `src/render/texBrackets.ts` | `tests/math.test.ts`, `tests/tex-brackets.test.ts`, spec §4 |
 | Footnote parsing without a document copy per note; task lists, repeated heading ids on long documents | `src/render/footnotes.ts`, `src/render/actionableGlyphs.ts` (`taskLists`), `src/render/markdown.ts` (`freeSlugs`) | `tests/long-documents.test.ts`, spec §4 |
