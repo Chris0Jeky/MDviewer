@@ -98,6 +98,9 @@ export const CLASSES = {
   katexDisplay: "katex-display",
   mermaidFigure: "mermaid-figure",
   missingImage: "missing-image", // the words that stand in for a local image that did not load
+  // a picture for one theme only (sanitize.ts); the pages are always light
+  themeLightOnly: "theme-light-only",
+  themeDarkOnly: "theme-dark-only",
   landscape: "landscape",
 } as const;
 

@@ -116,6 +116,9 @@ On the website now; in the Windows app with the next release.
 - A table cell longer than a page, such as a long listing or a long comment in a CSV file, continues on the
   next pages. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
   `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
+- A README's logo that comes in a light and a dark version shows the one for the theme you read in, instead of always the
+  light one or both. Such pictures, and images listed in several sizes, no longer raise the notice about blocked
+  HTML [#NNN].
 
 ## [1.0.0] — 2026-12-24
 

@@ -465,6 +465,11 @@
   display: none !important;
 }
 
+/* A picture for the dark theme, and the words in its place; reader.css shows it there instead of .theme-light-only. */
+.doc .theme-dark-only {
+  display: none;
+}
+
 .doc .missing-image {
   padding: 0.1em 0.4em;
   border: 1px dashed currentcolor;
