@@ -98,9 +98,17 @@ export const githubSlug = (s: string): string =>
 const typedText = (tokens: Token[]): string =>
   tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
 
+/** Beside a number or alone, and not in `C++-style`, `g++-12` or the frame of a table drawn in signs. */
+const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
+/** Three dots after a word, and not a path (`../docs`), a range (`0..n`, `main...dev`) or a spread (`...props`). */
+const ELLIPSIS = /(?<![./\\])\.{3}(?![./\\\p{L}\p{N}_])/gu;
+/** Between two words or numbers, and not the option of a command: `--help`, `"--all"`, `key=--value`. */
+const DASH = /([\p{L}\p{N}.,;:!?)\]%”’])--(?=[\p{L}\p{N}("'“‘[])/gu;
+
 /**
- * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
- * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
+ * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?` and `!`), as markdown-it makes
+ * them, but not in what has to be typed again letter by letter: options of commands, paths, ranges and `a,,b`. Nor
+ * for `(c)` and `(r)`: in lettered lists and legal text those are letters.
  * A heading keeps GitHub's id for what was typed (`Step -- two`), which the page no longer shows.
  */
 function replacements(md: MarkdownIt): void {
@@ -116,14 +124,13 @@ function replacements(md: MarkdownIt): void {
         if (child.type !== "text" || autolink) continue;
         child.content = child.content
           .replace(/\(tm\)/gi, "™")
-          .replace(/\+-/g, "±")
-          .replace(/\.{2,}/g, "…")
+          .replace(PLUS_MINUS, "±")
+          .replace(ELLIPSIS, "…")
           .replace(/([?!])…/g, "$1..")
           .replace(/([?!]){4,}/g, "$1$1$1")
-          .replace(/,{2,}/g, ",")
-          .replace(/(^|[^-])---(?=[^-]|$)/gm, "$1—")
+          .replace(/(^|[^-+|])---(?=[^-+|]|$)/gm, "$1—")
           .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
-          .replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, "$1–");
+          .replace(DASH, "$1–");
       }
       if (typed === undefined) return;
       // A formula or a footnote number is on the page in another form than its source.
@@ -149,6 +156,17 @@ function wwwLinks(md: MarkdownIt): void {
     },
     normalize: (match) => { match.url = `http://${match.url}`; },
   });
+}
+
+/**
+ * `[render.ts:12](render.ts:12)`, as coding assistants point to a line of a file. Read as an address, what stands before
+ * the colon is a scheme, and the sanitizer took it away. Not `example.com:8080`.
+ */
+const LINE_IN_FILE = /^[\w.-]+\.(?!(?:com|org|net|edu|gov|io|dev|app|local|localhost)\b)[a-z]\w*(?::\d+){1,2}$/i;
+
+function fileLineLinks(md: MarkdownIt): void {
+  const normalize = md.normalizeLink;
+  md.normalizeLink = (url) => normalize(LINE_IN_FILE.test(url) ? `./${url}` : url);
 }
 
 /** Container-callout flavours; each becomes a `:::name` fenced block. */
@@ -378,7 +396,8 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     .use(actionableGlyphs)
     .use(githubAlerts)
     .use(replacements)
-    .use(wwwLinks);
+    .use(wwwLinks)
+    .use(fileLineLinks);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the

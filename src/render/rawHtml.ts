@@ -54,6 +54,7 @@ interface Edit {
  * through the sanitizer afterwards, which at worst sees more markup than before.
  */
 export function settleRawHtml(tokens: Token[]): void {
+  showPlaceholders(tokens);
   const events = rawEvents(tokens);
   const closedAt = rawClosings(events);
   const edits = new Map<Token, Edit[]>();
@@ -137,6 +138,69 @@ export function settleRawHtml(tokens: Token[]): void {
   }
 }
 
+/** Elements of HTML. A tag with another name is a placeholder (`git push <remote>`) or a type (`Array<T>`). */
+const ELEMENTS = new Set(("a abbr acronym address area article aside audio b base basefont bdi bdo bgsound big blink blockquote body br button "
+  + "canvas caption center cite code col colgroup command content data datalist dd del details dfn dialog dir div dl dt element em embed "
+  + "fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins "
+  + "kbd keygen label legend li link listing main map mark marquee menu menuitem meta meter nav nobr noembed noframes noscript object ol "
+  + "optgroup option output p param picture plaintext portal pre progress q rb rp rt rtc ruby s samp script search section select shadow slot "
+  + "small source spacer span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track tt "
+  + "u ul var video wbr xmp math").split(" "));
+/** They have no closing tag, or can go without one. */
+const OPEN_ENDED = new Set(("area base basefont bgsound br col embed frame hr image img keygen link meta param source spacer track wbr "
+  + "p li dt dd option optgroup rb rp rt rtc td th tr tbody thead tfoot colgroup caption body head html").split(" "));
+const TAG_NAME = /^<(\/?)([a-z][^\s/>]*)/i;
+
+/**
+ * Show a tag in prose as text when it can only be words: the sanitizer took `<remote>`, `<your-name>` and `<T>` away,
+ * and `Notes on <details>.` put the rest of the document into it. A tag with attributes (`<a name="x">`,
+ * `<Icon name="x"/>`), one that is closed further down and any tag in an HTML block stay markup.
+ */
+function showPlaceholders(tokens: Token[]): void {
+  const drawn = tokens.some((token) => /<(?:svg|math)[\s>]/i.test(token.content)); // their elements have names of their own
+  /** By name, the tags not closed yet: in prose (`null` for one that stays markup anyway), and how many in blocks. */
+  const open = new Map<string, { prose: (Token | null)[]; blocks: number }>();
+  const text = (token: Token): void => { token.content = token.content.replaceAll("<", "&lt;"); };
+  const settle = (): void => {
+    for (const { prose } of open.values()) for (const token of prose) if (token) text(token);
+    open.clear();
+  };
+  /** `token` is the inline tag itself, or null for a tag in an HTML block. */
+  const visit = (tag: string, token: Token | null): void => {
+    const [, slash, written = ""] = TAG_NAME.exec(tag) ?? [];
+    const name = written.toLowerCase();
+    const known = ELEMENTS.has(name);
+    if (!name || OPEN_ENDED.has(name) || (!known && drawn)) return;
+    if (name === "input") {
+      if (token && !tag.includes("=")) text(token);
+      return;
+    }
+    let waiting = open.get(name);
+    if (!waiting) open.set(name, waiting = { prose: [], blocks: 0 });
+    if (slash) {
+      // One in a block closes a block's first: the other was only a word in between.
+      if (waiting.blocks && (!token || !waiting.prose.length)) waiting.blocks--;
+      else if (waiting.prose.length) waiting.prose.pop();
+      else if (token && !known) text(token);
+    } else if (!token) waiting.blocks++;
+    else if (!tag.endsWith("/>") || !tag.includes("=")) waiting.prose.push(tag.includes("=") ? null : token);
+  };
+  for (const block of tokens) {
+    if (block.type === "html_block") {
+      if (block.content.trim() === CELL_BOUNDARY) { settle(); continue; }
+      TAG.lastIndex = 0;
+      for (let match = TAG.exec(block.content); match; match = TAG.exec(block.content)) {
+        const end = tagEnd(block.content, match.index);
+        visit(block.content.slice(match.index, Math.min(end, match.index + 40)), null);
+        if (end === Infinity) break;
+        TAG.lastIndex = end;
+      }
+    } else if (block.type === "inline") {
+      for (const token of block.children ?? []) if (token.type === "html_inline") visit(token.content, token);
+    }
+  }
+  settle();
+}
 /** Every opening and closing in the raw HTML, in document order. Only raw HTML reaches the page unescaped. */
 function rawEvents(tokens: Token[]): RawEvent[] {
   const events: RawEvent[] = [];
