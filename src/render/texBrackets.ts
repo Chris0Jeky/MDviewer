@@ -18,34 +18,46 @@ import type { MarkdownIt } from "markdown-it";
 type BlockRule = Parameters<MarkdownIt["block"]["ruler"]["before"]>[2];
 type InlineRule = Parameters<MarkdownIt["inline"]["ruler"]["before"]>[2];
 
-/** `\alpha`, `\frac`; an escaped sign (`\!`) is Markdown's too. */
-const COMMAND = /\\[A-Za-z]{2,}/;
-const RAISED_OR_LOWERED = /[\w)}\]]\^[\w{(\\*+-]|(?<![A-Za-z])[A-Za-z]_[\w{\\]/;
-/** Code, an address, a regular expression (`\d+`), or a Windows path (`C:\Users`, but not `f:\mathbb{R}`). */
-const NOT_TEX = /`|:\/\/|\\[dDsSwWbB](?![A-Za-z])|(?:^|[^A-Za-z])[A-Za-z]:\\(?![a-z]+[{(^_ ])[\w .-]+(?:\\|$)/;
-/** Words: a remark in brackets, or data. Capitals alone can be points (`ABCD`). */
-const WORDS = /(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{4,}|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{2,}[^A-Za-z\\]+(?=[A-Z]*[a-z])[A-Za-z]{2,}/;
+/** `\alpha`, `\frac`: a letter pair after an odd number of backslashes. An escaped sign (`\!`) is Markdown's too. */
+const COMMAND = /(?<!\\)(?:\\\\)*\\[A-Za-z]{2,}/;
+const LOWERED = String.raw`(?<![A-Za-z])[A-Za-z]_[\w\\]|[\w)}\]]_\{`;
+const RAISED_OR_LOWERED = new RegExp(String.raw`[\w)}\]]\^[\w{(\\*+-]|${LOWERED}`);
+/** Code, an address, a link, a regular expression (`\d+`), a class name or share (`App\Models`, `CORP\ann`). */
+const CODE = /`|:\/\/|\]\([^()]*[./#][^()]*\)|(?<!\\)(?:\\\\)*\\[dDsSwWbB](?![A-Za-z])|^\s*(?:\\\\){0,2}(?=[\w.-]*?[A-Za-z]{2})[\w.-]+(?:\\[\w.-]+)+\s*$/;
+/** `C:\Users`, but neither `f:\mathbb{R}` nor `A:\Omega`. */
+const PATH = /(?:^|[^A-Za-z])[A-Za-z]:\\(?![a-z]+[{(^_ ]|(?:Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)(?![A-Za-z]))[\w .-]+(?:\\|$)/;
+/** Text, whatever else it holds. A formula inside a formula stands in its words: `\text{if \(x > 0\)}`. */
+const isText = (content: string): boolean =>
+  CODE.test(content) || PATH.test(content) || (content.includes("\\(") && !/\\(?:text|mbox)/.test(content));
+/** Words: a remark in brackets, or data. Capitals alone can be points (`ABCD`), and an index or a function has a name. */
+const WORDS = /(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{4,}|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{2,}[\s,;\d]+(?=[A-Z]*[a-z])[A-Za-z]{2,}/;
+const hasWords = (content: string): boolean =>
+  WORDS.test(RAISED_OR_LOWERED.test(content) ? content.replace(/(?<=[_^])\{[^{}]*\}|(?<![A-Za-z])[A-Za-z]+(?=\()/g, "") : content);
 /** Signs that TeX reads as its own, or not at all. */
 const TEX_SIGNS = /(?<!\\)[%#&$~"]/;
 /** Something related, added or taken away. */
-const RELATION = /[\w)}\]'!|]\s*(?:[=<>+]\s*[\w({[\\|.-]|(?<=\s)-\s)/;
+const RELATION = /[\p{L}\p{N}_)}\]'!|]\s*(?:[=<>+≤≥≠≈∈×÷±·→]\s*[\p{L}\p{N}_({[\\|.√∞-]|(?<=\s)[-−]\s)/u;
+const EQUATION = /[=<>≤≥≠≈]/;
 /** The number, list or range of a reference: `\[1\]`, `\[2, 5-7\]`. */
 const REFERENCE = /^[\d\s,.–-]*$/;
 
-/** Text, whatever else it holds. A formula inside a formula stands in its words: `\text{if \(x > 0\)}`. */
-const isText = (content: string): boolean => NOT_TEX.test(content) || (content.includes("\\(") && !/\\(?:text|mbox)/.test(content));
-const beyondDoubt = (content: string): boolean =>
-  !isText(content) && (COMMAND.test(content) || (RAISED_OR_LOWERED.test(content) && !WORDS.test(content) && !TEX_SIGNS.test(content)));
+/** A formula in any document. `\[m/s^2\]` is a unit, so a display needs a command or an equation. */
+function beyondDoubt(content: string, display: boolean): boolean {
+  if (isText(content)) return false;
+  return COMMAND.test(content) || (RAISED_OR_LOWERED.test(content) && !hasWords(content) && !TEX_SIGNS.test(content)
+    && (!display || (EQUATION.test(content) && RELATION.test(content))));
+}
 
 /** Whether what stands between the marks is a formula; `inTex`: in a document that has one beyond doubt. */
 function readsAsTex(content: string, display: boolean, inTex: boolean): boolean {
   if (!content.trim()) return false;
-  if (beyondDoubt(content)) return true;
-  if (isText(content) || WORDS.test(content) || TEX_SIGNS.test(content)) return false;
+  if (beyondDoubt(content, display)) return true;
+  if (isText(content) || hasWords(content) || TEX_SIGNS.test(content)) return false;
   const related = RELATION.test(content);
   if (!display) return related || inTex;
   // `\[p<0.05\]` is as often a bracket of the text; `\[ p < 0.05 \]` hardly ever.
-  return !REFERENCE.test(content) && related && (inTex || /^\s[^]*\s$/.test(content));
+  const spaced = /^\s[^]*\s$/.test(content);
+  return !REFERENCE.test(content) && ((related && (inTex || spaced)) || (spaced && RAISED_OR_LOWERED.test(content)));
 }
 
 const NONE = -1;
@@ -77,22 +89,30 @@ export function texSpanEnd(text: string, at: number, inTex: boolean): number {
 /** Whether brackets of plain text could be read as a formula from the one at `at` on, here or beside other text. */
 export function texMayOpen(text: string, at: number): boolean {
   const close = closing(text, at + 2, text[at + 1] === "[" ? "]" : ")");
-  return close < 0 || readsAsTex(text.slice(at + 2, close), text[at + 1] === "[", true);
+  if (close < 0) return true;
+  const content = text.slice(at + 2, close);
+  // A bracket inside it that is written as an entity no longer marks it as text.
+  return [content, content.replaceAll("\\(", "&#40;")].some((read) => readsAsTex(read, text[at + 1] === "[", true));
 }
 
+/** Fenced code, comments and code spans; one that nothing closes runs to the end, so the search stays linear. */
+const LITERAL = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[^]*?(?:\n[ \t>]*\1|$(?![^]))|<!--[^]*?(?:-->|$(?![^]))|`+[^`]*`+/gm;
+
 /** Whether a document has a formula beyond doubt between these marks. */
-function writtenInTex(text: string): boolean {
+function writtenInTex(source: string): boolean {
+  if (!/\\[([]/.test(source)) return false;
+  const text = source.replace(LITERAL, " ");
   for (let at = text.indexOf("\\"); at !== -1; at = text.indexOf("\\", at + 2)) {
     const mark = text[at + 1];
     if (mark !== "(" && mark !== "[") continue;
     const close = closing(text, at + 2, mark === "[" ? "]" : ")");
-    if (close >= 0 && !/\n[ \t>]*\n/.test(text.slice(at, close)) && beyondDoubt(text.slice(at + 2, close))) return true;
+    if (close >= 0 && !/\n[ \t>]*\n/.test(text.slice(at, close)) && beyondDoubt(text.slice(at + 2, close), mark === "[")) return true;
   }
   return false;
 }
 /** The answer for the document of an environment, from a rule that runs before the blocks are read. */
 const documents = new WeakMap<object, boolean>();
-const inTexDocument = (env: object): boolean => documents.get(env) ?? false;
+const inTexDocument = (env: unknown): boolean => documents.get(env as object) ?? false;
 
 /**
  * The formula that has the lines from `start` on to itself: its last line and its text. `lineAt` gives a line
@@ -123,7 +143,7 @@ export function texBlockAt(lineAt: (line: number) => string | undefined, start: 
 const texBlock: BlockRule = (state, start, end, silent) => {
   if (state.sCount[start]! - state.blkIndent >= 4) return false; // indented code
   const found = texBlockAt((line) => line < end && state.sCount[line]! >= state.blkIndent
-    ? state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]) : undefined, start, inTexDocument(state.env as object));
+    ? state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]) : undefined, start, inTexDocument(state.env));
   if (!found) return false;
   if (silent) return true;
   state.line = found.last + 1;
@@ -138,7 +158,7 @@ const texBlock: BlockRule = (state, start, end, silent) => {
 const texInline: InlineRule = (state, silent) => {
   const { src, pos } = state;
   if (src[pos] !== "\\" || (src[pos + 1] !== "(" && src[pos + 1] !== "[")) return false;
-  const end = texSpanEnd(src, pos, inTexDocument(state.env as object));
+  const end = texSpanEnd(src, pos, inTexDocument(state.env));
   if (end === pos || end > state.posMax) return false;
   const display = src[pos + 1] === "[";
   if (!silent) {
@@ -152,7 +172,7 @@ const texInline: InlineRule = (state, silent) => {
 };
 
 export function texBrackets(md: MarkdownIt): void {
-  md.core.ruler.after("normalize", "tex_document", ({ src, env }) => { documents.set(env as object, writtenInTex(src)); });
+  md.core.ruler.after("normalize", "tex_document", ({ src, env }) => { if (env) documents.set(env as object, writtenInTex(src)); });
   md.block.ruler.before("math_block", "tex_block", texBlock, { alt: ["paragraph", "reference", "blockquote", "list"] });
   md.inline.ruler.before("escape", "tex_inline", texInline);
 }

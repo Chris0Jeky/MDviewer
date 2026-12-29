@@ -23,6 +23,10 @@ describe("math between \\( \\) and \\[ \\]", () => {
   it.each([
     ["The \\(a_1\\) and \\(b_1\\) of it.", ["(a_1)", "(b_1)"]],
     ["\\(x^2\\), \\(x\\), \\( n \\), \\(0\\), \\((a, b)\\), \\(f(x)\\), \\(PQ\\), \\(ABCD\\)", ["(x^2)", "(x)", "(n)", "(0)", "((a, b))", "(f(x))", "(PQ)", "(ABCD)"]],
+    ["\\(x_{train}\\), \\(N_{total} = 5\\), \\(softmax(x_i)\\), \\(e^{-t}\\)", ["(x_{train})", "(N_{total} = 5)", "(softmax(x_i))", "(e^{-t})"]],
+    ["\\(\\alpha\\): \\(dy/dx\\), \\[ a/b = c \\]", ["(\\alpha)", "(dy/dx)", "[a/b = c]"]],
+    ["\\(x ≤ b\\), \\(α = 0.05\\), \\(x ∈ A\\), \\(A:\\Omega\\)", ["(x ≤ b)", "(α = 0.05)", "(x ∈ A)", "(A:\\Omega)"]],
+    ["\\[ x_i \\]", ["[x_i]"]],
     ["- \\(n\\): size\n- \\(\\alpha\\): rate", ["(n)", "(\\alpha)"]],
     ["\\(n = 5\\), \\(a < b\\), \\(a + b\\)", ["(n = 5)", "(a < b)", "(a + b)"]],
     ["\\(\\text{speed of light} = c\\) and \\(\\{1, 2\\}\\)", ["(\\text{speed of light} = c)", "(\\{1, 2\\})"]],
@@ -53,6 +57,8 @@ describe("math between \\( \\) and \\[ \\]", () => {
     "\\[1\\] Smith, J. (2020).", "\\[1\\]", "\\[1, 2\\] and \\[1-3\\]", "\\[ 1 - 3 \\]", "\\[x\\] done", "\\[ \\] open", "\\[TODO\\] later", "\\[a\\]",
     "\\[optional\\]", "\\[\\^1\\]", "\\[^1\\]", "\\[!NOTE\\]", "\\[C++\\]", "\\[--out=FILE\\]", "\\[key=value\\]", "\\[my_var\\]",
     "\\[words\\](https://example.com)", "\\[ a = b \\](https://example.com)", "\\[\nsome prose here\n\\]", "\\[\n{ \"a\": 1 }\n\\]", "\\[\n1,\n2\n\\]",
+    "Speed \\[m/s^2\\]", "| Flow \\[m^3/s\\] |\n|---|\n| 1 |", "\\[10^6 EUR\\]", "\\[x_1, x_2\\]", "\\[\\[2\\](a_1.md)\\]", "\\[[2](a_1.md)\\]",
+    "\\[App\\Models\\User\\]", "\\[CORP\\alice\\]", "\\[HKEY_LOCAL_MACHINE\\Software\\Foo\\]", "\\[\\\\server\\share\\]",
     // What the readable views of data files wrote before.
     "name \\(2\\)", "\\(50%\\)", "\\(~5\\)", "\\(#3\\)", "\\(R&D\\)", "\\($5\\)", "\\(2020\\)", "\\(EU\\)", "\\(v2\\)", "\\(at 5 pm\\)", "# Release \\(v2\\)",
     "\\(see below\\)", "\\(optional\\)", "\\(Hello\\!\\)", "\\( -name a.md -o -name b.md \\)", "\\(c\\) 2026 Example", "\\(\\d+\\)", "\\(C:\\Users\\me\\)", "\\(c:\\temp\\)", "\\(https://a.b\\)", "\\(`x`\\)",
@@ -60,6 +66,11 @@ describe("math between \\( \\) and \\[ \\]", () => {
   ])("leaves %j to Markdown", text => {
     expect(math(text)).toEqual([]);
   });
+
+  it.each(["Speed \\[m/s^2\\]", "`\\(x^2\\)`", "```sh\nsed 's/\\(a_b\\)/x/'\n```", "- ~~~\n  \\(x^2\\)\n  ~~~", "<!-- \\(x^2\\) -->", "\\[CORP\\alice\\]", "\\(x^2\n\nb\\)"])(
+    "%j does not make a document one of formulas", text => {
+      expect(math(`${text}\n\n\\(1\\) First, \\[n = 12\\]`)).toEqual([]);
+    });
 
   it("keeps references, labels and indexes as text also in a document full of formulas", () => {
     for (const text of ["\\[1\\] Smith", "\\[1-3\\]", "\\[x\\] done", "dp\\[i+1\\]", "\\(optional\\)", "\\(50%\\)", "\\(R&D\\)"]) {
@@ -84,13 +95,25 @@ describe("math between \\( \\) and \\[ \\]", () => {
   });
 
   it("never reads a data value as a formula", () => {
-    const values = ["(x)", "[a = b]", "(a_1) [x^2 = 1]", "[\nx\n]", "f(x", "y) = z", "[1\n2]", "\\(x\\)", "(12)", "[a  =  b]", "(\\alpha)", "[", "f(g(x))", "((x))", "((1), (2))", "(x [y)", "(uh (no))", "[[a = b]]", "[(a = b)]", "([x^2])"];
+    const values = ["(x)", "[a = b]", "(a_1) [x^2 = 1]", "[\nx\n]", "f(x", "y) = z", "[1\n2]", "\\(x\\)", "(12)", "[a  =  b]", "(\\alpha)", "[", "f(g(x))", "((x))", "((1), (2))", "(x [y)", "(uh (no))", "[[a = b]]", "[(a = b)]", "([x^2])", "[App\\Models\\User (1)]", "[\\\\server\\share (old)]", "[(\\alpha)]", "[ (x) = 1 ]", "m/s^2 [m/s^2]"];
     for (const value of [...values, values.join(" "), values.join("")]) {
       for (const escaped of [escapeText(value), cellText(value), `${cellText(value)}, ${cellText("x) y] = 1")}`]) {
         expect(math(escaped), escaped).toEqual([]);
       }
       expect(math(`\\(\\alpha\\) ${cellText(value)}`), value).toEqual(["(\\alpha)"]);
       expect(page(escapeText(value)).textContent?.trimEnd(), value).toBe(value.replace(/ $/, ""));
+    }
+  });
+
+  it("never reads a random data value as one, alone, joined or beside a formula", () => {
+    const parts = ["(", ")", "[", "]", "\\", "\\\\", "x", "a_1", "^2", "=", " ", "\\alpha", "\n", "<", "{", "1", "User", "&", "$", ","];
+    let seed = 7;
+    const random = (below: number): number => { seed = (seed * 48271) % 2147483647; return seed % below; };
+    const value = (): string => Array.from({ length: 1 + random(12) }, () => parts[random(parts.length)]!).join("");
+    for (let round = 0; round < 8_000; round++) {
+      const [a, b] = [value(), value()];
+      expect(math(`\\(\\alpha\\) | ${cellText(a)}, ${cellText(b)}`), JSON.stringify([a, b])).toEqual(["(\\alpha)"]);
+      expect(math(escapeText(a)), JSON.stringify(a)).toEqual([]);
     }
   });
 
@@ -102,6 +125,7 @@ describe("math between \\( \\) and \\[ \\]", () => {
     ["so \\[ x_{1} = 1 \\] and {c}", ["[x_{1} = 1]"]],
     ["\\[ x_{1} = 1 \\]\n{c}", ["[x_{1} = 1]"]],
     ["a \\(<b>\\) \\({c}\\) <it>", []],
+    ["\\(x^2\\) \\({n}\\) \\[f = {a}\\]", ["(x^2)"]],
   ])("keeps the formulas of a message in a chat log: %j", (text, expected) => {
     const lines = proseLines(text).join("\n");
     expect(math(lines)).toEqual(expected);
@@ -124,11 +148,28 @@ describe("math between \\( \\) and \\[ \\]", () => {
     expect(math(toReadable(notebook, "notebook").markdown)).toEqual(["(a^2[1] + b[1])"]);
   });
 
-  it("takes time in step with the length, also where nothing closes", () => {
-    for (const piece of ["\\(a ", "\\[a = ", "\\(a \\] ", "\\[ \\( ", "\\[\n", "\\[a\nb\n", "\\(ab \\) ", "a:\\a"]) {
+  it("a list of links in escaped brackets keeps them in a notebook", () => {
+    const source = "see \\([1], [2]\\), \\(a [1]\\)\n\n[1]: http://x.y\n[2]: http://z.y";
+    const notebook = JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [{ cell_type: "markdown", metadata: {}, source }] });
+    expect(page(toReadable(notebook, "notebook").markdown).querySelectorAll('a[href^="http"]')).toHaveLength(3);
+  });
+
+  it("reads a document that is parsed without an environment", () => {
+    expect(md.render("\\(x^2\\)")).toContain("katex");
+  });
+
+  it.each(["\\(a ", "\\[a = ", "\\(a \\] ", "\\[ \\( ", "\\[\n", "\\[a\nb\n", "\\(ab \\) ", "a:\\a", "\\(a\\)`", "\\(a\\)<!-- ", "\\(a\\)\n```\n", "\\(a^2 b", "\\[ab\\cd"])(
+    "takes time in step with the length of %j over and over", piece => {
       const started = performance.now();
-      md.parse(piece.repeat(40_000), {});
-      expect(performance.now() - started, piece).toBeLessThan(4_000);
-    }
+      md.parse(piece.repeat(20_000), {});
+      expect(performance.now() - started).toBeLessThan(3_000);
+    });
+
+  it.each(["a", "ab ", "](.", "a b", "A", "a_", "{", "a\\b", "1 ", " ", "a(", "\\\\", "C:\\a "])("and inside one pair of brackets full of %j", piece => {
+    const inside = `x^2 ${piece.repeat(20_000)}`;
+    const started = performance.now();
+    for (const [open, close] of [["\\(", "\\)"], ["\\[", "\\]"]]) for (const start of ["", "x^2 "]) md.parse(`${open}${start}${inside.slice(4)}${close}`, {});
+    cellText(`(${inside})`);
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 });

@@ -720,7 +720,7 @@ function scanBracketPairs(segment: string, base: number, pairs: BracketPair[], t
     if (ch === "\\") {
       const next = segment[at + 1];
       if (next === "(" || next === "[") {
-        const end = texSpanEnd(segment, at, true); // a formula: its brackets name nothing
+        const end = texSpanEnd(segment, at, false); // a formula: its brackets name nothing
         spend(Math.max(end - at, 1));
         if (end > at) { at = end; continue; }
       }

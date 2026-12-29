@@ -213,8 +213,11 @@ function escapeProse(text: string, opening = false): string {
       while (starts.length && starts[starts.length - 1]! < end) starts.pop();
       if (starts.length) end = starts[starts.length - 1]! + m[0].length;
     } else if (m[0][0] === "$") end = mathsEnd(text, at, m[0].length);
-    else if (m[0] === "\\(" || m[0] === "\\[") end = Math.max(end, texSpanEnd(text, at, false)); // what only might be one has its markup escaped
-    let plain = text.slice(at, end);
+    // What is a formula only beside others may hold no markup: it is escaped as text, so its bracket stays one.
+    const formula = m[0] === "\\(" || m[0] === "\\[" ? texSpanEnd(text, at, false) : at;
+    const unsure = formula === at && /^\\[([]/.test(m[0]) && /[<{&]/.test(text.slice(at, texSpanEnd(text, at, true)));
+    end = Math.max(end, formula);
+    let plain = unsure ? `&#${text.charCodeAt(at + 1)};` : text.slice(at, end);
     // In a note's label or a heading's lines the renderer may read no link here: then a tag in its target is text.
     if (/^\](?=\((?!\s*<))/.test(plain)) plain = plain.replace(/\\[^]|<(?=[a-z/!?])/gi, c => c === "<" ? "&lt;" : c);
     if (plain === "<") plain = "&lt;";
