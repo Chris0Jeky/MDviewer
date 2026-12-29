@@ -412,9 +412,9 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   md.use(taskLists)
     .use(actionableGlyphs)
     .use(githubAlerts)
+    .use(fileLineLinks)
     .use(replacements)
-    .use(wwwLinks)
-    .use(fileLineLinks);
+    .use(wwwLinks);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
