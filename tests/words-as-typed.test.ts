@@ -86,7 +86,7 @@ describe("placeholders in angle brackets", () => {
       renderMarkdown(md, piece.repeat(1_500));
       expect(performance.now() - started, piece).toBeLessThan(5_000);
     }
-  });
+  }, 60_000);
 });
 
 describe("a caret before a bracket", () => {

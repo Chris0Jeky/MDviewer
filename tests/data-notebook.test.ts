@@ -1112,7 +1112,7 @@ describe("rich notebook outputs", () => {
     });
 
     it("shows words in angle brackets, and one cell's do not reach the next", () => {
-      const { root } = show([cell("Run git push <remote> now, Array<T>."), cell("Notes on <details>.\n\nrest"), cell("last")]);
+      const { root } = show([cell("Run git push <remote> now, Array<T>.", {}), cell("Notes on <details>.\n\nrest", {}), cell("last", {})]);
       expect(textOf(root)).toContain("Run git push <remote> now, Array<T>.");
       expect(textOf(root)).toContain("Notes on <details>.");
       expect(root.querySelector("details")).toBeNull();
