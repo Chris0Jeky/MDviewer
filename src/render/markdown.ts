@@ -29,7 +29,7 @@ import type { HighlighterCore } from "shiki/core";
 import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
 import { PAGE_COMMENTS } from "./commentColors";
-import { CODE_THEME_PAIRS, MAX_COLOURED_LINE, isSupportedLanguage, shikiLanguage } from "./highlight";
+import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
 import { registerKatex, tagKatexErrors } from "./math";
 import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
@@ -419,6 +419,13 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
 
   return md;
 }
+
+/**
+ * Longer lines of code stay without colours: minified files, data in base64, a dump on one line. A single search of a
+ * grammar's pattern over such a line can take seconds and cannot be stopped (Shiki's limit of time per line is checked
+ * only between searches): `html2canvas.min.js` held the page for 47 s, 40 kB of base64 in a shell command for 34 s.
+ */
+export const MAX_COLOURED_LINE = 1_000;
 
 /** Attach synchronous code highlighting to an existing parser without reparsing. */
 export function installMarkdownHighlighter(

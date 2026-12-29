@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
-import { CODE_THEME_PAIRS, MAX_COLOURED_LINE, ensureLang, getHighlighter } from "../src/render/highlight";
-import { createMarkdown, installMarkdownHighlighter } from "../src/render/markdown";
+import { CODE_THEME_PAIRS, ensureLang, getHighlighter } from "../src/render/highlight";
+import { MAX_COLOURED_LINE, createMarkdown, installMarkdownHighlighter } from "../src/render/markdown";
 import { HIGHLIGHT_MAX_LINE } from "../src/ui/Editor";
 
 /** A block as the pages and the reader show it, and how long the colours took. */
