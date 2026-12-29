@@ -34,6 +34,7 @@ export function fence(text: string, language = ""): string {
 /** A thematic break, or a rule of dashes that starts no list item. */
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const QUOTE = /^ {0,3}> ?/;
+const CALLOUT = { test: opensBox };
 /** `[label]: target`, after any quote and list markers. */
 const DEFINITION = /^((?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))*)\[([^[\]]+)\]:\s*(\S*)/gm;
 /** The definitions a block starts with, each on its line with an optional title: only what the renderer surely takes for one. */
@@ -121,7 +122,7 @@ export function proseLines(text: string): string[] {
     const sum = /^ {0,3}\$\$(.*)$/.exec(rest)?.[1];
     const close = sum === undefined ? -1 : delimiter(sum, 0);
     const maths = sum !== undefined && (close < 0 || delimiter(sum, close + 2) < 0); // as mathBlock.ts reads it
-    const callout = opensBox(rest);
+    const callout = CALLOUT.test(rest);
     const alone = callout || RULE.test(rest) || /^ {0,3}#{1,6}(?: |$)/.test(rest);
     // Otherwise the line continues the paragraph, even without the paragraph's own indent.
     if (fresh.length || run || maths || alone || !paragraph.length) { flush(); boxes = [...boxes.slice(0, depth), ...fresh]; }

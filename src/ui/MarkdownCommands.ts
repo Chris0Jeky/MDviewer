@@ -129,6 +129,8 @@ function canWrapEmphasis(source: string, start: number, end: number, width: numb
     delimiterFlanking(source, end - closing, end + after, "*").close;
 }
 
+/** The `:::` boxes of other tools, which end a table as the app's own do. */
+const OTHER_BOX = /^[ \t]*:{3,}[ \t]*[a-z{]/i;
 /** What a line opens with before its text: quotes, list markers, boxes, footnote labels, alert kinds, then a heading's hashes. */
 const LINE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)(?:(?:\[[ xX/!?-]\]|\([ x]\))[ \t]+)?|\[\^[^\]\s]+\]:|\[!\w+\](?:[ \t]+|$)))*[ \t]*(?:#{1,6}(?:[ \t]+|$))?/;
 /** A rule, a heading's underline, a callout fence or a contents marker: no text to style. */
@@ -138,8 +140,6 @@ const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*)$/;
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 /** What ends a table without a blank line, besides a quote: a list, heading, rule, code, math or callout. */
 const TABLE_END = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|`{3,}[^`]*$|~{3}|\$\$|:{3,}[ \t]*(?:(?:note|tip|warning|danger)\b|$))/;
-/** The `:::` boxes of other tools, which end one as well. */
-const OTHER_BOX = /^[ \t]*:{3,}[ \t]*[a-z{]/i;
 
 /** Start offsets of table rows. Only a delimiter row makes a table, so any other pipe is text. */
 function tableRows(source: string): Set<number> {
