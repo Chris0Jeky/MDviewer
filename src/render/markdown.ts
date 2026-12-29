@@ -17,6 +17,7 @@ import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { attributeLists } from "./attributes";
+import { calloutOf, otherCallouts } from "./callouts";
 import { footnotes } from "./footnotes";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
@@ -168,14 +169,17 @@ const GITHUB_ALERTS = {
   caution: { classes: ["caution", "danger"], title: "Caution" },
 } as const;
 type GithubAlertKind = keyof typeof GITHUB_ALERTS;
-const GITHUB_ALERT_MARKER = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=$|[ \t\r\n])/i;
+const ALERT_MARKER = /^[ \t]*\[!([a-z]+)\]([-+]?)(?=$|[ \t\r\n])/i;
+/** Written as GitHub's own help writes it. Any other spelling, kind or fold sign is Obsidian's, whose first line is a title. */
+const GITHUB_ALERT = /^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)$/;
 
 /**
  * GitHub alerts: a blockquote whose first line is `[!NOTE]` (also TIP, IMPORTANT,
  * WARNING, CAUTION) becomes the same `.callout` shape as a `:::note` container —
  * a `<div>` with a `.callout-title` — with the marker (and the line break after
  * it) removed and the rest of the quote kept as the body, inline Markdown intact.
- * A body on the marker's own line (`> [!NOTE] text`) is kept too. Ordinary
+ * A body on the marker's own line (`> [!NOTE] text`) is kept too. Obsidian's form of
+ * the marker (`> [!info] My title`, `> [!note]- My title`) gives its line as the title. Ordinary
  * blockquotes, unknown markers, and markers that do not lead the quote's first
  * paragraph are untouched.
  */
@@ -203,12 +207,13 @@ function githubAlerts(md: MarkdownIt): void {
         prefix += children[leading]!.content;
         leading++;
       }
-      const match = GITHUB_ALERT_MARKER.exec(prefix);
+      const match = ALERT_MARKER.exec(prefix);
       // The raw source must carry the marker too: an escaped `\[!NOTE]` or `&#91;!NOTE]`
       // decodes to the same text but is a quoted literal, not an alert.
-      if (!match || !GITHUB_ALERT_MARKER.test(inline.content)) continue;
-      const kind = match[1]!.toLowerCase() as GithubAlertKind;
-      const alert = GITHUB_ALERTS[kind];
+      const callout = match && ALERT_MARKER.test(inline.content) ? calloutOf(match[1]!) : undefined;
+      if (!match || !callout) continue;
+      const kind = match[1]!.toLowerCase();
+      const alert = Object.hasOwn(GITHUB_ALERTS, kind) ? GITHUB_ALERTS[kind as GithubAlertKind] : undefined;
       alertStack[alertStack.length - 1] = true;
 
       const rest = prefix
@@ -217,19 +222,28 @@ function githubAlerts(md: MarkdownIt): void {
         .replace(/^\r?\n/, "");
       children[0]!.content = rest;
       for (let at = 1; at < leading; at++) children[at]!.content = "";
-      if (!rest && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
+      // Obsidian's title: the rest of the marker's line, with its bold, links and formulas.
+      let ownTitle: Token[] | undefined;
+      const following = children[leading]?.type;
+      const goesOn = rest || (following && !/^(?:soft|hard)break$/.test(following));
+      if (goesOn && (match[2] || !GITHUB_ALERT.test(match[1]!))) {
+        const end = children.findIndex((child) => child.level === 0 && (child.type === "softbreak" || child.type === "hardbreak"));
+        ownTitle = children.splice(0, end === -1 ? children.length : end + 1);
+        if (end !== -1) {
+          ownTitle.pop();
+          if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
+        }
+      }
+      if (!rest && !ownTitle && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
         // Drop the emptied marker text and its line break: the body now starts on the next
         // source line, so keep the inline map in step for the reader's line-based field
         // labels and the actionable parser.
         children.splice(0, leading + 1);
         if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
       }
-      inline.content = inline.content.replace(
-        /^[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/i,
-        "",
-      );
+      inline.content = inline.content.replace(ownTitle ? /^[^\n]*\n?/ : /^[ \t]*\[![a-z]+\][-+]?[ \t]*(?:\r?\n)?/i, "");
 
-      const classes = [CLASSES.callout, ...alert.classes.map((name) => `${CLASSES.callout}-${name}`)].join(" ");
+      const classes = callout.classes;
       const existingClass = open.attrGet("class");
       open.attrSet("class", existingClass ? `${existingClass} ${classes}` : classes);
       open.attrSet("data-alert", kind);
@@ -243,10 +257,10 @@ function githubAlerts(md: MarkdownIt): void {
       const titleInline = new state.Token("inline", "", 0);
       titleInline.block = true;
       titleInline.level = level;
-      titleInline.content = alert.title;
+      titleInline.content = alert?.title ?? callout.name;
       const titleText = new state.Token("text", "", 0);
-      titleText.content = alert.title;
-      titleInline.children = [titleText];
+      titleText.content = titleInline.content;
+      titleInline.children = ownTitle ?? [titleText];
       const titleClose = new state.Token("paragraph_close", "p", -1);
       titleClose.block = true;
       titleClose.level = level;
@@ -398,6 +412,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     });
   }
 
+  otherCallouts(md, () => !!md.options.typographer); // off in a data file's view, see there
   registerKatex(md);
 
   if (hl) installMarkdownHighlighter(md, hl, settings);

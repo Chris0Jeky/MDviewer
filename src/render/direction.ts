@@ -5,6 +5,7 @@
  * touched at all and the page containers Paged.js measures always stay left to right.
  */
 import { CLASSES } from "../app/dom";
+import { isDefaultTitle } from "./callouts";
 
 type Direction = "ltr" | "rtl";
 
@@ -18,8 +19,6 @@ const TOC_TITLES = `.${CLASSES.tocText},a:not(.${CLASSES.tocLink})`;
 const LITERAL = "pre,code,kbd,samp,svg,.katex,.katex-error";
 /** Speaks for itself only: the text around it is judged without it. */
 const ISOLATED = `[dir],bdi,.${CLASSES.calloutTitle},.${CLASSES.footnote}`;
-/** The English word the app puts on a callout without a title: it goes where the callout goes. */
-const DEFAULT_TITLE = /^\s*(?:note|tip|important|warning|caution|danger)\s*$/i;
 
 /** Set `dir` on the blocks in `root` that need it. A `dir` in the document always wins, for everything inside it. */
 export function applyDirection(root: Element): void {
@@ -60,7 +59,8 @@ export function applyDirection(root: Element): void {
       element.setAttribute("dir", direction); // the style rules look for the answer
     } else if (own && (own !== direction || (note && own === "rtl")) && (note || !authored)
       && !literal.has(element) && element.matches(around.toc ? TOC_TITLES : BLOCKS)
-      && !(element.matches(`.${CLASSES.calloutTitle}`) && DEFAULT_TITLE.test(element.textContent ?? ""))) {
+      // The English word the app puts on a callout without a title goes where the callout goes.
+      && !(element.matches(`.${CLASSES.calloutTitle}`) && isDefaultTitle(element.textContent ?? ""))) {
       element.setAttribute("dir", own);
       direction = own;
     }

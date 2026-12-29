@@ -138,6 +138,8 @@ const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*)$/;
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 /** What ends a table without a blank line, besides a quote: a list, heading, rule, code, math or callout. */
 const TABLE_END = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|`{3,}[^`]*$|~{3}|\$\$|:{3,}[ \t]*(?:(?:note|tip|warning|danger)\b|$))/;
+/** The `:::` boxes of other tools, which end one as well. */
+const OTHER_BOX = /^[ \t]*:{3,}[ \t]*[a-z{]/i;
 
 /** Start offsets of table rows. Only a delimiter row makes a table, so any other pipe is text. */
 function tableRows(source: string): Set<number> {
@@ -150,7 +152,7 @@ function tableRows(source: string): Set<number> {
     const text = line.replace(LINE_PREFIX, "").trim();
     const marks = /^(?:[ \t]*>)*/.exec(line)![0];
     const depth = marks.split(">").length;
-    if (!text || (inside && (depth !== quotes || TABLE_END.test(line.slice(marks.length).trimEnd())))) { inside = false; above = -1; }
+    if (!text || (inside && (depth !== quotes || TABLE_END.test(line.slice(marks.length).trimEnd()) || OTHER_BOX.test(line.slice(marks.length))))) { inside = false; above = -1; }
     if (text) {
       if (!inside && above >= 0 && line.includes("|") && TABLE_DELIMITER.test(text)) { inside = true; quotes = depth; rows.add(above); }
       if (inside) rows.add(offset);
