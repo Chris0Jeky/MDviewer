@@ -76,14 +76,12 @@ function srcsetUrls(srcset: string | null): string[] {
 
 type PictureTheme = "light" | "dark";
 const THEME_CLASS: Record<PictureTheme, string> = { light: CLASSES.themeLightOnly, dark: CLASSES.themeDarkOnly };
-const ONLY_THEME = /^\s*(?:(?:only\s+)?(?:screen|all)\s+and\s+)?\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)\s*$/i;
-const ALSO_THEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/i;
+const THEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/i;
 
-/** The theme a source is for, and whether that is all it asks for. A list or a negation is not read. */
-function sourceTheme(media: string): { theme: PictureTheme; only: boolean } | undefined {
-  const only = ONLY_THEME.exec(media);
-  const found = only ?? (/,|\bnot\b|\bor\b/i.test(media) ? null : ALSO_THEME.exec(media));
-  return found ? { theme: found[1]!.toLowerCase() as PictureTheme, only: only !== null } : undefined;
+/** The theme a source is for, and whether it is for narrow windows only. A list or a negation is not read. */
+function sourceTheme(media: string): { theme: PictureTheme; narrow: boolean } | undefined {
+  const found = /,|\bnot\b|\bor\b/i.test(media) ? null : THEME.exec(media);
+  return found ? { theme: found[1]!.toLowerCase() as PictureTheme, narrow: /max-|</i.test(media) } : undefined;
 }
 
 /** Mark an image for one theme, with the link around it when that holds nothing else. */
@@ -106,19 +104,20 @@ function settlePictures(root: DocumentFragment): number {
   for (const picture of root.querySelectorAll("picture")) {
     const image = picture.querySelector("img");
     const themed: Partial<Record<PictureTheme, string>> = {};
-    let narrowDark: string | undefined; // for some widths only
+    let narrowDark: string | undefined;
     for (const source of picture.querySelectorAll("source")) {
       const urls = srcsetUrls(source.getAttribute("srcset"));
-      const url = urls[0];
+      const url = urls.find(localImageType); // the first one in a format shown here, as a browser picks
       const found = sourceTheme(source.getAttribute("media") ?? "");
       source.remove();
       if (urls.some(isRemote)) remote += 1;
-      else if (!found || !url || !localImageType(url)) continue; // the first one in a format shown here, as a browser picks
-      else if (found.only) themed[found.theme] ??= url;
+      else if (!found || !url) continue;
+      else if (!found.narrow) themed[found.theme] ??= url;
       else if (found.theme === "dark") narrowDark ??= url;
     }
-    // The image itself is for the theme that no source names, before a source that asks for a width too.
-    if (!themed.light) themed.dark ??= narrowDark;
+    // The image itself is for the theme that no source names, before a source for a phone. Without another dark one
+    // that source is the dark one, unless the image differs from the light source and so is dark itself.
+    if (!themed.light || themed.light === image?.getAttribute("src")) themed.dark ??= narrowDark;
     if (!image || (!themed.dark && !themed.light)) continue;
     if (image.id && !picture.id) picture.id = image.id; // it shows in both themes, so a link to it works
     image.removeAttribute("id");
@@ -214,7 +213,8 @@ function sanitizeHtml(html: string, allowSvgStyles: boolean): SanitizedHtml {
       const urls = srcsetUrls(element.getAttribute("srcset"));
       if (!urls.some(isRemote)) {
         element.removeAttribute("srcset");
-        if (!element.hasAttribute("src") && urls[0]) element.setAttribute("src", urls[0]);
+        const url = urls.find(localImageType) ?? urls[0];
+        if (!element.hasAttribute("src") && url) element.setAttribute("src", url);
       }
     }
     for (const attr of AUTOLOAD_ATTRS) {
