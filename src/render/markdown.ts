@@ -30,6 +30,7 @@ import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
 import { PAGE_COMMENTS } from "./commentColors";
 import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
+import { nameEmoji } from "./emojiNames";
 import { registerKatex, tagKatexErrors } from "./math";
 import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
@@ -98,8 +99,11 @@ export const githubSlug = (s: string): string =>
 const typedText = (tokens: Token[]): string =>
   tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
 
+/** Raw HTML with something in it that is shown as written, or not shown. */
+const LITERAL_HTML = /<(?:pre|code|kbd|samp|style|script|textarea|svg|!--)/i;
+
 /**
- * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
+ * Names of emoji (`:rocket:`), as on GitHub, and the typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
  * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
  * A heading keeps GitHub's id for what was typed (`Step -- two`), which the page no longer shows.
  */
@@ -107,14 +111,21 @@ function replacements(md: MarkdownIt): void {
   md.core.ruler.at("replacements", ({ md: { options }, tokens }) => {
     if (!options.typographer) return;
     tokens.forEach((token, index) => {
+      if (token.type === "html_block" && !LITERAL_HTML.test(token.content)) {
+        token.content = token.content.replace(/(?:^|>)[^<>]+/g, nameEmoji); // the text between its tags
+      }
       if (token.type !== "inline" || !token.children) return;
       const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
       const typed = heading && githubSlug(typedText(token.children));
       let autolink = false;
+      let code = false; // between raw `<code>` tags
       for (const child of token.children) {
+        const tag = child.type === "html_inline" ? /^<(\/?)(?:code|pre|kbd|samp|tt)\b/i.exec(child.content) : null;
+        if (tag) code = !tag[1];
         if (child.info === "auto") autolink = child.type === "link_open";
+        if (child.type === "image") for (const word of child.children ?? []) if (word.type === "text") word.content = nameEmoji(word.content);
         if (child.type !== "text" || autolink) continue;
-        child.content = child.content
+        child.content = (code ? child.content : nameEmoji(child.content))
           .replace(/\(tm\)/gi, "™")
           .replace(/\+-/g, "±")
           .replace(/\.{2,}/g, "…")
@@ -388,7 +399,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
         const t = tokens[idx];
         if (t && t.nesting === 1) {
           const info = t.info.trim().slice(name.length).trim();
-          const title = info || name[0]!.toUpperCase() + name.slice(1);
+          const title = (md.options.typographer ? nameEmoji(info) : info) || name[0]!.toUpperCase() + name.slice(1);
           return `<div class="${CLASSES.callout} ${CLASSES.callout}-${name}"><p class="${CLASSES.calloutTitle}">${md.utils.escapeHtml(
             title,
           )}</p>\n`;
