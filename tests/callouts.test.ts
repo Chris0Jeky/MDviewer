@@ -51,6 +51,10 @@ describe("note boxes of other tools", () => {
     ["> [!quote]\n> Body", ["| Quote | Body"]],
     ["> [!tldr]\n> Body", ["note | TL;DR | Body"]],
     ["> [!bug] A\n> - one\n> - two", ["danger | A | one two"]],
+    ["> [!info] **A\n> B** t", ["note | **A | B** t"]],
+    ["> [!info] <!-- id: x -->\n> B", ["note | Info | B"]],
+    [":::info Use {name}\nBody\n:::", ["note | Use {name} | Body"]],
+    [":::note[a]{b c}\nBody\n:::", ["note | [a]{b c} | Body"]],
     // GitHub's own form keeps its text.
     ["> [!NOTE] Some text\n> and more", ["note | Note | Some text and more"]],
     ["> [!TIP]\n> Body", ["tip | Tip | Body"]],
@@ -59,6 +63,7 @@ describe("note boxes of other tools", () => {
   it.each([
     ":::unknown\nBody\n:::", ":::information\nBody\n:::", "::: {.column}\nBody\n:::", ":::info-box\nBody\n:::", "> [!unknown] a\n> b", "> [!constructor]\n> b", ":::constructor\nx\n:::",
     "!!! note", "!!! note\nBody", "!!! note\n   Body", "!!!note\n    Body", "!!! hello there\n    Body", "!!! note \"a\" b\n    Body", "What???\n    Body", "    !!! note\n        Body", "> \\[!info] a\n> b",
+    "::: info, not a box?\nBody", ":::info:::\nBody", "::: warning.\nBody", ":::infoé\nBody",
   ])("leaves %j as it was", text => expect(boxes(text)).toEqual([]));
 
   it("keeps the marks out of the text, and what follows out of the box", () => {
@@ -82,6 +87,22 @@ describe("note boxes of other tools", () => {
     expect([...shown.querySelectorAll<HTMLElement>("[role=checkbox], .am-box")].length).toBeGreaterThanOrEqual(4);
   });
 
+  it("a title with more than plain text is one element in its row", () => {
+    const titles = render("> [!info] **Bold**: `code` and [a link](a.md)\n> a\n\n> [!info] Plain title\n> b").querySelectorAll(".callout-title");
+    expect([...titles].map(title => [...title.childNodes].map(node => node.nodeName))).toEqual([["SPAN"], ["#text"]]);
+    expect(titles[0]!.textContent).toBe("Bold: code and a link");
+  });
+
+  it("each field after a title belongs to its own line, whatever the title leaves open", async () => {
+    for (const title of ["**A", "`A", "[a", "$a", "A"]) {
+      const text = `> [!info] ${title}\n> k:: one\n> k:: two\n> k:: three\n`;
+      const { document: shown } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+      expect([...shown.querySelectorAll("[data-am-line]")].map(field => `${field.getAttribute("data-am-line")} ${field.textContent}`), title)
+        .toEqual(["2 kone", "3 ktwo", "4 kthree"]);
+      expect(parseActionable(text).controls.map(control => control.line), title).toEqual([2, 3, 4]);
+    }
+  });
+
   it("the pages hold them, and Arabic text turns the box round with our title", () => {
     const source = buildPaginationSource(renderMarkdown(createMarkdown(null, DEFAULT_SETTINGS), ":::info\nمرحبا\n:::").html, DEFAULT_SETTINGS);
     const box = source.querySelector(".callout")!;
@@ -89,11 +110,11 @@ describe("note boxes of other tools", () => {
   });
 
   it("a chat log's message keeps its text", () => {
-    const lines = proseLines("a {b}\n:::info\nc <d>\n:::\n!!! note\n    e {f}").join("\n");
+    const lines = proseLines("a {b}\n:::info\nc <d>\n:::\n!!! note\n    e {f}\n\n:::info Use {name}\nx\n:::\n\n:::tip{.g}\ny\n:::\n\n:::note[h]{i=\"j\"}\nz\n:::").join("\n");
     const md = createMarkdown(null, DEFAULT_SETTINGS).set({ typographer: false });
     const root = document.createElement("div");
     root.innerHTML = renderMarkdown(md, lines).html;
-    for (const words of ["a {b}", "c <d>", "!!! note", "e {f}"]) expect(root.textContent).toContain(words);
+    for (const words of ["a {b}", "c <d>", "!!! note", "e {f}", "Use {name}", "{.g}", "[h]{i=\"j\"}"]) expect(root.textContent).toContain(words);
   });
 
   it.each(["!!! note\n    a\n", ":::info[", "> [!info] a\n\n", "!!! note a ", "!!! note\n", ":::info{", ":::info[]{}\na\n:::\n"])(

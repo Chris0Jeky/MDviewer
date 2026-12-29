@@ -173,13 +173,65 @@ const ALERT_MARKER = /^[ \t]*\[!([a-z]+)\]([-+]?)(?=$|[ \t\r\n])/i;
 /** Written as GitHub's own help writes it. Any other spelling, kind or fold sign is Obsidian's, whose first line is a title. */
 const GITHUB_ALERT = /^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)$/;
 
+/** Turns a quote into the box of its kind. */
+function dress(open: Token, kind: string): void {
+  open.attrJoin("class", calloutOf(kind)!.classes);
+  open.attrSet("data-alert", kind);
+  open.tag = "div";
+}
+
+/** The title is a flex row: more than plain text goes into one element, or each word in bold is a column of its own. */
+function wrapTitle(title: Token, TokenClass: new (type: string, tag: string, nesting: Token["nesting"]) => Token): void {
+  if (title.children!.every((child) => child.type === "text")) return;
+  title.children = [new TokenClass("callout_text_open", "span", 1), ...title.children!, new TokenClass("callout_text_close", "span", -1)];
+}
+
+/**
+ * Obsidian's title, the rest of the marker's line in `> [!info] My title` and `> [!note]- My title`, becomes a paragraph
+ * of its own before its words are read, so what follows keeps its lines even if a bold run in the title is not closed.
+ */
+function calloutTitles(md: MarkdownIt): void {
+  md.core.ruler.after("block", "obsidian_titles", (state) => {
+    const { tokens } = state;
+    const out: Token[] = [];
+    for (let index = 0; index < tokens.length; index++) {
+      const open = tokens[index]!;
+      out.push(open);
+      const inline = tokens[index + 2];
+      if (open.type !== "blockquote_open" || tokens[index + 1]!.type !== "paragraph_open" || !inline) continue;
+      const newline = inline.content.indexOf("\n");
+      const line = newline < 0 ? inline.content : inline.content.slice(0, newline);
+      const match = ALERT_MARKER.exec(line);
+      const title = match ? line.slice(match[0].length).trim() : "";
+      if (!match || !calloutOf(match[1]!) || (!match[2] && GITHUB_ALERT.test(match[1]!)) || /^(?:<!--.*?-->\s*)*$/.test(title)) continue;
+      open.meta = { kind: match[1]!.toLowerCase() };
+      const [paragraph, end] = [tokens[index + 1]!, tokens[index + 3]!];
+      const parts = [["paragraph_open", "p", 1], ["inline", "", 0], ["paragraph_close", "p", -1]] as const;
+      const [titleOpen, titleInline, titleClose] = parts.map(([type, tag, nesting]) => new state.Token(type, tag, nesting));
+      for (const token of [titleOpen!, titleInline!, titleClose!]) [token.block, token.level] = [true, paragraph.level];
+      titleOpen!.attrSet("class", CLASSES.calloutTitle);
+      titleInline!.level = inline.level;
+      titleInline!.content = title;
+      titleInline!.children = [];
+      out.push(titleOpen!, titleInline!, titleClose!);
+      if (newline >= 0) {
+        inline.content = inline.content.slice(newline + 1);
+        for (const token of [paragraph, inline]) if (token.map) token.map = [token.map[0] + 1, token.map[1]];
+        out.push(paragraph, inline, end);
+      }
+      index += 3;
+    }
+    state.tokens = out;
+  });
+}
+
 /**
  * GitHub alerts: a blockquote whose first line is `[!NOTE]` (also TIP, IMPORTANT,
  * WARNING, CAUTION) becomes the same `.callout` shape as a `:::note` container —
  * a `<div>` with a `.callout-title` — with the marker (and the line break after
  * it) removed and the rest of the quote kept as the body, inline Markdown intact.
- * A body on the marker's own line (`> [!NOTE] text`) is kept too. Obsidian's form of
- * the marker (`> [!info] My title`, `> [!note]- My title`) gives its line as the title. Ordinary
+ * A body on the marker's own line (`> [!NOTE] text`) is kept too, but the title of
+ * Obsidian's form is a paragraph of its own by now (`calloutTitles`). Ordinary
  * blockquotes, unknown markers, and markers that do not lead the quote's first
  * paragraph are untouched.
  */
@@ -197,6 +249,13 @@ function githubAlerts(md: MarkdownIt): void {
       out.push(open);
       if (open.type !== "blockquote_open") continue; // `open` is any token until here
       alertStack.push(false);
+      const titled = open.meta as { kind: string } | null;
+      if (titled) {
+        alertStack[alertStack.length - 1] = true;
+        dress(open, titled.kind);
+        wrapTitle(tokens[index + 2]!, state.Token);
+        continue;
+      }
       const inline = tokens[index + 2];
       if (tokens[index + 1]?.type !== "paragraph_open" || inline?.type !== "inline" || !inline.children) continue;
 
@@ -222,32 +281,16 @@ function githubAlerts(md: MarkdownIt): void {
         .replace(/^\r?\n/, "");
       children[0]!.content = rest;
       for (let at = 1; at < leading; at++) children[at]!.content = "";
-      // Obsidian's title: the rest of the marker's line, with its bold, links and formulas.
-      let ownTitle: Token[] | undefined;
-      const following = children[leading]?.type;
-      const goesOn = rest || (following && !/^(?:soft|hard)break$/.test(following));
-      if (goesOn && (match[2] || !GITHUB_ALERT.test(match[1]!))) {
-        const end = children.findIndex((child) => child.level === 0 && (child.type === "softbreak" || child.type === "hardbreak"));
-        ownTitle = children.splice(0, end === -1 ? children.length : end + 1);
-        if (end !== -1) {
-          ownTitle.pop();
-          if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
-        }
-      }
-      if (!rest && !ownTitle && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
+      if (!rest && (children[leading]?.type === "softbreak" || children[leading]?.type === "hardbreak")) {
         // Drop the emptied marker text and its line break: the body now starts on the next
         // source line, so keep the inline map in step for the reader's line-based field
         // labels and the actionable parser.
         children.splice(0, leading + 1);
         if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
       }
-      inline.content = inline.content.replace(ownTitle ? /^[^\n]*\n?/ : /^[ \t]*\[![a-z]+\][-+]?[ \t]*(?:\r?\n)?/i, "");
+      inline.content = inline.content.replace(/^[ \t]*\[![a-z]+\][-+]?[ \t]*(?:\r?\n)?/i, "");
 
-      const classes = callout.classes;
-      const existingClass = open.attrGet("class");
-      open.attrSet("class", existingClass ? `${existingClass} ${classes}` : classes);
-      open.attrSet("data-alert", kind);
-      open.tag = "div";
+      dress(open, kind);
 
       const level = open.level + 1;
       const titleOpen = new state.Token("paragraph_open", "p", 1);
@@ -260,7 +303,7 @@ function githubAlerts(md: MarkdownIt): void {
       titleInline.content = alert?.title ?? callout.name;
       const titleText = new state.Token("text", "", 0);
       titleText.content = titleInline.content;
-      titleInline.children = ownTitle ?? [titleText];
+      titleInline.children = [titleText];
       const titleClose = new state.Token("paragraph_close", "p", -1);
       titleClose.block = true;
       titleClose.level = level;
@@ -390,6 +433,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   };
   md.use(taskLists)
     .use(actionableGlyphs)
+    .use(calloutTitles)
     .use(githubAlerts)
     .use(replacements)
     .use(wwwLinks);
@@ -412,7 +456,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     });
   }
 
-  otherCallouts(md, () => !!md.options.typographer); // off in a data file's view, see there
+  otherCallouts(md, () => !md.options.typographer); // off in a data file's view, see there
   registerKatex(md);
 
   if (hl) installMarkdownHighlighter(md, hl, settings);

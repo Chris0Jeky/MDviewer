@@ -87,7 +87,8 @@ On the website now; in the Windows app with the next release.
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
   wrong" [#553].
 - Note boxes written for Obsidian (`> [!info] My title`), Docusaurus and VitePress (`:::info`, `:::note[My title]`), Quarto
-  and MkDocs (`!!! note`) show as boxes. Their marks stood in the text, and MkDocs notes became code blocks in part [#NNN].
+  and MkDocs (`!!! note`) show as boxes. Their marks stood in the text, and MkDocs notes became code blocks in part. After
+  a kind in small letters, as in `> [!note] My title`, the rest of the line is now the title [#NNN].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].

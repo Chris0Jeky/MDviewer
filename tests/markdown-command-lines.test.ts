@@ -42,6 +42,8 @@ describe("emphasis on whole lines", () => {
     ["nested prefixes", "> - one\n>   1. # two", "> - **one**\n>   1. # **two**", 2],
     ["a footnote", "See[^1].\n\n[^1]: Note", "**See[^1].**\n\n[^1]: **Note**", 2],
     ["a GitHub alert", "> [!NOTE]\n> text", "> [!NOTE]\n> **text**", 1],
+    ["an Obsidian box that is folded", "> [!note]- Title\n> text", "> [!note]- **Title**\n> **text**", 2],
+    ["an MkDocs box", "??? note \"Title\"\n\ntext", "??? note \"Title\"\n\n**text**", 1],
     ["an alert with its text on one line", "> [!TIP] text", "> [!TIP] **text**", 1],
     ["a heading with an id", "# Title {#top}", "# **Title** {#top}", 1],
     ["a rule between paragraphs", "one\n\n---\n\ntwo", "**one**\n\n---\n\n**two**", 2],

@@ -4,7 +4,7 @@
  *
  * - Docusaurus, VitePress and Quarto: `:::info`, `:::note[My title]`, `::: details More`, `::: {.callout-tip}`.
  * - MkDocs: `!!! note "My title"`, `??? tip` and `???+ tip`, with the text indented by four spaces.
- * - Obsidian: `> [!info] My title`, with a `-` or `+` for a folded one (`githubAlerts` in markdown.ts reads these).
+ * - Obsidian: `> [!info] My title`, with a `-` or `+` for a folded one (`calloutTitles` in markdown.ts reads these).
  *
  * A folded box is shown open: nothing is hidden, on the screen as on paper.
  *
@@ -51,17 +51,20 @@ export function isDefaultTitle(title: string): boolean {
 /** `title="My title"` among attributes. */
 const TITLE = /(?:^|\s)title=(?:"([^"]*)"|'([^']*)'|([^\s"']+))/;
 
-/** What follows the colons of a container that opens a box, or undefined. */
-function containerBox(params: string): { callout: Callout; title: string } | undefined {
-  const quarto = /^\s*\{\s*\.callout-([a-z]+)([^{}]*)\}\s*$/i.exec(params);
-  const [, kind = "", rest = ""] = quarto ?? /^\s*([a-z]+)(?![\w-])(.*)$/i.exec(params) ?? [];
+/** An attribute list at the end of a title. Any other words in braces belong to the title. */
+const ATTRIBUTES = /\{((?:\s*(?:[#.][\w-]+|[\w-]+=(?:"[^"{}]*"|'[^'{}]*'|[^\s"'{}]+)))+)\s*\}\s*$/;
+
+/** What follows the colons of a container that opens a box, or undefined. `whole` leaves everything in the title. */
+function containerBox(params: string, whole = false): { callout: Callout; title: string } | undefined {
+  const quarto = /^\s*\{\s*\.callout-([a-z]+)(\s[^{}]*)?\}\s*$/i.exec(params);
+  const [, kind = "", rest = ""] = quarto ?? /^\s*([a-z]+)((?:[\s[{].*)?)$/i.exec(params) ?? [];
   const callout = calloutOf(kind);
   if (!callout) return undefined;
   if (quarto) return { callout, title: TITLE.exec(rest)?.slice(1).find((value) => value !== undefined) ?? "" };
-  const bracket = /^\[(.*)\](?=\s*(?:\{[^{}]*\}\s*)?$)/.exec(rest)?.[1];
-  const attributes = /\{([^{}]*)\}\s*$/.exec(rest);
+  const attributes = whole ? null : ATTRIBUTES.exec(rest);
+  const text = rest.slice(0, attributes?.index).trim();
   const named = TITLE.exec(attributes?.[1] ?? "")?.slice(1).find((value) => value !== undefined);
-  return { callout, title: (bracket ?? named ?? rest.slice(0, attributes?.index)).trim() };
+  return { callout, title: text ? (/^\[(.*)\]$/.exec(text)?.[1] ?? text).trim() : named ?? "" };
 }
 
 /** A line that opens such a box; the app's own four with a plain title are containers of their own. */
@@ -110,18 +113,19 @@ const admonition = (enabled: () => boolean): BlockRule => (state, start, end, si
 };
 
 /**
- * Install the containers and MkDocs' boxes, after the app's own `:::` kinds. `indented` turns the second kind off, for
- * the readable view of a data file: its text is escaped for the blocks that Markdown itself knows.
+ * Install the containers and MkDocs' boxes, after the app's own `:::` kinds. `isData` says that the text comes from a
+ * data file, for its readable view: it is escaped for the blocks that Markdown itself knows, so MkDocs' boxes are off,
+ * and nothing is taken out of a title.
  */
-export function otherCallouts(md: MarkdownIt, indented: () => boolean = () => true): void {
+export function otherCallouts(md: MarkdownIt, isData: () => boolean = () => false): void {
   const plugin = container as unknown as (md: MarkdownIt, name: string, options: { validate: (params: string) => boolean }) => void;
   plugin(md, "callout", { validate: (params) => containerBox(params) !== undefined });
-  md.block.ruler.before("fence", "admonition", admonition(indented));
+  md.block.ruler.before("fence", "admonition", admonition(() => !isData()));
   // Before the attribute lists are read: `{title="My title"}` is the title, not a tooltip.
   md.core.ruler.after("block", "callout_titles", ({ tokens }) => {
     for (const token of tokens) {
       if (token.type !== "container_callout_open") continue;
-      const { callout, title } = containerBox(token.info)!;
+      const { callout, title } = containerBox(token.info, isData())!;
       token.meta = { callout, title: title || callout.name };
       token.info = "";
     }

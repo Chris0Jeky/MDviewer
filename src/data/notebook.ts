@@ -510,7 +510,7 @@ function cellLineCount(cell: Cell): number {
 
 // Match the reader's block parser (CommonMark plus the callout container and KaTeX math
 // plugins) so a cell that closes one of those blocks is not mistaken for an unclosed one.
-const BOUNDARY_PARSER = createMarkdown(null, DEFAULT_SETTINGS);
+const BOUNDARY_PARSER = createMarkdown(null, DEFAULT_SETTINGS).set({ typographer: false }); // as the view is rendered
 const BOUNDARY_PROBE = "mdviewer-cell-boundary-probe-9f3c2";
 const ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 const HTML_VOID = new Set([
