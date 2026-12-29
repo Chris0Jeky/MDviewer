@@ -169,6 +169,7 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Math** via [KaTeX](https://katex.org/) (`$ $`, `$$ $$`, `\( \)`, `\[ \]` and ```` ```math ```` code blocks). Bad TeX renders as a red inline error instead of aborting the document.
 - **Diagrams** via [Mermaid](https://mermaid.js.org/) — rendered to a fixed-size SVG *before* pagination measures heights, then sanitized again. Print stays on the light diagram theme.
 - **Callouts** — `:::note`, `:::tip`, `:::warning`, `:::danger`, and GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` on a quote's first line).
+- **Emoji names** as on GitHub: `:rocket:`, `:white_check_mark:`.
 - **Footnotes** collected at the foot of the page that cites them (Paged.js `float: footnote`), with citation hrefs repaired after preview. A note with a list, table or code, or one cited only in a heading or another note, is listed at the end of the document.
 - **Table of contents** with real `target-counter` page numbers. An author-placed `[[toc]]` stays put; otherwise a TOC is synthesized after the first `h1`.
 - **Task lists**, block quotes, and typographic quotes, dashes and ellipses. Pipe tables in the sample and fixtures render as real `<table>`s and are treated as atomic blocks.

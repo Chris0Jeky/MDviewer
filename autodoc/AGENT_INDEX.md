@@ -59,6 +59,7 @@ Export click → capture document id/name/text and settings NOW
 | DOM IDs/classes and factories | `src/app/dom.ts` | `tests/dom-contract.test.ts`; spec §8 |
 | Native beforeunload and explicitly accepted reload | `src/app/reloadGuard.ts` | `tests/reload-guard.test.ts` |
 | Recoverable activation/readiness/reload prompt | `src/ui/UpdatePrompt.ts`, `src/main.ts` | `tests/update-prompt.test.ts`; live AI-7 remains open |
+| Names of emoji (`:rocket:`) | `src/render/emojiNames.ts`, `replacements` in `src/render/markdown.ts` | `tests/emoji-names.test.ts`, spec §4 |
 | Attribute lists `{#id .class}`: which braces are a list and which are text | `src/render/attributes.ts` | `tests/attributes.test.ts`, `tests/e2e/fence-attributes.spec.ts`, spec §4 |
 | Markdown, sanitization, warnings, anchors; unclosed raw tags and comments; pictures for one theme | `src/render/markdown.ts`, `src/render/sanitize.ts`, `src/render/rawHtml.ts` | Markdown and sanitizer tests, `tests/raw-html.test.ts`, `tests/theme-pictures.test.ts` |
 | Actionable Markdown: parser, patches, glyphs, reader fields/chips (A1) | `src/render/{actionable,actionableGlyphs}.ts`, `src/desktop/reader/actionable.ts` | `tests/actionable.test.ts`, `tests/fixtures/actionable/`, `tests/desktop-e2e/actionable.spec.ts`, spec §14 |
