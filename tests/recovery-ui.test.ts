@@ -66,10 +66,10 @@ describe("messages of a pause", () => {
     expect(t.said).toEqual([pause]);
     t.said.push("Could not save b.md.");
     await t.otherTab([old("two"), old("three")]);
-    await t.otherTab([old("three")]);
+    await t.otherTab([]); // The words would now be others: no old copies to discard.
     expect(t.said).toEqual([pause, "Could not save b.md."]);
     t.allow();
-    await t.otherTab([old("three")]);
+    await t.otherTab([]);
     expect(t.ui.writer.current).toEqual({ kind: "on" });
     expect(t.said).toEqual([pause, "Could not save b.md."]);
   });
@@ -80,6 +80,16 @@ describe("messages of a pause", () => {
     await vi.advanceTimersByTimeAsync(1_100);
     await t.otherTab([]);
     expect(t.said).toEqual([`${WEB_WORDS.paused.full} ${WEB_WORDS.makeRoom}`, WEB_WORDS.paused.full]);
+  });
+
+  it("is said again by Try again while there is still no room, when the message had left the screen", async () => {
+    const t = mount(full);
+    await t.ui.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.said.push(""); // The shell clears its notice when another document is shown.
+    await t.ui.writer.retry();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(t.said).toEqual([WEB_WORDS.paused.full, "", WEB_WORDS.paused.full]);
   });
 
   it("a second pause is said again", async () => {

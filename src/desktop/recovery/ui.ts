@@ -169,8 +169,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
 
   function reportPause(reason: PausedReason): void {
     const message = [words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" ");
-    // Said once: the offers can change many times during one pause.
-    if (message === saidPause) return;
+    // Not again while it is on screen: the offers can change many times during one pause.
+    if (message === saidPause && options.shown() === message) return;
     saidPause = message;
     report(message);
   }
@@ -202,7 +202,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   const putAway = new Set<string>();
   /** Another tab decided on something: what was put away with Later stays away, only something new shows the panel. */
   function offersChanged(): void {
-    if (writer.full) reportPause("full"); // with or without old copies to discard
+    // With or without old copies to discard. Another message, such as a save that failed, stays.
+    if (writer.full && ["", saidPause].includes(options.shown())) reportPause("full");
     if (!notice.hidden && writer.noticeAnswered) hideNotice(); // in another tab
     if (later && writer.offers.length && writer.offers.every(offer => putAway.has(offer.id))) return;
     renderPanel();
