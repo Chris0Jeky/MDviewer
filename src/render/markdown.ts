@@ -17,6 +17,7 @@ import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { attributeLists } from "./attributes";
+import { cjkEmphasis } from "./cjkEmphasis";
 import { footnotes } from "./footnotes";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
@@ -378,7 +379,8 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     .use(actionableGlyphs)
     .use(githubAlerts)
     .use(replacements)
-    .use(wwwLinks);
+    .use(wwwLinks)
+    .use(cjkEmphasis);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
