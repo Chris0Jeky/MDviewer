@@ -21,7 +21,7 @@ describe("names of emoji", () => {
     ["[:book: Docs](a.md)", "📖 Docs"],
     ["| :gb: | b |\n|:--|--:|\n| :x: | c |", "🇬🇧\nb\n\n\n\n\n❌\nc"],
     ["<h1 align=\"center\">:rocket: Name</h1>", "🚀 Name"],
-    [":warning:Note, :sparkles:New", "⚠️Note, ✨New"],
+    [":warning:Note, :sparkles:New, [NEW]:tada: it", "⚠️Note, ✨New, [NEW]🎉 it"],
     ["<table><tr><td><code>:x: --fast</code></td><td>:white_check_mark:</td></tr><tr><td>Slow</td><td>:x:</td></tr></table>", ":x: --fast✅Slow❌"],
     ["<div>\n<!-- :x: --><p title=\"a > :x:\">:rocket: X <kbd>F</kbd> :bug:</p>\n</div>", "🚀 X F 🐛"],
     ["::: tip :bulb: Hint\nBody\n:::", "💡 Hint\nBody"],

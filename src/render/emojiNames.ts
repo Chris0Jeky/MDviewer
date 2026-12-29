@@ -254,7 +254,7 @@ kosovo 🇽🇰,yemen 🇾🇪,mayotte 🇾🇹,south_africa 🇿🇦,zambia �
 let byName: Map<string, string> | undefined;
 
 /** A run of names on its own, or before a capital (`:warning:Note`): `10:100:30`, `::warning::` and `core:window:open` stay. */
-const RUN = /(?<![\w:\]])(?::[a-z0-9_+-]+:)+(?![a-z\d_:])/g;
+const RUN = /(?<![\w:]|:[\da-f]{0,4}\])(?::[a-z0-9_+-]+:)+(?![a-z\d_:])/g;
 
 /** The text with its emoji names as emoji. A name nobody knows stays as typed. */
 export function nameEmoji(text: string): string {
