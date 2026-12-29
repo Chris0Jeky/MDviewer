@@ -65,9 +65,10 @@ const FIGURE = /^[^\p{L}\d]*\d[^\p{L}]*$/u;
 /**
  * The candidate that makes a table of the records below a title (`Sales 2024`, then `Month;Sales`), else the
  * comma, 0. A text column can hold semicolons too, so a table needs all of: the same number of them in at least
- * two records and four of five from the first on (lines without one at the end are notes); no comma that may be
- * the delimiter up to there; and a blank line above it, or a column of figures under a name (in three records if
- * there are only two columns). A tab needs neither of the last two: text rarely holds one in every line.
+ * two records and four of five from the first on (lines without one at the end are notes, unless commas make a
+ * table of them: then the others are facts about it); no comma that may be the delimiter up to there; and a blank
+ * line above it, or a column of figures under a name (in three records if there are only two columns). A tab needs
+ * neither of the last two: text rarely holds one in every line.
  */
 function belowTitle(sample: string, records: readonly Evidence[]): number {
   for (const index of [2, 1]) {
@@ -82,7 +83,8 @@ function belowTitle(sample: string, records: readonly Evidence[]): number {
     const head = records[first]!;
     const commas = records.slice(0, first + 1).some(r => r.weights[0] === 2)
       || (head.weights[0]! > 0 && records.slice(first + 1).some(r => r.weights[0]! > 0 && r.counts[0] === head.counts[0]));
-    if (commas) continue;
+    const below = records.some((r, i) => i > first && !r.counts[index] && r.weights[0] === 2 && records[i + 1]?.counts[0] === r.counts[0]);
+    if (commas || below) continue;
     if (index === 2 || /(?:\r\n|\n|\r(?!\n))(?:\r\n?|\n)$/.test(sample.slice(Math.max(0, head.at - 4), head.at))) return index;
     if (count === 1 && same < 3) continue;
     const { keys, value } = parseCsv(sample.slice(head.at), CANDIDATES[index], 20);

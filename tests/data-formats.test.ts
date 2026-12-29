@@ -322,6 +322,8 @@ describe("the delimiter of a .csv file", () => {
     ["lists of any length", "tags\n\na;b;c\nx\ny;z\np;q;r;s\nk", ["y;z"]],
     ["a comma table with ranges", "Report 2024\n\nid,range\n1,2;3\n4,5;6\n7,8;9", ["4", "5;6"]],
     ["a comma table with lists", "Report 2024\nid,tags\n1,a;b\n2,c;d\n3,e;f", ["2", "c;d"]],
+    ["facts above a comma table", "Statement\n\nFrom;1.1.\nTo;2.2.\nDate,Text,Amount\n1.1.,x,5\n2.1.,y,6", ["2.1.", "y", "6"]],
+    ["facts above a comma table with a title", "Statement\n\nFrom;1.1.\nTo;2.2.\nNo;5\nTransactions\nDate,Amount\n1.1.,5\n2.1.,6", ["2.1.", "6"]],
     ["commas before spaces", "a, b\n\n1, 2;3\n4, 5;6", ["1", "&#32;2;3"]],
   ])("keeps the comma without a clear table: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
 
