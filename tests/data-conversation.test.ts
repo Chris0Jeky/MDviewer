@@ -107,6 +107,15 @@ describe("conversation layout and fidelity", () => {
     expect(raw.markdown).toContain("tokens: input\\_tokens: 1\\.0, output\\_tokens: 12345678901234567890");
   });
 
+  it("counts the usage of a reply once when Claude Code writes it as several records", () => {
+    const part = (id: string | undefined, output: number, text: string): unknown => ({ type: "assistant", message: {
+      ...(id ? { id } : {}), role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 10, output_tokens: output } } });
+    const log = [{ type: "user", message: user }, part("msg_1", 1, "a"), part("msg_1", 1, "b"), { type: "user", message: user }, part("msg_1", 7, "c"), part("msg_2", 5, "d"), part(undefined, 3, "e"), part(undefined, 3, "f")];
+    const jsonl = toReadable(log.map(record => JSON.stringify(record)).join("\n"), "jsonl").markdown;
+    expect(jsonl).toContain("tokens: input\\_tokens: 40, output\\_tokens: 18\n"); // msg_1's last, msg_2, and two without an id
+    expect(jsonl).toContain("8 turns: 2 user, 6 assistant");
+  });
+
   it("summarises and collapses tools and thinking; suppresses image data", () => {
     const result = view([user, { role: "assistant", content: [
       { type: "text", text: "# Heading\n\n**Bold**" },
