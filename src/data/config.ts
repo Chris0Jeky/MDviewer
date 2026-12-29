@@ -18,7 +18,8 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * `.env` accepts `KEY=value`, optional `export`, quoted values (including multiline quotes) and
  * unquoted ` #` comments. `.properties` follows Java's line continuations (odd trailing
  * backslashes), `=/:/space` separators and escapes (including `\uXXXX`). INI/conf accept
- * `[section]` headings, comments and `=`, `:` or whitespace separators; values stay literal.
+ * `[section]` headings, comments and `=`, `:` or whitespace separators (`splitIniLine`); values stay
+ * literal and go on in the lines indented below them (`continues`) or, in `.conf`, after a final `\`.
  * Values holding a secret of their own (URL userinfo, a webhook path, a connection-string
  * password; see `secretSpans`) are masked too. Problem messages never quote the line. Every
  * scan over keys and values is linear, so a long key or value cannot stall the reader.
@@ -31,7 +32,11 @@ const MAX_PROBLEMS = 100;
 
 type Format = "ENV" | "INI" | "Properties" | "Conf" | "Config";
 
-interface Entry { key: string; value: string; line: number }
+/**
+ * `more` holds the further lines of an INI/conf value, joined by `glue` (a line break if absent). The line of
+ * `more` at `hidden` and all after it are masked; -1 masks the whole value.
+ */
+interface Entry { key: string; value: string; line: number; more?: string[]; hidden?: number; glue?: string }
 interface Section { name: string | null; line: number; entries: Entry[] }
 interface Parsed {
   format: Format;
@@ -421,8 +426,11 @@ function unescapeProperties(text: string): Unescaped {
   return { text: out };
 }
 
-/** Split an INI/conf line at its first unescaped separator: `=`, `:`, or whitespace (whitespace around `=`/`:` is absorbed). */
-function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null {
+/** `at` is where the value starts, before any space; `separator` is empty where whitespace parts key and value. */
+interface Split { keyRaw: string; valueRaw: string; at: number; separator: "=" | ":" | "" }
+
+/** Split a line at its first unescaped separator: `=`, `:`, or whitespace (whitespace around `=`/`:` is absorbed). */
+function splitFirst(body: string): Split | null {
   let at = 0;
   while (at < body.length) {
     const char = body.charAt(at);
@@ -433,15 +441,111 @@ function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null
   if (at >= body.length) return null;
   const separator = body.charAt(at);
   if (separator === "=" || separator === ":") {
-    return { keyRaw: body.slice(0, at), valueRaw: body.slice(at + 1).trim() };
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(at + 1).trim(), at: at + 1, separator };
   }
   let next = at;
   while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
   if (next >= body.length) return null;
-  if (body.charAt(next) === "=" || body.charAt(next) === ":") {
-    return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim() };
+  const spaced = body.charAt(next);
+  if (spaced === "=" || spaced === ":") {
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim(), at: next + 1, separator: spaced };
   }
-  return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim() };
+  return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim(), at: next, separator: "" };
+}
+
+/** Plain words, which can be a key: no option (`--mode`), quote, path or expression among them. */
+const KEY_WORDS = /^(?!.*[ \t]-[^ \t])[\p{L}\p{N}_@+*][\p{L}\p{N}_.:@+* \t-]*$/u;
+
+/**
+ * Split an INI/conf line. A key may hold spaces (`server string = Samba`): in an INI file the first `=` or `:`
+ * ends it, and whitespace only where there is neither. A `.conf` file may part key and value by whitespace
+ * alone (`HostName x`, `args --mode=prod`), so there only an `=` with a space beside it, after plain words, does.
+ * Where the first word names a secret or a longer key would take in a part of one (`token abc==`), the first word
+ * stays the key and all the rest its value, which is masked.
+ */
+function splitIniLine(body: string, format: Format): Split | null {
+  const first = splitFirst(body);
+  if (!first || first.separator) return first;
+  let at = first.at;
+  while (at < body.length && body.charAt(at) !== "=" && !(format !== "Conf" && body.charAt(at) === ":")) at += body.charAt(at) === "\\" ? 2 : 1;
+  if (at >= body.length) return first;
+  const keyRaw = body.slice(0, at);
+  if (format === "Conf") {
+    if (!/[ \t]/.test(body.charAt(at - 1) + body.charAt(at + 1)) || /[=~>]/.test(body.charAt(at + 1)) || !KEY_WORDS.test(keyRaw)) return first;
+  } else if (body.startsWith("://", at)) return first; // `url http://host`
+  if (isSecretKey(unescapeKey(first.keyRaw)) || secretSpans(body).some(([start]) => start <= at)) return first;
+  return { keyRaw, valueRaw: body.slice(at + 1).trim(), at: at + 1, separator: body.charAt(at) as "=" | ":" };
+}
+
+/**
+ * The name of a section heading, which a comment may follow (`[mysqld]  # server`), or null for any other line,
+ * such as the key of `[a] = 1`. A name can hold a `]`.
+ */
+function sectionHeading(line: string): { name: string; comment: boolean } | null {
+  if (!line.startsWith("[")) return null;
+  const isKey = (name: string): boolean => /\]\s*=/.test(name);
+  const noted = /^\[([^]*?)\](?:\s+[#;]|;)([^]*)$/.exec(line);
+  // The last `]` of `[b] ; see [c]` belongs to the comment, that of `[branch "x] ; y"]` to the name.
+  if (noted && !isKey(noted[1]!) && (!line.endsWith("]") || noted[2]!.includes("["))) return { name: noted[1]!.trim(), comment: true };
+  return line.endsWith("]") && !isKey(line) ? { name: line.slice(1, -1).trim(), comment: false } : null;
+}
+
+/** Whether a `.conf` line's final `\` ends a Windows folder (`root = C:\www\`) and joins no line. */
+function endsInFolder(body: string): boolean {
+  return /^["']?(?:[A-Za-z]:|\\)\\/.test(splitFirst(body)?.valueRaw ?? "") && !/\s\\$/.test(body);
+}
+
+/**
+ * The pieces of a `.conf` line that a final `\` carries over the lines from `at`, as in a systemd unit: comment
+ * lines between are skipped, an empty line ends it, and so does a heading, which the `\` was not meant to hide.
+ */
+function joinLines(body: string, lines: readonly string[], at: number): { pieces: string[]; next: number; comments: number } {
+  const pieces: string[] = [];
+  let comments = 0;
+  let piece = body;
+  let next = at;
+  for (;;) {
+    const goesOn = trailingBackslashes(piece) % 2 === 1;
+    const text = (goesOn ? piece.slice(0, -1) : piece).trim();
+    if (text) pieces.push(text);
+    if (!goesOn) break;
+    while (/^\s*[#;]/.test(lines[next] ?? "")) { comments++; next++; }
+    if (next >= lines.length || sectionHeading(lines[next]!.trim())) break;
+    piece = lines[next++]!.trimStart();
+  }
+  return { pieces, next, comments };
+}
+
+/** The entry whose value the next lines may continue: the whitespace before its key, its separator and first line. */
+interface Open { entry: Entry; indent: string; separator: string; value: string; blanks: number }
+
+/**
+ * Whether a line is more of the open value, as Python's configparser reads it: it is indented more than the
+ * key above. Hand-indented files (smb.conf, .gitconfig) put keys and headings there too, so after a value on the
+ * key's own line a heading, or a pair written with the same separator, stands for itself, unless that value
+ * holds the separator too or ends in a comma. A `.conf` file has other uses for indentation (nested blocks, YAML):
+ * there only a key with `=` goes on, and not after an opening bracket.
+ */
+function continues(line: string, open: Open, format: Format): boolean {
+  const indent = line.slice(0, line.length - line.trimStart().length);
+  if (indent.length <= open.indent.length || !indent.startsWith(open.indent)) return false;
+  if (open.separator !== "=" && (open.separator !== ":" || format === "Conf")) return false;
+  const text = line.trim();
+  const fresh = open.value !== "" && !open.entry.more?.length;
+  if (sectionHeading(text) && (fresh || open.blanks)) return false;
+  if (!fresh) return true;
+  if (format === "Conf" && /[[{(]$/.test(open.value)) return false;
+  if (open.value.includes(open.separator) || open.value.endsWith(",")) return true;
+  const at = text.indexOf(open.separator);
+  // Unlike `--cov=src`, `black==22` or `url://x`.
+  return at < 0 || !KEY_WORDS.test(text.slice(0, at)) || /^(?:[=:~>]|\/\/)/.test(text.slice(at + 1));
+}
+
+/** Whether a further line of a value would be masked as an entry, or names a secret that the next line holds. */
+function holdsSecret(line: string, format: Format): boolean {
+  const split = splitIniLine(line.replace(/^[=:\s]+/, ""), format);
+  if (split ? isSecretKey(unescapeKey(split.keyRaw)) : /^\W*\w+\W*$/.test(line) && isSecretKey(line)) return true;
+  return hasValueSecret(line) || hasValueSecret(split?.valueRaw ?? "") || line.includes("PRIVATE KEY");
 }
 
 function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
@@ -461,15 +565,22 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
     problemCount += 1;
     if (problems.length < MAX_PROBLEMS) problems.push({ message, line, column });
   };
-  const addEntry = (key: string, value: string, line: number): void => {
+  const addEntry = (key: string, value: string, line: number): Entry => {
     entries += 1;
-    if (storedEntries >= maxEntries) return;
+    const entry: Entry = { key, value, line };
+    if (storedEntries >= maxEntries) return entry;
     if (!currentStored) {
       sections.push(current);
       currentStored = true;
     }
-    current.entries.push({ key, value, line });
+    current.entries.push(entry);
     storedEntries += 1;
+    return entry;
+  };
+  const addMore = (entry: Entry, line: string): void => {
+    entry.more ??= [];
+    if (entry.hidden === undefined && holdsSecret(line, format)) entry.hidden = entry.more.length;
+    entry.more.push(line);
   };
   const finish = (): Parsed => ({
     format, sections, entries, comments, namedSections, problems, problemCount,
@@ -559,20 +670,31 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
 
   let lineIndex = 0;
   let envInfoCache: EnvLineInfo | null = null;
+  let open: Open | null = null;
   while (lineIndex < lines.length) {
     const rawLine = lines[lineIndex]!;
     const lineNumber = lineIndex + 1;
     lineIndex++;
     const indent = rawLine.length - rawLine.trimStart().length;
     const trimmed = rawLine.trim();
-    if (trimmed === "") continue;
+    if (trimmed === "") { if (open) open.blanks++; continue; }
     const isComment = format === "ENV"
       ? trimmed.startsWith("#")
       : trimmed.startsWith("#") || trimmed.startsWith(";");
     if (isComment) { comments += 1; continue; }
 
-    if (format !== "ENV" && trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      const name = trimmed.slice(1, -1).trim();
+    if (open && continues(rawLine, open, format)) {
+      if (open.value || open.entry.more) for (; open.blanks; open.blanks--) addMore(open.entry, "");
+      addMore(open.entry, trimmed);
+      open.blanks = 0;
+      continue;
+    }
+    open = null;
+
+    const heading = format === "ENV" ? null : sectionHeading(trimmed);
+    if (heading) {
+      const { name } = heading;
+      if (heading.comment) comments += 1;
       if (!name) {
         addProblem("Section name is empty.", lineNumber, indent + 2);
         continue;
@@ -629,7 +751,24 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       continue;
     }
 
-    const split = splitIniLine(body);
+    let pieces: string[] = []; // of a value that a final `\` carries over the next lines
+    let cutSecret = false; // one of those lines cuts a secret in two, or joins one to a key that stood alone
+    if (format === "Conf" && trailingBackslashes(body) % 2 === 1 && !endsInFolder(body)) {
+      const joined = joinLines(body, lines, lineIndex);
+      lineIndex = joined.next;
+      comments += joined.comments;
+      if (joined.pieces.length) {
+        pieces = joined.pieces;
+        cutSecret = hasValueSecret(pieces.join(""));
+        body = pieces.shift()!;
+        if (pieces.length && !splitFirst(body)) {
+          cutSecret ||= holdsSecret(pieces[0]!, format);
+          body += ` ${pieces.shift()!}`;
+        }
+      }
+    }
+
+    const split = splitIniLine(body, format);
     if (!split) {
       addProblem("Expected key = value, key: value or key value.", lineNumber, offset + 1);
       continue;
@@ -639,7 +778,12 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       addProblem("Key name is missing.", lineNumber, offset + 1);
       continue;
     }
-    addEntry(key, split.valueRaw, lineNumber);
+    const entry = addEntry(key, split.valueRaw, lineNumber);
+    if (cutSecret) entry.hidden = -1;
+    if (pieces.length) {
+      entry.glue = " ";
+      for (const piece of pieces) addMore(entry, piece);
+    } else open = { entry, indent: rawLine.slice(0, indent), separator: split.separator, value: split.valueRaw, blanks: 0 };
   }
   return finish();
 }
@@ -724,29 +868,15 @@ function redactStructuredFallbackLine(line: string, format: Format): string {
   if (!body) return line;
   if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) return redactSecretSegments(line).text;
   if (body.startsWith("[") && body.trimEnd().endsWith("]")) return redactSecretSegments(line).text;
-  let at = 0;
-  while (at < body.length) {
-    const char = body.charAt(at);
-    if (char === "\\") { at += 2; continue; }
-    if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
-    at++;
-  }
-  if (at >= body.length) return maskValueSecrets(line);
-  const separator = body.charAt(at);
-  let valueStart: number;
-  if (separator === "=" || separator === ":") {
-    valueStart = at + 1;
-  } else {
-    let next = at;
-    while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
-    if (next >= body.length) return maskValueSecrets(line);
-    valueStart = body.charAt(next) === "=" || body.charAt(next) === ":" ? next + 1 : next;
-  }
-  const keyRaw = body.slice(0, at);
-  const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
+  const split = format === "Properties" ? splitFirst(body) : splitIniLine(body, format);
+  if (!split) return maskValueSecrets(line);
+  const key = format === "Properties" ? unescapeProperties(split.keyRaw).text : unescapeKey(split.keyRaw.trim());
   if (isSecretKey(key)) {
-    const space = /^[ \t\f]*/.exec(body.slice(valueStart))![0];
-    return `${leading}${maskValueSecrets(body.slice(0, valueStart))}${space}<redacted>`;
+    const space = /^[ \t\f]*/.exec(body.slice(split.at))![0];
+    const front = body.slice(0, split.at);
+    // A key of several words can hold a secret name before its last word, which hides all that follows it.
+    const words = splitFirst(body)!.at < split.at;
+    return `${leading}${words ? redactSecretSegments(`${front}${space}<redacted>`).text : `${maskValueSecrets(front)}${space}<redacted>`}`;
   }
   return redactSecretSegments(line).text;
 }
@@ -821,10 +951,16 @@ function redactFallback(text: string, format: Format): string {
 }
 
 function valueCell(entry: Entry): string {
-  if (entry.value === "") return "(empty)";
-  const escaped = cellText(entry.value);
-  if (!isSecretKey(entry.key) && !hasValueSecret(entry.value)) return escaped;
-  return `<details><summary>Show value</summary>${escaped}</details>`;
+  const more = entry.more ?? [];
+  if (entry.value === "" && !more.length) return "(empty)";
+  const lines = entry.value === "" ? more : [entry.value, ...more];
+  // How many lines to show before the first that is masked.
+  let shown = isSecretKey(entry.key) || hasValueSecret(entry.value) ? 0 : lines.length;
+  if (entry.hidden !== undefined) shown = Math.min(shown, Math.max(0, lines.length - more.length + entry.hidden));
+  const cell = (part: string[]): string => cellText(part.join(entry.glue ?? "\n"));
+  if (shown === lines.length) return cell(lines);
+  const front = shown ? `${cell(lines.slice(0, shown))}${entry.glue ?? "<br>"}` : "";
+  return `${front}<details><summary>Show value</summary>${cell(lines.slice(shown))}</details>`;
 }
 
 const isCommentLine = (line: string): boolean => /^\s*(?:#|;[^])/.test(line);
@@ -874,14 +1010,14 @@ function blockLines(lines: readonly string[], nginx: boolean): { shown: string[]
     const end = /[;{}]$/.exec(body)?.[0] ?? "";
     const front = end ? body.slice(0, -1).trimEnd() : body;
     if (!open || body.startsWith("}")) open = secret = false;
-    const whole = splitIniLine(line.trim());
+    const whole = splitFirst(line.trim());
     let text = front;
     if (quote) {
       if (envQuoteClose(line, quote, 0) >= 0) quote = undefined;
       text = "<redacted>";
     } else if (secret) {
       text = "<redacted>";
-    } else if (!splitIniLine(body)?.keyRaw.trim() || (body.startsWith("[") && (body.endsWith("]") || line.trimEnd().endsWith("]")))) {
+    } else if (!splitFirst(body)?.keyRaw.trim() || (body.startsWith("[") && (body.endsWith("]") || line.trimEnd().endsWith("]")))) {
       const block = nginx && !open && NGINX_NAME.test(body) && lines[index + 1]?.trim() === "{";
       if (!block && !(open ? /^[;{}]+$/ : /^(?:[;{}()]+|<\/?[A-Za-z]+>|[a-z_]+[;{])$/).test(body)) text = "<redacted>";
     } else if (whole && hasValueSecret(whole.valueRaw)) {

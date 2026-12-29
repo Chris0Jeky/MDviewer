@@ -603,9 +603,9 @@ describe("an nginx or Apache .conf file is code", () => {
   const code = (source: string): string => rendered(conf(source).markdown).querySelector("pre code")!.textContent!.trimEnd();
   /** `body` inside a server block that is plainly nginx. */
   const server = (body: string): string => `server {\nlisten 80;\nroot /srv;\nindex a b;\ntcp_nopush on;\n${body}\n}\nserver_tokens off;\n`;
-  /** The same lines as a table, less the values behind a closed "Show value". */
+  /** The same lines as a table, less the values behind a closed "Show value". Not indented: in an INI file that continues a value. */
   const table = (source: string): string => {
-    const root = rendered(toReadable(source, "config", { fileName: "site.ini", maxRecords: 1e5 }).markdown);
+    const root = rendered(toReadable(source.replace(/^[^\S\n]+/gm, ""), "config", { fileName: "site.ini", maxRecords: 1e5 }).markdown);
     root.querySelectorAll("details").forEach(e => { e.remove(); });
     return root.textContent!;
   };
@@ -705,4 +705,105 @@ describe("an nginx or Apache .conf file is code", () => {
     }
     expect(performance.now() - started).toBeLessThan(10_000);
   }, 30_000);
+});
+
+describe("INI and conf lines as their programs read them", () => {
+  const cells = (name: string, ...lines: string[]): string[][] => {
+    const root = rendered(toReadable(lines.join("\n"), "config", { fileName: name }).markdown);
+    root.querySelectorAll("br").forEach(br => { br.replaceWith("\n"); });
+    root.querySelectorAll("summary").forEach(summary => { summary.textContent = "HIDDEN:"; });
+    return tableRows(root).flat().map(row => [row.key, row.value]);
+  };
+  const headings = (name: string, ...lines: string[]): string[] =>
+    [...rendered(toReadable(lines.join("\n"), "config", { fileName: name }).markdown).querySelectorAll("h2")].map(h => h.textContent ?? "");
+
+  it("keeps the spaces of an .ini key: the first = or : ends it, and whitespace only where there is neither", () => {
+    expect(cells("game.ini", "Full Screen=1", "line length : 88", "motd Welcome home", "a\\=b c = d", "url http://x.test/?a=b", "server string =")).toEqual([
+      ["Full Screen", "1"], ["line length", "88"], ["motd", "Welcome home"], ["a=b c", "d"], ["url", "http://x.test/?a=b"], ["server string", "(empty)"],
+    ]);
+  });
+
+  it("keeps the spaces of a .conf key before an = with a space beside it, and only there", () => {
+    expect(cells("smb.conf", "[global]", "   server string = Samba %h", "   log file= /var/log/%m", "   idmap config * : backend = tdb")).toEqual([
+      ["server string", "Samba %h"], ["log file", "/var/log/%m"], ["idmap config * : backend", "tdb"],
+    ]);
+    const plain = ["HostName x", "args --mode=prod", "url http://x.test/a=b", "Include /etc/a=b.conf", "Include /etc/a = b", 'set -g status-left "a = b"',
+      "run --mode = prod", "if [ $a = b ]", "rule a == b", "x y => z", "RewriteRule ^/x$ /y?q= [L]", "base dc=example, dc=org", "SetEnv FOO=bar"];
+    expect(cells("x.conf", ...plain)).toEqual(plain.map(line => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1)]));
+  });
+
+  it.each(["a.ini", "a.conf"])("masks a secret under a key of several words in %s, and shows nothing that was masked", name => {
+    expect(cells(name, "api key = abc123", "client secret = zzz", "db passphrase = q", "session id = s1")).toEqual([
+      ["api key", "HIDDEN:abc123"], ["client secret", "HIDDEN:zzz"], ["db passphrase", "HIDDEN:q"], ["session id", "HIDDEN:s1"],
+    ]);
+    // The text after a secret's name may be the secret, so it never moves into the key.
+    expect(cells(name, "token dGhpcw==", "password hunter2 = x", "key name = x", "db postgres://u:hunter2@h/x?a = b", "hook hooks.slack.com/services/T0 a = b").map(row => row[0]))
+      .toEqual(["token", "password", "key", "db", "hook"]);
+    const fallback = toReadable("# api key = hunter2\n[x]\n[]\n", "config", { fileName: name }).markdown;
+    expect(fallback).toContain("invalid document");
+    expect(fallback).not.toContain("hunter2");
+  });
+
+  it("reads the lines indented below an .ini key as its value, as Python does", () => {
+    expect(cells("tox.ini", "[testenv]", "deps =", "    pytest>=7", "    # a comment", "    -r requirements.txt", "", "    django: Django>=4.2", "# another", "    black==24.1",
+      "commands = pytest", "    pytest --cov=src {posargs}", "    python -m build", "passenv: CI", "  HOME", "[mypy]", "files = src,", "  a = b", "strict = true")).toEqual([
+      ["deps", "pytest>=7\n-r requirements.txt\n\ndjango: Django>=4.2\nblack==24.1"],
+      ["commands", "pytest\npytest --cov=src {posargs}\npython -m build"], ["passenv", "CI\nHOME"],
+      ["files", "src,\na = b"], ["strict", "true"],
+    ]);
+    const view = toReadable("[a]\ndeps =\n  x\n  # c\n  y z\nk = v\n", "config", { fileName: "setup.ini" });
+    expect(view.problems).toEqual([]);
+    expect(view.markdown).toContain("1 section \u00b7 2 entries \u00b7 1 comment");
+  });
+
+  it("leaves files that indent every key as they are", () => {
+    const smb = ["[global]", "   workgroup = X", "\tserver role = y", "      dns proxy = no", "[homes]", "   comment =", "   path = /srv", "  [x]", "   path = /x"];
+    expect(cells("smb.conf", ...smb)).toEqual([["workgroup", "X"], ["server role", "y"], ["dns proxy", "no"], ["comment", "(empty)"], ["path", "/srv"], ["path", "/x"]]);
+    expect(headings("smb.conf", ...smb)).toEqual(["global", "homes", "x"]);
+    expect(cells("git.ini", '[remote "origin"]', "\turl = https://x.test/a.git", "\t    fetch = +refs/*", "    [alias]", "\tco = checkout")).toEqual([
+      ["url", "https://x.test/a.git"], ["fetch", "+refs/*"], ["co", "checkout"],
+    ]);
+    // Other kinds of blocks, and the nested keys of YAML, are not values.
+    expect(cells("x.conf", "Host a", "    HostName b", "net:", "  port: 1", "network={", '  ssid="x"', "}", "list = [", '  "hunter2"')).toEqual([
+      ["Host", "a"], ["HostName", "b"], ["net", "(empty)"], ["port", "1"], ["network", "{"], ["ssid", '"x"'], ["list", "["],
+    ]);
+    expect(cells("jail.conf", "logpath = /var/a", "          /var/b", "action =", "   x[a=b]")).toEqual([["logpath", "/var/a\n/var/b"], ["action", "x[a=b]"]]);
+  });
+
+  it("masks further lines of a value from the first that is a secret", () => {
+    expect(cells("tox.ini", "password =", "   hunter2", "   more", "setenv =", "   A = 1", "   API_TOKEN = hunter2", "   B = 2", "u =", "  a", "  http://u:hunter2@h/x",
+      "cert =", "  -----BEGIN PRIVATE KEY-----", "  hunter2", "x = 1", "  token", "  hunter2")).toEqual([
+      ["password", "HIDDEN:hunter2\nmore"], ["setenv", "A = 1\nHIDDEN:API_TOKEN = hunter2\nB = 2"], ["u", "a\nHIDDEN:http://u:hunter2@h/x"],
+      ["cert", "HIDDEN:-----BEGIN PRIVATE KEY-----\nhunter2"], ["x", "1\nHIDDEN:token\nhunter2"],
+    ]);
+  });
+
+  it("joins the lines of a .conf value that end in a backslash, as systemd does", () => {
+    expect(cells("override.conf", "[Service]", "ExecStart=/bin/x --a \\", "    --b=1 \\", "# --old \\", "--c", "Restart=no", "Exec=\\", " /bin/y", "Name \\", "  a", "User=x \\", "", "Group=y \\", "[Install]", "Alias=z")).toEqual([
+      ["ExecStart", "/bin/x --a --b=1 --c"], ["Restart", "no"], ["Exec", "/bin/y"], ["Name", "a"], ["User", "x"], ["Group", "y"], ["Alias", "z"],
+    ]);
+    expect(cells("a.conf", "root = C:\\www\\", "port = 1", "a = b\\\\", "c = d")).toEqual([["root", "C:\\www\\"], ["port", "1"], ["a", "b\\\\"], ["c", "d"]]);
+    expect(cells("a.conf", "run = x \\", "  password=hunter2", "password \\", "  hunter2", "sort \\", "  password hunter2", "u = http://u:hun\\", "  ter2@h/x")).toEqual([
+      ["run", "x HIDDEN:password=hunter2"], ["password", "HIDDEN:hunter2"], ["sort", "HIDDEN:password hunter2"], ["u", "HIDDEN:http://u:hun ter2@h/x"],
+    ]);
+    // Only a .conf file: elsewhere it may be a Windows folder.
+    expect(cells("a.ini", "dir = data\\", "port = 1")).toEqual([["dir", "data\\"], ["port", "1"]]);
+  });
+
+  it("reads a section heading with a comment after it", () => {
+    const lines = ["[a]", "x = 1", "[b] ; second", "y = 2", "[mysqld]   # server [main]", "z = 3", "[c];d", '[branch "x] ; y"]', "[e[1]] # f"];
+    expect(headings("my.ini", ...lines.flatMap(line => line.includes("=") ? [line] : [line, "k = v"]))).toEqual(["a", "b", "mysqld", "c", 'branch "x] ; y"', "e[1]"]);
+    expect(toReadable(lines.join("\n"), "config", { fileName: "my.ini" }).markdown).toContain("6 sections \u00b7 3 entries \u00b7 4 comments");
+    expect(cells("a.ini", "[a] = 1", "[a] = 1 ; b", "[a] = [1]", "[a] #b", "[c]#d = 2")).toEqual([["[a]", "1"], ["[a]", "1 ; b"], ["[a]", "[1]"], ["[c]#d", "2"]]);
+  });
+
+  it("stays linear on hostile keys, continuations and headings", () => {
+    const n = 1024 * 1024;
+    const started = performance.now();
+    for (const [name, text] of [["a.ini", `${"a ".repeat(n / 2)}= 1`], ["a.conf", `${"a -".repeat(n / 3)} = 1`], ["a.ini", `a =\n${"  b c\n".repeat(n / 6)}`],
+      ["a.ini", `a =\n  b\n${"\n".repeat(n)}  c`], ["a.conf", `a = b \\\n${"x \\\n".repeat(n / 4)}`], ["a.conf", "a\\\n".repeat(n / 3)], ["a.ini", `[${"] ".repeat(n / 2)}`], ["a.ini", `[${"]=".repeat(n / 2)} ;`]] as const) {
+      toReadable(text, "config", { fileName: name });
+    }
+    expect(performance.now() - started).toBeLessThan(20_000); // about 2 s; quadratic work takes minutes
+  }, 60_000);
 });
