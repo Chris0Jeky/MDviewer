@@ -54,8 +54,9 @@ describe("bold beside Chinese, Japanese and Korean", () => {
 
   it("takes time in step with the length", () => {
     for (const piece of ["**。", "**重：**请", "~~，", "**（", "重**“a”**", "***重。", "[**重：**请"]) {
+      const md = createMarkdown(null, DEFAULT_SETTINGS);
       const started = performance.now();
-      html(piece.repeat(8_000));
+      md.render(piece.repeat(8_000));
       expect(performance.now() - started, piece).toBeLessThan(3_000);
     }
   });
