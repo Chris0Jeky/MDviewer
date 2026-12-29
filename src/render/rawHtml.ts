@@ -146,21 +146,30 @@ const ELEMENTS = new Set(("a abbr acronym address area article aside audio b bas
   + "optgroup option output p param picture plaintext portal pre progress q rb rp rt rtc ruby s samp script search section select shadow slot "
   + "small source spacer span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track tt "
   + "u ul var video wbr xmp math").split(" "));
-/** They have no closing tag, or can go without one. */
-const OPEN_ENDED = new Set(("area base basefont bgsound br col embed frame hr image img keygen link meta param source spacer track wbr "
-  + "p li dt dd option optgroup rb rp rt rtc td th tr tbody thead tfoot colgroup caption body head html").split(" "));
+/** They do something with no closing tag. */
+const OPEN_ENDED = new Set("br hr wbr p li dt dd rb rp rt rtc".split(" "));
+/** They have no closing tag, and without attributes they show nothing. */
+const VOID = new Set("area base basefont bgsound embed frame image img input keygen link meta param source spacer track".split(" "));
+/** They can go without a closing tag in the first element named, and mean nothing elsewhere. */
+const PARTS = new Map(["table caption colgroup col thead tbody tfoot tr th td", "select optgroup option", "datalist option"]
+  .flatMap(line => { const [whole = "", ...parts] = line.split(" "); return parts.map(part => [part, whole] as const); }).reverse());
+const LONE_TAG = /^\s*<\/?[a-z][^<>=]*>\s*$/i;
 const TAG_NAME = /^<(\/?)([a-z][^\s/>]*)/i;
 
 /**
  * Show a tag in prose as text when it can only be words: the sanitizer took `<remote>`, `<your-name>` and `<T>` away,
  * and `Notes on <details>.` put the rest of the document into it. A tag with attributes (`<a name="x">`,
- * `<Icon name="x"/>`), one that is closed further down and any tag in an HTML block stay markup.
+ * `<Icon name="x"/>`), one that is closed further down and any tag in an HTML block stay markup; but `<your-name>`
+ * alone in its block is words too.
  */
-function showPlaceholders(tokens: Token[]): void {
-  const drawn = tokens.some((token) => /<(?:svg|math)[\s>]/i.test(token.content)); // their elements have names of their own
+export function showPlaceholders(tokens: Token[]): void {
   /** By name, the tags not closed yet: in prose (`null` for one that stays markup anyway), and how many in blocks. */
   const open = new Map<string, { prose: (Token | null)[]; blocks: number }>();
-  const text = (token: Token): void => { token.content = token.content.replaceAll("<", "&lt;"); };
+  const text = (token: Token): void => {
+    const shown = token.content.replaceAll("<", "&lt;");
+    token.content = token.type === "html_block" ? `<p>${shown.trim()}</p>\n` : shown;
+  };
+  const inside = (name: string): boolean => { const at = open.get(name); return !!at && (at.blocks > 0 || at.prose.length > 0); };
   const settle = (): void => {
     for (const { prose } of open.values()) for (const token of prose) if (token) text(token);
     open.clear();
@@ -170,11 +179,13 @@ function showPlaceholders(tokens: Token[]): void {
     const [, slash, written = ""] = TAG_NAME.exec(tag) ?? [];
     const name = written.toLowerCase();
     const known = ELEMENTS.has(name);
-    if (!name || OPEN_ENDED.has(name) || (!known && drawn)) return;
-    if (name === "input") {
-      if (token && !tag.includes("=")) text(token);
+    if (!name || OPEN_ENDED.has(name)) return;
+    if (VOID.has(name)) {
+      if (token && !slash && !tag.includes("=")) text(token);
       return;
     }
+    const whole = PARTS.get(name);
+    if (whole ? inside(whole) : !known && (inside("svg") || inside("math"))) return; // drawings have names of their own
     let waiting = open.get(name);
     if (!waiting) open.set(name, waiting = { prose: [], blocks: 0 });
     if (slash) {
@@ -188,6 +199,10 @@ function showPlaceholders(tokens: Token[]): void {
   for (const block of tokens) {
     if (block.type === "html_block") {
       if (block.content.trim() === CELL_BOUNDARY) { settle(); continue; }
+      if (LONE_TAG.test(block.content) && !ELEMENTS.has(TAG_NAME.exec(block.content.trim())![2]!.toLowerCase())) {
+        visit(block.content.trim(), block);
+        continue;
+      }
       TAG.lastIndex = 0;
       for (let match = TAG.exec(block.content); match; match = TAG.exec(block.content)) {
         const end = tagEnd(block.content, match.index);
@@ -196,7 +211,9 @@ function showPlaceholders(tokens: Token[]): void {
         TAG.lastIndex = end;
       }
     } else if (block.type === "inline") {
-      for (const token of block.children ?? []) if (token.type === "html_inline") visit(token.content, token);
+      // Around a task stands the label that the parser put there, not the writer.
+      const task = block.children?.[1]?.content.startsWith('<input class="task-list-item-checkbox"') ? 1 : 0;
+      for (const token of block.children?.slice(task, -task || undefined) ?? []) if (token.type === "html_inline") visit(token.content, token);
     }
   }
   settle();

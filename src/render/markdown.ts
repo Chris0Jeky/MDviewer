@@ -101,9 +101,12 @@ const typedText = (tokens: Token[]): string =>
 /** Beside a number or alone, and not in `C++-style`, `g++-12` or the frame of a table drawn in signs. */
 const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
 /** Three dots after a word, and not a path (`../docs`), a range (`0..n`, `main...dev`) or a spread (`...props`). */
-const ELLIPSIS = /(?<![./\\])\.{3}(?![./\\\p{L}\p{N}_])/gu;
+const ELLIPSIS = /(?<![./\\])\.{3}(?![./\\\p{Script=Latin}\d_])/gu;
 /** Between two words or numbers, and not the option of a command: `--help`, `"--all"`, `key=--value`. */
-const DASH = /([\p{L}\p{N}.,;:!?)\]%”’])--(?=[\p{L}\p{N}("'“‘[])/gu;
+const DASH = /([\p{L}\p{M}\p{N}.,;:!?)\]%€£°”’»》」』]|[\p{L}\p{N}.,!?]["'])--(?=[\p{L}\p{N}("'“‘«《「『[$€£§°])/gu;
+/** The same where the words before or after are in bold, code or a link of their own, or on the next line. */
+const DASH_AT_START = /^--(?=[\p{L}\p{N}("'“‘«])/u;
+const DASH_AT_END = /(?<=[\p{L}\p{M}\p{N}.,;:!?)\]%"'”’»])--$/u;
 
 /**
  * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?` and `!`), as markdown-it makes
@@ -119,7 +122,7 @@ function replacements(md: MarkdownIt): void {
       const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
       const typed = heading && githubSlug(typedText(token.children));
       let autolink = false;
-      for (const child of token.children) {
+      for (const [at, child] of token.children.entries()) {
         if (child.info === "auto") autolink = child.type === "link_open";
         if (child.type !== "text" || autolink) continue;
         child.content = child.content
@@ -131,10 +134,12 @@ function replacements(md: MarkdownIt): void {
           .replace(/(^|[^-+|])---(?=[^-+|]|$)/gm, "$1—")
           .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
           .replace(DASH, "$1–");
+        if (/_close$|^code_inline$/.test(token.children[at - 1]?.type ?? "")) child.content = child.content.replace(DASH_AT_START, "–");
+        if (/_open$|break$/.test(token.children[at + 1]?.type ?? "")) child.content = child.content.replace(DASH_AT_END, "–");
       }
       if (typed === undefined) return;
-      // A formula or a footnote number is on the page in another form than its source.
-      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref)$/.test(t.type));
+      // A formula or a footnote number is on the page in another form than its source, and `<remote>` is there at all.
+      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref|html_inline)$/.test(t.type));
       if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
     });
   });
