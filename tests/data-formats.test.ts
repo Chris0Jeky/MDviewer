@@ -306,6 +306,25 @@ describe("the delimiter of a .csv file", () => {
     ["a comment with a tab", "# by\ttool\na,b\n1,2", ["1", "2"]],
   ])("stays a comma: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
 
+  it.each([
+    ["a blank line above it", "Umsatzbericht 2024\r\n\r\nMonat;Umsatz;Kosten\r\nJanuar;1.234,50;900,00", ["Januar", "1.234,50", "900,00"]],
+    ["a column of amounts", "Umsatzbericht 2024\nMonat;Umsatz;Kosten\nJanuar;1.234,50;900,00\nFebruar;99,00;", ["Januar", "1.234,50", "900,00"]],
+    ["a comma in the title and in a name", "Report, 2024\nName;Price, EUR;Day\nApple;1,20;1.2.2024\nPear;2,35;3.2.2024", ["Pear", "2,35", "3.2.2024"]],
+    ["two title lines and a note below", "Acme\nKonto;DE1\nTag;Text;Betrag\n1.2.;x;5\n2.2.;y;6\n3.2.;z;7\nStand: heute", ["2.2.", "y", "6"]],
+    ["tabs and text only", "Staff list\nName\tCity\nAnn\tRome", ["Ann", "Rome"]],
+    ["tabs below a semicolon", "Staff; list\nName\tCity\nAnn\tRome", ["Ann", "Rome"]],
+  ])("finds the table below a title: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
+
+  it.each([
+    ["one column of lists", "tags\nred;blue\ngreen;red\nblue;red", ["green;red"]],
+    ["one column of vectors", "coords\n1;2;3\n4;5;6\n7;8;9", ["4;5;6"]],
+    ["two lines that may be a list", "Text\ngreen;red\n1;2", ["1;2"]],
+    ["lists of any length", "tags\n\na;b;c\nx\ny;z\np;q;r;s\nk", ["y;z"]],
+    ["a comma table with ranges", "Report 2024\n\nid,range\n1,2;3\n4,5;6\n7,8;9", ["4", "5;6"]],
+    ["a comma table with lists", "Report 2024\nid,tags\n1,a;b\n2,c;d\n3,e;f", ["2", "c;d"]],
+    ["commas before spaces", "a, b\n\n1, 2;3\n4, 5;6", ["1", "&#32;2;3"]],
+  ])("keeps the comma without a clear table: %s", (_, text, row) => { expect(table(text)).toContainEqual(row); });
+
   it("ignores commas inside quotes of a semicolon file", () => {
     expect(table('"Last, first";"a, b, c"\n"Smith, J";1')).toEqual([["Last, first", "a, b, c"], ["Smith, J", "1"]]);
   });
