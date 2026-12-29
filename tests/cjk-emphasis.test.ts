@@ -25,6 +25,8 @@ describe("bold beside Chinese, Japanese and Korean", () => {
     ["打开**/etc/hosts**文件，进入**src/**目录，用**.NET**写", ["strong /etc/hosts", "strong src/", "strong .NET"]],
     ["サーバー**(本番)**、コンピューター**[A]**を", ["strong (本番)", "strong [A]"]],
     ["**가격:**100원、좋아요~~^^ **수량**20개", ["strong 가격:", "strong 수량"]],
+    ["请阅读**[文档](a.md)**了解", ["strong <a href=\"a.md\">文档</a>"]],
+    ["使用**@装饰器**语法", ["strong @装饰器"]],
     ["**重要：*斜体*。**后面", ["strong 重要：<em>斜体</em>。"]],
   ])("reads %j", (text, expected) => {
     expect(marked(text)).toEqual(expected);
@@ -35,6 +37,9 @@ describe("bold beside Chinese, Japanese and Korean", () => {
     "相关系数0.45**（p<0.01），回归系数0.32**（p<0.05）。", "系数为0.45**、0.32**和0.21*。",
     "注：*p<0.05，**p<0.01，***p<0.001。", "注：*、**、***分别表示10%、5%、1%", "张**、李**", "张**（女）和李**（男）",
     "네~~! 반가워요~~!", "ありがとう~~！またね~~！", "好的~~，谢谢~~！", "太棒了~~😀，加油~~😀", "正则「a**」与「b**」",
+    "获奖者：张**（一等奖）、李**（二等奖）、王**。", "고객 김**(남), 이**님", "李**“你好”，王**：“再见”。", "好的~~（笑），谢谢~~！", "맞아~~ㅋ (정말)~~ㅋ",
+    "计算(1+r)**5时，用(1+g)**5。", "函数支持**kwargs，**options两种", "合并{**默认配置，**用户配置}", "**注意 *必填项：**请填写",
+    "参数**kwargs（字典），以及(y+1)**2",
     "公式为2**n。例如：**n=3"])(
     "leaves %j as it was", (text) => expect(marked(text)).toEqual([]));
 
@@ -43,6 +48,9 @@ describe("bold beside Chinese, Japanese and Korean", () => {
     ["计算2**10，**注意**结果", ["strong 注意"]],
     ["李**先生，**您好**", ["strong 您好"]],
     ["证件110101********1234，**已验证**。", ["strong 已验证"]],
+    ["调用f(**kwargs)时，**注意**不要改src/**下的文件。", ["strong 注意"]],
+    ["说明张**（主任），请**注意**顺序，以及李**。", ["strong 注意"]],
+    ["在**/foo.ts中，**注意**路径，另见**/bar.ts。", ["strong 注意"]],
     ["匹配src/**/*.ts，**不包括**测试", ["strong 不包括"]],
   ])("keeps the bold words after a stray mark in %j", (text, expected) => expect(marked(text)).toEqual(expected));
 
