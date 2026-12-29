@@ -798,9 +798,9 @@ describe("INI and conf lines as their programs read them", () => {
       ["Go", "HIDDEN:x abc"], ["No", "x --no-auth --port 80"], ["Cut", "x --token ab HIDDEN:c"],
     ]);
     expect(cells("a.ini", "addopts =", "   -ra", "   --api-key", "   abc", "command = app --token", "  abc", "run = app 'db_password':", "  abc", "u =", "  x", "  # its password", "  abc",
-      "env = \"API_TOKEN=a", "  b\"", "url = http://u:hun", "  ter2@h/x", "sh = x --token=a \\", "  b")).toEqual([
+      "env = \"API_TOKEN=a", "  b\"", "url = http://u:hun", "  ter2@h/x", "hook = https://hooks.slack.com/", "  services/T0", "eq = x", "  = y token=a", "sh = x --token=a \\", "  b")).toEqual([
       ["addopts", "-ra\n--api-key\nHIDDEN:abc"], ["command", "app --token\nHIDDEN:abc"], ["run", "app 'db_password':\nHIDDEN:abc"], ["u", "x\nHIDDEN:abc"],
-      ["env", '"API_TOKEN=a\nHIDDEN:b"'], ["url", "http://u:hun\nHIDDEN:ter2@h/x"], ["sh", "x --token=a \\\nHIDDEN:b"],
+      ["env", '"API_TOKEN=a\nHIDDEN:b"'], ["url", "http://u:hun\nHIDDEN:ter2@h/x"], ["hook", "https://hooks.slack.com/\nHIDDEN:services/T0"], ["eq", "x\nHIDDEN:= y token=a"], ["sh", "x --token=a \\\nHIDDEN:b"],
     ]);
   });
 

@@ -626,7 +626,7 @@ function isRequirement(line: string): boolean {
 /**
  * Whether `next` may be the secret that the line before it asks for: that line ends in a secret's name (`app --token`),
  * unless `next` is an option itself. A lone word may also be the rest of a secret: after `--token abc`, in open quotes,
- * or in a URL that is cut before its `@`.
+ * or in a URL that is cut before its `@` or its secret path.
  */
 function asksForSecret(line: string, next: string): boolean {
   if (!line || /^(?:--[a-z][a-z-]*|-[A-Za-z])(?:[\s=]|$)/.test(next)) return false;
@@ -635,6 +635,7 @@ function asksForSecret(line: string, next: string): boolean {
   if (splitFirst(next)?.keyRaw) return false;
   let at = line.length;
   while (at > 0 && /[\s\\"']/.test(line.charAt(at - 1))) at--;
+  if (hasValueSecret(line.slice(Math.max(0, at - 200), at) + next)) return true;
   while (at > 0 && !/[\s=:]/.test(line.charAt(at - 1))) at--;
   if (secretNameAt(line, at) || isSecretList(keyOf(line))) return true;
   if (next.includes("@") && /:[^\s@]*$/.test(line.slice(-200))) return true;
@@ -651,6 +652,7 @@ const opensSecretList = (line: string): boolean => /[,\\]/.test(line.slice(-1)) 
  */
 function holdsSecret(line: string, format: Format): boolean {
   if (isRequirement(line)) return false;
+  if (!splitFirst(line)?.keyRaw && redactSecretSegments(line).text !== line) return true; // `= x token=abc` was a problem too
   const split = splitIniLine(line.replace(/^[=:\s]+/, ""), format);
   if (split) return isSecretKey(unescapeKey(split.keyRaw)) || opensSecretList(line) || hasValueSecret(line) || hasValueSecret(split.valueRaw);
   return hasValueSecret(line) || (!line.startsWith("-") && secretNameAt(line, line.length))
