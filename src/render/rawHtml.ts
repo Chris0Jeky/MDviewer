@@ -153,6 +153,8 @@ const VOID = new Set("area base basefont bgsound embed frame image img input key
 /** They can go without a closing tag in the first element named, and mean nothing elsewhere. */
 const PARTS = new Map(["table caption colgroup col thead tbody tfoot tr th td", "select optgroup option"]
   .flatMap(line => { const [whole = "", ...parts] = line.split(" "); return parts.map(part => [part, whole] as const); }));
+/** `<input checked disabled>`, a tick box written by hand; `<input file>` is words. */
+const BOX = /^<input(?:\s+(?:checked|disabled|readonly|required))+\s*\/?>$/i;
 const LONE_TAG = /^\s*<\/?[a-z][^<>=]*(?<!\/)>\s*$/i;
 const TAG_NAME = /^<(\/?)([a-z][^\s/>]*)/i;
 
@@ -191,7 +193,7 @@ export function showPlaceholders(tokens: Token[]): void {
     const known = ELEMENTS.has(name);
     if (!name || OPEN_ENDED.has(name)) return;
     if (VOID.has(name)) {
-      if (token && !slash && !tag.includes("=")) text(token);
+      if (token && !slash && !tag.includes("=") && !BOX.test(tag)) text(token);
       return;
     }
     const whole = PARTS.get(name);

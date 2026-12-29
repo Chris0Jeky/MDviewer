@@ -71,6 +71,11 @@ describe("placeholders in angle brackets", () => {
     expect(page("<!-- <details> -->\n\n1. Step <details>\n\n   body\n\n   </details>").querySelector("details")).not.toBeNull();
   });
 
+  it("a tick box written by hand stays one", () => {
+    expect(page("Done: <input checked disabled> x").querySelectorAll("input")).toHaveLength(1);
+    expect(words("tool <input file> x")).toBe("tool <input file> x");
+  });
+
   it("a task keeps its label", () => {
     const root = page("- [ ] Set the <label> text");
     expect(root.querySelector("li > label > input[type=checkbox], li label input[type=checkbox]")).not.toBeNull();
