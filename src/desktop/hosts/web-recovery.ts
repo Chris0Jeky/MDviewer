@@ -13,22 +13,18 @@ import { randomId, utf8Length } from "../recovery/writer";
  *
  * Every change is one transaction that reads the setting first, so nothing is written after any tab
  * turned recovery off, and a full disk leaves the previous copies as they were.
+ *
+ * A copy never expires: it stays until its text is saved, its document is closed, or someone discards it.
  */
 export const RECOVERY_DB = "mdviewer.recovery.v1";
 /** The format of everything in it: raise this for any change, so an older MDviewer cannot open what it would misread. */
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 1: copies expired after 7 days. A tab that still runs it would go on deleting them.
 const COPIES = "copies";
 const TEXTS = "texts";
 const SETTINGS = "settings";
 const SETTINGS_KEY = "settings";
 const LOCK_PREFIX = "mdviewer.recovery.tab.";
 
-/** A copy left behind is deleted this long after its tab was last open. */
-export const RECOVERY_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
-/** An open tab says this often that it is still there, so its copies do not age while it is open. */
-const KEEP_ALIVE_MS = 5 * 60 * 1000;
-/** How often it looks whether that is due: timers stand still while the PC sleeps, the clock does not. */
-const KEEP_ALIVE_LOOK_MS = 60 * 1000;
 /** A reloaded page can start before the browser has released the lock of the page it replaces. */
 const HANDOVER_MS = 1_500;
 /** Right after a browser crash its storage may never answer at all: then recovery pauses and says so. */
@@ -45,7 +41,7 @@ interface Copy {
   bytes: number;
   /** When the text was copied. */
   snapshotMs: number;
-  /** When its tab was last known to be open. */
+  /** When its tab last wrote or restored it. Nothing depends on its age: copies do not expire. */
   keptMs: number;
 }
 /** `turns` counts how often any tab turned recovery on or off: what was staged before that is not written after it. */
@@ -98,7 +94,7 @@ export function createWebRecovery(): RecoveryHost {
   let turns: number | null = null;
   /** Turned off, but the browser could not store that: it holds for this tab. */
   let offHere = false;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(room?: boolean) => void>();
   /** The owner each offered copy had: only a copy that still has it is this tab's to decide on. This tab
    * itself once Restore read it, until the restored document is written. */
   let offered: ReadonlyMap<string, string> = new Map();
@@ -132,7 +128,14 @@ export function createWebRecovery(): RecoveryHost {
     const attempt = within(ANSWER_MS, new Promise<IDBDatabase>((resolve, reject) => {
       // Reading the property throws where the browser blocks storage.
       const request = indexedDB.open(RECOVERY_DB, DB_VERSION);
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = event => {
+        if (event.oldVersion >= 1) {
+          // The copies stay as they are. The notice that was answered promised 7 days, so it is shown once more.
+          const settings = request.transaction!.objectStore(SETTINGS);
+          const kept = settings.get(SETTINGS_KEY);
+          kept.onsuccess = () => { if (kept.result) settings.put({ ...readSettings(kept.result), noticeSeen: false }, SETTINGS_KEY); };
+          return;
+        }
         request.result.createObjectStore(COPIES, { keyPath: "id" });
         request.result.createObjectStore(TEXTS);
         request.result.createObjectStore(SETTINGS);
@@ -147,7 +150,7 @@ export function createWebRecovery(): RecoveryHost {
         resolve(db);
       };
       request.onerror = () => reject(request.error ?? new Error("The recovery copies could not be opened."));
-      request.onblocked = () => reject(new Error("The recovery copies are held by another tab."));
+      // `blocked` needs no answer: an older tab lets go when its write ends, and `within` limits the wait.
     }), () => { tooLate = true; });
     opening = attempt;
     attempt.catch(() => { if (opening === attempt) opening = null; });
@@ -169,8 +172,10 @@ export function createWebRecovery(): RecoveryHost {
       try {
         result = await act({ copies: tx.objectStore(COPIES), texts: tx.objectStore(TEXTS), settings: tx.objectStore(SETTINGS) });
       } catch (error) {
+        // A full disk aborts the transaction, and what was asked after that only says so: its own error has the reason.
+        const reason = tx.error ?? error;
         stop();
-        throw error;
+        throw reason;
       }
       await finished;
       return result;
@@ -183,12 +188,6 @@ export function createWebRecovery(): RecoveryHost {
     const attempt = within(ANSWER_MS, new Promise<void>((resolve, reject) => {
       navigator.locks.request(LOCK_PREFIX + owner, { signal: AbortSignal.timeout(ANSWER_MS) }, () => {
         resolve();
-        let kept = Date.now();
-        setInterval(() => {
-          if (Math.abs(Date.now() - kept) < KEEP_ALIVE_MS) return;
-          kept = Date.now();
-          void keepAlive();
-        }, KEEP_ALIVE_LOOK_MS);
         return new Promise<void>(release => {
           // Chromium can hold a closed tab's lock for seconds, and its copies would not be offered meanwhile.
           // A page the browser may still bring back (`persisted`) keeps its lock.
@@ -221,7 +220,7 @@ export function createWebRecovery(): RecoveryHost {
     }
   }
 
-  /** The copies left behind, after the expired ones are deleted. */
+  /** The copies left behind, however old. */
   async function look(): Promise<RecoveryStatus> {
     await announce();
     // The copies first, then the tabs: a tab that opens in between is not taken for a closed one.
@@ -240,7 +239,6 @@ export function createWebRecovery(): RecoveryHost {
       if (readSettings(await done(settings.get(SETTINGS_KEY))).turns !== found.settings.turns) return null;
       const entries: RecoveryEntryMeta[] = [];
       let unreadable = 0;
-      let expired = false;
       for (const seen of [...claimed, ...left]) {
         const raw = await done(copies.get(seen.id)) as unknown;
         // Decided on in another tab since, unless this tab read it for a Restore meanwhile.
@@ -252,24 +250,15 @@ export function createWebRecovery(): RecoveryHost {
           unreadable += 1;
           continue;
         }
-        const at = Date.now(); // The transaction may have waited.
-        if (at - raw.keptMs > RECOVERY_EXPIRY_MS) {
-          copies.delete(raw.id);
-          texts.delete(raw.id);
-          expired = true;
-          continue;
-        }
-        // The clock was ahead when this was kept: count from today, or it would never expire.
-        if (raw.keptMs > at) copies.put({ ...raw, keptMs: at });
         entries.push({ id: raw.id, name: raw.name, bytes: raw.bytes, snapshotMs: raw.snapshotMs });
         now.set(raw.id, raw.owner);
       }
-      return { entries, unreadable, expired };
+      return { entries, unreadable };
     });
     if (!looked) return look(); // Turned off or on meanwhile.
     offered = now;
     damaged += looked.unreadable;
-    if (looked.expired) tell(); // Another tab may be offering it.
+    if (looked.unreadable) tell("room");
     return { ...report("ready", found.settings), entries: looked.entries, damaged };
   }
 
@@ -287,30 +276,10 @@ export function createWebRecovery(): RecoveryHost {
     }
   }
 
-  /** Keep this tab's copies from ageing, and delete the ones that expired while it was open. */
-  async function keepAlive(): Promise<void> {
-    if (off || offHere) return;
-    try {
-      const live = await liveOwners();
-      const at = Date.now();
-      const expired = await inOne("readwrite", async ({ copies, texts }) => {
-        let any = false;
-        for (const raw of await done(copies.getAll()) as unknown[]) {
-          if (!validCopy(raw)) continue;
-          if (raw.owner === owner) copies.put({ ...raw, keptMs: at });
-          else if (!live.has(raw.owner) && at - raw.keptMs > RECOVERY_EXPIRY_MS) { copies.delete(raw.id); texts.delete(raw.id); any = true; }
-        }
-        return any;
-      });
-      if (expired) { tell(); heard(); } // This tab may be offering it too.
-    } catch { /* The next time, or the next start, tries again. */ }
-  }
-
   // Other tabs hear that the setting changed or a copy was decided on; no text or name is sent.
   const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(RECOVERY_DB);
-  const heard = (): void => { for (const listener of listeners) listener(); };
-  if (channel) channel.onmessage = heard;
-  const tell = (): void => { channel?.postMessage("changed"); };
+  if (channel) channel.onmessage = event => { for (const listener of listeners) listener(event.data === "room"); };
+  const tell = (what: "changed" | "room" = "changed"): void => { channel?.postMessage(what); };
 
   return {
     browser: true,
@@ -363,7 +332,7 @@ export function createWebRecovery(): RecoveryHost {
         const found = await inOne("readonly", async ({ copies, settings }) =>
           ({ records: await done(copies.getAll()) as unknown[], settings: readSettings(await done(settings.get(SETTINGS_KEY))) }));
         if (found.settings.off || found.settings.turns !== turns) return { outcome: "refused", code: "stale" };
-        if (sizeWith(found.records, next) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "capacity" };
+        if (sizeWith(found.records, next) > MAX_TOTAL_BYTES) return { outcome: "refused", code: "full" };
       } catch {
         return { outcome: "failed" };
       }
@@ -379,13 +348,15 @@ export function createWebRecovery(): RecoveryHost {
       staged = null;
       if (!publish) return { outcome: "abandoned" };
       const forEpoch = epoch;
+      let smaller = false;
       try {
         const kept = await inOne("readwrite", async ({ copies, texts, settings }) => {
           // Turned off here or in another tab since: write nothing.
           const now = readSettings(await done(settings.get(SETTINGS_KEY)));
           if (forEpoch !== epoch || offHere || now.off || now.turns !== turns) return false;
           const records = await done(copies.getAll()) as unknown[];
-          if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new Error("Other tabs filled the space meanwhile.");
+          if (sizeWith(records, next) > MAX_TOTAL_BYTES) throw new DOMException("Other tabs filled the space meanwhile.", "QuotaExceededError");
+          smaller = sizeWith(records, next) < records.reduce<number>((sum, raw) => validCopy(raw) ? sum + raw.bytes : sum, 0);
           const at = Date.now();
           for (const raw of records) if (validCopy(raw) && dropped(raw, next)) { copies.delete(raw.id); texts.delete(raw.id); }
           for (const [index, doc] of documents.entries()) {
@@ -397,11 +368,12 @@ export function createWebRecovery(): RecoveryHost {
           return true;
         });
         if (!kept) return { outcome: "stale" };
-      } catch {
-        return { outcome: "failed" };
+      } catch (error) {
+        return { outcome: (error as Partial<Error> | null)?.name === "QuotaExceededError" ? "full" : "failed" };
       }
       written.clear();
       for (const doc of documents) { written.set(doc.id, doc.text); offer(doc.id, null); }
+      if (smaller) tell("room");
       return { outcome: "published", leftovers: 0 };
     },
 
@@ -410,18 +382,22 @@ export function createWebRecovery(): RecoveryHost {
     async discard(ids, broken) {
       if (broken) damaged = 0;
       const told = offered;
+      let gone: boolean;
       try {
-        await inOne("readwrite", async ({ copies, texts }) => {
+        gone = await inOne("readwrite", async ({ copies, texts }) => {
+          let any = false;
           for (const id of ids) {
             const now = (await done(copies.get(id)) as Partial<Copy> | undefined)?.owner;
-            if (now !== undefined && (now === told.get(id) || now === owner)) { copies.delete(id); texts.delete(id); }
+            if (now !== undefined && (now === told.get(id) || now === owner)) { copies.delete(id); texts.delete(id); any = true; }
           }
+          return any;
         });
       } catch {
         return false;
       }
       for (const id of ids) { offer(id, null); written.delete(id); }
       if (ids.some(id => told.has(id))) tell();
+      else if (gone) tell("room"); // Saved or closed here: a tab that had no room can go on.
       return true;
     },
 

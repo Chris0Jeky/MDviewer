@@ -50,7 +50,7 @@ No open owner decisions in the agent-hq inbox for this repository.
   above. Delegated, not accepted: as below, less what the Sandbox run covers in #169.
 - **2026-12-22 (the website keeps unsaved text)** — Live since
   [#467](https://github.com/Chris0Jeky/MDviewer/pull/467) (`e2bba7e`), as the owner chose ("In the browser"): copies in
-  the browser, on by default, offered again for 7 days, one control to turn them off and delete them
+  the browser, on by default, one control to turn them off and delete them
   ([contract](docs/design/WEB_RECOVERY.md)). **OPEN owner items: AI-14** and the two inbox questions above.
   Delegated, not accepted: the charter "#197 — Unsaved text in the browser" passed in part on the live site; real Safari,
   a real phone and a screen reader are left.

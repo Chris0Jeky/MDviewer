@@ -98,8 +98,10 @@ lose it. The next time you open MDviewer it lists the copies under **Recovered w
   `mdviewer.recovery.v1` of this browser. Not the location of a file, and not a file you only opened. At most 32 documents
   and 25 MB in one tab, 80 MB in all.
 - **For how long:** until you save or download the text, close the document or discard the copy. A copy left behind
-  expires 7 days after its tab was last open: it is not offered any more, and is erased the next time MDviewer opens in this
-  browser. The browser can delete its storage earlier.
+  never expires: it is offered every time you open MDviewer until you discard it, or restore it and save the text. One
+  over a week old is marked. When the space is full, nothing old is deleted to make room; MDviewer says that new text is
+  not being copied, and goes on once you discard enough to make room. The browser itself can delete its storage: Safari, for one,
+  may after 7 days in which you use Safari but not this site.
 - **Who can read it:** anyone who uses this browser profile. It is not encrypted. It is never sent anywhere.
 - **How to turn it off:** **Turn off and delete** in the notice you see the first time, beside "Local session" in the
   toolbar, or under **More** in the desktop web shell. It deletes every copy at once, in all tabs, and stays off.
@@ -178,7 +180,7 @@ gone from the file. More editing comes in slices ([PDF workbench](docs/design/PD
 - **Ingestion.** Drag-and-drop, paste, file picker, or **Open Markdown** (`Ctrl/Cmd+O`). Markdown and the [readable data](docs/design/READABLE_DATA.md) types open; other files are skipped with a banner; reads that fail are reported as unreadable, not as the wrong type. Soft confirm at 250 kB; hard refuse at 25 MB.
 - **Source download.** **Save Markdown** (`Ctrl/Cmd+S`) writes the exact text to a file, and ends the browser's copy of it. On Windows, **Save** (`Ctrl+S`) writes back to the bound file, preserving its encoding and line endings, and refuses to overwrite outside changes. **Save As** (`Ctrl+Shift+S`) saves to a chosen file and binds the open document there; **Save Markdown** stays a separate copy.
 - **Close recovery.** Undo the latest close in this tab. Reload or closing the tab clears it. No history store.
-- **Unsaved text survives a reload or a crash.** Kept in this browser and offered back for 7 days after you close MDviewer; one click turns it off and deletes it ([details](#unsaved-text-in-your-browser)).
+- **Unsaved text survives a reload or a crash.** Kept in this browser and offered back until you save or delete it; one click turns it off and deletes it ([details](#unsaved-text-in-your-browser)).
 - **Installable PWA** with a prompt-based update (never an unattended swap under a live document) and a Workbox precache of the lazy feature chunks and KaTeX fonts, so Print and math still work offline.
 - **Sanitized HTML.** `markdown-it` runs with `html: true` for KaTeX/Mermaid output; every fragment is run through DOMPurify and a second pass that strips automatic remote-resource loads. Embedded raster data URLs are the only images allowed in the browser; the Windows app also shows local images a document references by a relative path (PNG, JPEG, GIF, WebP, SVG as an image; `../` may reach elsewhere on the same drive), read from disk, never fetched, and shown only in its own window: in the reader and in the Export PDF workspace, so the PDF holds them too.
 

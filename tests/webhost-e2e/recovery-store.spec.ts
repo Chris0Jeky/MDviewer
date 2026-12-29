@@ -9,7 +9,7 @@ import type { RecoveryHost, RecoveryStatus } from "../../src/desktop/native";
  * bundled on its own and put on an empty page of the same origin.
  */
 declare global {
-  interface Window { MdvRecovery: { createWebRecovery(): RecoveryHost }; host: RecoveryHost; changes: number }
+  interface Window { MdvRecovery: { createWebRecovery(): RecoveryHost }; host: RecoveryHost; changes: number; rooms: number }
 }
 const DAY = 24 * 60 * 60 * 1000;
 let bundle = "";
@@ -34,7 +34,8 @@ async function start(page: Page): Promise<RecoveryStatus> {
   return page.evaluate(() => {
     window.host = window.MdvRecovery.createWebRecovery();
     window.changes = 0;
-    window.host.onChange!(() => { window.changes += 1; });
+    window.rooms = 0;
+    window.host.onChange!(room => { if (room) window.rooms += 1; else window.changes += 1; });
     return window.host.status();
   });
 }
@@ -251,36 +252,8 @@ test("all tabs together stay under the limit, and a copy that is replaced does n
   const d = await big(tabs[2]!, "d", 23.5);
   expect(typeof d).toBe("number");
   expect(await commit(tabs[0]!, await big(tabs[0]!, "e", 23.5))).toBe("published");
-  expect(await commit(tabs[2]!, d)).toBe("failed");
+  expect(await commit(tabs[2]!, d)).toBe("full");
   expect((await raw(tabs[2]!)).copies.map(copy => copy.id).sort()).toEqual(["2", "a", "c", "e"]);
-});
-
-test("a tab that slept renews its copies within a minute", async ({ context }) => {
-  const page = await emptyPage(context);
-  await page.clock.install();
-  await start(page);
-  expect(await write(page, [["a", "text"]])).toBe("published");
-  const kept = async () => (await raw(page)).copies[0]!.keptMs as number;
-  const before = await kept();
-  // Six days pass on the clock and none on the timers.
-  await page.clock.setSystemTime(before + 6 * DAY);
-  await page.clock.runFor(61_000);
-  await expect.poll(kept).toBeGreaterThan(before + 5 * DAY);
-});
-
-test("a copy that expires while it is offered is erased, and the tab that offers it hears of it", async ({ context }) => {
-  const gone = await tab(context);
-  expect(await write(gone.page, [["left", "text"]])).toBe("published");
-  await gone.page.close();
-  const page = await emptyPage(context);
-  await page.clock.install();
-  expect(ids(await start(page))).toEqual(["left"]);
-  const changes = await page.evaluate(() => window.changes);
-  await page.clock.setSystemTime(Date.now() + 8 * DAY);
-  await page.clock.runFor(61_000);
-  await expect.poll(async () => (await raw(page)).texts).toEqual([]);
-  await expect.poll(() => page.evaluate(() => window.changes)).toBeGreaterThan(changes);
-  expect(ids(await page.evaluate(() => window.host.status()))).toEqual([]);
 });
 
 for (const what of ["the database", "the locks", "a transaction"] as const) {
@@ -348,23 +321,26 @@ test("turning off in one tab deletes every copy and stops the others", async ({ 
   expect(await write(one.page, [["one", "again"]])).toBe("published");
 });
 
-test("a copy expires seven days after its tab was last open", async ({ context }) => {
+test("copies of any age stay until they are restored or discarded", async ({ context }) => {
   const clock = Date.UTC(2026, 11, 1);
   await context.clock.install({ time: clock });
-  const { page } = await tab(context);
-  expect(await write(page, [["a", "text"]])).toBe("published");
-  // Eight days in an open tab do not count.
+  for (const id of ["first", "second", "third"]) {
+    const { page } = await tab(context);
+    expect(await write(page, [[id, `text of ${id}`]])).toBe("published");
+    await page.close();
+    await context.clock.fastForward(8 * DAY);
+  }
+  await context.clock.fastForward(400 * DAY);
+  const { page, status } = await tab(context);
+  expect(ids(status)).toEqual(["first", "second", "third"]);
+  expect(status.entries.find(entry => entry.id === "first")!.snapshotMs).toBeLessThan(clock + DAY);
+  // Nor does a tab that stays open delete them, whatever it writes itself.
+  expect(await write(page, [["mine", "new text"]])).toBe("published");
   await context.clock.fastForward(8 * DAY);
-  await expect.poll(async () => (await raw(page)).copies[0]!.keptMs).toBeGreaterThanOrEqual(clock + 8 * DAY);
-  await page.close();
-  await context.clock.fastForward(6 * DAY);
-  const early = await tab(context);
-  expect(ids(early.status)).toEqual(["a"]);
-  await early.page.close();
-  await context.clock.fastForward(2 * DAY);
-  const late = await tab(context);
-  expect(ids(late.status)).toEqual([]);
-  expect(await raw(late.page)).toMatchObject({ copies: [], texts: [] });
+  expect((await raw(page)).texts).toHaveLength(4);
+  expect(await read(page, "first")).toEqual({ name: "first.md", text: "text of first" });
+  expect(await discard(page, "second")).toBe(true);
+  expect((await raw(page)).texts.sort()).toEqual(["new text", "text of first", "text of third"]);
 });
 
 /** Written by hand as version 1 stores it. Never change this: it is what earlier visits left behind. */
@@ -395,18 +371,61 @@ function seedVersion1(page: Page, kept: number, version = 1): Promise<void> {
 
 test("copies of version 1 are read, damaged ones counted and deleted", async ({ context }) => {
   const page = await emptyPage(context);
-  const kept = Date.now() - DAY;
+  const kept = Date.now() - 30 * DAY;
   await seedVersion1(page, kept);
   const status = await start(page);
-  expect(status).toMatchObject({ enabled: true, state: "ready", noticeSeen: true, damaged: 2 });
+  expect(status, "who answered the notice that promised 7 days is told again").toMatchObject({ enabled: true, state: "ready", noticeSeen: false, damaged: 2 });
   expect(ids(status)).toEqual(["future", "old"]);
   expect(status.entries.find(entry => entry.id === "old")).toEqual({ id: "old", name: "notes.md", bytes: 5, snapshotMs: kept });
-  const ahead = (await raw(page)).copies.find(copy => copy.id === "future")!;
-  expect(ahead.keptMs, "a clock that was ahead does not keep a copy for ever").toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
+  // The version that deleted copies after 7 days cannot open them any more, not even in a tab that still runs it.
+  expect(await page.evaluate(() => new Promise(resolve => {
+    const old = indexedDB.open("mdviewer.recovery.v1", 1);
+    old.onsuccess = () => resolve("opened");
+    old.onerror = event => { event.preventDefault(); resolve(old.error!.name); };
+  }))).toBe("VersionError");
   expect(await read(page, "old")).toEqual({ name: "notes.md", text: "hello" });
   expect(await write(page, [], ["old", "future"])).toBe("published");
   expect((await raw(page)).copies.map(copy => copy.id).sort()).toEqual(["future", "old"]);
   expect((await page.evaluate(() => window.host.status())).damaged, "still counted until it was seen").toBe(2);
+});
+
+test("an older tab in the middle of a write only delays the upgrade", async ({ context }) => {
+  const old = await emptyPage(context);
+  await seedVersion1(old, Date.now());
+  await old.evaluate(() => new Promise<void>(resolve => {
+    const open = indexedDB.open("mdviewer.recovery.v1", 1);
+    open.onsuccess = () => {
+      const db = open.result;
+      db.onversionchange = () => db.close();
+      const copies = db.transaction("copies", "readwrite").objectStore("copies");
+      const until = performance.now() + 2_000;
+      const more = (): void => { if (performance.now() < until) copies.count().onsuccess = more; };
+      more();
+      resolve();
+    };
+  }));
+  const { status } = await tab(context);
+  expect(status.state).toBe("ready");
+  expect(ids(status)).toEqual(["future", "old"]);
+});
+
+test("a full disk is named as such, also when a later request reports only the abort", async ({ context }) => {
+  const { page } = await tab(context);
+  expect(await write(page, [["a", "one"], ["b", "two"]])).toBe("published");
+  await page.evaluate(() => {
+    // As a browser that has no room: the put is accepted, then the transaction ends with the reason.
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      IDBObjectStore.prototype.put = put;
+      const { transaction } = this;
+      Object.defineProperty(transaction, "error", { get: () => new DOMException("full", "QuotaExceededError") });
+      const request = put.apply(this, args);
+      queueMicrotask(() => transaction.abort());
+      return request;
+    };
+  });
+  expect(await write(page, [["a", "one, edited"], ["b", "two"]])).toBe("full");
+  expect((await raw(page)).texts.sort()).toEqual(["one", "two"]);
 });
 
 test("a newer version's copies are neither read nor changed", async ({ context }) => {
@@ -414,7 +433,7 @@ test("a newer version's copies are neither read nor changed", async ({ context }
   expect(await write(old.page, [["mine", "text"]])).toBe("published");
   // The newer version upgrades while this tab is open: it lets go, then pauses.
   const newer = await emptyPage(context);
-  await seedVersion1(newer, Date.now(), 2);
+  await seedVersion1(newer, Date.now(), 3);
   const before = await raw(newer);
   expect(await old.page.evaluate(() => window.host.status())).toMatchObject({ enabled: true, state: "unavailable", entries: [] });
   expect(await write(old.page, [["mine", "more"]])).toBe("failed");
@@ -433,7 +452,7 @@ test("a write that does not fit leaves the earlier copies, and the limits hold",
       return put.apply(this, args);
     };
   });
-  expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("failed");
+  expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("full");
   expect((await raw(page)).texts).toEqual(["kept"]);
   expect(await write(page, [["a", "replaced"], ["b", "second"]])).toBe("published");
   expect((await raw(page)).texts.sort()).toEqual(["replaced", "second"]);
@@ -457,7 +476,28 @@ test("a write that does not fit leaves the earlier copies, and the limits hold",
   expect(await page.evaluate(async () => {
     const { epoch } = await window.host.status();
     return window.host.stage(epoch, [{ id: "big", name: "big.md", snapshotMs: 1, text: "x".repeat(10_000_000) }], []);
-  })).toEqual({ outcome: "refused", code: "capacity" });
+  })).toEqual({ outcome: "refused", code: "full" });
+  // Left behind they still count: none is dropped to make room, and a discarded one makes some.
+  for (const other of pages.slice(1)) await other.close();
+  const large = () => write(page, [["a", "x".repeat(10_000_000)]]);
+  expect(await large()).toBe("full");
+  expect((await raw(page)).copies).toHaveLength(5);
+  expect(await discard(page, "big0")).toBe(true);
+  expect(await large()).toBe("published");
+});
+
+test("a tab that ends its own copy tells the others there is room", async ({ context }) => {
+  const [one, two] = [(await tab(context)).page, (await tab(context)).page];
+  expect(await write(one, [["a", "text"]])).toBe("published");
+  expect(await discard(one, "a")).toBe(true);
+  await expect.poll(() => two.evaluate(() => window.rooms)).toBe(1);
+  expect(await discard(one, "a"), "nothing was there any more").toBe(true);
+  expect(await two.evaluate(() => [window.rooms, window.changes])).toEqual([1, 0]);
+  // A write that stores less than before says so too: a shorter text, or a document it leaves out.
+  for (const [documents, rooms] of [[[["b", "a long text"], ["c", "text"]], 1], [[["b", "short"], ["c", "text"]], 2], [[["b", "short"]], 3], [[["b", "a long text"]], 3]] as const) {
+    expect(await write(one, documents.map(([id, text]) => [id, text]))).toBe("published");
+    await expect.poll(() => two.evaluate(() => window.rooms)).toBe(rooms);
+  }
 });
 
 for (const [what, block] of [

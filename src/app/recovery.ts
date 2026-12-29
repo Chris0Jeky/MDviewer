@@ -37,6 +37,7 @@ export function mountPageRecovery(app: App): PageRecovery {
     list: () => store.openDocs.map(doc =>
       ({ key: doc.id, name: doc.name, text: doc.text, dirty: store.isUnsaved(doc), from: store.reopened.get(doc.id) })),
     report: message => { problem.textContent = message; },
+    shown: () => problem.textContent,
     busy: () => app.exportState.busy,
     open: doc => store.add(doc.name, doc.text, undefined, null).id,
     focus: () => {
@@ -51,7 +52,7 @@ export function mountPageRecovery(app: App): PageRecovery {
   function sync(): void {
     const { kind } = writer.current;
     const on = kind === "on";
-    text.textContent = on ? "Unsaved text is kept in this browser and offered again for 7 days after you close MDviewer."
+    text.textContent = on ? "Unsaved text is kept in this browser and offered again until you save or delete it."
       : kind === "off" ? "Unsaved text is not kept. Save a copy before closing."
         : "Unsaved text is not being kept. Save a copy before closing.";
     control.hidden = false;

@@ -237,6 +237,20 @@ describe("recovery writer (R3)", () => {
     expect(t.writer.current).toEqual({ kind: "on" });
   });
 
+  it("on Windows a pause ends only with Retry, also when the text is shortened or another document closed", async () => {
+    const long = { key: "k1", name: "a.md", text: "a long text", dirty: true };
+    const t = setup({}, [long, { ...long, key: "k2" }]);
+    await t.writer.start();
+    t.host.stageResult = { outcome: "refused", code: "capacity" };
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.host.stageResult = null;
+    t.open.docs = [{ ...long, text: "short" }];
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.writer.current).toEqual({ kind: "paused", reason: "capacity" });
+    expect(t.host.published).toEqual([]);
+  });
+
   it("shows recovery as off when another Windows session turned it off, not as a failed write", async () => {
     const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);
     await t.writer.start();
@@ -546,9 +560,10 @@ describe("recovery writer (R3)", () => {
     /** A host that reports changes made by other tabs. */
     function setupTabs(initial: Partial<RecoveryStatus> = {}, docs: RecoveryDocument[] = []) {
       const t = setup(initial, docs);
-      let changed = (): void => {};
+      let changed = (_room?: boolean): void => {};
       const store = {
         discards: [] as string[][],
+        afterStage: async (): Promise<void> => undefined,
         beforeCommit: async (): Promise<void> => undefined,
         /** What the browser answers to a discard. */
         discard: async (ids: string[]): Promise<boolean> => {
@@ -562,6 +577,7 @@ describe("recovery writer (R3)", () => {
           ...t.host.api,
           status: () => look.status(),
           onChange: callback => { changed = callback; return () => {}; },
+          stage: async (...args) => { const result = await t.host.api.stage(...args); await store.afterStage(); return result; },
           commit: async (stage, publish) => { await store.beforeCommit(); return t.host.api.commit(stage, publish); },
           discard: ids => { store.discards.push(ids); return store.discard(ids); },
         },
@@ -569,7 +585,7 @@ describe("recovery writer (R3)", () => {
         newId: () => "mine",
         onCondition: condition => t.conditions.push(condition),
       });
-      return { ...t, store, look, writer, changed: async () => { changed(); await vi.advanceTimersByTimeAsync(0); } };
+      return { ...t, store, look, writer, hear: (room?: boolean) => { changed(room); }, changed: async (room?: boolean) => { changed(room); await vi.advanceTimersByTimeAsync(0); } };
     }
     const mine = { key: "k1", name: "a.md", text: "typed", dirty: true };
     const left = { id: "old", name: "old.md", bytes: 3, snapshotMs: 900_000 };
@@ -922,6 +938,180 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.current).toEqual({ kind: "paused", reason: "capacity" });
       t.writer.discard("old3");
       expect(t.store.discards).toEqual([["old3"]]);
+    });
+
+    it.each(["this tab", "another tab"])("goes on copying by itself once a copy discarded in %s made room", async where => {
+      const t = setupTabs({ entries: [left] }, [mine]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+      t.host.stageResult = null;
+      if (where === "this tab") t.writer.discard("old");
+      else { t.host.status.entries = []; await t.changed(); }
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    /** A tab without room whose first Discard the browser refused. */
+    async function refusedDiscard() {
+      const t = setupTabs({ entries: [left] }, [mine]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const works = t.store.discard;
+      t.store.discard = async () => false;
+      t.writer.discard("old");
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "write-failed" });
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+      t.store.discard = works;
+      t.host.stageResult = null;
+      return t;
+    }
+    it.each(["this tab discards it again", "another tab saves something"])("goes on copying after a refused discard once %s", async how => {
+      const t = await refusedDiscard();
+      if (how.startsWith("this")) t.writer.discard("old"); else await t.changed(true);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it.each(["stage", "commit"])("goes on copying when room was made while the %s that failed was under way", async at => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      const other = async () => { t.host.stageResult = null; t.store.afterStage = t.store.beforeCommit = async () => undefined; t.hear(true); };
+      if (at === "stage") {
+        t.host.stageResult = { outcome: "refused", code: "full" };
+        t.store.afterStage = other;
+      } else t.store.beforeCommit = async () => { await other(); throw new Error("refused"); };
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it.each(["full", "capacity"] as const)("tries again by itself when the text refused as %s is shortened, not when it grows", async code => {
+      const t = setupTabs({}, [{ ...mine, text: "a long text" }]);
+      t.host.stageResult = { outcome: "refused", code };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: code });
+      t.host.stageResult = null;
+      t.open.docs = [{ ...mine, text: "a longer text" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: code });
+      t.open.docs = [{ ...mine, text: "short" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["short"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it.each(["stage", "commit"])("goes on copying when the text is shortened while the %s that failed is under way", async at => {
+      const long = { ...mine, text: "x".repeat(100) };
+      const t = setupTabs({}, [long]);
+      await t.writer.start();
+      let fails = 0;
+      // Room for 20 letters. The first try takes two seconds, and the text is shortened meanwhile.
+      const slow = async (): Promise<void> => {
+        const { length } = t.open.docs[0]!.text;
+        if (fails === 0) await new Promise(resolve => { setTimeout(resolve, 2_000); });
+        if (fails === 0 || length > 20) fails += 1;
+      };
+      if (at === "stage") {
+        t.host.stageResult = { outcome: "refused", code: "full" };
+        t.store.afterStage = async () => { await slow(); if (t.open.docs[0]!.text.length <= 20) t.host.stageResult = null; };
+      } else t.store.beforeCommit = async () => { const before = fails; await slow(); if (fails > before) throw new Error("no room"); };
+      await vi.advanceTimersByTimeAsync(1_200);
+      t.open.docs = [{ ...mine, text: "short" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(t.writer.current).toEqual({ kind: "on" }); // Still under way, and the shorter text was already looked at.
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(fails).toBe(1);
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["short"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("goes on copying when a copy was deleted here, although the text left is longer than what was refused", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.commitResult = { outcome: "full" };
+      const next = { ...mine, key: "k2", name: "b.md", text: "waiting" };
+      t.open.docs = [mine, next];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+      t.host.commitResult = null;
+      t.open.docs = [{ ...mine, dirty: false }, { ...next, text: "waiting, and grown meanwhile" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["b.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("room made in another tab ends a pause after the storage once did not answer", async () => {
+      const t = setupTabs({}, [mine]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const { status } = t.look;
+      t.look.status = async () => ({ ...await status(), state: "unavailable", persisted: false });
+      await t.changed(true);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.look.status = status;
+      t.host.stageResult = null;
+      await t.changed(true);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("does not try over and over when the text was not shortened, or the shorter one does not fit either", async () => {
+      const t = setupTabs({}, [{ ...mine, text: "x".repeat(100) }]);
+      let tries = 0;
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      t.store.afterStage = async () => {
+        tries += 1;
+        if (tries === 1) t.open.docs = [{ ...mine, text: "x".repeat(50) }];
+        if (tries === 2) t.open.docs = [{ ...mine, text: "x".repeat(60) }];
+      };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tries).toBe(2);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+    });
+
+    it("goes on copying by itself once saving another document here made room", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      const next = { ...mine, key: "k2", name: "b.md", text: "waiting" };
+      t.open.docs = [mine, next];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+      t.store.discard = async () => { t.host.stageResult = null; return true; };
+      t.open.docs = [{ ...mine, dirty: false }, next];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["b.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("another tab's save asks nothing of a tab that has room", async () => {
+      const t = setupTabs({ entries: [left] }, []);
+      await t.writer.start();
+      t.host.status.entries = [];
+      await t.changed(true);
+      expect(t.writer.offers.map(offer => offer.id)).toEqual(["old"]);
+      await t.changed();
+      expect(t.writer.offers).toEqual([]);
     });
 
     it("a discarded copy that another tab restored and went on writing is offered again when that tab closes", async () => {

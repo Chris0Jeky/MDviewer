@@ -19,6 +19,10 @@ export interface RecoveryWords {
   deletionFailed: string;
   /** A copy whose Restore found nothing; `null` where nobody else can have taken it. */
   taken: string | null;
+  /** The storage did not let Restore take the copy, which is still there. */
+  refused: string;
+  /** Said after `paused.full` while old copies are offered: they take up some of the room. */
+  makeRoom: string | null;
   paused: Record<PausedReason, string>;
 }
 
@@ -33,9 +37,12 @@ export const WINDOWS_WORDS: RecoveryWords = {
   notStored: "The preference could not be saved; it applies until MDviewer closes.",
   deletionFailed: "Some recovery copies could not be deleted, so recovery stays off. Turn it off again to retry.",
   taken: null,
+  refused: "This recovered copy could not be read, so it was not opened. You can discard it.",
+  makeRoom: null,
   paused: {
     locked: "Recovery paused: another MDviewer window holds it.",
     capacity: "Recovery paused: over the recovery limit (32 documents, 25 MB, 80 MB on disk). Your edits are still open; save them to keep them, then run \u201cRetry recovery copies\u201d.",
+    full: "Recovery paused: no room for more copies. Your edits are still open; save them to keep them.",
     "write-failed": "Recovery paused: copies could not be written. Your edits are still open. Run \u201cRetry recovery copies\u201d to try again.",
     unavailable: "Recovery paused: the recovery folder cannot be read now. Your edits are still open; save them to keep them, or run \u201cRetry recovery copies\u201d.",
     "unknown-version": "Recovery paused: the copies were made by a newer MDviewer and are kept as they are.",
@@ -44,18 +51,21 @@ export const WINDOWS_WORDS: RecoveryWords = {
 
 export const WEB_WORDS: RecoveryWords = {
   sentence: "MDviewer keeps a copy of your unsaved text in this browser, so you can get it back after a reload or a crash. "
-    + "Anyone who uses this browser could read it. A copy is deleted when you save, and expires 7 days after you close MDviewer. Nothing is sent anywhere.",
-  limit: "A copy holds your text up to a few seconds before MDviewer closed, and expires 7 days after that. It is deleted when you save.",
+    + "Anyone who uses this browser could read it. A copy stays until you save the text or delete the copy, or the browser clears this site's data. Nothing is sent anywhere.",
+  limit: "A copy holds your text up to a few seconds before MDviewer closed. It stays in this browser until you discard it, or restore it and save the text.",
   turnOff: "Turn off and delete",
   on: "Copies of unsaved text are on.",
   off: "Copies of unsaved text are off, and the ones in this browser are deleted.",
   notStored: "This browser could not store the choice; it applies until you close this tab.",
   deletionFailed: "This browser could not delete the copies of unsaved text. No new ones are made in this tab. Clear this site's data in the browser settings to remove them.",
   taken: "That copy was restored or deleted in another tab.",
+  refused: "This browser would not open that copy now, perhaps because its storage is full. The copy is still here: free some space on this device, or discard a copy you do not need, then choose Restore again.",
+  makeRoom: "Older copies are all still here and take up room: discard those you do not need under Recovered work, and copying goes on when there is room.",
   paused: {
     locked: "Unsaved text is not being copied now. Save it to keep it.",
-    capacity: "Unsaved text is not being copied: it is over the limit (32 documents, 25 MB, 80 MB for all tabs). It is still open; save it to keep it.",
-    "write-failed": "Unsaved text is not being copied: this browser has no room for it or refused. It is still open; save it to keep it.",
+    capacity: "Unsaved text is not being copied: it is over the limit for one tab (32 documents, 25 MB). It is still open; save it to keep it.",
+    full: "Unsaved text is not being copied: there is no room for more copies in this browser (80 MB at most). It is still open; save it to keep it.",
+    "write-failed": "Unsaved text is not being copied: this browser refused. It is still open; save it to keep it.",
     unavailable: "This browser does not let MDviewer keep copies of unsaved text. Save before you close or reload.",
     "unknown-version": "Unsaved text is not being copied: a newer MDviewer is open in this browser. Reload this page after saving.",
   },
@@ -67,6 +77,8 @@ export interface RecoveryUiOptions {
   /** The open text documents, or `null` while a mode transition owns them. */
   list: () => RecoveryDocument[] | null;
   report: (message: string) => void;
+  /** The message on screen now, which may be another feature's: a shell has one place for all of them. */
+  shown: () => string;
   /** Another action owns the documents: Restore waits. */
   busy: () => boolean;
   /** Open a copy as a new unsaved document and return its key; `null` when it was refused (and said so). */
@@ -92,7 +104,10 @@ export interface RecoveryUi {
 function recoveredWhen(ms: number): string {
   const when = new Date(ms);
   const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
+  const today = new Date();
+  if (when.toDateString() === today.toDateString()) return time;
+  const year = when.getFullYear() === today.getFullYear() ? {} : { year: "numeric" } as const;
+  return `${when.toLocaleDateString(undefined, { day: "numeric", month: "short", ...year })}, ${time}`;
 }
 function recoveredSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -131,20 +146,38 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   announce.setAttribute("aria-atomic", "true");
   document.body.append(notice, panel, announce);
 
+  /** What was said of the pause under way. In the browser one can end by itself, and its message must not stay behind. */
+  let saidPause: string | null = null;
   const writer = new RecoveryWriter({
     host: options.host,
     list: options.list,
     onCondition: condition => {
+      // Not over another message, such as a save that failed.
+      if (options.host.browser && saidPause !== null && options.shown() === saidPause && (condition.kind === "on" || condition.kind === "off")) {
+        report(condition.kind === "on" ? words.on : words.off);
+      }
+      if (condition.kind !== "paused") saidPause = null;
       // Recovery states are never silent: a pause or a failed deletion is reported.
       if (condition.kind === "deletion-failed") report(words.deletionFailed);
-      else if (condition.kind === "paused") report(words.paused[condition.reason]);
+      else if (condition.kind === "paused") reportPause(condition.reason);
       if (condition.kind === "off") hideNotice();
       options.onChange?.();
+    },
+    onStillPaused: () => {
+      // Its message may be gone (a shell clears it when it shows another document): a try that failed is not silent.
+      if (writer.current.kind === "paused" && !options.shown()) reportPause(writer.current.reason);
     },
     onNotice: showNotice,
     onOffers: offersChanged,
   });
 
+  function reportPause(reason: PausedReason): void {
+    const message = [words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" ");
+    // Not again while it is on screen: the offers can change many times during one pause.
+    if (options.shown() === message) return;
+    saidPause = message;
+    report(message);
+  }
   function hideNotice(): void {
     const hadFocus = notice.contains(document.activeElement);
     notice.hidden = true;
@@ -173,6 +206,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   const putAway = new Set<string>();
   /** Another tab decided on something: what was put away with Later stays away, only something new shows the panel. */
   function offersChanged(): void {
+    // With or without old copies to discard, but only where it stands: another message, such as a save that failed, stays.
+    if (writer.full && saidPause !== null && options.shown() === saidPause) reportPause("full");
     if (!notice.hidden && writer.noticeAnswered) hideNotice(); // in another tab
     if (later && writer.offers.length && writer.offers.every(offer => putAway.has(offer.id))) return;
     renderPanel();
@@ -259,8 +294,14 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
     if (options.busy()) { report(wait); return; }
     if (restoring.has(id)) return; // a second click while the first Restore reads
     restoring.add(id);
-    let read: { name: string; text: string } | null;
+    let read: Awaited<ReturnType<RecoveryWriter["readOffer"]>>;
     try { read = await writer.readOffer(id); } finally { restoring.delete(id); }
+    if (read === "refused") {
+      // Asked again first: the storage may be gone for good (a newer MDviewer has it), which the pause then says.
+      if (words.taken) await writer.refresh();
+      if (writer.isOffered(id)) report(words.refused);
+      return;
+    }
     if (!read) {
       // Discarded, restored or turned off meanwhile: nothing to say. Otherwise it could not be read.
       if (writer.isOffered(id)) report(words.taken ?? "This recovered copy could not be read, so it was not opened. You can discard it.");

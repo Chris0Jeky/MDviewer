@@ -10,7 +10,7 @@
 > Crash recovery R3 (#446, `4b02379`) and R4, the Recovered work panel (#453, `1d39435`), merged after independent reviews; R5 (#462, 2026-12-22: the real app is killed and restarted in CI, three defects fixed, costs measured, the uninstaller asks) completes the slices of #197. The QA charter "#197 — Crash recovery (Windows)" waits on AI-14. A failed
 > recovery write stays paused until Retry. **Open owner items: AI-14 and the inbox questions in `ACTION_ITEMS.md`.**
 > **2026-12-22:** the owner chose copies in the browser for the website (`mdviewer-web-recovery-20261222`, option b):
-> live since #467 (`e2bba7e`), on by default, 7 days ([contract](docs/design/WEB_RECOVERY.md)). Its QA charter is "#197 — Unsaved text in the browser".
+> live since #467 (`e2bba7e`), on by default, kept until saved or deleted ([contract](docs/design/WEB_RECOVERY.md)). Its QA charter is "#197 — Unsaved text in the browser".
 
 > **CURRENT CHECKPOINT - 2026-12-24 (1.0 is public).** [v1.0.0](https://github.com/Chris0Jeky/MDviewer/releases/tag/v1.0.0) is tagged at `f32cedf` ([record](docs/RELEASE_BLOCKERS_v1.0.md)).
 > **Resume in this order.** (1) Search by meaning as an extra, off by default (owner, 24 December), starting with Google's licence terms.

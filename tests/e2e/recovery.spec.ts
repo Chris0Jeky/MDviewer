@@ -49,7 +49,7 @@ test("typed text is offered after a reload, restored, and kept until it is saved
   await visit(page);
   await expect(notice(page)).toBeHidden();
   await editor(page).fill("# Draft\n\nnot saved anywhere");
-  await expect(notice(page)).toContainText("7 days after you close MDviewer");
+  await expect(notice(page)).toContainText("stays until you save the text or delete the copy");
   await notice(page).getByRole("button", { name: "OK" }).click();
   await expect(notice(page)).toBeHidden();
   await eventually(() => texts(page)).toEqual(["# Draft\n\nnot saved anywhere"]);
@@ -207,20 +207,78 @@ test("a killed browser offers the text at the next start", async ({ baseURL }, i
   await context.close();
 });
 
-test("a copy expires 7 days after its tab was last open", async ({ page }) => {
+test("old copies are offered until each is restored or discarded, and make room when the space is full", async ({ page }) => {
   await visit(page);
-  await editor(page).fill("old text");
-  await eventually(() => texts(page)).toEqual(["old text"]);
+  for (const text of ["first old text", "second old text", "third old text"]) {
+    await editor(page).fill(text);
+    await eventually(async () => (await texts(page)).includes(text)).toBe(true);
+    await page.reload();
+    await expect(panel(page)).toContainText("Untitled.md");
+  }
   await page.goto("about:blank");
-  await page.clock.install({ time: Date.now() + 6 * DAY });
+  await page.clock.install({ time: Date.now() + 400 * DAY });
   await page.goto("/");
-  await expect(panel(page)).toContainText("Untitled.md");
-  await page.goto("about:blank");
-  await page.clock.setSystemTime(Date.now() + 8 * DAY);
-  await page.goto("/");
-  await expect(line(page)).toContainText("Unsaved text is kept");
-  await eventually(() => texts(page)).toEqual([]);
+  const row = panel(page).locator("li");
+  await expect(row).toHaveCount(3);
+  await expect(row.first()).toContainText(/ 20\d\d, .*Over a week old/);
+  await page.screenshot({ path: test.info().outputPath("old-copies.png") });
+
+  // The space is full: it says so, says what to do, and nothing old goes.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function () { throw new DOMException("full", "QuotaExceededError"); };
+    const remove = IDBObjectStore.prototype.delete;
+    let refuse = true;
+    IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key) {
+      if (refuse) { refuse = false; throw new DOMException("no", "UnknownError"); }
+      IDBObjectStore.prototype.put = put;
+      return remove.call(this, key);
+    };
+  });
+  await editor(page).fill("new text");
+  await page.clock.runFor(10_000);
+  await expect(line(page)).toContainText("discard those you do not need under Recovered work");
+  expect(await texts(page)).toEqual(["first old text", "second old text", "third old text"]);
+  await page.screenshot({ path: test.info().outputPath("full.png") });
+  // The first Discard is refused: the copy stays on offer. The second one works, and copying goes on by itself.
+  await row.first().getByRole("button", { name: /^Discard/ }).click();
+  await expect(line(page)).toContainText("this browser refused");
+  await expect(row).toHaveCount(3);
+  await row.first().getByRole("button", { name: /^Discard/ }).click();
+  await page.clock.runFor(10_000);
+  await eventually(() => texts(page)).toEqual(["new text", "second old text", "third old text"]);
+  await expect(line(page)).toContainText("Unsaved text is kept in this browser");
+
+  // The storage refuses Restore: the copy is not called gone, and it opens once there is room.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function () { IDBObjectStore.prototype.put = put; throw new DOMException("full", "QuotaExceededError"); };
+  });
+  await row.first().getByRole("button", { name: /^Restore/ }).click();
+  await expect(page.getByText("The copy is still here")).toBeVisible();
+  await expect(row).toHaveCount(2);
+  await row.first().getByRole("button", { name: /^Restore/ }).click();
+  await expect(editor(page)).toHaveValue("second old text");
+  await panel(page).getByRole("button", { name: "Discard Untitled.md" }).click();
   await expect(panel(page)).toBeHidden();
+  await eventually(() => texts(page)).toEqual(["new text", "second old text"]);
+});
+
+test("Restore after a newer MDviewer took the storage says so and offers nothing it cannot open", async ({ page }) => {
+  await visit(page);
+  await editor(page).fill("kept text");
+  await eventually(() => texts(page)).toEqual(["kept text"]);
+  await page.reload();
+  await expect(panel(page)).toContainText("Untitled.md");
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("mdviewer.recovery.v1", 99);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { open.result.close(); resolve(); };
+  }));
+  await panel(page).getByRole("button", { name: /^Restore/ }).click();
+  await expect(line(page)).toContainText("does not let MDviewer keep copies");
+  await expect(panel(page)).toBeHidden();
+  expect(await texts(page)).toEqual(["kept text"]);
 });
 
 test("blocked storage says so and leaves editing alone", async ({ page }) => {
@@ -245,7 +303,7 @@ test("full storage says so, keeps the last copy and recovers with Try again", as
   });
   await editor(page).fill("small and more");
   // The failed copy is tried five seconds after "small" was stored, which is the whole default wait.
-  await expect(line(page)).toContainText("no room for it", { timeout: 15_000 });
+  await expect(line(page)).toContainText("no room for more copies", { timeout: 15_000 });
   expect(await texts(page)).toEqual(["small"]);
   await editor(page).fill("small and more again");
   await expect(page.locator("#paged-output")).toContainText("small and more again");
