@@ -99,7 +99,7 @@ const typedText = (tokens: Token[]): string =>
   tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
 
 /** Beside a number or alone, and not in `C++-style`, `g++-12` or the frame of a table drawn in signs. */
-const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
+const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?[$€£.]?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
 /** Three dots after a word, and not a path (`../docs`), a range (`0..n`, `main...dev`) or a spread (`...props`). */
 const ELLIPSIS = /(?<![./\\])\.{3}(?![./\\\p{Script=Latin}\d_])/gu;
 /** Between two words or numbers, and not the option of a command: `--help`, `"--all"`, `key=--value`. */
@@ -134,8 +134,9 @@ function replacements(md: MarkdownIt): void {
           .replace(/(^|[^-+|])---(?=[^-+|]|$)/gm, "$1—")
           .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
           .replace(DASH, "$1–");
-        if (/_close$|^code_inline$/.test(token.children[at - 1]?.type ?? "")) child.content = child.content.replace(DASH_AT_START, "–");
-        if (/_open$|break$/.test(token.children[at + 1]?.type ?? "")) child.content = child.content.replace(DASH_AT_END, "–");
+        const [previous, next] = [token.children[at - 1], token.children[at + 1]];
+        if (previous && (/_close$|^(?:code_inline|math_inline|footnote_ref)$/.test(previous.type) || (previous.type === "html_inline" && previous.content.startsWith("</")))) child.content = child.content.replace(DASH_AT_START, "–");
+        if (next && (/_open$|break$|^(?:code_inline|math_inline)$/.test(next.type) || (next.type === "html_inline" && !next.content.startsWith("</")))) child.content = child.content.replace(DASH_AT_END, "–");
       }
       if (typed === undefined) return;
       // A formula or a footnote number is on the page in another form than its source, and `<remote>` is there at all.

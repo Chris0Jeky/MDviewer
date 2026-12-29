@@ -151,9 +151,9 @@ const OPEN_ENDED = new Set("br hr wbr p li dt dd rb rp rt rtc".split(" "));
 /** They have no closing tag, and without attributes they show nothing. */
 const VOID = new Set("area base basefont bgsound embed frame image img input keygen link meta param source spacer track".split(" "));
 /** They can go without a closing tag in the first element named, and mean nothing elsewhere. */
-const PARTS = new Map(["table caption colgroup col thead tbody tfoot tr th td", "select optgroup option", "datalist option"]
-  .flatMap(line => { const [whole = "", ...parts] = line.split(" "); return parts.map(part => [part, whole] as const); }).reverse());
-const LONE_TAG = /^\s*<\/?[a-z][^<>=]*>\s*$/i;
+const PARTS = new Map(["table caption colgroup col thead tbody tfoot tr th td", "select optgroup option"]
+  .flatMap(line => { const [whole = "", ...parts] = line.split(" "); return parts.map(part => [part, whole] as const); }));
+const LONE_TAG = /^\s*<\/?[a-z][^<>=]*(?<!\/)>\s*$/i;
 const TAG_NAME = /^<(\/?)([a-z][^\s/>]*)/i;
 
 /**
@@ -165,11 +165,21 @@ const TAG_NAME = /^<(\/?)([a-z][^\s/>]*)/i;
 export function showPlaceholders(tokens: Token[]): void {
   /** By name, the tags not closed yet: in prose (`null` for one that stays markup anyway), and how many in blocks. */
   const open = new Map<string, { prose: (Token | null)[]; blocks: number }>();
+  /** Tags left alone because of an `<svg>` or `<table>` in prose before them, which can turn out to be a word itself. */
+  const because = new Map<Token, Token[]>();
   const text = (token: Token): void => {
+    for (const other of because.get(token) ?? []) text(other);
+    because.delete(token);
     const shown = token.content.replaceAll("<", "&lt;");
     token.content = token.type === "html_block" ? `<p>${shown.trim()}</p>\n` : shown;
   };
-  const inside = (name: string): boolean => { const at = open.get(name); return !!at && (at.blocks > 0 || at.prose.length > 0); };
+  const inside = (name: string, token: Token | null): boolean => {
+    const at = open.get(name);
+    if (!at?.blocks && !at?.prose.length) return false;
+    const opener = at.blocks ? null : at.prose[at.prose.length - 1];
+    if (opener && token) { const list = because.get(opener); if (list) list.push(token); else because.set(opener, [token]); }
+    return true;
+  };
   const settle = (): void => {
     for (const { prose } of open.values()) for (const token of prose) if (token) text(token);
     open.clear();
@@ -185,7 +195,7 @@ export function showPlaceholders(tokens: Token[]): void {
       return;
     }
     const whole = PARTS.get(name);
-    if (whole ? inside(whole) : !known && (inside("svg") || inside("math"))) return; // drawings have names of their own
+    if (whole ? inside(whole, token) : !known && (inside("svg", token) || inside("math", token))) return; // drawings have names of their own
     let waiting = open.get(name);
     if (!waiting) open.set(name, waiting = { prose: [], blocks: 0 });
     if (slash) {
@@ -203,10 +213,11 @@ export function showPlaceholders(tokens: Token[]): void {
         visit(block.content.trim(), block);
         continue;
       }
+      const html = block.content.replace(/<!--[^]*?(?:-->|$)/g, "");
       TAG.lastIndex = 0;
-      for (let match = TAG.exec(block.content); match; match = TAG.exec(block.content)) {
-        const end = tagEnd(block.content, match.index);
-        visit(block.content.slice(match.index, Math.min(end, match.index + 40)), null);
+      for (let match = TAG.exec(html); match; match = TAG.exec(html)) {
+        const end = tagEnd(html, match.index);
+        visit(html.slice(match.index, Math.min(end, match.index + 40)), null);
         if (end === Infinity) break;
         TAG.lastIndex = end;
       }

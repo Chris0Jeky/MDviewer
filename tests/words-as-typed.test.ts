@@ -16,7 +16,7 @@ describe("words that have to be typed again stay as typed", () => {
   ])("%j", source => expect(words(source)).toBe(source));
 
   it("bold and quoted options too", () => {
-    expect(words("**--all** and _--x_")).toBe("--all and --x");
+    expect(words("**--all** and _--x_, <b>--all</b>")).toBe("--all and --x, --all");
     expect(words("| a |\n|---|\n| --watch |")).toBe("a --watch");
     expect(words("say \"--baz\" now")).toBe("say “--baz” now");
   });
@@ -24,7 +24,7 @@ describe("words that have to be typed again stay as typed", () => {
   it.each([
     ["it's a---b... 1--2 yes -- no", "it’s a—b… 1–2 yes – no"], ["wait... and (...)", "wait… and (…)"], ["+-5%, 3 +- 1, 5+-1, a +- b", "±5%, 3 ± 1, 5±1, a ± b"],
     ["He left--finally.", "He left–finally."], ["He left--\nfinally", "He left– finally"], ["**Bold**--text--*it*, `code`--x", "Bold–text–it, code–x"],
-    ["\"Yes\"--he said", "“Yes”–he said"], ["$5--$10, 10°--20°", "$5–$10, 10°–20°"], ["हिन्दी--भाषा", "हिन्दी–भाषा"], ["等等...然后", "等等…然后"], ["pp. 10--12", "pp. 10–12"], ["end...", "end…"],
+    ["\"Yes\"--he said", "“Yes”–he said"], ["$5--$10, 10°--20°", "$5–$10, 10°–20°"], ["<b>x</b>--y, a--`b`", "x–y, a–b"], ["हिन्दी--भाषा", "हिन्दी–भाषा"], ["等等...然后", "等等…然后"], ["pp. 10--12", "pp. 10–12"], ["end...", "end…"],
   ])("still sets %j", (source, expected) => expect(words(source)).toBe(expected));
 });
 
@@ -64,6 +64,13 @@ describe("placeholders in angle brackets", () => {
     expect(words("Use Array<T> here.\n\n```html\n<svg width=\"1\">\n```\n\n<svg width=\"1\"><path d=\"M0 0\"/></svg>\n\nAnd <remote>.")).toContain("Array<T> here.");
   });
 
+  it("a mention of <svg> or <table> hides nothing after it", () => {
+    for (const source of ["Use <svg> icons.\n\nThen run git push <remote>.", "The <table> element holds <tr> and <td> cells.", "Supports <math>, Array<T>.", "Use <select> with <option>."]) {
+      expect(words(source)).toBe(source.replace(/\s+/g, " "));
+    }
+    expect(page("<!-- <details> -->\n\n1. Step <details>\n\n   body\n\n   </details>").querySelector("details")).not.toBeNull();
+  });
+
   it("a task keeps its label", () => {
     const root = page("- [ ] Set the <label> text");
     expect(root.querySelector("li > label > input[type=checkbox], li label input[type=checkbox]")).not.toBeNull();
@@ -97,7 +104,7 @@ describe("a caret before a bracket", () => {
       const root = page(`Text^[${note}] goes on`);
       expect(root.querySelector(".footnotes")!.textContent, note).toContain(note);
     }
-    for (const source of ["**Term^[ibid.]**", "Really^[ibid.]?", "x^[ibid.][^1]\n\n[^1]: One", "x^[$\\alpha$ is the rate.]", "x^[\\*Not significant.]", "x^[`\\d` matches a digit]"]) {
+    for (const source of ["**Term^[ibid.]**", "Really^[ibid.]?", "**Term ^[Smith2001]** rest", "Really ^[ibid.]?", "text ^[ibid.][^1]\n\n[^1]: One", "**术语 ^[见附录一]** 后", "4 ^[0-9 months] x", "x^[ibid.][^1]\n\n[^1]: One", "x^[$\\alpha$ is the rate.]", "x^[\\*Not significant.]", "x^[`\\d` matches a digit]"]) {
       expect(page(source).querySelector(".footnotes"), source).not.toBeNull();
     }
   });

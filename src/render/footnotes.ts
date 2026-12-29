@@ -15,9 +15,9 @@ interface Notes {
 
 /** `^[a-z]+$` in a regular expression, or `^[1]` as a citation. A note (`^[See the appendix.]`) is in words. */
 const NO_NOTE = [
-  /\^\[(?:\^|\d{1,3}(?:[,;–-]\d{1,3}){0,20}\]|(?:[^\]\s\p{L}\p{N}$\\`<(]|\w-\w|\\[^a-z\s]){0,20}(?:a-z|A-Z|0-9|\\[dsw])(?![a-z]{2}))/uy,
+  /\^\[(?:\^|\d{1,3}(?:[,;–-]\d{1,3}){0,20}\]|(?:[^\]\s\p{L}\p{N}$\\`<(]|\w-\w|\\[^a-z\s]){0,20}(?:a-z|A-Z|0-9|\\[dsw])(?!\s?[a-z]{2}))/uy,
   /\^\[[^\]\s]{1,80}\](?:\+|\{\d)/y, // repeated
-  /(?<![^\s"'`(/|=])\^\[[^\]\s]{1,80}\][*?$[]/y, // so is this, if no word stands before it that the note could be about
+  /\^\[[^\]\s\p{L}]{1,20}\](?:[*?$]|\[(?!\^))/uy, // so is this, without a word in it
 ];
 
 export function footnotes(md: MarkdownIt): void {
