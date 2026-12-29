@@ -71,7 +71,8 @@ parentheses.
 A paragraph line or list item of the form `key:: value`. The key matches
 `[A-Za-z][A-Za-z0-9_-]{0,39}`. The value is the rest of the line, may be empty, and cannot contain
 a line break. It renders as a label and a value; activating it shows a one-line input, Enter
-commits and Escape cancels. The editable span is the value. Writing a value into an empty field
+commits and Escape cancels. After a click elsewhere the typed text is not written, and is there again when the field
+is opened again, until its block is drawn anew. The editable span is the value. Writing a value into an empty field
 puts one space after `::`. A line that is a mark or a choice is not also a field.
 
 ### 4. Status chips
@@ -119,6 +120,10 @@ A `templates/` folder inside a pinned folder offers "New from template". `{{name
 - **Overwritten after saving.** If the file changes outside while the Undo notice is showing and
   the span is back at its old value, the notice says another program overwrote the change and
   offers to apply it again.
+- **A page drawn from an older text.** Text can change between the drawing of a control and the click on it (typing in
+  Edit, a reload with the block kept on the page, a menu left open). The click is carried over to the document's current
+  text first: lines above and below the edited part keep their controls, and in it a control is found as after an
+  outside change. If it is not found, or another document is open by then, nothing is changed and the reader is told.
 - **Placement after an outside change.** MDviewer re-reads the file and places each patch on the
   first of these that exists: the remembered line, if it still equals `expect`; the one line
   carrying the same id and the same kind of control; the one line equal to `expect`.

@@ -5,13 +5,14 @@ import { createWriteback, type Notice, type WritebackDeps } from "../src/desktop
 import type { PatchResult } from "../src/desktop/native";
 import type { ReaderDocument } from "../src/desktop/session";
 
-function setup(text: string, options: { available?: boolean; bound?: boolean; dirty?: boolean; results?: PatchResult[] } = {}) {
+function setup(text: string, options: { available?: boolean; bound?: boolean; dirty?: boolean; results?: PatchResult[]; painted?: { id: string; text: string } } = {}) {
   const doc: ReaderDocument = { id: "d1", key: "k1", name: "card.md", text, dirty: options.dirty ?? false,
     ...(options.bound === false ? {} : { binding: { token: "t".repeat(32), path: "C:/card.md", dir: "C:/", encoding: "utf-8", eol: "lf", disk: "synced", generation: 0 } }) } as ReaderDocument;
   const results = [...(options.results ?? [])];
   const notices: Array<Notice | null> = [];
   const deps: WritebackDeps = {
     active: () => doc,
+    painted: () => options.painted ?? { id: doc.id, text: doc.text },
     native: { available: options.available ?? true, patchDocument: vi.fn(async () => results.shift()!) },
     adopt: vi.fn((target, next, generation) => { target.text = next; target.binding!.generation = generation; target.dirty = false; return true; }),
     setText: vi.fn((target, next) => { target.text = next; target.dirty = true; }),
@@ -24,6 +25,136 @@ function setup(text: string, options: { available?: boolean; bound?: boolean; di
 const control = (text: string, line: number): Control => parseActionable(text).controls.find(item => item.line === line)!;
 
 describe("actionable write-back", () => {
+  it.each([
+    ["a nested item indented further", "- a\n  - [ ] first\n", "- a\n    - [ ] first\n", 2, "- a\n    - [x] first\n"],
+    ["a second space after the bullet", "- [ ] first\n", "-  [ ] first\n", 1, "-  [x] first\n"],
+    ["lines typed above the list", "Hello world.\n\n- [ ] one\n- [ ] two\n", "Hello world.\nMore.\nAnd more.\n\n- [ ] one\n- [ ] two\n", 4, "Hello world.\nMore.\nAnd more.\n\n- [ ] one\n- [x] two\n"],
+    ["an item typed above, all with the same words", "- [ ] same\n- [ ] same\n", "- [ ] new\n- [ ] same\n- [ ] same\n", 2, "- [ ] new\n- [ ] same\n- [x] same\n"],
+    ["an item removed above", "- [ ] one\n- [ ] two\n- [ ] three\n", "- [ ] two\n- [ ] three\n", 3, "- [ ] two\n- [x] three\n"],
+  ])("a click on a page drawn before %s changes its own item", async (_, shown, now, line, after) => {
+    const drawnAgain = shown.split("\n").length === now.split("\n").length; // the page shows it, on a block it kept
+    const { doc, deps, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: drawnAgain ? now : shown } });
+    await writeback.change(control(shown, line), { kind: "mark", to: "x" });
+    expect(doc.text).toBe(after);
+    expect(deps.report).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when its item is gone or was changed, and says so", async () => {
+    for (const now of ["Only text.\n", "- [ ] other\n- [ ] more\n- [ ] third\n"]) {
+      const { doc, deps, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: "- [ ] one\n- [ ] two\n" } });
+      await writeback.change(control("- [ ] one\n- [ ] two\n", 2), { kind: "mark", to: "x" });
+      expect(doc.text).toBe(now);
+      expect(deps.report).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("never takes a twin for the clicked line", async () => {
+    const twins = "- [ ] Gym\n- [ ] Gym\n";
+    for (const [now, after] of [["- [ ] Gym\n- [ ] Gym with Ann\n", "- [ ] Gym\n- [x] Gym with Ann\n"], ["- [ ] Gym\n- [x] Gym\n", null],
+      ["- [ ] Gym\n", null], ["- [ ] Gym\n```\n- [ ] Gym\n", null]] as const) {
+      const { doc, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: twins } });
+      await writeback.change(control(twins, 2), { kind: "mark", to: "x" });
+      expect(doc.text, now).toBe(after ?? now);
+    }
+    // Another program ticked the clicked one meanwhile.
+    const { deps, writeback } = setup(twins, { results: [{ outcome: "unplaced", text: "- [ ] Gym\n- [x] Gym\n" } as PatchResult] });
+    await writeback.change(control(twins, 2), { kind: "mark", to: "x" });
+    expect(deps.native.patchDocument).toHaveBeenCalledOnce();
+    expect(deps.report).toHaveBeenCalledOnce();
+  });
+
+  it("random edits: the clicked item changes, or none", async () => {
+    let seed = 7;
+    const random = (n: number): number => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const without = (lines: readonly string[], index: number): string => lines.filter((_, at) => at !== index).join("\n");
+    let changed = 0;
+    for (let round = 0; round < 1_500; round++) {
+      const item = (): string => `${["- ", "  - ", "1. "][random(3)]!}[ ] ${["Gym", "Call Ann", "Buy milk"][random(3)]!}`;
+      const before = Array.from({ length: 2 + random(6) }, () => random(4) ? item() : "Words.");
+      const shown = before.join("\n");
+      const clickable = parseActionable(shown).controls;
+      if (!clickable.length) continue;
+      const clicked = clickable[random(clickable.length)]!;
+      const from = clicked.line - 1;
+      const at = random(before.length);
+      const after = before.slice();
+      // Where the clicked line can be now: next to a line that reads the same, more than one edit gives this text.
+      const places = new Set<number>();
+      const kind = random(3);
+      if (kind === 0) {
+        after.splice(at, 0, random(2) ? item() : "New words.");
+        after.forEach((_, index) => { if (without(after, index) === shown) places.add(from < index ? from : from + 1); });
+      } else if (kind === 1) {
+        after.splice(at, 1);
+        before.forEach((_, index) => { if (index !== from && without(before, index) === after.join("\n")) places.add(from < index ? from : from - 1); });
+      } else {
+        after[at] += " more";
+        places.add(from);
+      }
+      const now = after.join("\n");
+      const { doc, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: shown } });
+      await writeback.change(clicked, { kind: "mark", to: "x" });
+      if (doc.text === now) continue;
+      changed++;
+      const right = [...places].map(place => after.map((text, index) => index === place ? text.replace("[ ]", "[x]") : text).join("\n"));
+      expect(right, `${shown}\n--\n${now}\n-- ${clicked.line}`).toContain(doc.text);
+    }
+    expect(changed).toBeGreaterThan(900);
+  });
+
+  it("a click that waits keeps the page it was made on", async () => {
+    const text = "- [ ] one\n- [ ] two\n- [ ] three\n";
+    const painted = { id: "d1", text };
+    const { deps, writeback } = setup(text);
+    deps.painted = () => ({ ...painted });
+    vi.mocked(deps.native.patchDocument).mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return { outcome: "saved", generation: 1, text: `- [ ] zero\n${text.replace("[ ] one", "[x] one")}` };
+    });
+    vi.mocked(deps.adopt).mockImplementationOnce((target, next) => { target.text = painted.text = next; return true; }); // and drawn again
+    const first = writeback.change(control(text, 1), { kind: "mark", to: "x" });
+    await Promise.all([first, writeback.change(control(text, 3), { kind: "mark", to: "x" })]);
+    expect(vi.mocked(deps.native.patchDocument).mock.calls[1]![1]).toMatchObject([{ line: 4, replace: "- [x] three" }]);
+  });
+
+  it("Edit waits for the click that waits", async () => {
+    const text = "- [ ] one\n- [ ] two\n";
+    const { doc, deps, writeback } = setup(text, { painted: { id: "d1", text } });
+    vi.mocked(deps.native.patchDocument).mockImplementation(async (_, patches) => {
+      const lines = doc.text.split("\n");
+      for (const patch of patches) lines[patch.line - 1] = patch.replace;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return { outcome: "saved", generation: 1, text: lines.join("\n") };
+    });
+    void writeback.change(control(text, 1), { kind: "mark", to: "x" });
+    void writeback.change(control(text, 2), { kind: "mark", to: "x" });
+    await writeback.settled();
+    expect(doc.text).toBe("- [x] one\n- [x] two\n");
+  });
+
+  it("never writes a click from one document into another", async () => {
+    const { doc, deps, writeback } = setup("three words go here\n- [ ] b\n", { painted: { id: "d0", text: "- [ ] a\n" } });
+    await writeback.change(control("- [ ] a\n", 1), { kind: "mark", to: "x" });
+    expect(doc.text).toBe("three words go here\n- [ ] b\n");
+    expect(deps.native.patchDocument).not.toHaveBeenCalled();
+  });
+
+  it("a second click waits for the first to be written; a double click writes once", async () => {
+    const text = "- [ ] one\n- [ ] two\n";
+    const { doc, deps, writeback } = setup(text, { painted: { id: "d1", text } });
+    vi.mocked(deps.native.patchDocument).mockImplementation(async (_, patches) => {
+      const lines = doc.text.split("\n");
+      for (const patch of patches) { expect(lines[patch.line - 1]).toBe(patch.expect); lines[patch.line - 1] = patch.replace; }
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return { outcome: "saved", generation: 1, text: lines.join("\n") };
+    });
+    const [one, two] = [control(text, 1), control(text, 2)];
+    await Promise.all([one, one, two].map(item => writeback.change(item, { kind: "mark", to: "x" })));
+    expect(doc.text).toBe("- [x] one\n- [x] two\n");
+    expect(deps.native.patchDocument).toHaveBeenCalledTimes(2);
+    expect(deps.report).not.toHaveBeenCalled();
+  });
+
   it("applies in memory when there is no host, an unbound file or unsaved edits", async () => {
     for (const options of [{ available: false }, { bound: false }, { dirty: true }]) {
       const text = "- [ ] Task\n";

@@ -26,6 +26,7 @@ must not load the editor, start a watcher, open a database or write document sta
 | Save, bound and unchanged document | No write and no dialog. Keep focus and the existing binding. |
 | Save, bound and edited document | Save the captured source to the bound destination only after native identity/conflict checks pass. |
 | Save As, any document | Always ask for a destination. On success, adopt that destination and display name for the same logical document. The previous file is unchanged unless it is the selected destination. |
+| Save, a document whose file was moved or deleted | Open Save As, also without edits: the text is only in the app. Closing the tab, the window or an update reload asks first. |
 | Save Copy, any document | Use the existing explicit export path. Do not adopt a binding, rename the document, update its saved baseline or clear dirty state. |
 | Save after external content change, replacement, move or deletion | Do not recreate or overwrite automatically. Offer Save As or Cancel; retain the editor text. A separate explicit Reload flow may be added only with discard protection. |
 | Save As selects the document's existing destination | Apply the same original-binding conflict check as Save; a picker confirmation cannot bypass it. |
