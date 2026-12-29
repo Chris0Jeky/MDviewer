@@ -995,6 +995,47 @@ describe("recovery writer (R3)", () => {
       expect(t.writer.current).toEqual({ kind: "on" });
     });
 
+    it.each(["stage", "commit"])("goes on copying when the text is shortened while the %s that failed is under way", async at => {
+      const long = { ...mine, text: "x".repeat(100) };
+      const t = setupTabs({}, [long]);
+      await t.writer.start();
+      let fails = 0;
+      // Room for 20 letters. The first try takes two seconds, and the text is shortened meanwhile.
+      const slow = async (): Promise<void> => {
+        const { length } = t.open.docs[0]!.text;
+        if (fails === 0) await new Promise(resolve => { setTimeout(resolve, 2_000); });
+        if (fails === 0 || length > 20) fails += 1;
+      };
+      if (at === "stage") {
+        t.host.stageResult = { outcome: "refused", code: "full" };
+        t.store.afterStage = async () => { await slow(); if (t.open.docs[0]!.text.length <= 20) t.host.stageResult = null; };
+      } else t.store.beforeCommit = async () => { const before = fails; await slow(); if (fails > before) throw new Error("no room"); };
+      await vi.advanceTimersByTimeAsync(1_200);
+      t.open.docs = [{ ...mine, text: "short" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(t.writer.current).toEqual({ kind: "on" }); // Still under way, and the shorter text was already looked at.
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(fails).toBe(1);
+      expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["short"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("does not try over and over when the text was not shortened, or the shorter one does not fit either", async () => {
+      const t = setupTabs({}, [{ ...mine, text: "x".repeat(100) }]);
+      let tries = 0;
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      t.store.afterStage = async () => {
+        tries += 1;
+        if (tries === 1) t.open.docs = [{ ...mine, text: "x".repeat(50) }];
+        if (tries === 2) t.open.docs = [{ ...mine, text: "x".repeat(60) }];
+      };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tries).toBe(2);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+    });
+
     it("goes on copying by itself once saving another document here made room", async () => {
       const t = setupTabs({}, [mine]);
       await t.writer.start();

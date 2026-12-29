@@ -555,10 +555,14 @@ export class RecoveryWriter {
     }
     this.forgetClosed(open);
     this.maybeNotice(open);
-    // Shortened, saved or closed since a write was refused for its size: it may fit now.
-    if (this.host.discard && this.refusedBytes && this.condition.kind === "paused"
-      && open.reduce((sum, doc) => doc.dirty ? sum + utf8Length(doc.text) : sum, 0) < this.refusedBytes) this.policy.resume();
+    if (this.condition.kind === "paused") this.resumeIfSmaller(open);
     this.decide();
+  }
+
+  /** Shortened, saved or closed since a write was refused for its size, or while it was under way: it may fit now. */
+  private resumeIfSmaller(open: readonly RecoveryDocument[] | null): void {
+    if (this.host.discard && open && this.refusedBytes
+      && open.reduce((sum, doc) => doc.dirty ? sum + utf8Length(doc.text) : sum, 0) < this.refusedBytes) this.policy.resume();
   }
 
   /**
@@ -627,6 +631,7 @@ export class RecoveryWriter {
       this.refusedBytes = documents.reduce((sum, doc) => sum + utf8Length(doc.text), 0);
       this.setCondition({ kind: "paused", reason });
       if (this.stuck && this.freed !== freed) void this.retry();
+      else this.resumeIfSmaller(this.list()); // Each try holds less than the one before, so this ends.
     };
     let staged;
     try {
