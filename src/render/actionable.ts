@@ -333,7 +333,7 @@ function scalarSpan(line: string, rest: string | undefined): [number, number] | 
     return match ? [valueStart + 1, valueStart + 1 + match[1]!.length] : null;
   }
   if (/^[[{|>&*!%@`]/.test(rest)) return null;
-  const comment = rest.search(/[ \t]#/);
+  const comment = rest.search(/(?:^|[ \t])#/);
   const plain = (comment === -1 ? rest : rest.slice(0, comment)).trimEnd();
   return [valueStart, valueStart + plain.length];
 }
@@ -406,7 +406,9 @@ export function planChange(text: string, document: ActionableDocument, control: 
     const value = unsafe ? `"${quoteFor(action.value, '"')}"` : quoteFor(action.value, quoted);
     // An empty scalar (`key:` at the end of the line) needs the space that makes it a pair.
     const gap = !quoted && line[control.span[0] - 1] === ":" ? " " : "";
-    return [patch(control, gap + value)];
+    // And one before a comment that followed the empty value.
+    const after = line[control.span[1]] === "#" ? " " : "";
+    return [patch(control, gap + value + after)];
   }
   throw new Error(`A ${action.kind} action does not apply to a ${control.kind}.`);
 }
@@ -448,6 +450,31 @@ export function relocate(text: string, previous: Control, previousLine: string):
   }
   const byText = same.filter(control => lines[control.line - 1] === previousLine);
   return byText.length === 1 ? { document, control: byText[0]! } : null;
+}
+
+/**
+ * The control of `now` that `line` of `shown` became, when the one text was edited into the other: lines above and
+ * below the edited part keep their controls, and in the edited part one is found as after an outside change.
+ */
+export function carryControl(shown: string, now: string, line: number, kind: Control["kind"]): { document: ActionableDocument; control: Control } | null {
+  const find = (document: ActionableDocument, at: number): Control | undefined => document.controls.find(control => control.line === at && control.kind === kind);
+  const document = parseActionable(now);
+  if (shown === now) {
+    const control = find(document, line);
+    return control ? { document, control } : null;
+  }
+  const seen = find(parseActionable(shown), line);
+  if (!seen) return null;
+  const [before, after] = [splitLines(shown).lines, splitLines(now).lines];
+  let top = 0;
+  while (top < line && before[top] === after[top]) top++;
+  let bottom = 0;
+  while (bottom <= before.length - line && bottom < after.length - top && before.at(-1 - bottom) === after.at(-1 - bottom)) bottom++;
+  const at = top >= line ? line : bottom > before.length - line ? line + after.length - before.length : 0;
+  const control = at ? find(document, at) : undefined;
+  if (control) return { document, control };
+  const found = relocate(now, seen, before[line - 1] ?? "");
+  return found && spanValue(found.control) === spanValue(seen) ? found : null;
 }
 
 /** The patches that undo `patches` once they have been applied. */

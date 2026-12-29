@@ -128,6 +128,15 @@ describe("actionable glyphs in the shared renderer", () => {
 });
 
 describe("actionable review fixes", () => {
+  it("a chip without a value keeps the comment behind it", () => {
+    for (const [line, after] of [["status:  # pick one", "status:  todo # pick one"], ["status: # pick one", "status: todo # pick one"]] as const) {
+      const text = `---\n${line}\nstatus.options: [todo, done]\n---\n`;
+      const document = parseActionable(text);
+      expect(document.controls[0]).toMatchObject({ kind: "chip", value: "" });
+      expect(applyPatches(text, planChange(text, document, document.controls[0]!, { kind: "chip", value: "todo" }))).toBe(text.replace(line, after));
+    }
+  });
+
   it("an empty chip scalar gains the space that keeps it a YAML pair", () => {
     const text = "---\nstatus:\nstatus.options: [draft, done]\n---\n";
     const document = parseActionable(text);

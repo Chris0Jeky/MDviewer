@@ -364,6 +364,29 @@ describe("desktop live reload", () => {
     expect(shown()).toBe("# One");
   });
 
+  it("a deleted file's text can be saved elsewhere, and is not closed without asking", async () => {
+    await openReader(bound("notes.md", "# One"));
+    boundary.read.mockResolvedValueOnce({ outcome: "missing" });
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("moved or deleted"));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    document.querySelector<HTMLButtonElement>("#shell-tabs [aria-label^='Close']")!.click();
+    expect(confirm.mock.lastCall![0]).toContain("its text is only here");
+    expect(shown()).toBe("# One");
+    boundary.saveDocumentAs.mockResolvedValueOnce({ outcome: "canceled" });
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(boundary.saveDocumentAs).toHaveBeenCalledWith(TOKEN, "notes.md", "# One", false));
+    // The file is back as it was: nothing to ask about any more.
+    boundary.read.mockResolvedValueOnce({ outcome: "unchanged" });
+    boundary.changed!([TOKEN]);
+    await vi.waitFor(() => expect(boundary.read).toHaveBeenCalledTimes(2));
+    await new Promise(resolve => setTimeout(resolve));
+    confirm.mockClear();
+    document.querySelector<HTMLButtonElement>("#shell-tabs [aria-label^='Close']")!.click();
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
   it("#255: edits typed after clicking Reload are not replaced by the file's text", async () => {
     const app = await workspace(bound("notes.md", "# One"));
     const doc = app.store.active!;

@@ -277,8 +277,16 @@ export class DesktopDocuments {
 
   hasUnsavedWork(): boolean {
     const app = this.workspace;
+    if (this.hasLostFile()) return true;
     if (!app) return this.reader.documents.some(doc => doc.dirty);
     return app.store.openDocs.some(doc => this.workspaceDirty(doc));
+  }
+
+  /** The file of an open document was moved or deleted: its text is only here, though nobody edited it. */
+  hasLostFile(): boolean {
+    const app = this.workspace;
+    return app ? app.store.openDocs.some(doc => this.baselines.get(doc.id)?.binding?.disk === "missing")
+      : this.reader.documents.some(doc => doc.binding?.disk === "missing");
   }
 
   /** A bounded copy of the workspace set, for admission checks against current edited bytes. */

@@ -1,5 +1,5 @@
 import {
-  MARK_LABELS, applyPatches, inversePatches, parseActionable, planChange, relocate, spanValue,
+  MARK_LABELS, applyPatches, carryControl, inversePatches, parseActionable, planChange, relocate, spanValue,
   type Control, type ControlAction, type LinePatch,
 } from "../../render/actionable";
 import type { PatchResult } from "../native";
@@ -27,6 +27,8 @@ export interface Notice {
 
 export interface WritebackDeps {
   active(): ReaderDocument | undefined;
+  /** What the page shows: the controls on it were drawn from this text, which the document may have left behind. */
+  painted(): { id: string; text: string } | null;
   native: { available: boolean; patchDocument(token: string, patches: LinePatch[]): Promise<PatchResult> };
   /** The host saved: adopt its text and binding generation (a later Save would be stale otherwise). */
   adopt(doc: ReaderDocument, text: string, generation: number): boolean;
@@ -47,6 +49,13 @@ function describe(control: Control, action: ControlAction): string {
 function label(control: Control, line: string): string {
   if (control.kind === "field" || control.kind === "chip") return control.key;
   return line.slice(control.span[1] + 1).replace(/<!--.*?-->/g, "").trim().slice(0, 60) || "this item";
+}
+
+/** A double click asks for the same twice: the second finds its line as the first left it. */
+function alreadyDone(shown: string, now: string, control: Control, action: ControlAction): boolean {
+  if (shown.split("\n").length !== now.split("\n").length) return false;
+  const current = parseActionable(now).controls.find(item => item.line === control.line && item.kind === control.kind);
+  return !!current && (action.kind === "choice" || spanValue(current) === (action.kind === "mark" ? action.to : action.value));
 }
 
 interface LastSave {
@@ -92,7 +101,23 @@ export function createWriteback(deps: WritebackDeps): {
 
   async function change(control: Control, action: ControlAction, from?: LastSave): Promise<void> {
     const doc = deps.active();
-    if (!doc || busy) return;
+    if (!doc) return;
+    if (from && busy) return;
+    // A second click while the first is being written waits for it.
+    while (busy) await inFlight;
+    if (!from) {
+      const shown = deps.painted();
+      if (shown?.id !== doc.id || deps.active()?.id !== doc.id) {
+        deps.report("Another document is open now. Nothing was changed.");
+        return;
+      }
+      const found = carryControl(shown.text, doc.text, control.line, control.kind);
+      if (!found) {
+        if (!alreadyDone(shown.text, doc.text, control, action)) deps.report("This part of the text has changed since. Nothing was changed; try again.");
+        return;
+      }
+      control = found.control;
+    }
     if (from && (!sameFile(doc, from) || doc.dirty)) {
       deps.report(`Could not apply the change again: “${from.name}” is no longer the open, saved document. Nothing was written.`);
       return;

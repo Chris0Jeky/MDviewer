@@ -33,17 +33,25 @@ function itemLabel(li: HTMLElement): string {
 /** Where a menu is appended: the page's body (desktop) or one element's shadow root (the embed). */
 export type MenuHost = HTMLElement | ShadowRoot;
 
+const closers = new WeakMap<Element, () => void>();
+/** Close the open menu: what it was opened on is about to be drawn again, or gone. */
+export function closeMenu(host: MenuHost): void {
+  const menu = host.querySelector(".am-menu");
+  if (menu) closers.get(menu)?.();
+}
+
 /** A small menu of choices under `anchor`; digits pick, Escape returns focus. */
 function openMenu(
   host: MenuHost, anchor: HTMLElement, title: string, items: Array<{ label: string; current: boolean; pick(event: Event): void }>,
 ): void {
   const scope = host.getRootNode() as Document | ShadowRoot; // `document` for the body, the shadow root itself otherwise
-  host.querySelector(".am-menu")?.remove();
+  closeMenu(host);
   const menu = document.createElement("div");
   menu.className = "am-menu";
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", title);
   const close = (refocus = true): void => { menu.remove(); document.removeEventListener("pointerdown", outside, true); if (refocus) anchor.focus(); };
+  closers.set(menu, () => close(menu.contains(scope.activeElement)));
   // The path, not the target: a press inside a shadow root is retargeted to its host at `document`.
   const outside = (event: Event): void => { if (!event.composedPath().includes(menu)) close(false); };
   items.forEach((item, index) => {
@@ -185,11 +193,13 @@ export function decorateControls(root: HTMLElement, actionable: ActionableDocume
     value.setAttribute("aria-label", `Edit ${control.key}: ${control.value || "empty"}`);
     value.title = "Click or press Enter to edit";
     if (!control.value) value.classList.add("is-empty");
+    /** What was typed and neither saved nor given up: a click elsewhere, or a change of window. */
+    let draft: string | null = null;
     const edit = (): void => {
       const input = document.createElement("input");
       input.type = "text";
       input.className = "am-input";
-      input.value = control.value;
+      input.value = draft ?? control.value;
       input.setAttribute("aria-label", `${control.key} (Enter saves, Escape cancels)`);
       value.hidden = true;
       value.after(input);
@@ -199,16 +209,24 @@ export function decorateControls(root: HTMLElement, actionable: ActionableDocume
       const finish = (event: Event | null): void => {
         if (done) return;
         done = true;
+        draft = null;
         input.remove();
         value.hidden = false;
         value.focus();
         if (event) act(event, control, { kind: "field", value: input.value });
       };
       input.addEventListener("keydown", event => {
+        if (event.isComposing) return; // Enter and Escape belong to the input method (Japanese, Chinese, Korean).
         if (event.key === "Enter") { event.preventDefault(); finish(event); }
         else if (event.key === "Escape") { event.preventDefault(); finish(null); }
       });
-      input.addEventListener("blur", () => { if (!done) { done = true; input.remove(); value.hidden = false; } });
+      input.addEventListener("blur", () => {
+        if (done || !input.ownerDocument.hasFocus()) return; // only another window: the reader comes back to it
+        done = true;
+        draft = input.value === control.value ? null : input.value;
+        input.remove();
+        value.hidden = false;
+      });
     };
     value.addEventListener("click", event => { if (event.isTrusted) edit(); });
     value.addEventListener("keydown", event => {

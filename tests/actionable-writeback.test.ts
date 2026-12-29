@@ -5,13 +5,14 @@ import { createWriteback, type Notice, type WritebackDeps } from "../src/desktop
 import type { PatchResult } from "../src/desktop/native";
 import type { ReaderDocument } from "../src/desktop/session";
 
-function setup(text: string, options: { available?: boolean; bound?: boolean; dirty?: boolean; results?: PatchResult[] } = {}) {
+function setup(text: string, options: { available?: boolean; bound?: boolean; dirty?: boolean; results?: PatchResult[]; painted?: { id: string; text: string } } = {}) {
   const doc: ReaderDocument = { id: "d1", key: "k1", name: "card.md", text, dirty: options.dirty ?? false,
     ...(options.bound === false ? {} : { binding: { token: "t".repeat(32), path: "C:/card.md", dir: "C:/", encoding: "utf-8", eol: "lf", disk: "synced", generation: 0 } }) } as ReaderDocument;
   const results = [...(options.results ?? [])];
   const notices: Array<Notice | null> = [];
   const deps: WritebackDeps = {
     active: () => doc,
+    painted: () => options.painted ?? { id: doc.id, text: doc.text },
     native: { available: options.available ?? true, patchDocument: vi.fn(async () => results.shift()!) },
     adopt: vi.fn((target, next, generation) => { target.text = next; target.binding!.generation = generation; target.dirty = false; return true; }),
     setText: vi.fn((target, next) => { target.text = next; target.dirty = true; }),
@@ -24,6 +25,52 @@ function setup(text: string, options: { available?: boolean; bound?: boolean; di
 const control = (text: string, line: number): Control => parseActionable(text).controls.find(item => item.line === line)!;
 
 describe("actionable write-back", () => {
+  it.each([
+    ["a nested item indented further", "- a\n  - [ ] first\n", "- a\n    - [ ] first\n", 2, "- a\n    - [x] first\n"],
+    ["a second space after the bullet", "- [ ] first\n", "-  [ ] first\n", 1, "-  [x] first\n"],
+    ["lines typed above the list", "Hello world.\n\n- [ ] one\n- [ ] two\n", "Hello world.\nMore.\nAnd more.\n\n- [ ] one\n- [ ] two\n", 4, "Hello world.\nMore.\nAnd more.\n\n- [ ] one\n- [x] two\n"],
+    ["an item typed above, all with the same words", "- [ ] same\n- [ ] same\n", "- [ ] new\n- [ ] same\n- [ ] same\n", 2, "- [ ] new\n- [ ] same\n- [x] same\n"],
+    ["an item removed above", "- [ ] one\n- [ ] two\n- [ ] three\n", "- [ ] two\n- [ ] three\n", 3, "- [ ] two\n- [x] three\n"],
+  ])("a click on a page drawn before %s changes its own item", async (_, shown, now, line, after) => {
+    const drawnAgain = shown.split("\n").length === now.split("\n").length; // the page shows it, on a block it kept
+    const { doc, deps, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: drawnAgain ? now : shown } });
+    await writeback.change(control(shown, line), { kind: "mark", to: "x" });
+    expect(doc.text).toBe(after);
+    expect(deps.report).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when its item is gone or was changed, and says so", async () => {
+    for (const now of ["Only text.\n", "- [ ] other\n- [ ] more\n- [ ] third\n"]) {
+      const { doc, deps, writeback } = setup(now, { dirty: true, painted: { id: "d1", text: "- [ ] one\n- [ ] two\n" } });
+      await writeback.change(control("- [ ] one\n- [ ] two\n", 2), { kind: "mark", to: "x" });
+      expect(doc.text).toBe(now);
+      expect(deps.report).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("never writes a click from one document into another", async () => {
+    const { doc, deps, writeback } = setup("three words go here\n- [ ] b\n", { painted: { id: "d0", text: "- [ ] a\n" } });
+    await writeback.change(control("- [ ] a\n", 1), { kind: "mark", to: "x" });
+    expect(doc.text).toBe("three words go here\n- [ ] b\n");
+    expect(deps.native.patchDocument).not.toHaveBeenCalled();
+  });
+
+  it("a second click waits for the first to be written; a double click writes once", async () => {
+    const text = "- [ ] one\n- [ ] two\n";
+    const { doc, deps, writeback } = setup(text, { painted: { id: "d1", text } });
+    vi.mocked(deps.native.patchDocument).mockImplementation(async (_, patches) => {
+      const lines = doc.text.split("\n");
+      for (const patch of patches) { expect(lines[patch.line - 1]).toBe(patch.expect); lines[patch.line - 1] = patch.replace; }
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return { outcome: "saved", generation: 1, text: lines.join("\n") };
+    });
+    const [one, two] = [control(text, 1), control(text, 2)];
+    await Promise.all([one, one, two].map(item => writeback.change(item, { kind: "mark", to: "x" })));
+    expect(doc.text).toBe("- [x] one\n- [x] two\n");
+    expect(deps.native.patchDocument).toHaveBeenCalledTimes(2);
+    expect(deps.report).not.toHaveBeenCalled();
+  });
+
   it("applies in memory when there is no host, an unbound file or unsaved edits", async () => {
     for (const options of [{ available: false }, { bound: false }, { dirty: true }]) {
       const text = "- [ ] Task\n";
