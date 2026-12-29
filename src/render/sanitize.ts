@@ -9,6 +9,7 @@
 
 import DOMPurify from "dompurify";
 import { CLASSES } from "../app/dom";
+import { localImageType } from "../desktop/localImages";
 
 export interface SanitizedHtml {
   html: string;
@@ -66,45 +67,69 @@ const SAFE_EMBEDDED_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i;
 /** A reference that loads nothing by itself: the host may read a relative one from the document's folder. */
 const isRemote = (url: string): boolean => /^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(url) && !SAFE_EMBEDDED_IMAGE.test(url);
 
-/** The addresses of a `srcset`, in order, without their sizes. */
+/** The addresses of a `srcset`, in order, without their sizes. One that ends in a comma has none. */
 function srcsetUrls(srcset: string | null): string[] {
-  return Array.from((srcset ?? "").matchAll(/([^\s,]\S*)(?:\s+[^,]*)?(?:,|$)/g), (match) => match[1]!.replace(/,+$/, ""));
+  return Array.from((srcset ?? "").matchAll(/([^\s,]\S*),(?=\s|$)|([^\s,]\S*)[^,]*/g), (match) => (match[1] ?? match[2]!).replace(/,+$/, ""));
 }
 
 type PictureTheme = "light" | "dark";
 const THEME_CLASS: Record<PictureTheme, string> = { light: CLASSES.themeLightOnly, dark: CLASSES.themeDarkOnly };
+const ONLY_THEME = /^\s*(?:(?:only\s+)?(?:screen|all)\s+and\s+)?\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)\s*$/i;
+const ALSO_THEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/i;
+
+/** The theme a source is for, and whether that is all it asks for. A list or a negation is not read. */
+function sourceTheme(media: string): { theme: PictureTheme; only: boolean } | undefined {
+  const only = ONLY_THEME.exec(media);
+  const found = only ?? (/,|\bnot\b|\bor\b/i.test(media) ? null : ALSO_THEME.exec(media));
+  return found ? { theme: found[1]!.toLowerCase() as PictureTheme, only: only !== null } : undefined;
+}
+
+/** Mark an image for one theme, with the link around it when that holds nothing else. */
+function markTheme(image: HTMLImageElement, theme: PictureTheme): void {
+  image.classList.add(THEME_CLASS[theme]);
+  const link = image.parentElement;
+  if (link?.localName === "a" && link.children.length === 1 && !link.textContent!.trim()) link.classList.add(THEME_CLASS[theme]);
+}
 
 /**
  * A README's logo often comes in two: `<picture>` with a `<source>` for `prefers-color-scheme: dark`, or two images
  * whose addresses end in GitHub's `#gh-dark-mode-only` and `#gh-light-mode-only`. Each image that is for one theme gets
- * a class that hides it on the other (reader.css), so a change of theme needs no new render. The app's theme decides,
+ * a class that hides it on the other (document.css), so a change of theme needs no new render. The app's theme decides,
  * not the system's, which is why the `<source>` itself goes. Returns how many remote sources were dropped.
  */
 function settlePictures(root: DocumentFragment): number {
   let remote = 0;
   for (const picture of root.querySelectorAll("picture")) {
     const image = picture.querySelector("img");
-    const themed: Partial<Record<PictureTheme, string>> = {};
+    const themed: Partial<Record<PictureTheme, { url: string; only: boolean }>> = {};
     for (const source of picture.querySelectorAll("source")) {
       const urls = srcsetUrls(source.getAttribute("srcset"));
-      const theme = /prefers-color-scheme\s*:\s*(light|dark)/i.exec(source.getAttribute("media") ?? "")?.[1]?.toLowerCase() as PictureTheme | undefined;
-      if (urls.some(isRemote)) remote += 1;
-      else if (theme && urls[0]) themed[theme] ??= urls[0];
+      const url = urls[0];
+      const found = sourceTheme(source.getAttribute("media") ?? "");
       source.remove();
+      if (urls.some(isRemote)) remote += 1;
+      // The first one in a format shown here, as a browser picks; one for a width too only when there is no other.
+      else if (found && url && localImageType(url) && (!themed[found.theme] || (found.only && !themed[found.theme]!.only))) {
+        themed[found.theme] = { url, only: found.only };
+      }
     }
     if (!image || (!themed.dark && !themed.light)) continue;
+    if (image.id) { // On the picture, which shows in both themes, so a link to it works and it is there once.
+      picture.id ||= image.id;
+      image.removeAttribute("id");
+    }
     // The image itself is for the theme that no source names.
     for (const theme of ["dark", "light"] as const) {
       const variant = image.cloneNode() as HTMLImageElement;
-      if (themed[theme]) { variant.setAttribute("src", themed[theme]); variant.removeAttribute("srcset"); }
-      variant.classList.add(THEME_CLASS[theme]);
+      if (themed[theme]) { variant.setAttribute("src", themed[theme].url); variant.removeAttribute("srcset"); }
       image.after(variant);
+      markTheme(variant, theme);
     }
     image.remove();
   }
   for (const image of root.querySelectorAll("img")) {
     const theme = /#gh-(light|dark)-mode-only$/i.exec(image.getAttribute("src") ?? "")?.[1]?.toLowerCase() as PictureTheme | undefined;
-    if (theme) image.classList.add(THEME_CLASS[theme]);
+    if (theme) markTheme(image, theme);
   }
   return remote;
 }

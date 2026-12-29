@@ -256,7 +256,8 @@ describe("contrast: the embedded reader", () => {
       const shadow = element.shadowRoot!;
       await vi.waitFor(() => expect(shadow.querySelectorAll(".am-box").length).toBeGreaterThan(6), 20_000);
       // jsdom does not style a shadow tree: show the same sheet and nodes as a page, the host as its root.
-      const sheet = shadow.querySelector("style")!.textContent!.replace(/:host\((\[[^)]*\])\)/g, ":root$1").replace(/:host\b/g, ":root");
+      const sheet = shadow.querySelector("style")!.textContent!.replace(/:host\(((?::not\()?\[[^)]*\]\)?)\)/g, ":root$1").replace(/:host\b/g, ":root");
+      expect(shadow.querySelector("style")!.textContent).not.toContain(":host:not("); // matches nothing; :host(:not(…)) does
       show(theme, sheet, shadow.querySelector(".desktop-reader")!.outerHTML);
 
       const article = document.querySelector("article")!;

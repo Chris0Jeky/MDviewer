@@ -465,9 +465,10 @@
   display: none !important;
 }
 
-/* A picture for the dark theme, and the words in its place; reader.css shows it there instead of .theme-light-only. */
-.doc .theme-dark-only {
-  display: none;
+/* A picture for one theme (sanitize.ts), the link around it and the words in its place. The pages are always light. */
+:root:not([data-app-theme="dark"]) .doc :is(img, a, .missing-image).theme-dark-only,
+:root[data-app-theme="dark"] .reader-document :is(img, a, .missing-image).theme-light-only {
+  display: none !important;
 }
 
 .doc .missing-image {
