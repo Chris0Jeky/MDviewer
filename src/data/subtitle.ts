@@ -9,7 +9,8 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * interpreted, anything else in angle brackets kept). The overview counts every cue and gives the span of the valid ones; WebVTT
  * `NOTE`, `STYLE` and `REGION` blocks are skipped and counted. Invalid cue blocks are counted
  * in the overview and listed with line and column in a Problems section; text cut off from its
- * cue by a blank line is one of them, and still shown with that cue. A file with no valid
+ * cue by a blank line is one of them, and still shown with that cue. A timing line starts a new cue
+ * also without the blank line before it. A file with no valid
  * cue shows the first problem and the raw text. Cue text is escaped with `cellText` like every
  * other data value, so it cannot create Markdown or HTML structure. The `maxRecords` budget
  * (default 500 cues) and the value budget bound the list.
@@ -51,7 +52,7 @@ function parseStamp(token: string, format: "srt" | "vtt"): number | null {
 }
 
 interface Timing { start: number; end: number; settings: string }
-type TimingResult = { timing: Timing } | { error: string; column: number };
+type TimingResult = { timing: Timing } | { error: string; column: number; backwards?: true };
 
 function parseTiming(line: string, format: "srt" | "vtt"): TimingResult {
   const arrow = line.indexOf("-->");
@@ -66,7 +67,7 @@ function parseTiming(line: string, format: "srt" | "vtt"): TimingResult {
   const endToken = match[1]!;
   const end = parseStamp(endToken, format);
   if (end === null) return { error: `Invalid end time "${endToken}".`, column: line.indexOf(endToken, arrow + 3) + 1 };
-  if (end < start) return { error: "The cue ends before it starts.", column: startColumn };
+  if (end < start) return { error: "The cue ends before it starts.", column: startColumn, backwards: true };
   return { timing: { start, end, settings: (match[2] ?? "").trim() } };
 }
 
@@ -104,13 +105,35 @@ function parseSubtitles(text: string, format: "srt" | "vtt"): ParsedSubtitles {
   /** WebVTT ends a block at an empty line only: a line of spaces is text, unless the next cue follows it. */
   const blank = (at: number): boolean => lines[at]!.trim() === ""
     && (format === "srt" || lines[at] === "" || timed(at + 1) || (timed(at + 2) && lines[at + 1]!.trim() !== ""));
+  /**
+   * Where the next cue starts if line `at` is its timing with no blank line before it; `from` and `timing`
+   * are where this block and its own timing start. Its number is a line of digits before the timing, or in
+   * WebVTT a line like this cue's own identifier (`cue-1`, `cue-2`); other words there belong to the cue
+   * above, as in browsers.
+   */
+  const cueStart = (from: number, timing: number, at: number): number | undefined => {
+    if (!timed(at)) return undefined;
+    const parsed = parseTiming(lines[at]!, format);
+    if ("error" in parsed && !parsed.backwards) return undefined; // text, such as `A --> B`
+    const line = lines[at - 1]!;
+    const shape = (id: string): string => id.trim().replace(/\d+/g, "0");
+    const number = at - 1 > timing && (/^\s*\d+\s*$/.test(line)
+      || (format === "vtt" && timing === from + 1 && /\d/.test(line) && shape(line) === shape(lines[from]!)));
+    return number ? at - 1 : at;
+  };
   let before: Cue | undefined; // the cue just before this block
   let number: string | undefined; // a cue number that a blank line parts from its timing (double-spaced files)
   while (index < lines.length) {
     while (index < lines.length && lines[index]!.trim() === "") index++;
     if (index >= lines.length) break;
     const blockStart = index;
-    while (index < lines.length && !blank(index)) index++;
+    let timing = -1;
+    while (index < lines.length && !blank(index)) {
+      const start = timing < 0 ? undefined : cueStart(blockStart, timing, index);
+      if (start !== undefined) { index = start; break; }
+      if (timing < 0 && timed(index)) timing = index;
+      index++;
+    }
     const owner = before;
     before = undefined;
     const ownNumber = number;
