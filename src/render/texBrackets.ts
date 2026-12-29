@@ -13,6 +13,7 @@
  * become one.
  */
 
+import katex from "katex";
 import type { MarkdownIt } from "markdown-it";
 
 type BlockRule = Parameters<MarkdownIt["block"]["ruler"]["before"]>[2];
@@ -26,25 +27,42 @@ const RAISED_OR_LOWERED = new RegExp(String.raw`[\w)}\]]\^[\w{(\\*+-]|${LOWERED}
 const CODE = /`|:\/\/|\]\([^()]*[./#][^()]*\)|(?<!\\)(?:\\\\)*\\[dDsSwWbB](?![A-Za-z])|^\s*(?:\\\\){0,2}(?=[\w.-]*?[A-Za-z]{2})[\w.-]+(?:\\[\w.-]+)+\s*$/;
 /** `C:\Users`, but neither `f:\mathbb{R}` nor `A:\Omega`. */
 const PATH = /(?:^|[^A-Za-z])[A-Za-z]:\\(?![a-z]+[{(^_ ]|(?:Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)(?![A-Za-z]))[\w .-]+(?:\\|$)/;
+/** A `%` hides the rest of its line from TeX, and with it the closing mark: `%APPDATA%\Code`. */
+const hidesItsEnd = (content: string): boolean => /(?<!\\)%/.test(content.slice(content.lastIndexOf("\n") + 1));
 /** Text, whatever else it holds. A formula inside a formula stands in its words: `\text{if \(x > 0\)}`. */
 const isText = (content: string): boolean =>
-  CODE.test(content) || PATH.test(content) || (content.includes("\\(") && !/\\(?:text|mbox)/.test(content));
+  CODE.test(content) || PATH.test(content) || hidesItsEnd(content) || (content.includes("\\(") && !/\\(?:text|mbox)/.test(content));
 /** Words: a remark in brackets, or data. Capitals alone can be points (`ABCD`), and an index or a function has a name. */
 const WORDS = /(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{4,}|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{2,}[\s,;\d]+(?=[A-Z]*[a-z])[A-Za-z]{2,}/;
 const hasWords = (content: string): boolean =>
   WORDS.test(RAISED_OR_LOWERED.test(content) ? content.replace(/(?<=[_^])\{[^{}]*\}|(?<![A-Za-z])[A-Za-z]+(?=\()/g, "") : content);
 /** Signs that TeX reads as its own, or not at all. */
-const TEX_SIGNS = /(?<!\\)[%#&$~"]/;
+const TEX_SIGNS = /(?<!\\)[%#&$~"]|(?<!\\)\\[<*.~+=-]/;
 /** Something related, added or taken away. */
 const RELATION = /[\p{L}\p{N}_)}\]'!|]\s*(?:[=<>+≤≥≠≈∈×÷±·→]\s*[\p{L}\p{N}_({[\\|.√∞-]|(?<=\s)[-−]\s)/u;
 const EQUATION = /[=<>≤≥≠≈]/;
 /** The number, list or range of a reference: `\[1\]`, `\[2, 5-7\]`. */
 const REFERENCE = /^[\d\s,.–-]*$/;
 
+/**
+ * Backslashes and names alone can still be a path, `Program Files\Foo Bar\app.exe`. KaTeX knows the commands. With
+ * braces or a raised part it is TeX all the same, and a mistake in it shows in red, as between dollar signs.
+ */
+function hasKnownCommands(content: string): boolean {
+  if (/[{}^_]/.test(content)) return true;
+  try {
+    katex.renderToString(content, { throwOnError: true, strict: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A formula in any document. `\[m/s^2\]` is a unit, so a display needs a command or an equation. */
 function beyondDoubt(content: string, display: boolean): boolean {
   if (isText(content)) return false;
-  return COMMAND.test(content) || (RAISED_OR_LOWERED.test(content) && !hasWords(content) && !TEX_SIGNS.test(content)
+  if (COMMAND.test(content)) return hasKnownCommands(content);
+  return (RAISED_OR_LOWERED.test(content) && !hasWords(content) && !TEX_SIGNS.test(content)
     && (!display || (EQUATION.test(content) && RELATION.test(content))));
 }
 
@@ -52,7 +70,7 @@ function beyondDoubt(content: string, display: boolean): boolean {
 function readsAsTex(content: string, display: boolean, inTex: boolean): boolean {
   if (!content.trim()) return false;
   if (beyondDoubt(content, display)) return true;
-  if (isText(content) || hasWords(content) || TEX_SIGNS.test(content)) return false;
+  if (isText(content) || COMMAND.test(content) || hasWords(content) || TEX_SIGNS.test(content)) return false;
   const related = RELATION.test(content);
   if (!display) return related || inTex;
   // `\[p<0.05\]` is as often a bracket of the text; `\[ p < 0.05 \]` hardly ever.

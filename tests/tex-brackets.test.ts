@@ -3,6 +3,8 @@ import { createMarkdown, renderMarkdown } from "../src/render/markdown";
 import { parseActionable } from "../src/render/actionable";
 import { cellText, escapeText, proseLines } from "../src/data/escape";
 import { toReadable } from "../src/data";
+import { retargetSectionLinks, retargetTocLinks } from "../src/render/buildSource";
+import { renderReaderDocument } from "../src/desktop/render";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
 
 const md = createMarkdown(null, DEFAULT_SETTINGS);
@@ -59,6 +61,8 @@ describe("math between \\( \\) and \\[ \\]", () => {
     "\\[words\\](https://example.com)", "\\[ a = b \\](https://example.com)", "\\[\nsome prose here\n\\]", "\\[\n{ \"a\": 1 }\n\\]", "\\[\n1,\n2\n\\]",
     "Speed \\[m/s^2\\]", "| Flow \\[m^3/s\\] |\n|---|\n| 1 |", "\\[10^6 EUR\\]", "\\[x_1, x_2\\]", "\\[\\[2\\](a_1.md)\\]", "\\[[2](a_1.md)\\]",
     "\\[App\\Models\\User\\]", "\\[CORP\\alice\\]", "\\[HKEY_LOCAL_MACHINE\\Software\\Foo\\]", "\\[\\\\server\\share\\]",
+    "Settings \\[%APPDATA%\\Code\\User\\settings.json\\]", "\\[HKLM\\Software\\Microsoft\\Windows NT\\]", "\\[Program Files\\Foo Bar\\app.exe\\]",
+    "\\[..\\docs\\readme.md\\]", "\\[App\\Models\\User::class\\]", "\\[R^2 = 0.95, p \\< 0.001\\]",
     // What the readable views of data files wrote before.
     "name \\(2\\)", "\\(50%\\)", "\\(~5\\)", "\\(#3\\)", "\\(R&D\\)", "\\($5\\)", "\\(2020\\)", "\\(EU\\)", "\\(v2\\)", "\\(at 5 pm\\)", "# Release \\(v2\\)",
     "\\(see below\\)", "\\(optional\\)", "\\(Hello\\!\\)", "\\( -name a.md -o -name b.md \\)", "\\(c\\) 2026 Example", "\\(\\d+\\)", "\\(C:\\Users\\me\\)", "\\(c:\\temp\\)", "\\(https://a.b\\)", "\\(`x`\\)",
@@ -146,6 +150,27 @@ describe("math between \\( \\) and \\[ \\]", () => {
     const cell = (source: string) => ({ cell_type: "markdown", metadata: {}, source });
     const notebook = JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [cell("see [1], \\(a^2[1] + b[1]\\)\n\n[1]: http://x.y")] });
     expect(math(toReadable(notebook, "notebook").markdown)).toEqual(["(a^2[1] + b[1])"]);
+  });
+
+  it("shows a mistake in a formula in red, as between dollar signs", () => {
+    expect(page("\\(\\frac{1}{\\alhpa}\\)").querySelectorAll(".katex-error")).toHaveLength(1);
+  });
+
+  it("keeps a formula in the contents list, and links written for GitHub to its heading", () => {
+    const root = page("[a](#v-x_1--5)\n\n[[toc]]\n\n## Case \\(n = 1\\)\n\n## $x^2$\n\n## V \\[x_1 = 5\\]\n");
+    retargetTocLinks(root);
+    retargetSectionLinks(root);
+    const entries = [...root.querySelectorAll("nav a")].map(entry => entry.textContent!.replace(/\s+/g, " "));
+    expect(entries[0]).toMatch(/^Case n ?= ?1$/);
+    expect(entries[1]).toBe("x2");
+    expect(root.querySelector("p a")?.getAttribute("href")).toBe(`#${[...root.querySelectorAll("h2")].at(-1)!.id}`);
+  });
+
+  it("counts the lines of a formula inside a paragraph", async () => {
+    const text = "Then \\[\nx = 1\n\\].\nowner:: Bob";
+    const { document: shown } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(shown.querySelector(".katex")).not.toBeNull();
+    expect(shown.textContent).not.toContain("owner::");
   });
 
   it("a list of links in escaped brackets keeps them in a notebook", () => {

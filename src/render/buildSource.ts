@@ -384,7 +384,12 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
   if (nav.querySelector(`ul.${CLASSES.tocGenerated}`)) {
     const markdown = headings.filter((h) => h.querySelector(HEADER_ANCHOR_SELECTOR));
     if (markdown.length !== links.length) return;
-    links.forEach((link, index) => link.setAttribute("href", `#${markdown[index]!.id}`));
+    links.forEach((link, index) => {
+      const heading = markdown[index]!;
+      link.setAttribute("href", `#${heading.id}`);
+      // The plugin takes a heading's plain text only: "Case" for `Case $n = 1$`.
+      if (heading.querySelector(".katex")) link.textContent = headingText(heading);
+    });
     return;
   }
 

@@ -72,7 +72,7 @@ export function markFields(tokens: Token[], actionable: ActionableDocument, Toke
           sourceAt = spans[spanAt]!.end;
           spanAt += 1;
         }
-      } else if (child.type === "html_inline" || child.type === "image" || child.type === "math_inline") {
+      } else if (child.type === "html_inline" || child.type === "image" || child.type === "math_inline" || child.type === "math_block") {
         // Only tokens whose content is a raw source slice can advance source lines here: a
         // decoded entity in a text token (`&#10;`) contains a newline the source does not.
         if (child.content) {
