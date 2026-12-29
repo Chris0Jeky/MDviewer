@@ -87,7 +87,7 @@ On the website now; in the Windows app with the next release.
 - Config files keep keys with spaces (`server string = Samba`), values that go on in the lines below, as in `tox.ini`
   and systemd units, and headings with a comment; `api key = …`, private keys and lists of `api_keys` are hidden too.
   A `;` or tab table below a title has its columns, subtitles without blank lines are cues again, and a chat log
-  counts each reply's tokens once [#NNN].
+  counts each reply's tokens once [#583].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
   wrong" [#553].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
