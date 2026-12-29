@@ -29,7 +29,7 @@ function range(map: [number, number], lines: readonly string[]): string {
 }
 
 // Rules that print their own opening tag and ignore token attributes.
-const RAW_RULES = /^(?:fence|html_block|math_block(?:_eqno)?|container_\w+_open)$/;
+const RAW_RULES = /^(?:fence|html_block|math_block(?:_eqno)?|container_\w+_open|admonition_open)$/;
 
 /** Stamp parsed block tokens (markdown-it keeps every block token at the top level). */
 export function stampSourceMap(tokens: Token[], lines: readonly string[]): void {

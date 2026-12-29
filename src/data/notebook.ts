@@ -1,8 +1,9 @@
 import type { Token } from "markdown-it";
 import { DEFAULT_SETTINGS } from "../app/settings";
 import { createMarkdown } from "../render/markdown";
-import { CELL_BOUNDARY, LIVE, tagEnd } from "../render/rawHtml";
+import { CELL_BOUNDARY, LIVE, showPlaceholders, tagEnd } from "../render/rawHtml";
 import { cellText, fence } from "./escape";
+import { texSpanEnd } from "../render/texBrackets";
 import { parseJson, type JsonValue } from "./json";
 import { budget, count, type Lens } from "./lens";
 import type { Problem, Readable, ReadableOptions } from "./types";
@@ -718,6 +719,11 @@ function scanBracketPairs(segment: string, base: number, pairs: BracketPair[], t
     const ch = segment[at]!;
     if (ch === "\\") {
       const next = segment[at + 1];
+      if (next === "(" || next === "[") {
+        const end = texSpanEnd(segment, at, false); // a formula: its brackets name nothing
+        spend(Math.max(end - at, 1));
+        if (end > at) { at = end; continue; }
+      }
       at += next !== undefined && ASCII_PUNCTUATION.includes(next) ? 2 : 1;
       continue;
     }
@@ -792,6 +798,7 @@ function namespaceCellReferences(lines: readonly string[], prefix: string, attac
   const attached = /attachment:/i.test(source);
   if (!attached && (!source.includes("[") || !source.includes("]"))) return lines.slice();
   const blockTokens: Token[] = [];
+  BOUNDARY_PARSER.set({ typographer: false }); // as the view is rendered: there `!!! note` opens no box
   BOUNDARY_PARSER.block.parse(source, BOUNDARY_PARSER, {}, blockTokens);
   const defined = new Map<string, string>();
   // Footnote labels are matched exactly (markdown-it-footnote does not normalize them) and are
@@ -1104,6 +1111,7 @@ function cellClosers(lines: readonly string[]): string[] {
   if (!/[<`~$:]/.test(source)) return [];
   const probeLine = source.split("\n").length + 1;
   const tokens = BOUNDARY_PARSER.parse(`${source}\n\n${BOUNDARY_PROBE}`, {});
+  showPlaceholders(tokens); // words need no closing tag
   const state: HtmlScanState = { stack: [], rawTag: null };
   let containerDepth = 0;
   const coversProbe = (token: Token): boolean => !!token.map && token.map[0] <= probeLine && probeLine < token.map[1];

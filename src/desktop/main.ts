@@ -34,7 +34,7 @@ import { mountSelectionCopy } from "./reader/copy";
 import { mountOutlineCursor } from "./reader/outlineCursor";
 import { keepPlace, placeIn, showPlace, type Place } from "./reader/place";
 import { dataCopy, dataReference, dataViewOf, hasValues, readableCopy, trackDataTarget, type DataCopyKind } from "./reader/dataCopy";
-import { setControlHandler } from "./reader/controls";
+import { closeMenu, setControlHandler } from "./reader/controls";
 import { createWriteback, type Notice } from "./reader/writeback";
 import { WEB_WORDS, WINDOWS_WORDS, mountRecoveryUi, type RecoveryUi } from "./recovery/ui";
 import { SaveCanceled, getDownloadDestination, setDownloadDestination } from "../export/destination";
@@ -159,6 +159,8 @@ content.style.setProperty("--reader-text-size", `${textSize}px`);
 let nativeSaveBusy = false;
 const queuedBatches: Array<{ batch: OpenBatch; request: number }> = [];
 let renderedReaderId: string | null = null;
+/** The text whose controls are on the page, for a click on one of them (writeback.ts). */
+let painted: { id: string; text: string } | null = null;
 /** What a full render of a document took off the page, until it paints: patchDocument's `left`. */
 let leftBlocks: { id: string; blocks: Element[] } | null = null;
 const tabs = mountTabs(element("shell-tabs"), { activate: activateDocument, close: closeDocumentById });
@@ -227,6 +229,7 @@ function showActionNotice(notice: Notice | null): void {
 }
 const writeback = createWriteback({
   active: () => (app || changingMode ? undefined : docs.reader.active),
+  painted: () => painted,
   // While Edit is open a control changes the open text, saved with the document: a direct file
   // write would race the typing (and its adopt would replace what was typed meanwhile).
   native: { get available() { return native.available && !editing; }, patchDocument: (token, patches) => native.patchDocument(token, patches) },
@@ -498,6 +501,8 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
   if (kept && !docs.reader.documents.some(open => open.id === kept!.id)) kept = null; // closed since
   const candidate = switching ? kept : null;
   if (!patching) {
+    // Its item is on the page that goes away.
+    if (closeMenu(document.body)) content.focus({ preventScroll: true });
     // Its open <details> go over to the new blocks. A render overtaken before it painted left them for this one.
     if (!switching && renderedReaderId) leftBlocks = { id: renderedReaderId, blocks: [...content.children] };
     else if (candidate && candidate.id === docs.reader.activeId) leftBlocks = { id: candidate.id, blocks: candidate.nodes.filter(node => node instanceof Element) };
@@ -547,6 +552,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       scroll.scrollLeft = position?.scrollLeft ?? 0;
       scroll.style.scrollBehavior = previousBehavior;
     };
+    let renderedText = doc.text; // what this DOM shows (S9 reuse compares against it)
     let restoredTop = -1;
     let section = null as ReturnType<typeof goToSection>;
     // Text first: the document is readable, navigable and scrollable from this point;
@@ -559,9 +565,12 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       // From here the page shows this text, not the last completed render's. Until this render
       // completes too, nothing may keep the page under the older text (keepRendered).
       renderedState = null;
+      painted = { id: doc.id, text: renderedText };
       // Through the patcher even on a full render (into the emptied reader), so every block gets
       // its reuse key and the first keystroke in Edit replaces only the block it changed.
       patchDocument(content, from, patching ? undefined : leftBlocks?.blocks ?? [], !!dataLabelOf(doc.name));
+      // A block that stays holds its line; a menu opened on another was drawn from the text before this one.
+      if (closeMenu(document.body, true)) content.focus({ preventScroll: true });
       leftBlocks = null;
       // Relative images load natively into blob URLs (S6); upgrades later happen in place.
       if (native.available && doc.binding) void loadLocalImages(content, doc.binding.token, current);
@@ -582,7 +591,7 @@ function render(importErrors: readonly string[] = [], patch = false): Promise<vo
       const preparing = prepareRenderText(doc.name);
       if (preparing) { await preparing; if (current !== renderGeneration) return; }
       const view = renderTextOf(doc.name, doc.text);
-      const renderedText = doc.text; // what this DOM shows (S9 reuse compares against it)
+      renderedText = doc.text;
       const renderedSettings = JSON.stringify(settings);
       const result = await renderReaderDocument(view.text, settings, doc.name, first => {
         if (current !== renderGeneration) return null;
@@ -920,6 +929,7 @@ function reuseRendered(entry: RenderedState & { nodes: Node[] }, doc: { id: stri
   content.setAttribute("aria-busy", "true"); // the same busy-then-ready signal as a render
   releaseImages(); // the document left may have held local images; this one has none
   content.replaceChildren(...entry.nodes);
+  painted = { id: entry.id, text: entry.text };
   content.setAttribute("data-code-theme", settings.codeTheme);
   content.setAttribute("aria-busy", "false");
   performance.mark("mdv:reader-text");
@@ -1219,7 +1229,8 @@ function closeDocumentById(id: string): void {
   const doc = docs.reader.documents.find(candidate => candidate.id === id);
   if (!doc || changingMode) return;
   if (nativeSaveBusy) { report("Wait for the save to finish before closing this document."); return; }
-  if (doc.dirty && !window.confirm(`Discard unsaved edits to ${doc.name}?`)) return;
+  if (doc.binding?.disk === "missing" ? !window.confirm(lostFileText(doc.name))
+    : doc.dirty && !window.confirm(`Discard unsaved edits to ${doc.name}?`)) return;
   ++generation;
   const wasActive = docs.reader.activeId === doc.id;
   docs.closeReaderDocument(doc.id);
@@ -1270,7 +1281,8 @@ appRoot.addEventListener("click", event => {
     report("Wait for the save to finish before closing this document.");
     event.preventDefault(); event.stopImmediatePropagation(); return;
   }
-  if (docs.workspaceDirty(doc) && !window.confirm(`Discard unsaved edits to ${doc.name}?`)) {
+  const lost = docs.baselines.get(doc.id)?.binding?.disk === "missing";
+  if ((lost || docs.workspaceDirty(doc)) && !window.confirm(lost ? lostFileText(doc.name) : `Discard unsaved edits to ${doc.name}?`)) {
     event.preventDefault(); event.stopImmediatePropagation();
   }
 }, true);
@@ -1325,12 +1337,13 @@ async function openBound(dropped: Promise<OpenBatch | { copies: File[]; opened?:
   } catch (error) { report(`Could not open files: ${errorText(error)}`); }
 }
 
+const lostFileText = (name: string): string => `${name} is not where it was: moved, renamed or deleted. The text may be only here. Close it anyway?`;
 const SAVE_AS_HINT = "Use Save As (Ctrl+Shift+S) to keep your text in another file.";
 function conflictText(name: string, reason: Extract<SaveResult, { outcome: "conflict" }>["reason"]): string {
   const what = reason === "missing" ? "was moved or deleted"
     : reason === "locked" ? "is open in another program or read-only"
       : "changed on disk since MDviewer last read or saved it";
-  return `${name} ${what}. Nothing was written and your text is still open. ${SAVE_AS_HINT}`;
+  return `${name} ${what}. Nothing was written and your text is still open. ${reason === "missing" ? "Use Save As (Ctrl+Shift+S) with another name or folder." : SAVE_AS_HINT}`;
 }
 const FAILURES: Record<string, string> = {
   busy: "Another save or file dialog is already open.",
@@ -1354,6 +1367,8 @@ async function saveDocument(as: boolean): Promise<void> {
   // An outside change the user has not taken (Keep mine, or edits typed while a
   // reload was being read) must never be overwritten in place.
   if (!as && target.binding?.disk === "changed") { report(conflictText(target.name, "changed")); return; }
+  // Nothing to write over: the text goes to a place the reader chooses.
+  if (!as && target.binding?.disk === "missing") return saveDocument(true);
   if (!as && !target.dirty) { report(`${target.name} has no unsaved changes.`); return; }
   let acceptLf = false;
   if (target.binding?.eol === "mixed") {
@@ -1622,7 +1637,7 @@ installShortcuts(window, command => !!app && command.id === "export.pdf");
 // Save Markdown (copy) shortcut, so it listens in the capture phase.
 const saving = (): boolean => native.available && !changingMode && !nativeSaveBusy && !app?.exportState.busy;
 // The menu offers Save only when there is something to save; Ctrl+S still explains why not.
-const somethingToSave = (): boolean => { const target = docs.saveTarget(); return !!target && (target.dirty || !target.binding); };
+const somethingToSave = (): boolean => { const target = docs.saveTarget(); return !!target && (target.dirty || !target.binding || target.binding.disk === "missing"); };
 registerCommand({ id: "document.save", title: "Save", keys: native.available ? ["Mod+S"] : [], enabled: saving, run: () => saveDocument(false) });
 registerCommand({ id: "document.saveAs", title: "Save As…", keys: ["Mod+Shift+S"], enabled: saving, run: () => saveDocument(true) });
 registerCommand({ id: "document.saveCopy", title: "Save a copy…", keys: native.available ? [] : ["Mod+S"], enabled: () => !changingMode && !nativeSaveBusy && !app?.exportState.busy, run: saveCopy });
@@ -2102,7 +2117,8 @@ function offerFolder(source: LinkSource, href: string, message: string): void {
 }
 
 /** Open a relative Markdown link or `@path` import from the active document. */
-async function followRelativeLink(href: string): Promise<void> {
+async function followRelativeLink(address: string): Promise<void> {
+  const href = address.replace(/^([^#]*\.\w+)(?::\d+){1,2}(?=#|$)/, "$1"); // `notes.md:12`: the file, without the line
   const source = docs.saveTarget();
   if (!native.available || !source?.binding) {
     report(native.available ? "Local links open for documents opened from their file (Open, or drop the file)."
@@ -2195,8 +2211,8 @@ function hasUnsavedWork(): boolean {
  */
 function reloadForUpdate(): boolean {
   if (changingMode || nativeSaveBusy || app?.exportState.busy) return false;
-  // Copies hold Markdown only: unsaved changes to a PDF are lost.
-  const copies = recoveryWriter?.keeping && !pdfs.tabs.some(tab => tab.dirty);
+  // Copies hold unsaved Markdown only: changes to a PDF, or a text whose file is gone, are lost.
+  const copies = recoveryWriter?.keeping && !pdfs.tabs.some(tab => tab.dirty) && !docs.hasLostFile();
   if (hasUnsavedWork() && !window.confirm(copies
     ? "Reload MDviewer? Unsaved text is kept in this browser and offered again after the reload."
     : "Reload MDviewer and discard unsaved edits? Save a copy before reloading to keep them.")) return false;

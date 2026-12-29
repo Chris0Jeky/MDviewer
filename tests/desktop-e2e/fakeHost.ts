@@ -275,7 +275,8 @@ export async function installFakeHost(page: Page, seed: FakeSeed = {}): Promise<
         return Uint8Array.from(atob(found[1][1]), c => c.charCodeAt(0)).buffer;
       },
       read_asset: ({ token, src }) => {
-        const found = seed.assets?.[`${token as string}|${src as string}`] ?? seed.assets?.[src as string];
+        const file = (src as string).split(/[?#]/, 1)[0]!; // as the real host resolves it
+        const found = seed.assets?.[`${token as string}|${file}`] ?? seed.assets?.[file];
         if (!found) throw new Error("not-found");
         return Uint8Array.from(atob(found), c => c.charCodeAt(0)).buffer;
       },

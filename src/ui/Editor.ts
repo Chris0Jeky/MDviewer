@@ -97,6 +97,12 @@ export interface EditorOptions {
  * would cost more main-thread time than the pagination it feeds.
  */
 export const HIGHLIGHT_MAX_CHARS = 120_000;
+/**
+ * A source line this long stays without colours, as in a code block (`MAX_COLOURED_LINE`), but later: a paragraph is
+ * often one line. The whole source is coloured again after each pause in typing, so one long line of minified or
+ * base64 text anywhere in it held up every pause for seconds.
+ */
+export const HIGHLIGHT_MAX_LINE = 3_000;
 
 /** Debounce for re-tokenizing. Shorter than the 250ms content render so colors lead. */
 const HIGHLIGHT_DEBOUNCE_MS = 90;
@@ -275,6 +281,7 @@ export function mountEditor(root: HTMLElement, opts: EditorOptions): EditorContr
         defaultColor: "light",
         cssVariablePrefix: "--shiki-",
         colorReplacements: SCREEN_COMMENTS,
+        tokenizeMaxLineLength: HIGHLIGHT_MAX_LINE,
       });
       if (destroyed || token !== highlightToken) return;
       paintTokens(result.tokens);

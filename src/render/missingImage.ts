@@ -27,7 +27,8 @@ export function markMissing(image: HTMLImageElement, reason = "could not be load
   }
   if (marker(image) || image.closest("h1,h2,h3,h4,h5,h6")) return;
   const mark = document.createElement("span");
-  mark.className = CLASSES.missingImage;
+  // Hidden with the image where that is for the other theme.
+  mark.className = [CLASSES.missingImage, ...[CLASSES.themeLightOnly, CLASSES.themeDarkOnly].filter((name) => image.classList.contains(name))].join(" ");
   mark.textContent = words;
   image.hidden = true;
   image.after(mark);

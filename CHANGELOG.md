@@ -17,14 +17,24 @@ On the website now; in the Windows app with the next release.
 - Subtitles no longer lose the words of a cue that has a blank line or a line of spaces in it, as YouTube's captions
   do. nginx and Apache `.conf` files open as code instead of a broken table, with secret values still hidden and
   comments left out; they, YAML, TOML and JSON views say how many comments they leave out [#528].
+- A click on a task, choice, field or chip changes its own line even when the text moved since the page was drawn (a new
+  indent, typing beside it, another program's write), or changes nothing and says so. A menu closes when its page does,
+  a second quick click is no longer dropped, and what you typed into a field is there again when you reopen it after a click elsewhere [#580].
+- When the file of an open document is deleted or moved, Save asks where to put the text, and closing it asks first;
+  before, Save said there was nothing to save [#580].
 - An edit you undo while its code is still being coloured no longer shows after you switch to another tab
   and back. Only the page was wrong; the text and the file were not [#504].
 - Text in braces, such as `/users/{id}` or `{1, 2, 3}`, is no longer removed from the page, and
   `{1,3}` after a code block's language highlights those lines. Two headings with the same `{#id}` no
   longer stop the document from showing: the later one gets a numbered id [#522].
+- Words that vanished or changed on the page stay as typed: placeholders and types in angle brackets (`<your-name>`,
+  `Array<T>`), text after a mention of a tag such as `<details>` in a sentence, options and paths (`--help`, `../docs`, `main..HEAD`),
+  `a,,b`, and `^[a-z]` in a regular expression or `^[1]` as a citation. Links to a line of a file (`render.ts:12`) keep their address [#582].
 - Section links written for GitHub, such as `#1-set-up` or `#-features`, reach numbered, emoji, small and repeated
   headings. "(c)" and "(r)" stay letters, `www.example.com` is a link, and code blocks marked `zsh`, `golang`,
   `jsonc`, `console`, `patch` and the like have their colours [#531].
+- One very long line of minified code or base64 no longer stops the page or the editor for up to a minute: lines of code
+  of 1,000 characters or more stay without colours, and in the editor lines of 3,000 [#581].
 - A table longer than a page repeats its header on the pages it continues on, in the preview and both
   exports. It is left off where it would take more than a quarter of the page or push out the next row.
   A wide table (seven columns or more) keeps its smaller type wherever the header is repeated [#502].
@@ -58,6 +68,8 @@ On the website now; in the Windows app with the next release.
 - The Documents panel names a file by the `title:` in its front matter or by an underlined heading, no longer by a
   comment in front matter, and a search without accents (`cafe` for "café") shows the matching line. It reads
   every document once more after the update; until then the old names stay [#532].
+- In Chinese, Japanese and Korean text, bold and struck words that end or start with a sign, as in `**重要：**请`, no longer
+  show their asterisks; stars that mean something else (`0.45**（p<0.01）`, `张**、李**`) stay as they are [#578].
 - Arabic, Hebrew, Persian and Urdu read right to left, block by block, in the reader, the preview, both
   PDFs and the source editor. List markers, quote bars and table columns start at the right, and
   sentences end where they should. Code and math stay left to right [#533].
@@ -82,10 +94,20 @@ On the website now; in the Windows app with the next release.
   file is somewhat smaller too, with exactly the same pixels [#547, #551, #552].
 - Download PDF no longer prints a hyphenated word over its neighbours or breaks a line in another place than the
   preview, and the hyphens at line ends are there [#551].
+- Code blocks labelled with a file, such as `ts:src/app.ts` or `main.py`, have their colours. Lua, SCSS, Less, Dart, Batch,
+  Objective-C, Perl, Elixir, Haskell and 21 more languages have colours too, and blocks labelled `output`, `tree` or
+  `none` no longer raise a warning [#577].
 - Links in Download PDF can be clicked: web and mail addresses, the contents list, footnotes and links to a section
   of the document [#558].
+- Config files keep keys with spaces (`server string = Samba`), values that go on in the lines below, as in `tox.ini`
+  and systemd units, and headings with a comment; `api key = …`, private keys and lists of `api_keys` are hidden too.
+  A `;` or tab table below a title has its columns, subtitles without blank lines are cues again, and a chat log
+  counts each reply's tokens once [#583].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
   wrong" [#553].
+- Note boxes written for Obsidian (`> [!info] My title`), Docusaurus and VitePress (`:::info`, `:::note[My title]`), Quarto
+  and MkDocs (`!!! note`) show as boxes. Their marks stood in the text, and MkDocs notes became code blocks in part. After
+  a kind in small letters, as in `> [!note] My title`, the rest of the line is now the title [#579].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
@@ -108,14 +130,22 @@ On the website now; in the Windows app with the next release.
 - Subtitles show their words without the tags and times that automatic captions put between them, and name who speaks.
   A notebook's progress bar shows how far it got, or a sentence says that a widget is not shown. In Download PDF a
   section's title has its triangle again instead of a stray "1." [#548].
+- The names GitHub gives to emoji, such as `:rocket:` and `:white_check_mark:`, show as the emoji, also in raw HTML
+  and the contents list. Code, addresses and data files keep them as written [#576].
 - On Windows, copies of unsaved text no longer pause because a virus scanner or a backup is reading the app's list of
   copies at that moment [#566].
+- A README's logo that comes in a light and a dark version shows the one for the theme you read in, instead of always the
+  light one or both. Such pictures, and images listed in several sizes, no longer raise the notice about blocked
+  HTML [#575].
 - Long paragraphs no longer lose up to three lines at the foot of a page. It happened in the preview and both PDFs where a
   page ended inside a hyphenated word, or inside a string longer than a line such as a key or a long address. A word is
   now broken between syllables [#568, #569].
 - A table cell longer than a page, such as a long listing or a long comment in a CSV file, continues on the
   next pages. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
   `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
+- Equations written as `\( ... \)` or `\[ ... \]`, as LaTeX and most chat assistants write them, show as equations. They
+  used to show as plain text in brackets, with some of their signs gone. That includes chat logs. An escaped bracket such as `\[1\]` stays a
+  bracket [#574].
 
 ## [1.0.0] — 2026-12-24
 

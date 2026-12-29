@@ -426,6 +426,29 @@ describe("subtitle readable view (SRT and WebVTT, D7)", () => {
     }
   });
 
+  it("starts a cue at its timing line when no blank line comes before it", () => {
+    const tight = (fileName: string, ...lines: string[]): string[] => {
+      const view = toReadable(lines.join("\n"), "subtitle", { fileName });
+      return view.markdown.split("\n").filter(line => line.startsWith("- "));
+    };
+    expect(tight("a.srt", "1", "00:00:01,000 --> 00:00:02,000", "One", "42 is it", "2", "00:00:02,000 --> 00:00:03,000", "A --> B", "at 00:00:09,000 --> now", "00:00:03,000 --> 00:00:04,000", "Three", "4", "00:00:04,000 --> 00:00:05,000")).toEqual([
+      "- **1** \u00b7 00:01 \u2192 00:02 \u2014 One<br>42 is it",
+      "- **2** \u00b7 00:02 \u2192 00:03 \u2014 A \\-\\-\\> B<br>at 00\\:00\\:09\\,000 \\-\\-\\> now",
+      "- **3** \u00b7 00:03 \u2192 00:04 \u2014 Three",
+      "- **4** \u00b7 00:04 \u2192 00:05",
+    ]);
+    // Words before a timing are the cue's above, as in browsers, unless they are like its identifier.
+    expect(tight("a.vtt", "WEBVTT", "", "cue-1", "00:01.000 --> 00:02.000", "One", "cue-2", "00:02.000 --> 00:03.000 align:start", "Two", "intro", "00:03.000 --> 00:04.000", "Three", "9", "00:04.000 --> 00:05.000", "Four")).toEqual([
+      "- **cue\\-1** \u00b7 00:01 \u2192 00:02 \u2014 One",
+      "- **cue\\-2** \u00b7 00:02 \u2192 00:03 (align\\:start) \u2014 Two<br>intro",
+      "- **3** \u00b7 00:03 \u2192 00:04 \u2014 Three",
+      "- **9** \u00b7 00:04 \u2192 00:05 \u2014 Four",
+    ]);
+    const backwards = toReadable("1\n00:00:01,000 --> 00:00:02,000\nOne\n2\n00:00:09,000 --> 00:00:03,000\nTwo\n3\n00:00:03,000 --> 00:00:04,000\nThree\n", "subtitle", { fileName: "a.srt" });
+    expect(backwards.problems).toEqual([{ message: "The cue ends before it starts.", line: 5, column: 1 }]);
+    expect(backwards.markdown).toContain("3 cues, 1 not valid");
+  });
+
   it("shows an invalid document with its first problem and raw text when no cue is valid", () => {
     const garbage = "just some text\nwithout timing\n";
     const view = toReadable(garbage, "subtitle", { fileName: "bad.srt" });

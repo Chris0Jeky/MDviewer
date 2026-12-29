@@ -16,8 +16,11 @@ import anchor from "markdown-it-anchor";
 import tocDoneRight from "markdown-it-toc-done-right";
 import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
+import { cjkEmphasis } from "./cjkEmphasis";
 import { attributeLists } from "./attributes";
+import { labelLanguage } from "./codeLabels";
 import { footnotes } from "./footnotes";
+import { ALERT_MARKER, calloutOf, otherCallouts } from "./callouts";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
@@ -30,6 +33,7 @@ import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
 import { PAGE_COMMENTS } from "./commentColors";
 import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
+import { nameEmoji, nameEmojiInHtml } from "./emojiNames";
 import { registerKatex, tagKatexErrors } from "./math";
 import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
@@ -96,10 +100,33 @@ export const githubSlug = (s: string): string =>
   foldFragment(s).replace(/[^\p{L}\p{M}\p{Nd}\p{Pc} -]/gu, "").replace(/ /g, "-");
 
 const typedText = (tokens: Token[]): string =>
-  tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
+  tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline", "math_block"].includes(t.type)).map((t) => t.content).join("");
+
+// What has to be typed again letter by letter keeps its signs: options of commands, paths, ranges.
+/** Beside a number or alone, and not in `C++-style`, `g++-12` or the frame of a table drawn in signs. */
+const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?[$€£.]?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
+/** Three dots after a word, and not a path (`../docs`), a range (`0..n`, `main...dev`) or a spread (`...props`). */
+const ELLIPSIS = /(?<![./\\])\.{3}(?![./\\\p{Script=Latin}\d_])/gu;
+/** Between two words or numbers, and not the option of a command: `--help`, `"--all"`, `key=--value`. */
+const DASH = /([\p{L}\p{M}\p{N}.,;:!?)\]%€£°”’»》」』]|[\p{L}\p{N}.,!?]["'])--(?=[\p{L}\p{N}("'“‘«《「『[$€£§°])/gu;
+/** The same where the words before or after are in bold, code or a link of their own, or on the next line. */
+const DASH_AT_START = /^--(?=[\p{L}\p{N}("'“‘«])/u;
+const DASH_AT_END = /(?<=[\p{L}\p{M}\p{N}.,;:!?)\]%"'”’»])--$/u;
+
+function dashesBesideMarks(children: Token[]): void {
+  children.forEach((child, at) => {
+    if (child.type !== "text" || !/^--|--$/.test(child.content)) return;
+    const before = children[at - 1];
+    const after = children[at + 1];
+    const closed = before && (/_close$|^(?:code_inline|math_inline|footnote_ref)$/.test(before.type) || (before.type === "html_inline" && before.content.startsWith("</")));
+    const opens = after && (/_open$|break$|^(?:code_inline|math_inline)$/.test(after.type) || (after.type === "html_inline" && !after.content.startsWith("</")));
+    if (closed) child.content = child.content.replace(DASH_AT_START, "–");
+    if (opens) child.content = child.content.replace(DASH_AT_END, "–");
+  });
+}
 
 /**
- * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
+ * Names of emoji (`:rocket:`), as on GitHub, and the typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
  * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
  * A heading keeps GitHub's id for what was typed (`Step -- two`), which the page no longer shows.
  */
@@ -107,28 +134,34 @@ function replacements(md: MarkdownIt): void {
   md.core.ruler.at("replacements", ({ md: { options }, tokens }) => {
     if (!options.typographer) return;
     tokens.forEach((token, index) => {
+      if (token.type === "html_block") token.content = nameEmojiInHtml(token.content, ATTRS.githubSlug, githubSlug);
       if (token.type !== "inline" || !token.children) return;
       const heading = tokens[index - 1]?.type === "heading_open" ? tokens[index - 1] : undefined;
       const typed = heading && githubSlug(typedText(token.children));
       let autolink = false;
+      let code = 0; // raw `<code>` tags still open
       for (const child of token.children) {
+        const tag = child.type === "html_inline" ? /^<(\/?)(?:code|pre|kbd|samp|tt)\b/i.exec(child.content) : null;
+        if (tag) code = Math.max(0, code + (tag[1] ? -1 : 1));
         if (child.info === "auto") autolink = child.type === "link_open";
+        if (child.type === "image") for (const word of child.children ?? []) if (word.type === "text") word.content = nameEmoji(word.content);
         if (child.type !== "text" || autolink) continue;
-        child.content = child.content
+        child.content = (code ? child.content : nameEmoji(child.content))
           .replace(/\(tm\)/gi, "™")
-          .replace(/\+-/g, "±")
-          .replace(/\.{2,}/g, "…")
+          .replace(PLUS_MINUS, "±")
+          .replace(ELLIPSIS, "…")
           .replace(/([?!])…/g, "$1..")
-          .replace(/([?!]){4,}/g, "$1$1$1")
-          .replace(/,{2,}/g, ",")
-          .replace(/(^|[^-])---(?=[^-]|$)/gm, "$1—")
+          .replace(/([?!]){4,}/g, "$1$1$1") // and a run of commas stays: `a,,b`
+          .replace(/(^|[^-+|])---(?=[^-+|]|$)/gm, "$1—")
           .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
-          .replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, "$1–");
+          .replace(DASH, "$1–");
       }
+      dashesBesideMarks(token.children);
       if (typed === undefined) return;
       // A formula or a footnote number is on the page in another form than its source.
-      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref)$/.test(t.type));
+      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|math_block|footnote_ref)$/.test(t.type));
       if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
+      else if (token.children.some((t) => t.type === "html_inline")) heading!.attrSet(ATTRS.githubSlug, typed); // GitHub leaves `<remote>` out
     });
   });
 }
@@ -151,6 +184,17 @@ function wwwLinks(md: MarkdownIt): void {
   });
 }
 
+/**
+ * `[render.ts:12](render.ts:12)`, as coding assistants point to a line of a file. Read as an address, what stands before
+ * the colon is a scheme, and the sanitizer took it away. Not `example.com:8080`.
+ */
+const LINE_IN_FILE = /^[\w.-]+\.(?!(?:com|org|net|edu|gov|io|dev|app|local|localhost)\b)[a-z]\w*(?::\d+){1,2}$/i;
+
+function fileLineLinks(md: MarkdownIt): void {
+  const normalize = md.normalizeLink;
+  md.normalizeLink = (url) => normalize(LINE_IN_FILE.test(url) ? `./${url}` : url);
+}
+
 /** Container-callout flavours; each becomes a `:::name` fenced block. */
 const CALLOUTS = ["note", "tip", "warning", "danger"] as const;
 
@@ -168,14 +212,26 @@ const GITHUB_ALERTS = {
   caution: { classes: ["caution", "danger"], title: "Caution" },
 } as const;
 type GithubAlertKind = keyof typeof GITHUB_ALERTS;
-const GITHUB_ALERT_MARKER = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=$|[ \t\r\n])/i;
+
+/** Turns a quote into the box of its kind. */
+function dress(open: Token, kind: string): void {
+  open.attrJoin("class", calloutOf(kind)!.classes);
+  open.attrSet("data-alert", kind);
+  open.tag = "div";
+}
+
+/** The title is a flex row: its text goes into one element, or each word in bold is a column of its own. */
+function wrapTitle(title: Token, TokenClass: new (type: string, tag: string, nesting: Token["nesting"]) => Token): void {
+  title.children = [new TokenClass("callout_text_open", "span", 1), ...title.children!, new TokenClass("callout_text_close", "span", -1)];
+}
 
 /**
  * GitHub alerts: a blockquote whose first line is `[!NOTE]` (also TIP, IMPORTANT,
  * WARNING, CAUTION) becomes the same `.callout` shape as a `:::note` container —
  * a `<div>` with a `.callout-title` — with the marker (and the line break after
  * it) removed and the rest of the quote kept as the body, inline Markdown intact.
- * A body on the marker's own line (`> [!NOTE] text`) is kept too. Ordinary
+ * A body on the marker's own line (`> [!NOTE] text`) is kept too, but the title of
+ * Obsidian's form is a paragraph of its own by now (`calloutTitles`). Ordinary
  * blockquotes, unknown markers, and markers that do not lead the quote's first
  * paragraph are untouched.
  */
@@ -193,6 +249,13 @@ function githubAlerts(md: MarkdownIt): void {
       out.push(open);
       if (open.type !== "blockquote_open") continue; // `open` is any token until here
       alertStack.push(false);
+      const titled = open.meta as { kind: string } | null;
+      if (titled) {
+        alertStack[alertStack.length - 1] = true;
+        dress(open, titled.kind);
+        wrapTitle(tokens[index + 2]!, state.Token);
+        continue;
+      }
       const inline = tokens[index + 2];
       if (tokens[index + 1]?.type !== "paragraph_open" || inline?.type !== "inline" || !inline.children) continue;
 
@@ -203,12 +266,13 @@ function githubAlerts(md: MarkdownIt): void {
         prefix += children[leading]!.content;
         leading++;
       }
-      const match = GITHUB_ALERT_MARKER.exec(prefix);
+      const match = ALERT_MARKER.exec(prefix);
       // The raw source must carry the marker too: an escaped `\[!NOTE]` or `&#91;!NOTE]`
       // decodes to the same text but is a quoted literal, not an alert.
-      if (!match || !GITHUB_ALERT_MARKER.test(inline.content)) continue;
-      const kind = match[1]!.toLowerCase() as GithubAlertKind;
-      const alert = GITHUB_ALERTS[kind];
+      const callout = match && ALERT_MARKER.test(inline.content) ? calloutOf(match[1]!) : undefined;
+      if (!match || !callout) continue;
+      const kind = match[1]!.toLowerCase();
+      const alert = Object.hasOwn(GITHUB_ALERTS, kind) ? GITHUB_ALERTS[kind as GithubAlertKind] : undefined;
       alertStack[alertStack.length - 1] = true;
 
       const rest = prefix
@@ -224,16 +288,9 @@ function githubAlerts(md: MarkdownIt): void {
         children.splice(0, leading + 1);
         if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
       }
-      inline.content = inline.content.replace(
-        /^[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/i,
-        "",
-      );
+      inline.content = inline.content.replace(/^[ \t]*\[![a-z]+\][-+]?[ \t]*(?:\r?\n)?/i, "");
 
-      const classes = [CLASSES.callout, ...alert.classes.map((name) => `${CLASSES.callout}-${name}`)].join(" ");
-      const existingClass = open.attrGet("class");
-      open.attrSet("class", existingClass ? `${existingClass} ${classes}` : classes);
-      open.attrSet("data-alert", kind);
-      open.tag = "div";
+      dress(open, kind);
 
       const level = open.level + 1;
       const titleOpen = new state.Token("paragraph_open", "p", 1);
@@ -243,9 +300,9 @@ function githubAlerts(md: MarkdownIt): void {
       const titleInline = new state.Token("inline", "", 0);
       titleInline.block = true;
       titleInline.level = level;
-      titleInline.content = alert.title;
+      titleInline.content = alert?.title ?? callout.name;
       const titleText = new state.Token("text", "", 0);
-      titleText.content = alert.title;
+      titleText.content = titleInline.content;
       titleInline.children = [titleText];
       const titleClose = new state.Token("paragraph_close", "p", -1);
       titleClose.block = true;
@@ -291,7 +348,7 @@ function lineNumbers(): ShikiTransformer {
  */
 function normalizeFenceLabel(language: string): string {
   const label = language.toLowerCase().replace(/^language-/, "");
-  if (!label.startsWith("{")) return label;
+  if (!label.startsWith("{")) return labelLanguage(label);
   const braced = /^\{([a-z][^,}]*)/.exec(label)?.[1] ?? "";
   return isSupportedLanguage(braced) ? braced : "";
 }
@@ -377,8 +434,10 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   md.use(taskLists)
     .use(actionableGlyphs)
     .use(githubAlerts)
+    .use(fileLineLinks)
     .use(replacements)
-    .use(wwwLinks);
+    .use(wwwLinks)
+    .use(cjkEmphasis);
 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
@@ -388,7 +447,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
         const t = tokens[idx];
         if (t && t.nesting === 1) {
           const info = t.info.trim().slice(name.length).trim();
-          const title = info || name[0]!.toUpperCase() + name.slice(1);
+          const title = (md.options.typographer ? nameEmoji(info) : info) || name[0]!.toUpperCase() + name.slice(1);
           return `<div class="${CLASSES.callout} ${CLASSES.callout}-${name}"><p class="${CLASSES.calloutTitle}">${md.utils.escapeHtml(
             title,
           )}</p>\n`;
@@ -398,6 +457,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     });
   }
 
+  otherCallouts(md, () => !md.options.typographer); // off in a data file's view, see there
   registerKatex(md);
 
   if (hl) installMarkdownHighlighter(md, hl, settings);
@@ -419,6 +479,13 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
 
   return md;
 }
+
+/**
+ * Longer lines of code stay without colours: minified files, data in base64, a dump on one line. A single search of a
+ * grammar's pattern over such a line can take seconds and cannot be stopped (Shiki's limit of time per line is checked
+ * only between searches): `html2canvas.min.js` held the page for 47 s, 40 kB of base64 in a shell command for 34 s.
+ */
+export const MAX_COLOURED_LINE = 1_000;
 
 /** Attach synchronous code highlighting to an existing parser without reparsing. */
 export function installMarkdownHighlighter(
@@ -445,7 +512,8 @@ export function installMarkdownHighlighter(
       themes: { light: pair.light, dark: pair.dark },
       defaultColor: "light", // inline light color → vector PDF is correct with zero extra CSS
       cssVariablePrefix: "--shiki-",
-      ...{ colorReplacements }, // spread: the plugin's type leaves it out, but it passes every option on to Shiki
+      // Spread: the plugin's type leaves these out, but it passes every option on to Shiki.
+      ...{ colorReplacements, tokenizeMaxLineLength: MAX_COLOURED_LINE },
       transformers,
       // Unknown languages fall back to plain text instead of throwing. "text" is a
       // Shiki special language (always available); the option type only lists real

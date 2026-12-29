@@ -59,8 +59,9 @@ Export click → capture document id/name/text and settings NOW
 | DOM IDs/classes and factories | `src/app/dom.ts` | `tests/dom-contract.test.ts`; spec §8 |
 | Native beforeunload and explicitly accepted reload | `src/app/reloadGuard.ts` | `tests/reload-guard.test.ts` |
 | Recoverable activation/readiness/reload prompt | `src/ui/UpdatePrompt.ts`, `src/main.ts` | `tests/update-prompt.test.ts`; live AI-7 remains open |
+| Names of emoji (`:rocket:`) | `src/render/emojiNames.ts`, `replacements` in `src/render/markdown.ts` | `tests/emoji-names.test.ts`, spec §4 |
 | Attribute lists `{#id .class}`: which braces are a list and which are text | `src/render/attributes.ts` | `tests/attributes.test.ts`, `tests/e2e/fence-attributes.spec.ts`, spec §4 |
-| Markdown, sanitization, warnings, anchors; unclosed raw tags and comments | `src/render/markdown.ts`, `src/render/sanitize.ts`, `src/render/rawHtml.ts` | Markdown and sanitizer tests, `tests/raw-html.test.ts` |
+| Markdown, sanitization, warnings, anchors; unclosed raw tags and comments; pictures for one theme | `src/render/markdown.ts`, `src/render/sanitize.ts`, `src/render/rawHtml.ts` | Markdown and sanitizer tests, `tests/raw-html.test.ts`, `tests/theme-pictures.test.ts` |
 | Actionable Markdown: parser, patches, glyphs, reader fields/chips (A1) | `src/render/{actionable,actionableGlyphs}.ts`, `src/desktop/reader/actionable.ts` | `tests/actionable.test.ts`, `tests/fixtures/actionable/`, `tests/desktop-e2e/actionable.spec.ts`, spec §14 |
 | Templates: New from template, placeholder form (A4, #286, wired to the native read in #295) | `src/desktop/reader/template.ts` (pure: `templateFields`, `templateTitle`, `fillTemplate`), `src/desktop/shell/templates.ts` (`chooseTemplate`, `isTemplatePath`), `document.newFromTemplate` in `src/desktop/main.ts` (More menu and palette), `native.library.readTemplate` in `src/desktop/native.ts` | `tests/template.test.ts`, `tests/desktop-templates.test.ts` |
 | Templates: native read-only template read (A4, #285; boundary change) | `src-tauri/src/library.rs` (`read_template`, `MAX_TEMPLATE_BYTES`), `src-tauri/src/commands/library.rs` (`library_read_template`), registered in `src-tauri/src/main.rs` | Rust unit tests in `library.rs` and `commands/library.rs`; `src-tauri/README.md` |
@@ -79,12 +80,14 @@ Export click → capture document id/name/text and settings NOW
 | What a file written for GitHub relies on: section links, `(c)`, `www.` links, fence aliases | `src/render/{markdown,buildSource,highlight}.ts` (`retargetSectionLinks`, `githubSlug`) | `tests/github-text.test.ts` |
 | Reader source map (`data-src`) and copy toolkit | `src/desktop/reader/{sourcemap,copy}.ts`, `src/desktop/render.ts` | `tests/reader-sourcemap.test.ts`, `tests/desktop-e2e/copy.spec.ts`, spec §14 |
 | Front matter blanking, tolerant YAML reader, lint; reader Properties card | `src/render/frontmatter.ts`, `src/desktop/reader/frontmatter.ts` | `tests/frontmatter.test.ts`, `tests/desktop-e2e/frontmatter.spec.ts`, spec §3 |
-| Fine-grained Shiki + curated grammars | `src/render/highlight.ts` | `tests/highlight.test.ts` |
+| Fine-grained Shiki + curated grammars | `src/render/highlight.ts` | `tests/highlight.test.ts`, `tests/code-labels.test.ts` (labels) |
 | Readable comment colours for the bundled code themes | `src/render/commentColors.ts` | `tests/contrast.test.ts`, spec §14 |
-| KaTeX options and error marking; the `$$` block rule shared with the actionable parser | `src/render/math.ts`, `src/render/mathBlock.ts` | `tests/math.test.ts`, spec §4 |
+| KaTeX options and error marking; the `$$` block rule and `\( \)`, `\[ \]`, shared with the actionable parser | `src/render/math.ts`, `src/render/mathBlock.ts`, `src/render/texBrackets.ts` | `tests/math.test.ts`, `tests/tex-brackets.test.ts`, spec §4 |
 | Footnote parsing without a document copy per note; task lists, repeated heading ids on long documents | `src/render/footnotes.ts`, `src/render/actionableGlyphs.ts` (`taskLists`), `src/render/markdown.ts` (`freeSlugs`) | `tests/long-documents.test.ts`, spec §4 |
 | Words in place of a local image that did not load | `src/render/missingImage.ts` | `tests/desktop-local-images.test.ts`, `tests/app-fence-languages.test.ts` |
+| Bold beside Chinese, Japanese and Korean | `src/render/cjkEmphasis.ts` | `tests/cjk-emphasis.test.ts`, spec §4 |
 | Mermaid preparation and graceful failure | `src/render/mermaid.ts` | `tests/mermaid.test.ts`, `tests/mermaid-names.test.ts` |
+| Note boxes of Obsidian, Docusaurus, VitePress, Quarto and MkDocs | `src/render/callouts.ts`, `githubAlerts` in `src/render/markdown.ts` | `tests/callouts.test.ts`, spec §4 |
 | TOC placement, unique float identity, source preparation | `src/render/buildSource.ts` | `tests/buildSource.test.ts`, `tests/footnote-targets.test.ts`, `tests/footnote-content.test.ts` |
 | Generated footnote destinations after preview | `src/paginate/footnoteLinks.ts` | `tests/footnote-targets.test.ts`, `tests/e2e/footnote-targets.spec.ts` |
 | Paged.js lifecycle, handlers, CSS, in-context measurement, shrink (Tier 3) and split (Tier 4) tiers, repeated table headers, completeness audit and recovery | `src/paginate/{paginate,handler,cssBuilder,measure,shrinkToFit,tableColumns,floatOverflow,brokenWord,repeatHeader,footnoteRoom}.ts` | `tests/paginate-completeness.test.ts`, `tests/{repeat-header,footnote-room,table-columns}.test.ts`, `tests/e2e/{table-header,tall-table-cells,page-end-words}.spec.ts`, `tests/e2e/nocutoff.spec.ts`, `tests/e2e/pagination-completeness.spec.ts` |

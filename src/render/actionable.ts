@@ -10,9 +10,11 @@
  */
 import MarkdownItCtor, { type Token } from "markdown-it";
 import container from "markdown-it-container";
+import { otherCallouts } from "./callouts";
 import katexPlugin from "@vscode/markdown-it-katex";
 import { footnotes } from "./footnotes";
 import { displayMath } from "./mathBlock";
+import { texBrackets } from "./texBrackets";
 import { readFrontMatter, type FrontMatterEntry } from "./frontmatter";
 
 export const MARKS = [" ", "x", "/", "-", "!", "?"] as const;
@@ -129,10 +131,11 @@ function blockParser(): InstanceType<typeof MarkdownItCtor> {
     // The block structure of the app's parser: callouts and footnotes hold paragraphs, and a
     // `$$` math block holds none (tests/actionable.test.ts compares it with the app's parse).
     const katex = (katexPlugin as unknown as { default?: typeof katexPlugin }).default ?? katexPlugin;
-    parser = new MarkdownItCtor({ html: true }).use(footnotes).use(katex as unknown as (md: InstanceType<typeof MarkdownItCtor>) => void).use(displayMath);
+    parser = new MarkdownItCtor({ html: true }).use(footnotes).use(katex as unknown as (md: InstanceType<typeof MarkdownItCtor>) => void).use(displayMath).use(texBrackets);
     for (const name of ["note", "tip", "warning", "danger"]) {
       parser.use(container as unknown as (md: InstanceType<typeof MarkdownItCtor>, name: string) => void, name);
     }
+    otherCallouts(parser);
   }
   return parser;
 }
@@ -322,6 +325,9 @@ export function parseActionable(text: string, tokens?: readonly Token[]): Action
   return { controls, cycle, version, problems };
 }
 
+/** Where a comment starts in a value. `color: #fff` and `tags: #idea` are meant as values, though YAML drops them. */
+const COMMENT = /^#(?=\s|$)|[ \t]#/;
+
 /** The editable range of a front matter scalar: inside its quotes, or the plain text before a comment. */
 function scalarSpan(line: string, rest: string | undefined): [number, number] | null {
   const valueStart = rest === undefined ? line.length : line.length - rest.length;
@@ -333,7 +339,7 @@ function scalarSpan(line: string, rest: string | undefined): [number, number] | 
     return match ? [valueStart + 1, valueStart + 1 + match[1]!.length] : null;
   }
   if (/^[[{|>&*!%@`]/.test(rest)) return null;
-  const comment = rest.search(/[ \t]#/);
+  const comment = rest.search(COMMENT);
   const plain = (comment === -1 ? rest : rest.slice(0, comment)).trimEnd();
   return [valueStart, valueStart + plain.length];
 }
@@ -406,7 +412,9 @@ export function planChange(text: string, document: ActionableDocument, control: 
     const value = unsafe ? `"${quoteFor(action.value, '"')}"` : quoteFor(action.value, quoted);
     // An empty scalar (`key:` at the end of the line) needs the space that makes it a pair.
     const gap = !quoted && line[control.span[0] - 1] === ":" ? " " : "";
-    return [patch(control, gap + value)];
+    // And one before a comment that followed the empty value.
+    const after = line[control.span[1]] === "#" ? " " : "";
+    return [patch(control, gap + value + after)];
   }
   throw new Error(`A ${action.kind} action does not apply to a ${control.kind}.`);
 }
@@ -448,6 +456,39 @@ export function relocate(text: string, previous: Control, previousLine: string):
   }
   const byText = same.filter(control => lines[control.line - 1] === previousLine);
   return byText.length === 1 ? { document, control: byText[0]! } : null;
+}
+
+/**
+ * The control of `now` that `line` of `shown` became, when the one text was edited into the other. Lines above and
+ * below the edited part keep their controls, and with as many lines as before so does one that reads the same or is all
+ * that was edited. Elsewhere in the edited
+ * part a control is found by its id, or by its words if no other line had them; never one of two that read the same.
+ */
+export function carryControl(shown: string, now: string, line: number, kind: Control["kind"]): { document: ActionableDocument; control: Control } | null {
+  const find = (document: ActionableDocument, at: number): Control | undefined => document.controls.find(control => control.line === at && control.kind === kind);
+  const document = parseActionable(now);
+  if (shown === now) {
+    const control = find(document, line);
+    return control ? { document, control } : null;
+  }
+  const seen = find(parseActionable(shown), line);
+  if (!seen) return null;
+  const [before, after] = [splitLines(shown).lines, splitLines(now).lines];
+  let top = 0;
+  while (top < line && before[top] === after[top]) top++;
+  let bottom = 0;
+  while (bottom <= before.length - line && bottom < after.length - top && before.at(-1 - bottom) === after.at(-1 - bottom)) bottom++;
+  const alone = before.length === after.length && (before[line - 1] === after[line - 1] || (top === line - 1 && bottom === before.length - line));
+  const at = top >= line || alone ? line : bottom > before.length - line ? line + after.length - before.length : 0;
+  const same = (control: Control | undefined): boolean => !!control && spanValue(control) === spanValue(seen);
+  if (at) {
+    const control = find(document, at);
+    return control && same(control) ? { document, control } : null;
+  }
+  const words = before[line - 1]!;
+  if (!seen.id && before.filter(text => text === words).length > 1) return null;
+  const found = relocate(now, seen, words);
+  return found && same(found.control) && found.control.line > top && found.control.line <= after.length - bottom ? found : null;
 }
 
 /** The patches that undo `patches` once they have been applied. */

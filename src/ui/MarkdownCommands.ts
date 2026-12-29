@@ -129,15 +129,17 @@ function canWrapEmphasis(source: string, start: number, end: number, width: numb
     delimiterFlanking(source, end - closing, end + after, "*").close;
 }
 
+/** The `:::` boxes of other tools, which end a table as the app's own do. */
+const OTHER_BOX = /^[ \t]*:{3,}[ \t]*[a-z{]/i;
 /** What a line opens with before its text: quotes, list markers, boxes, footnote labels, alert kinds, then a heading's hashes. */
-const LINE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)(?:(?:\[[ xX/!?-]\]|\([ x]\))[ \t]+)?|\[\^[^\]\s]+\]:|\[!\w+\](?:[ \t]+|$)))*[ \t]*(?:#{1,6}(?:[ \t]+|$))?/;
-/** A rule, a heading's underline, a callout fence or a contents marker: no text to style. */
-const NO_TEXT = /^(?:=+|-+|([-*_])(?:[ \t]*\1){2,}|:{3,}.*|\[\[toc\]\])$/i;
+const LINE_PREFIX = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)(?:(?:\[[ xX/!?-]\]|\([ x]\))[ \t]+)?|\[\^[^\]\s]+\]:|\[!\w+\][-+]?(?:[ \t]+|$)))*[ \t]*(?:#{1,6}(?:[ \t]+|$))?/;
+/** A rule, a heading's underline, a callout's first line or a contents marker: no text to style. */
+const NO_TEXT = /^(?:=+|-+|([-*_])(?:[ \t]*\1){2,}|:{3,}.*|(?:!!!|\?\?\?\+?)(?:[ \t]+[a-z-]+)+(?:[ \t]+"[^"]*")?|\[\[toc\]\])$/i;
 /** Markers inside a code or math block are literal, and on its fence they end the block. */
-const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*)$/;
+const BLOCK_FENCE = /^(?:`{3,}[^`]*|~{3,}.*|\$\$.*|\\[[\]])$/;
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 /** What ends a table without a blank line, besides a quote: a list, heading, rule, code, math or callout. */
-const TABLE_END = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|`{3,}[^`]*$|~{3}|\$\$|:{3,}[ \t]*(?:(?:note|tip|warning|danger)\b|$))/;
+const TABLE_END = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|`{3,}[^`]*$|~{3}|\$\$|\\\[(?:[ \t]|$)|:{3,}[ \t]*(?:(?:note|tip|warning|danger)\b|$))/;
 
 /** Start offsets of table rows. Only a delimiter row makes a table, so any other pipe is text. */
 function tableRows(source: string): Set<number> {
@@ -150,7 +152,7 @@ function tableRows(source: string): Set<number> {
     const text = line.replace(LINE_PREFIX, "").trim();
     const marks = /^(?:[ \t]*>)*/.exec(line)![0];
     const depth = marks.split(">").length;
-    if (!text || (inside && (depth !== quotes || TABLE_END.test(line.slice(marks.length).trimEnd())))) { inside = false; above = -1; }
+    if (!text || (inside && (depth !== quotes || TABLE_END.test(line.slice(marks.length).trimEnd()) || OTHER_BOX.test(line.slice(marks.length))))) { inside = false; above = -1; }
     if (text) {
       if (!inside && above >= 0 && line.includes("|") && TABLE_DELIMITER.test(text)) { inside = true; quotes = depth; rows.add(above); }
       if (inside) rows.add(offset);

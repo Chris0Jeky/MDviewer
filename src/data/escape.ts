@@ -1,11 +1,21 @@
+import { opensBox } from "../render/callouts";
 import MarkdownIt from "markdown-it";
 import { delimiter } from "../render/mathBlock";
+import { texBlockAt, texMayOpen, texSpanEnd } from "../render/texBrackets";
 
 /** The renderer's own reading of a link's target, without its plugins. */
 const LINKS = new MarkdownIt();
 
+/** `\(x\)` and `\[a = b\]` are formulas to the renderer: a bracket that could open one is written as an entity. */
+const plainBrackets = (escaped: string): string =>
+  escaped.replace(/\\([^])/g, (pair, c: string, at: number) => (c === "(" || c === "[") && texMayOpen(escaped, at) ? `&#${c.charCodeAt(0)};` : pair);
+
 /** Escape all ASCII punctuation, before plugins can interpret it as Markdown or HTML. */
 export function escapeText(text: string): string {
+  return plainBrackets(escaped(text));
+}
+
+function escaped(text: string): string {
   return Array.from(text, c => {
     if (c === "<") return "&lt;";
     if (c === "&") return "&amp;";
@@ -20,7 +30,7 @@ export function escapeText(text: string): string {
 }
 
 export function cellText(text: string): string {
-  return escapeText(text).replace(/\r\n|\r|\n/g, "<br>");
+  return plainBrackets(escaped(text).replace(/\r\n|\r|\n/g, "<br>"));
 }
 
 export function fence(text: string, language = ""): string {
@@ -30,10 +40,30 @@ export function fence(text: string, language = ""): string {
   return `${marker}${language}\n${text}\n${marker}`;
 }
 
+/** A leading tab as the spaces it stands for: a quoted line moves right, which would change them. */
+const spacedStart = (line: string): string => line.replace(/^(?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))+/, start => {
+  let out = "";
+  for (const c of start) out += c === "\t" ? " ".repeat(4 - out.length % 4) : c;
+  return out;
+});
+
+/** What a line has after the marks of its containers (0 for a quote, else a list item's indent), and how many of them it is in. */
+function inContainers(line: string, boxes: readonly number[]): { rest: string; depth: number } {
+  let rest = line;
+  let depth = 0;
+  for (; depth < boxes.length; depth++) {
+    const width = boxes[depth]!;
+    const quote = QUOTE.exec(rest);
+    if (width ? rest.trim() && rest.search(/[^ ]/) < width : !quote) break;
+    rest = rest.slice(width || quote![0].length);
+  }
+  return { rest, depth };
+}
+
 /** A thematic break, or a rule of dashes that starts no list item. */
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const QUOTE = /^ {0,3}> ?/;
-const CALLOUT = /^ {0,3}:{3,}\s*(?:note|tip|warning|danger)(?: |$)/;
+const CALLOUT = { test: opensBox };
 /** `[label]: target`, after any quote and list markers. */
 const DEFINITION = /^((?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))*)\[([^[\]]+)\]:\s*(\S*)/gm;
 /** The definitions a block starts with, each on its line with an optional title: only what the renderer surely takes for one. */
@@ -84,20 +114,9 @@ export function proseLines(text: string): string[] {
     paragraph = [];
   };
   for (const [index, line] of lines.entries()) {
-    // The line moves right when it is quoted, which would change what a leading tab stands for.
-    const spaced = line.replace(/^(?:[ \t>*+-]|\d{1,9}[.)](?=[ \t]))+/, start => {
-      let out = "";
-      for (const c of start) out += c === "\t" ? " ".repeat(4 - out.length % 4) : c;
-      return out;
-    });
-    let rest = spaced;
-    let depth = 0;
-    for (; depth < boxes.length; depth++) {
-      const width = boxes[depth]!;
-      const quote = QUOTE.exec(rest);
-      if (width ? rest.trim() && rest.search(/[^ ]/) < width : !quote) break;
-      rest = rest.slice(width || quote![0].length);
-    }
+    const spaced = spacedStart(line);
+    const { rest: within, depth } = inContainers(spaced, boxes);
+    let rest = within;
     if (literal) {
       if (depth === boxes.length) { if (depth) lines[index] = spaced; if (literal(rest, index)) literal = undefined; continue; }
       literal = undefined; // its quote or list item ended
@@ -121,11 +140,18 @@ export function proseLines(text: string): string[] {
     const sum = /^ {0,3}\$\$(.*)$/.exec(rest)?.[1];
     const close = sum === undefined ? -1 : delimiter(sum, 0);
     const maths = sum !== undefined && (close < 0 || delimiter(sum, close + 2) < 0); // as mathBlock.ts reads it
+    const around = [...boxes.slice(0, depth), ...fresh];
+    const tex = /^ {0,3}\\\[/.test(rest) ? texBlockAt(at => {
+      if (at === index) return rest.trimStart();
+      const next = inContainers(spacedStart(lines[at] ?? ""), around);
+      return next.depth === around.length ? next.rest.trimStart() : undefined;
+    }, index, false) : undefined;
     const callout = CALLOUT.test(rest);
     const alone = callout || RULE.test(rest) || /^ {0,3}#{1,6}(?: |$)/.test(rest);
     // Otherwise the line continues the paragraph, even without the paragraph's own indent.
-    if (fresh.length || run || maths || alone || !paragraph.length) { flush(); boxes = [...boxes.slice(0, depth), ...fresh]; }
+    if (fresh.length || run || maths || tex || alone || !paragraph.length) { flush(); boxes = around; }
     if (run) literal = end => { const mark = /^ {0,3}(`+|~+) *$/.exec(end)?.[1]; return !!mark && mark[0] === run[0] && mark.length >= run.length; };
+    else if (tex) literal = tex.last > index ? (_line, at) => at >= tex.last : undefined;
     else if (maths && close >= 0) afterMaths(index, sum.slice(close + 2));
     else if (maths) literal = (line, at) => { const end = delimiter(line, 0); if (end >= 0) afterMaths(at, line.slice(end + 2)); return end >= 0; };
     // Its title is no Markdown and shows as it is, but for a last `{name}` with nothing after it.
@@ -188,7 +214,11 @@ function escapeProse(text: string, opening = false): string {
       while (starts.length && starts[starts.length - 1]! < end) starts.pop();
       if (starts.length) end = starts[starts.length - 1]! + m[0].length;
     } else if (m[0][0] === "$") end = mathsEnd(text, at, m[0].length);
-    let plain = text.slice(at, end);
+    // What is a formula only beside others may hold no markup: it is escaped as text, so its bracket stays one.
+    const formula = m[0] === "\\(" || m[0] === "\\[" ? texSpanEnd(text, at, false) : at;
+    const unsure = formula === at && /^\\[([]/.test(m[0]) && /[<{&]/.test(text.slice(at, texSpanEnd(text, at, true)));
+    end = Math.max(end, formula);
+    let plain = unsure ? `&#${text.charCodeAt(at + 1)};` : text.slice(at, end);
     // In a note's label or a heading's lines the renderer may read no link here: then a tag in its target is text.
     if (/^\](?=\((?!\s*<))/.test(plain)) plain = plain.replace(/\\[^]|<(?=[a-z/!?])/gi, c => c === "<" ? "&lt;" : c);
     if (plain === "<") plain = "&lt;";

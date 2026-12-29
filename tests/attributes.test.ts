@@ -32,7 +32,7 @@ describe("text in braces that is not an attribute list stays as written", () => 
     ["*** {x}", "*** {x}"],
     ["Solve {x=1}", "Solve {x=1}"],
     ["Click {onclick=go}", "Click {onclick=go}"],
-    ["Spread {...props}", "Spread {…props}"],
+    ["Spread {...props}", "Spread {...props}"],
     ["Svelte {#if ready}", "Svelte {#if ready}"],
     ["Jinja {# note #}", "Jinja {# note #}"],
     ["Handlebars {{#each}}", "Handlebars {{#each}}"],
