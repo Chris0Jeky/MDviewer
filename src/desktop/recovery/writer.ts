@@ -65,6 +65,8 @@ export interface RecoveryWriterOptions {
   clearTimer?: (handle: unknown) => void;
   /** Called on every change of condition (paused, off, deletion failed, on). */
   onCondition?: (condition: RecoveryCondition) => void;
+  /** Called when a try to go on failed and the pause stays as it was. */
+  onStillPaused?: () => void;
   /** Called once, the first time a document has unsaved edits while the notice is unanswered. */
   onNotice?: () => void;
   /** Called whenever the undecided entries (offers) or the damaged count change. */
@@ -102,6 +104,7 @@ export class RecoveryWriter {
   private readonly setTimer: (run: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
   private readonly onCondition: (condition: RecoveryCondition) => void;
+  private readonly onStillPaused: () => void;
   private readonly onNotice: () => void;
   private readonly onOffers: () => void;
   private readonly policy: RecoveryPolicy;
@@ -146,6 +149,7 @@ export class RecoveryWriter {
     this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.onCondition = options.onCondition ?? (() => {});
+    this.onStillPaused = options.onStillPaused ?? (() => {});
     this.onNotice = options.onNotice ?? (() => {});
     this.onOffers = options.onOffers ?? (() => {});
     this.policy = new RecoveryPolicy({ now: this.now, newId: options.newId ?? randomId, carriedApart: this.host.discard !== undefined });
@@ -630,7 +634,7 @@ export class RecoveryWriter {
     const { freed } = this;
     const refused = (reason: PausedReason): void => {
       this.refusedBytes = documents.reduce((sum, doc) => sum + utf8Length(doc.text), 0);
-      this.setCondition({ kind: "paused", reason });
+      if (this.setCondition({ kind: "paused", reason }) === "same") this.onStillPaused();
       if (this.stuck && this.freed !== freed) void this.retry();
       else this.resumeIfSmaller(this.list()); // Each try holds less than the one before, so this ends.
     };
@@ -696,6 +700,8 @@ export class RecoveryWriter {
     }
     this.policy.resume();
     this.decide();
+    // Over the limit of one tab: nothing was even tried.
+    if (this.condition.kind === "paused" && this.policy.next().kind === "paused") this.onStillPaused();
     await (this.host.discard && this.refresh());
   }
 
@@ -704,11 +710,12 @@ export class RecoveryWriter {
     if (this.decideTimer !== null) { this.clearTimer(this.decideTimer); this.decideTimer = null; }
   }
 
-  private setCondition(condition: RecoveryCondition): void {
+  private setCondition(condition: RecoveryCondition): "same" | "changed" {
     const same = condition.kind === this.condition.kind
       && (condition.kind !== "paused" || (this.condition.kind === "paused" && condition.reason === this.condition.reason));
     this.condition = condition;
     if (!same) this.onCondition(condition);
+    return same ? "same" : "changed";
   }
 }
 

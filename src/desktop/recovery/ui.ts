@@ -163,6 +163,10 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
       if (condition.kind === "off") hideNotice();
       options.onChange?.();
     },
+    onStillPaused: () => {
+      // Its message may be gone (a shell clears it when it shows another document): a try that failed is not silent.
+      if (writer.current.kind === "paused" && !options.shown()) reportPause(writer.current.reason);
+    },
     onNotice: showNotice,
     onOffers: offersChanged,
   });
@@ -170,7 +174,7 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   function reportPause(reason: PausedReason): void {
     const message = [words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" ");
     // Not again while it is on screen: the offers can change many times during one pause.
-    if (message === saidPause && options.shown() === message) return;
+    if (options.shown() === message) return;
     saidPause = message;
     report(message);
   }
@@ -202,8 +206,8 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   const putAway = new Set<string>();
   /** Another tab decided on something: what was put away with Later stays away, only something new shows the panel. */
   function offersChanged(): void {
-    // With or without old copies to discard. Another message, such as a save that failed, stays.
-    if (writer.full && ["", saidPause].includes(options.shown())) reportPause("full");
+    // With or without old copies to discard, but only where it stands: another message, such as a save that failed, stays.
+    if (writer.full && saidPause !== null && options.shown() === saidPause) reportPause("full");
     if (!notice.hidden && writer.noticeAnswered) hideNotice(); // in another tab
     if (later && writer.offers.length && writer.offers.every(offer => putAway.has(offer.id))) return;
     renderPanel();

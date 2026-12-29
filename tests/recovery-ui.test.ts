@@ -5,7 +5,7 @@ import { WEB_WORDS, WINDOWS_WORDS, mountRecoveryUi } from "../src/desktop/recove
 const old = (id: string): RecoveryEntryMeta => ({ id, name: `${id}.md`, bytes: 3, snapshotMs: 1_000 });
 
 /** A shell with one place for all messages, on a host whose writes are refused until `allow`. */
-function mount(first: RecoveryStageResult | "throws", { browser = true, entries = [] as RecoveryEntryMeta[] } = {}) {
+function mount(first: RecoveryStageResult | "throws", { browser = true, entries = [] as RecoveryEntryMeta[], text = "a long text" } = {}) {
   const status: RecoveryStatus = { enabled: true, state: "ready", epoch: 1, noticeSeen: true, persisted: true, entries, damaged: 0 };
   let refuse = true;
   let changed = (_room?: boolean): void => undefined;
@@ -26,7 +26,7 @@ function mount(first: RecoveryStageResult | "throws", { browser = true, entries 
       onChange: (callback: (room?: boolean) => void) => { changed = callback; return () => undefined; },
     } : {}),
   };
-  const docs = [{ key: "k", name: "a.md", text: "a long text", dirty: true }];
+  const docs = [{ key: "k", name: "a.md", text, dirty: true }];
   const said: string[] = [];
   const ui = mountRecoveryUi({
     host, words: browser ? WEB_WORDS : WINDOWS_WORDS, list: () => docs.map(doc => ({ ...doc })),
@@ -82,14 +82,39 @@ describe("messages of a pause", () => {
     expect(t.said).toEqual([`${WEB_WORDS.paused.full} ${WEB_WORDS.makeRoom}`, WEB_WORDS.paused.full]);
   });
 
-  it("is said again by Try again while there is still no room, when the message had left the screen", async () => {
-    const t = mount(full);
+  it.each([
+    ["full storage", full, "full"],
+    ["a refused write", "throws", "write-failed"],
+    ["the limit of one tab", { outcome: "refused", code: "capacity" }, "capacity"],
+  ] as const)("is said again by Try again while %s goes on, when the message had left the screen", async (_name, first, reason) => {
+    const t = mount(first);
     await t.ui.writer.start();
     await vi.advanceTimersByTimeAsync(1_100);
     t.said.push(""); // The shell clears its notice when another document is shown.
     await t.ui.writer.retry();
     await vi.advanceTimersByTimeAsync(6_000);
-    expect(t.said).toEqual([WEB_WORDS.paused.full, "", WEB_WORDS.paused.full]);
+    expect(t.said).toEqual([WEB_WORDS.paused[reason], "", WEB_WORDS.paused[reason]]);
+  });
+
+  it("is said again by Try again when the text is over the limit, which is not even tried", async () => {
+    const t = mount({ outcome: "staged", stage: 1 }, { text: "x".repeat(25_000_001) });
+    await t.ui.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.said.push("");
+    await t.ui.writer.retry();
+    expect(t.said).toEqual([WEB_WORDS.paused.capacity, "", WEB_WORDS.paused.capacity]);
+  });
+
+  it("is not said again when its message had left the screen and room was made", async () => {
+    const t = mount(full, { entries: [old("one")] });
+    await t.ui.writer.start();
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.said.push("");
+    t.allow();
+    t.ui.writer.discard("one");
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(t.ui.writer.current).toEqual({ kind: "on" });
+    expect(t.said).toEqual([`${WEB_WORDS.paused.full} ${WEB_WORDS.makeRoom}`, ""]);
   });
 
   it("a second pause is said again", async () => {
