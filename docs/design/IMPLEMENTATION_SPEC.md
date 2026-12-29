@@ -130,6 +130,17 @@ Cover: `tests/e2e/pagination-completeness.spec.ts` over `tests/fixtures/long-pro
 
 **Display math.** `src/render/mathBlock.ts` replaces the KaTeX plugin's `$$` block rule, in the app's parser and in the actionable parser, so both see the same blocks. A line that starts with `$$` opens a block, and the next unescaped `$$` closes it wherever it stands on its line. Text after the closing `$$` becomes a paragraph that starts on that line (the line starts no field or checkbox). A line with more than one pair, or with text before the first `$$`, stays a paragraph with display math inside. An unclosed `$$` still runs to the end of its list item, quote or document: the notebook view depends on that to close a cell's math. A fence labelled `math` renders as display math, as on GitHub. Cover: `tests/math.test.ts`.
 
+**TeX's own brackets.** `src/render/texBrackets.ts` reads `\( ... \)` as math in a line and `\[ ... \]` as display math, in both parsers. Converters write a literal bracket the same way (pandoc: `\(1\) First`, `\[Alt+F4\]`), so the rules take only what reads as a formula and leave the rest to the escape rule:
+
+- **Beyond doubt:** a TeX command of two letters or more, or a raised or lowered part (`x^2`, `a_1`, `x_{train}`), which between `\[ \]` also needs an equation, since `\[m/s^2\]` is a unit.
+- **Never:** what a `%` hides the end of, a command KaTeX does not know unless a known one stands there with its braces (`Program Files\My_App`), pandoc's raised text (`R^2^`), code, an address, a link, a class name or a path (`App\Models`, `C:\Users`), `\d` and its like; without a command also a word of four letters or more or two words (an index and a function may have a name), and an unescaped `%`, `#`, `&`, `$`, `~` or quote.
+- A `%` after a digit is a percent sign (`20% = 5`), since chat assistants leave it unescaped.
+- **In a line:** anything related or added (`n = 5`, `a + b`). A bare `\(x\)`, `\(2\)` or `\(f(x)\)` counts only in a document that has a formula beyond doubt between such marks, outside its code and comments.
+- **Display:** always needs a relation, a sum or one of the above, never follows a word character (`dp\[i+1\]`), and without spaces inside (`\[p<0.05\]`) counts only in such a document. A reference (`\[1-3\]`) never does.
+- A blank line, the end of the list item or quote, or the same opening mark before the closing one ends the search, so it stays linear.
+
+The data views follow the same reading (`src/data/escape.ts`): a formula in a chat message passes unescaped, and a bracket of a data value that could open one is written as an entity (`&#40;`), so it stays a bracket also in a readable view saved as Markdown. Cover: `tests/tex-brackets.test.ts`.
+
 An author-placed `[[toc]]` stays in place; a synthesized TOC follows the first h1, or starts the document when no h1 exists.
 
 **Typography and bare links.** The typographer makes curly quotes, dashes, ellipses, `±` and `™`. `(c)` and `(r)` stay as typed: they are list letters and clause numbers far more often than signs (`replacements` in `src/render/markdown.ts` stands in for markdown-it's rule). Of addresses without a scheme only `www.` ones become links, as `http://`; linkify's `fuzzyLink` stays off because it takes `setup.py` for a site.

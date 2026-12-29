@@ -103,8 +103,7 @@ describe("emphasis on whole lines", () => {
     expect(run("**- one**\n**- two**", "bold")).toBe("- one\n- two");
   });
 
-  it("refuses a selection that holds a code fence instead of breaking the block", () => {
-    const source = "```js\ncode\n```";
+  it.each(["```js\ncode\n```", "$$\nx\n$$", "\\[\nx = 1\n\\]"])("refuses a selection that holds the fence of %j instead of breaking the block", source => {
     expect(markdownCommand(source, { start: 0, end: source.length, direction: "none" }, "bold")).toBeNull();
   });
 

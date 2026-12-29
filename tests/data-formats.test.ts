@@ -393,7 +393,7 @@ describe("hostile sizes (review of #281)", () => {
   it("names many duplicate headers without a quadratic search", () => {
     const view = toReadable(Array.from({ length: 50_000 }, () => "x").join(",") + "\n", "csv", { maxValues: 5 });
     expect(view.markdown).toContain("50,000 columns");
-    expect(view.markdown).toContain("x \\(50000\\)");
+    expect(view.markdown).toContain("x &#40;50000\\)");
   }, 60_000);
 
   it("names the columns of a header-only CSV", () => {

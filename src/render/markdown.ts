@@ -96,7 +96,7 @@ export const githubSlug = (s: string): string =>
   foldFragment(s).replace(/[^\p{L}\p{M}\p{Nd}\p{Pc} -]/gu, "").replace(/ /g, "-");
 
 const typedText = (tokens: Token[]): string =>
-  tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline"].includes(t.type)).map((t) => t.content).join("");
+  tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline", "math_block"].includes(t.type)).map((t) => t.content).join("");
 
 /**
  * The typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
@@ -127,7 +127,7 @@ function replacements(md: MarkdownIt): void {
       }
       if (typed === undefined) return;
       // A formula or a footnote number is on the page in another form than its source.
-      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|footnote_ref)$/.test(t.type));
+      const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|math_block|footnote_ref)$/.test(t.type));
       if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
     });
   });
