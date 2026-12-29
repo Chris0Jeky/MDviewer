@@ -1337,13 +1337,13 @@ async function openBound(dropped: Promise<OpenBatch | { copies: File[]; opened?:
   } catch (error) { report(`Could not open files: ${errorText(error)}`); }
 }
 
-const lostFileText = (name: string): string => `${name} was moved or deleted, so its text is only here. Close it and lose the text?`;
+const lostFileText = (name: string): string => `${name} is not where it was: moved, renamed or deleted. The text may be only here. Close it anyway?`;
 const SAVE_AS_HINT = "Use Save As (Ctrl+Shift+S) to keep your text in another file.";
 function conflictText(name: string, reason: Extract<SaveResult, { outcome: "conflict" }>["reason"]): string {
   const what = reason === "missing" ? "was moved or deleted"
     : reason === "locked" ? "is open in another program or read-only"
       : "changed on disk since MDviewer last read or saved it";
-  return `${name} ${what}. Nothing was written and your text is still open. ${SAVE_AS_HINT}`;
+  return `${name} ${what}. Nothing was written and your text is still open. ${reason === "missing" ? "Use Save As (Ctrl+Shift+S) with another name or folder." : SAVE_AS_HINT}`;
 }
 const FAILURES: Record<string, string> = {
   busy: "Another save or file dialog is already open.",

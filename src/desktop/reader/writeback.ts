@@ -105,13 +105,13 @@ export function createWriteback(deps: WritebackDeps): {
     const doc = deps.active();
     if (!doc) return;
     if (from && busy) return;
+    const shown = deps.painted(); // as the click saw it: the page may be drawn again while it waits
     // A second click while the first is being written waits for it.
     waiting++;
     try { while (busy) await inFlight; } finally { waiting--; }
     if (!from) {
-      const shown = deps.painted();
       if (shown?.id !== doc.id || deps.active()?.id !== doc.id) {
-        deps.report("Another document is open now. Nothing was changed.");
+        deps.report("This page is no longer open. Nothing was changed.");
         return;
       }
       const found = carryControl(shown.text, doc.text, control.line, control.kind);

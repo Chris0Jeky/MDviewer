@@ -69,4 +69,18 @@ describe("editing a field on the page", () => {
     expect(document.querySelector(".am-menu")).toBeNull();
     expect(document.activeElement).toBe(mark);
   });
+
+  it("a menu that closes takes no focus from where the reader types", async () => {
+    const shown = await page("- [ ] one\n");
+    const mark = shown.querySelector<HTMLElement>(".am-mark")!;
+    mark.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const editor = document.body.appendChild(document.createElement("textarea"));
+    editor.focus();
+    expect(closeMenu(document.body, true)).toBe(false); // its item is still there
+    expect(document.querySelector(".am-menu")).not.toBeNull();
+    mark.remove();
+    expect(closeMenu(document.body, true)).toBe(false);
+    expect(document.querySelector(".am-menu")).toBeNull();
+    expect(document.activeElement).toBe(editor);
+  });
 });

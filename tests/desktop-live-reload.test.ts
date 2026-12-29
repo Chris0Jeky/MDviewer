@@ -371,7 +371,7 @@ describe("desktop live reload", () => {
     await vi.waitFor(() => expect(document.getElementById("reader-notice")!.textContent).toContain("moved or deleted"));
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     document.querySelector<HTMLButtonElement>("#shell-tabs [aria-label^='Close']")!.click();
-    expect(confirm.mock.lastCall![0]).toContain("its text is only here");
+    expect(confirm.mock.lastCall![0]).toContain("The text may be only here");
     expect(shown()).toBe("# One");
     boundary.saveDocumentAs.mockResolvedValueOnce({ outcome: "canceled" });
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));

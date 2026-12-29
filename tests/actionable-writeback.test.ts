@@ -102,6 +102,21 @@ describe("actionable write-back", () => {
     expect(changed).toBeGreaterThan(900);
   });
 
+  it("a click that waits keeps the page it was made on", async () => {
+    const text = "- [ ] one\n- [ ] two\n- [ ] three\n";
+    const painted = { id: "d1", text };
+    const { deps, writeback } = setup(text);
+    deps.painted = () => ({ ...painted });
+    vi.mocked(deps.native.patchDocument).mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return { outcome: "saved", generation: 1, text: `- [ ] zero\n${text.replace("[ ] one", "[x] one")}` };
+    });
+    vi.mocked(deps.adopt).mockImplementationOnce((target, next) => { target.text = painted.text = next; return true; }); // and drawn again
+    const first = writeback.change(control(text, 1), { kind: "mark", to: "x" });
+    await Promise.all([first, writeback.change(control(text, 3), { kind: "mark", to: "x" })]);
+    expect(vi.mocked(deps.native.patchDocument).mock.calls[1]![1]).toMatchObject([{ line: 4, replace: "- [x] three" }]);
+  });
+
   it("Edit waits for the click that waits", async () => {
     const text = "- [ ] one\n- [ ] two\n";
     const { doc, deps, writeback } = setup(text, { painted: { id: "d1", text } });

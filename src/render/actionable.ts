@@ -457,7 +457,8 @@ export function relocate(text: string, previous: Control, previousLine: string):
 
 /**
  * The control of `now` that `line` of `shown` became, when the one text was edited into the other. Lines above and
- * below the edited part keep their controls, and so does a line that is all that was edited. Elsewhere in the edited
+ * below the edited part keep their controls, and with as many lines as before so does one that reads the same or is all
+ * that was edited. Elsewhere in the edited
  * part a control is found by its id, or by its words if no other line had them; never one of two that read the same.
  */
 export function carryControl(shown: string, now: string, line: number, kind: Control["kind"]): { document: ActionableDocument; control: Control } | null {
@@ -474,7 +475,7 @@ export function carryControl(shown: string, now: string, line: number, kind: Con
   while (top < line && before[top] === after[top]) top++;
   let bottom = 0;
   while (bottom <= before.length - line && bottom < after.length - top && before.at(-1 - bottom) === after.at(-1 - bottom)) bottom++;
-  const alone = before.length === after.length && top === line - 1 && bottom === before.length - line;
+  const alone = before.length === after.length && (before[line - 1] === after[line - 1] || (top === line - 1 && bottom === before.length - line));
   const at = top >= line || alone ? line : bottom > before.length - line ? line + after.length - before.length : 0;
   const same = (control: Control | undefined): boolean => !!control && spanValue(control) === spanValue(seen);
   if (at) {

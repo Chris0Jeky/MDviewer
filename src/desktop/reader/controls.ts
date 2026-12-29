@@ -33,13 +33,11 @@ function itemLabel(li: HTMLElement): string {
 /** Where a menu is appended: the page's body (desktop) or one element's shadow root (the embed). */
 export type MenuHost = HTMLElement | ShadowRoot;
 
-const opened = new WeakMap<Element, { anchor: HTMLElement; close(): void }>();
-/** Close the open menu, if there is one: with `orphaned`, only when what it was opened on has left the page. */
+const opened = new WeakMap<Element, { anchor: HTMLElement; close(): boolean }>();
+/** Close the open menu, if there is one: with `orphaned`, only when what it was opened on has left the page. True if it held the focus. */
 export function closeMenu(host: MenuHost, orphaned = false): boolean {
   const menu = opened.get(host.querySelector(".am-menu") ?? document.body);
-  if (!menu || (orphaned && menu.anchor.isConnected)) return false;
-  menu.close();
-  return true;
+  return !!menu && !(orphaned && menu.anchor.isConnected) && menu.close();
 }
 
 /** A small menu of choices under `anchor`; digits pick, Escape returns focus. */
@@ -53,7 +51,7 @@ function openMenu(
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", title);
   const close = (refocus = true): void => { menu.remove(); document.removeEventListener("pointerdown", outside, true); if (refocus) anchor.focus(); };
-  opened.set(menu, { anchor, close: () => close(menu.contains(scope.activeElement)) });
+  opened.set(menu, { anchor, close: () => { const focused = menu.contains(scope.activeElement); close(false); if (focused && anchor.isConnected) anchor.focus({ preventScroll: true }); return focused; } });
   // The path, not the target: a press inside a shadow root is retargeted to its host at `document`.
   const outside = (event: Event): void => { if (!event.composedPath().includes(menu)) close(false); };
   items.forEach((item, index) => {
