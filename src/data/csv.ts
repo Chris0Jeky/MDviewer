@@ -14,15 +14,14 @@ const SAMPLE = 65_536;
  * file. Only a delimiter in the header (outside quotes) counts. Where the header holds several, the
  * one most records use as often as the header does wins. In that count a comma or semicolon before a space
  * is weak evidence and a lone comma between digits none: Excel writes `1,20;High St, Paris` unquoted
- * where the decimal mark is a comma.
+ * where the decimal mark is a comma. A title above the table holds no delimiter: see `belowTitle`.
  */
 export function csvDelimiter(text: string, fileName = ""): string {
   const declared = DECLARED.exec(text.slice(0, 16));
   if (declared) return (declared[1] ?? declared[2])!;
   if (/\.tsv$/i.test(fileName)) return "\t";
-  // Per candidate: how often a record holds it, and its best evidence there (0 to 2).
-  const records: { counts: number[]; weights: number[] }[] = [];
-  const blank = (): typeof records[number] => ({ counts: [0, 0, 0], weights: [0, 0, 0] });
+  const records: Evidence[] = [];
+  const blank = (): Evidence => ({ at: 0, counts: [0, 0, 0], weights: [0, 0, 0] });
   const sample = text.slice(0, SAMPLE);
   let record = blank(), start = 0, fieldStart = true, quoted = false, commas = 0;
   for (let at = 0; at < sample.length; at++) {
@@ -31,7 +30,7 @@ export function csvDelimiter(text: string, fileName = ""): string {
       if (c === '"') { if (sample[at + 1] === '"') at++; else quoted = false; }
     } else if (c === "\r" || c === "\n") {
       if (at > start) records.push(record);
-      record = blank(); start = at + 1; fieldStart = true; commas = 0;
+      record = blank(); record.at = start = at + 1; fieldStart = true; commas = 0;
     } else if (c === '"' && fieldStart) { quoted = true; fieldStart = false; }
     else {
       const index = CANDIDATES.indexOf(c);
@@ -53,7 +52,50 @@ export function csvDelimiter(text: string, fileName = ""): string {
     if (score > bestScore) { best = index; bestScore = score; }
   }
   // One that no later record holds came from a title or a comment above the table.
-  return records.length > 1 && !records.some((r, i) => i && r.counts[best]) ? "," : CANDIDATES[best]!;
+  if (records.length > 1 && !records.some((r, i) => i && r.counts[best])) best = 0;
+  return CANDIDATES[best || belowTitle(sample, records)]!;
+}
+
+/** One record of the sample: where it starts, and per candidate how often it holds it and the best evidence there. */
+interface Evidence { at: number; counts: number[]; weights: number[] }
+
+/** A field that is a number, an amount or a date: digits and no letters. */
+const FIGURE = /^[^\p{L}\d]*\d[^\p{L}]*$/u;
+
+/**
+ * The candidate that makes a table of the records below a title (`Sales 2024`, then `Month;Sales`), else the
+ * comma, 0. A text column can hold semicolons too, so a table needs all of: the same number of them in at least
+ * two records and four of five from the first on (lines without one at the end are notes, unless commas make a
+ * table of them: then the others are facts about it); no comma that may be the delimiter up to there; and a blank
+ * line above it, or a column of figures under a name (in three records if there are only two columns). A tab needs
+ * neither of the last two: text rarely holds one in every line.
+ */
+function belowTitle(sample: string, records: readonly Evidence[]): number {
+  for (const index of [2, 1]) {
+    const often = new Map<number, number>();
+    for (const r of records.slice(1)) if (r.weights[index] === 2) often.set(r.counts[index]!, (often.get(r.counts[index]!) ?? 0) + 1);
+    const [count, same] = [...often].reduce((most, one) => one[1] > most[1] ? one : most, [0, 0]);
+    if (same < 2) continue;
+    const first = records.findIndex((r, i) => i > 0 && r.counts[index] === count);
+    let last = records.length - 1;
+    while (!records[last]!.counts[index]) last--;
+    if (same * 5 < (last - first + 1) * 4) continue;
+    const head = records[first]!;
+    const commas = records.slice(0, first + 1).some(r => r.weights[0] === 2)
+      || (head.weights[0]! > 0 && records.slice(first + 1).some(r => r.weights[0]! > 0 && r.counts[0] === head.counts[0]));
+    const below = records.some((r, i) => i > first && !r.counts[index] && r.weights[0] === 2 && records[i + 1]?.counts[0] === r.counts[0]);
+    if (commas || below) continue;
+    if (index === 2 || /(?:\r\n|\n|\r(?!\n))(?:\r\n?|\n)$/.test(sample.slice(Math.max(0, head.at - 4), head.at))) return index;
+    if (count === 1 && same < 3) continue;
+    const { keys, value } = parseCsv(sample.slice(head.at), CANDIDATES[index], 20);
+    const cells = value.items.flatMap(item => item.kind === "object" ? [item.entries.slice(0, count + 1).map(e => e.value)] : []);
+    const figures = keys.slice(0, count + 1).some((key, column) => {
+      const below = cells.map(row => row[column]).flatMap(cell => cell?.kind === "string" && cell.value ? [cell.value] : []);
+      return /\p{L}/u.test(key) && below.length > 0 && below.every(cell => FIGURE.test(cell));
+    });
+    if (figures) return index;
+  }
+  return 0;
 }
 
 /**

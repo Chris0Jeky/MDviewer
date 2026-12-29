@@ -128,8 +128,8 @@ export function conversationOverview(lens: Lens, records: readonly (JsonValue | 
   const roles = new Map<string, number>();
   const tools = new Map<string, number>();
   const stamps: JsonValue[] = [];
-  const tokens = { input_tokens: [] as string[], output_tokens: [] as string[] };
-  for (const record of records) {
+  const usages = new Map<string | number, ObjectValue[]>();
+  for (const [index, record] of records.entries()) {
     const msg = turn(record);
     if (msg) {
       const role = string(member(msg, "role"))!;
@@ -148,13 +148,20 @@ export function conversationOverview(lens: Lens, records: readonly (JsonValue | 
     }
     const stamp = timestamp(record);
     if (stamp) stamps.push(stamp);
-    for (const holder of record === msg ? [record] : [record, msg]) {
+    // Claude Code writes one reply as several records, a content part in each, whose `message` repeats its id and
+    // its usage so far: the last one holds the reply's own total. Another session may use the same ids again.
+    const found = (record === msg ? [record] : [record, msg]).flatMap(holder => {
       const usage = member(holder, "usage");
-      if (usage?.kind !== "object") continue;
-      for (const entry of usage.entries) {
-        if ((entry.key === "input_tokens" || entry.key === "output_tokens") && entry.value.kind === "number") {
-          tokens[entry.key].push(entry.value.raw);
-        }
+      return usage?.kind === "object" ? [usage] : [];
+    });
+    const id = record === msg ? undefined : string(member(msg, "id"));
+    if (found.length) usages.set(id ? JSON.stringify([id, string(member(record, "sessionId"))]) : index, found);
+  }
+  const tokens = { input_tokens: [] as string[], output_tokens: [] as string[] };
+  for (const usage of [...usages.values()].flat()) {
+    for (const entry of usage.entries) {
+      if ((entry.key === "input_tokens" || entry.key === "output_tokens") && entry.value.kind === "number") {
+        tokens[entry.key].push(entry.value.raw);
       }
     }
   }

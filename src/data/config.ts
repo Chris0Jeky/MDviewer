@@ -18,7 +18,8 @@ import type { Problem, Readable, ReadableOptions } from "./types";
  * `.env` accepts `KEY=value`, optional `export`, quoted values (including multiline quotes) and
  * unquoted ` #` comments. `.properties` follows Java's line continuations (odd trailing
  * backslashes), `=/:/space` separators and escapes (including `\uXXXX`). INI/conf accept
- * `[section]` headings, comments and `=`, `:` or whitespace separators; values stay literal.
+ * `[section]` headings, comments and `=`, `:` or whitespace separators (`splitIniLine`); values stay
+ * literal and go on in the lines indented below them (`continues`) or, in `.conf`, after a final `\`.
  * Values holding a secret of their own (URL userinfo, a webhook path, a connection-string
  * password; see `secretSpans`) are masked too. Problem messages never quote the line. Every
  * scan over keys and values is linear, so a long key or value cannot stall the reader.
@@ -31,7 +32,11 @@ const MAX_PROBLEMS = 100;
 
 type Format = "ENV" | "INI" | "Properties" | "Conf" | "Config";
 
-interface Entry { key: string; value: string; line: number }
+/**
+ * `more` holds the further lines of an INI/conf value, joined by `glue` (a line break if absent), and `last` the
+ * newest line of all that is not empty. The line of `more` at `hidden` and all after it are masked; -1 masks the whole value.
+ */
+interface Entry { key: string; value: string; line: number; more?: string[]; last?: string; hidden?: number; glue?: string }
 interface Section { name: string | null; line: number; entries: Entry[] }
 interface Parsed {
   format: Format;
@@ -41,6 +46,8 @@ interface Parsed {
   namedSections: number;
   problems: Problem[];
   problemCount: number;
+  /** Whether some line has a key and a value, also if it is read as something else (`[vault] ; keys`). */
+  pairs: boolean;
 }
 
 function formatOf(fileName: string | undefined): Format {
@@ -111,6 +118,11 @@ function isSecretKey(key: string): boolean {
   }
   return false;
 }
+
+/** Names of lists of secrets (`api_keys`, `tokens`): on one line they are as often a count or a list of names. */
+/** Names that a secret can have besides those of `isSecretKey`, looked at only where text goes on over several lines. */
+const MORE_SECRETS = /^-*(?:auth-?keys?|pw|pin|root-?pw|user-?pass|store-?pass|key-?pass|creds|logins|passes|seed|mnemonic)$|(?:recovery|backup)[\s_-]?codes?$/i;
+const isSecretList = (key: string): boolean => MORE_SECRETS.test(key) || isSecretKey(splitCamel(key).toLowerCase().replace(/(?<=[a-rt-z])s(?![a-z0-9])/g, ""));
 
 const isSpace = (char: string): boolean => /\s/u.test(char);
 const isSchemeChar = (char: string): boolean =>
@@ -204,9 +216,9 @@ function secretSpans(text: string): Array<[number, number]> {
   return merged;
 }
 
-/** A value that holds a secret of its own (URL userinfo, a webhook path, a connection-string password). */
+/** A value that holds a secret of its own (URL userinfo, a webhook path, a connection-string password, a PEM private key). */
 function hasValueSecret(value: string): boolean {
-  return secretSpans(value).length > 0;
+  return value.includes("PRIVATE KEY") || secretSpans(value).length > 0;
 }
 
 /** Mask the secrets `secretSpans` finds in raw text. */
@@ -421,8 +433,11 @@ function unescapeProperties(text: string): Unescaped {
   return { text: out };
 }
 
-/** Split an INI/conf line at its first unescaped separator: `=`, `:`, or whitespace (whitespace around `=`/`:` is absorbed). */
-function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null {
+/** `at` is where the value starts, before any space; `separator` is empty where whitespace parts key and value. */
+interface Split { keyRaw: string; valueRaw: string; at: number; separator: "=" | ":" | "" }
+
+/** Split a line at its first unescaped separator: `=`, `:`, or whitespace (whitespace around `=`/`:` is absorbed). */
+function splitFirst(body: string): Split | null {
   let at = 0;
   while (at < body.length) {
     const char = body.charAt(at);
@@ -433,15 +448,234 @@ function splitIniLine(body: string): { keyRaw: string; valueRaw: string } | null
   if (at >= body.length) return null;
   const separator = body.charAt(at);
   if (separator === "=" || separator === ":") {
-    return { keyRaw: body.slice(0, at), valueRaw: body.slice(at + 1).trim() };
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(at + 1).trim(), at: at + 1, separator };
   }
   let next = at;
   while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
   if (next >= body.length) return null;
-  if (body.charAt(next) === "=" || body.charAt(next) === ":") {
-    return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim() };
+  const spaced = body.charAt(next);
+  if (spaced === "=" || spaced === ":") {
+    return { keyRaw: body.slice(0, at), valueRaw: body.slice(next + 1).trim(), at: next + 1, separator: spaced };
   }
-  return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim() };
+  return { keyRaw: body.slice(0, at), valueRaw: body.slice(next).trim(), at: next, separator: "" };
+}
+
+/** Plain words, which can be a key: no option (`--mode`), quote, path or expression among them. */
+const KEY_WORDS = /^(?!.*[ \t]-[^ \t])[\p{L}\p{N}_@+*][\p{L}\p{N}_.:@+* \t-]*$/u;
+
+/**
+ * Split an INI/conf line. A key may hold spaces (`server string = Samba`): in an INI file the first `=` or `:`
+ * ends it, and whitespace only where there is neither. A `.conf` file may part key and value by whitespace
+ * alone (`HostName x`, `args --mode=prod`), so there only an `=` with a space beside it, after plain words, does.
+ * In an INI file too the first word is the key of `time 12:30`, `path C:\x` and the hosts of an Ansible inventory
+ * (`node1 ansible_host=10.0.0.1 ip=10.0.0.2`).
+ * Where the first word names a secret or a longer key would take in a part of one (`token abc==`), the first word
+ * stays the key and all the rest its value, which is masked.
+ */
+function splitIniLine(body: string, format: Format): Split | null {
+  const first = splitFirst(body);
+  if (!first || first.separator) return first;
+  let at = first.at;
+  while (at < body.length && body.charAt(at) !== "=" && !(format !== "Conf" && body.charAt(at) === ":")) at += body.charAt(at) === "\\" ? 2 : 1;
+  if (at >= body.length) return first;
+  const keyRaw = body.slice(0, at);
+  if (format === "Conf") {
+    if (!/[ \t]/.test(body.charAt(at - 1) + body.charAt(at + 1)) || /[=~>]/.test(body.charAt(at + 1)) || !KEY_WORDS.test(keyRaw)) return first;
+  } else if (!/\s/.test(body.charAt(at - 1) + (body.charAt(at + 1) || " "))
+    && (body.charAt(at) === ":" || /_[^\s_]*$/.test(keyRaw.slice(-100)) || /\s[\w.-]+=/.test(body.slice(at)))) return first;
+  if (isSecretKey(unescapeKey(first.keyRaw)) || secretSpans(body).some(([start]) => start <= at)) return first;
+  return { keyRaw, valueRaw: body.slice(at + 1).trim(), at: at + 1, separator: body.charAt(at) as "=" | ":" };
+}
+
+/**
+ * The name of a section heading, which a comment may follow (`[mysqld]  # server`), or null for any other line,
+ * such as the key of `[a] = 1`. A name can hold a `]`.
+ */
+function sectionHeading(line: string): { name: string; comment: boolean } | null {
+  if (!line.startsWith("[")) return null;
+  const isKey = (name: string): boolean => /\]\s*=/.test(name);
+  const noted = /^\[([^]*?)\](?:\s+[#;]|;)([^]*)$/.exec(line);
+  // The last `]` of `[b] ; see [c]` belongs to the comment, that of `[branch "x] ; y"]` to the name.
+  if (noted && !isKey(noted[1]!) && (!line.endsWith("]") || noted[2]!.includes("["))) return { name: noted[1]!.trim(), comment: true };
+  return line.endsWith("]") && !isKey(line) ? { name: line.slice(1, -1).trim(), comment: false } : null;
+}
+
+/**
+ * A line that is a pair, `key = value` with this separator, unlike `--cov=src`, `black==22` or `url://x`: whether a
+ * space stands beside its separator. The key may be one of PHP-FPM's (`env[PATH]`).
+ */
+function pairOf(text: string, separator: string): { spaced: boolean } | null {
+  const at = text.indexOf(separator);
+  if (at < 0 || /^(?:[=:~>]|\/\/)/.test(text.slice(at + 1, at + 3))) return null;
+  const key = text.slice(0, at);
+  if (!KEY_WORDS.test(key) && !/^[\w.-]+\[[\w.:-]*\]\s*$/.test(key)) return null;
+  return { spaced: /\s/.test(text.charAt(at - 1) + text.charAt(at + 1)) };
+}
+
+/**
+ * Whether a `.conf` line's final `\` ends a Windows folder and joins no line: `root = C:\www\`, and also
+ * `path = data\` where the next line is a key with a value, written the same way.
+ */
+function endsInFolder(body: string, lines: readonly string[], at: number): boolean {
+  const split = splitFirst(body);
+  if (!split || /\s\\$/.test(body.slice(-2))) return false;
+  if (/^["']?(?:[A-Za-z]:|\\)\\/.test(split.valueRaw)) return true;
+  if (/[/=]/.test(split.valueRaw) || (!split.separator && /\s/.test(split.valueRaw))) return false;
+  let next = at;
+  while (/^\s*[#;]/.test(lines[next] ?? "")) next++;
+  const line = (lines[next] ?? "").trim();
+  const pair = splitFirst(line);
+  if (!pair?.valueRaw) return false;
+  return split.separator ? pairOf(line, split.separator) !== null : pair.separator === "" && /^[A-Za-z]/.test(line);
+}
+
+/**
+ * The pieces of a `.conf` line that a final `\` carries over the lines from `at`, as in a systemd unit: comment
+ * lines between are skipped (`secret`: one of them names a secret that may follow), an empty line ends it, and so
+ * does a heading, which the `\` was not meant to hide.
+ */
+function joinLines(body: string, lines: readonly string[], at: number): { pieces: string[]; next: number; comments: number; secret: boolean } {
+  const pieces: string[] = [];
+  let secret = false;
+  let comments = 0;
+  let piece = body;
+  let next = at;
+  for (;;) {
+    const goesOn = trailingBackslashes(piece) % 2 === 1;
+    const text = (goesOn ? piece.slice(0, -1) : piece).trim();
+    if (text) pieces.push(text);
+    if (!goesOn) break;
+    while (/^\s*[#;]/.test(lines[next] ?? "")) {
+      comments++;
+      secret ||= secretNameAt(lines[next]!, lines[next]!.length);
+      next++;
+    }
+    if (next >= lines.length || sectionHeading(lines[next]!.trim())) break;
+    piece = lines[next++]!.trimStart();
+  }
+  return { pieces, next, comments, secret };
+}
+
+/**
+ * The entry whose value the next lines may continue: the whitespace before its key, its separator (and whether a
+ * space stands beside it), its first line, that line as a pair of its own (`setenv = A = 1`), and the whitespace
+ * before the newest further line.
+ */
+interface Open {
+  entry: Entry; indent: string; separator: string; spaced: boolean; value: string; pair: { spaced: boolean } | null;
+  deeper?: string; blanks: number; secretKey?: boolean;
+}
+
+/**
+ * Whether a line is more of the open value, as Python's configparser reads it: it is indented more than the
+ * key above. Hand-indented files (smb.conf, .gitconfig) put keys and headings there too, so after a value on the
+ * key's own line a heading, or a pair with the same separator, stands for itself. Not so where that value is a pair
+ * too (`setenv = A = 1`; a tight `A=1` counts only before a comma), or for a pair in line with further lines, unless
+ * it is written as the key is, with or without spaces. A `.conf` file has other uses for indentation (nested
+ * blocks, YAML): there only a key with `=` goes on, and not after an opening bracket.
+ */
+function continues(line: string, open: Open, format: Format): boolean {
+  const indent = line.slice(0, line.length - line.trimStart().length);
+  if (indent.length <= open.indent.length || (!open.value && !indent.startsWith(open.indent))) return false;
+  if (open.separator !== "=" && (open.separator !== ":" || format === "Conf")) return false;
+  const text = line.trim();
+  if ((open.value || open.blanks) && sectionHeading(text)) return false;
+  if (!open.value) return true;
+  const end = open.value.charAt(open.value.length - 1);
+  if (format === "Conf" && "[{(".includes(end)) return false;
+  const pair = pairOf(text, open.separator);
+  if (!pair) return true;
+  // The padding of base64, not a key, where a secret goes on.
+  if (/^[^\s=]+=$/.test(text) && (open.entry.hidden !== undefined || asksForSecret(open.entry.last ?? "", text)
+    || (open.secretKey ??= isSecretKey(open.entry.key)))) return true;
+  const alike = pair.spaced === open.spaced;
+  if (open.pair) return !alike || (open.pair.spaced === pair.spaced && (pair.spaced || end === ","));
+  return open.deeper === indent && (!alike || open.separator === ":");
+}
+
+/** Endings of ordinary package and module names (`google-auth`, `app.cookies`), which ask for no value. */
+const PACKAGE_WORDS = new Set(["auth", "jwt", "cookie", "cookies", "csrf", "webhook", "webhooks", "credentials"]);
+
+/** Whether the name in `text` that ends before `end`, or before the punctuation there, asks for a secret: `--api-key`, `db_password:`. */
+function secretNameAt(text: string, end: number): boolean {
+  const isName = (index: number): boolean => /[\w.-]/.test(text.charAt(index));
+  while (end > 0 && !/\w/.test(text.charAt(end - 1))) end--;
+  let start = end;
+  while (start > 0 && isName(start - 1)) start--;
+  const name = text.slice(start, end);
+  if (name.startsWith("-")) return isSecretList(name);
+  const before = text.charAt(start - 1);
+  if (before === "/" || before === "$" || (text.charAt(end) === "}" && text.slice(0, start).includes("{"))) return false; // a path, `$TOKEN`, `{env:TOKEN}`
+  const words = splitCamel(name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const last = words[words.length - 1] ?? "";
+  if (words.length < 2) return isSecretList(last) || (last === "id" && /\bsession\s+$/i.test(text.slice(Math.max(0, start - 20), start)));
+  return !PACKAGE_WORDS.has(last) && isSecretList(/^(?:keys?|id)$/.test(last) ? name : last);
+}
+
+/** Keys whose value lists names, not secrets: of variables (tox's `passenv`), or of the parts of Python's logging (`[loggers]`, `keys =`). */
+const listsNames = (key: string, section: string | null): boolean =>
+  key === "keys" ? /^(?:loggers|handlers|formatters)$/.test(section ?? "") : /^passenv$/i.test(key);
+
+/** The key of a line, with its spaces in any format. */
+const keyOf = (line: string): string => splitIniLine(line, "INI")?.keyRaw ?? "";
+
+/** A pinned package whose name asks for no value: `google-auth>=2.0`. */
+function isRequirement(line: string): boolean {
+  const name = /^([\w.-]+)(?:\[[\w.,-]*\])?\s*(?:[<>]=?|[~!=]=)\s*\d[\d.*]*(?:$|\s*[,;])/.exec(line)?.[1];
+  return !!name && !secretNameAt(name.replace(/[_-]v?\d+$|[_-](?:prod|dev|test|live)$/i, ""), name.length);
+}
+
+/**
+ * Whether `next` may be the secret that the line before it asks for: that line ends in a secret's name (`app --token`),
+ * unless `next` is an option itself. A lone word may also be the rest of a secret: after `--token abc`, in open quotes,
+ * or in a URL that is cut before its `@` or its secret path.
+ */
+function asksForSecret(line: string, next: string): boolean {
+  if (!line || /^(?:--[a-z][a-z-]*|-[A-Za-z])(?:[\s=]|$)/.test(next)) return false;
+  if (secretNameAt(line, line.length)) return true;
+  if (isRequirement(line)) return false;
+  if (splitFirst(next)?.keyRaw) return false;
+  if (/^\S+$/.test(next) && (/(?:^|\s)-[pPaAwW][\s\\]*$/.test(line.slice(-20)) || (/^[#;]/.test(line) && /\s/.test(line) && namesSecret(line)))) return true;
+  let at = line.length;
+  while (at > 0 && /[\s\\"']/.test(line.charAt(at - 1))) at--;
+  if (hasValueSecret(line.slice(Math.max(0, at - 200), at) + next)) return true;
+  while (at > 0 && !/[\s=:]/.test(line.charAt(at - 1))) at--;
+  if (secretNameAt(line, at) || isSecretList(keyOf(line))) return true;
+  if (next.includes("@") && /:[^\s@]*$/.test(line.slice(-200))) return true;
+  const open = (quote: string): boolean => line.split(quote).length % 2 === 0;
+  return (open('"') || open("'")) && redactSecretSegments(line).text !== line;
+}
+
+const SECRET_SECTION = /^(?:secrets?|tokens?|passwords?|credentials|api[ _-]?keys?)$/i;
+
+/** Whether any word of a comment names a secret: `# password for the live shop`. */
+const namesSecret = (comment: string): boolean => [...comment.matchAll(/[\w-]+/g)].some(([word]) => !PACKAGE_WORDS.has(word.toLowerCase()) && isSecretList(word));
+
+/** A line such as `api_keys = a,` whose list goes on. */
+const opensSecretList = (line: string): boolean => /[,\\]/.test(line.slice(-1)) && isSecretList(keyOf(line));
+
+/** A lone word like the common tokens: letters among digits, a UUID, or 20 characters of both cases with digits. */
+const LOOKS_RANDOM = /^["']?(?:(?=\D*\d\D*\d)(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9]{12,}|[\dA-Fa-f]{8}(?:-[\dA-Fa-f]{4}){3}-[\dA-Fa-f]{12}|(?=\D*\d)(?=[^A-Z]*[A-Z])(?=[^a-z]*[a-z])[\w-]{20,})["']?,?$/;
+
+/**
+ * Whether a further line of a value would be masked as an entry, names a secret that the next line holds, or is a
+ * lone word that looks random. A lone word was never shown before (a problem does not quote its line).
+ */
+function holdsSecret(line: string, format: Format): boolean {
+  if (isRequirement(line)) return false;
+  if (!splitFirst(line)?.keyRaw && redactSecretSegments(line).text !== line) return true; // `= x token=abc` was a problem too
+  const split = splitIniLine(line.replace(/^[=:\s]+/, ""), format);
+  if (split) return isSecretKey(unescapeKey(split.keyRaw)) || opensSecretList(line) || hasValueSecret(line) || hasValueSecret(split.valueRaw);
+  if (/^-p(?!\d{1,5}(?::|$))\S{3,}$/.test(line)) return true; // `mysqldump … -pPASSWORD`
+  if (LOOKS_RANDOM.test(line)) return true;
+  return hasValueSecret(line) || (!line.startsWith("-") && secretNameAt(line, line.length))
+    || (line.match(/[A-Za-z0-9+]{20,}/g) ?? []).some(run => /[A-Za-z]/.test(run)
+      && (run.replace(/\D/g, "").length > 2 || (run.length > 31 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run))));
+}
+
+/** Whether a value of words, such as the variables of an Ansible host, sets a secret (`ansible_password=x`), not its file. */
+function setsSecret(value: string): boolean {
+  return [...value.matchAll(/(?<![\w.-])[\w.-]+(?==\S)/g)].some(([name]) => isSecretKey(name) && !/_(?:file|path)$/i.test(name));
 }
 
 function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
@@ -461,18 +695,39 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
     problemCount += 1;
     if (problems.length < MAX_PROBLEMS) problems.push({ message, line, column });
   };
-  const addEntry = (key: string, value: string, line: number): void => {
+  let inKey = false; // after the BEGIN line of a PEM private key, where base64's `=` can look like a pair
+  const pemLine = (line: string): void => {
+    if (line.includes("PRIVATE KEY")) inKey = line.includes("BEGIN ") && !line.includes("END ");
+    else if (inKey) inKey = /^(?:[^\s=]+=*["',;]?(?:\s*\\)?$|Proc-Type:|DEK-Info:)/.test(line);
+  };
+  const addEntry = (key: string, value: string, line: number): Entry => {
     entries += 1;
-    if (storedEntries >= maxEntries) return;
+    const entry: Entry = { key, value, line };
+    if (inKey) entry.hidden = -1;
+    if (storedEntries >= maxEntries) return entry;
     if (!currentStored) {
       sections.push(current);
       currentStored = true;
     }
-    current.entries.push({ key, value, line });
+    current.entries.push(entry);
     storedEntries += 1;
+    return entry;
+  };
+  const addMore = (entry: Entry, line: string): void => {
+    entry.more ??= [];
+    if (line && entry.hidden === undefined && !(/^\w+,?$/.test(line) && listsNames(entry.key, current.name))
+      && (asksForSecret(entry.last ?? "", line) || holdsSecret(line, format) || (/^\S+$/.test(line) && SECRET_SECTION.test(current.name ?? "")))) {
+      entry.hidden = line.includes("PRIVATE KEY") && line.includes("END ") ? -1 : entry.more.length;
+    }
+    entry.more.push(line);
+    if (line) entry.last = line;
   };
   const finish = (): Parsed => ({
     format, sections, entries, comments, namedSections, problems, problemCount,
+    pairs: entries > 0 || (format !== "ENV" && format !== "Properties" && lines.some(line => {
+      const text = line.trim();
+      return !/^[#;]/.test(text) && !(text.startsWith("[") && text.endsWith("]")) && !!splitFirst(line.trimStart())?.keyRaw;
+    })),
   });
 
   if (format === "Properties") {
@@ -559,20 +814,40 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
 
   let lineIndex = 0;
   let envInfoCache: EnvLineInfo | null = null;
+  let open: Open | null = null;
+  let before = ""; // the last line that is not empty or a comment
   while (lineIndex < lines.length) {
     const rawLine = lines[lineIndex]!;
     const lineNumber = lineIndex + 1;
+    const lineBefore = before;
     lineIndex++;
     const indent = rawLine.length - rawLine.trimStart().length;
     const trimmed = rawLine.trim();
-    if (trimmed === "") continue;
+    if (trimmed === "") { if (open) open.blanks++; continue; }
     const isComment = format === "ENV"
       ? trimmed.startsWith("#")
       : trimmed.startsWith("#") || trimmed.startsWith(";");
-    if (isComment) { comments += 1; continue; }
+    if (isComment) {
+      comments += 1;
+      if (open && (secretNameAt(trimmed, trimmed.length) || namesSecret(trimmed))) open.entry.last = trimmed; // `# the API token` above it
+      continue;
+    }
+    before = trimmed;
+    if (format !== "ENV") pemLine(trimmed);
 
-    if (format !== "ENV" && trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      const name = trimmed.slice(1, -1).trim();
+    if (open && continues(rawLine, open, format)) {
+      if (open.value || open.entry.more) for (; open.blanks; open.blanks--) addMore(open.entry, "");
+      addMore(open.entry, trimmed);
+      open.deeper = rawLine.slice(0, indent);
+      open.blanks = 0;
+      continue;
+    }
+    open = null;
+
+    const heading = format === "ENV" ? null : sectionHeading(trimmed);
+    if (heading) {
+      const { name } = heading;
+      if (heading.comment) comments += 1;
       if (!name) {
         addProblem("Section name is empty.", lineNumber, indent + 2);
         continue;
@@ -629,7 +904,26 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       continue;
     }
 
-    const split = splitIniLine(body);
+    let pieces: string[] = []; // of a value that a final `\` carries over the next lines
+    let cutSecret = false; // one of those lines cuts a secret in two, or joins one to a key that stood alone
+    if (format === "Conf" && trailingBackslashes(body) % 2 === 1 && !body.startsWith("[") && splitFirst(body) && !endsInFolder(body, lines, lineIndex)) {
+      const joined = joinLines(body, lines, lineIndex);
+      lineIndex = joined.next;
+      before = lines[lineIndex - 1]!.trim();
+      comments += joined.comments;
+      joined.pieces.forEach(pemLine);
+      if (joined.pieces.length) {
+        pieces = joined.pieces;
+        cutSecret = joined.secret || secretNameAt(lineBefore, lineBefore.length) || opensSecretList(lineBefore) || hasValueSecret(pieces.join("")) || (hasValueSecret(pieces.join(" ")) && !pieces.some(hasValueSecret));
+        body = pieces.shift()!;
+        if (pieces.length && !splitFirst(body)) {
+          cutSecret ||= holdsSecret(pieces[0]!, format);
+          body += ` ${pieces.shift()!}`;
+        }
+      }
+    }
+
+    const split = splitIniLine(body, format);
     if (!split) {
       addProblem("Expected key = value, key: value or key value.", lineNumber, offset + 1);
       continue;
@@ -639,7 +933,18 @@ function parseConfig(text: string, format: Format, maxEntries: number): Parsed {
       addProblem("Key name is missing.", lineNumber, offset + 1);
       continue;
     }
-    addEntry(key, split.valueRaw, lineNumber);
+    const entry = addEntry(key, split.valueRaw, lineNumber);
+    entry.last = body;
+    if (cutSecret || (format !== "Conf" && !split.separator && setsSecret(split.valueRaw))) entry.hidden = -1;
+    if (pieces.length) {
+      entry.glue = " ";
+      for (const piece of pieces) addMore(entry, piece);
+    } else if (!key.startsWith("[")) { // `[a]: # b` is a heading gone wrong
+      open = {
+        entry, indent: rawLine.slice(0, indent), separator: split.separator, value: split.valueRaw, blanks: 0,
+        spaced: /\s/.test(body.charAt(split.at - 2) + body.charAt(split.at)), pair: split.separator ? pairOf(split.valueRaw, split.separator) : null,
+      };
+    }
   }
   return finish();
 }
@@ -724,29 +1029,15 @@ function redactStructuredFallbackLine(line: string, format: Format): string {
   if (!body) return line;
   if (body.startsWith("#") || body.startsWith(";") || body.startsWith("!")) return redactSecretSegments(line).text;
   if (body.startsWith("[") && body.trimEnd().endsWith("]")) return redactSecretSegments(line).text;
-  let at = 0;
-  while (at < body.length) {
-    const char = body.charAt(at);
-    if (char === "\\") { at += 2; continue; }
-    if (char === "=" || char === ":" || char === " " || char === "\t" || char === "\f") break;
-    at++;
-  }
-  if (at >= body.length) return maskValueSecrets(line);
-  const separator = body.charAt(at);
-  let valueStart: number;
-  if (separator === "=" || separator === ":") {
-    valueStart = at + 1;
-  } else {
-    let next = at;
-    while (next < body.length && (body.charAt(next) === " " || body.charAt(next) === "\t" || body.charAt(next) === "\f")) next++;
-    if (next >= body.length) return maskValueSecrets(line);
-    valueStart = body.charAt(next) === "=" || body.charAt(next) === ":" ? next + 1 : next;
-  }
-  const keyRaw = body.slice(0, at);
-  const key = format === "Properties" ? unescapeProperties(keyRaw).text : unescapeKey(keyRaw.trim());
+  const split = format === "Properties" ? splitFirst(body) : splitIniLine(body, format);
+  if (!split) return maskValueSecrets(line);
+  const key = format === "Properties" ? unescapeProperties(split.keyRaw).text : unescapeKey(split.keyRaw.trim());
   if (isSecretKey(key)) {
-    const space = /^[ \t\f]*/.exec(body.slice(valueStart))![0];
-    return `${leading}${maskValueSecrets(body.slice(0, valueStart))}${space}<redacted>`;
+    const space = /^[ \t\f]*/.exec(body.slice(split.at))![0];
+    const front = body.slice(0, split.at);
+    // A key of several words can hold a secret name before its last word, which hides all that follows it.
+    const words = splitFirst(body)!.at < split.at;
+    return `${leading}${words ? redactSecretSegments(`${front}${space}<redacted>`).text : `${maskValueSecrets(front)}${space}<redacted>`}`;
   }
   return redactSecretSegments(line).text;
 }
@@ -820,11 +1111,19 @@ function redactFallback(text: string, format: Format): string {
   return out.join("\n");
 }
 
-function valueCell(entry: Entry): string {
-  if (entry.value === "") return "(empty)";
-  const escaped = cellText(entry.value);
-  if (!isSecretKey(entry.key) && !hasValueSecret(entry.value)) return escaped;
-  return `<details><summary>Show value</summary>${escaped}</details>`;
+/** The value as a cell, cut after `max` lines if it has several. */
+function valueCell(entry: Entry, section: string | null, max: number): string {
+  const more = entry.more ?? [];
+  if (entry.value === "" && !more.length) return "(empty)";
+  const lines = entry.value === "" ? more : [entry.value, ...more];
+  const secret = isSecretKey(entry.key) || hasValueSecret(entry.value) || (more.length > 0 && isSecretList(entry.key) && !listsNames(entry.key, section));
+  // How many lines to show before the first that is masked.
+  let shown = secret ? 0 : lines.length;
+  if (entry.hidden !== undefined) shown = Math.min(shown, Math.max(0, lines.length - more.length + entry.hidden));
+  const cell = (from: number, to: number): string => cellText(lines.slice(from, Math.min(to, max)).join(entry.glue ?? "\n"));
+  if (shown >= Math.min(lines.length, max)) return cell(0, max);
+  const front = shown ? `${cell(0, shown)}${entry.glue ?? "<br>"}` : "";
+  return `${front}<details><summary>Show value</summary>${cell(shown, max)}</details>`;
 }
 
 const isCommentLine = (line: string): boolean => /^\s*(?:#|;[^])/.test(line);
@@ -874,14 +1173,14 @@ function blockLines(lines: readonly string[], nginx: boolean): { shown: string[]
     const end = /[;{}]$/.exec(body)?.[0] ?? "";
     const front = end ? body.slice(0, -1).trimEnd() : body;
     if (!open || body.startsWith("}")) open = secret = false;
-    const whole = splitIniLine(line.trim());
+    const whole = splitFirst(line.trim());
     let text = front;
     if (quote) {
       if (envQuoteClose(line, quote, 0) >= 0) quote = undefined;
       text = "<redacted>";
     } else if (secret) {
       text = "<redacted>";
-    } else if (!splitIniLine(body)?.keyRaw.trim() || (body.startsWith("[") && (body.endsWith("]") || line.trimEnd().endsWith("]")))) {
+    } else if (!splitFirst(body)?.keyRaw.trim() || (body.startsWith("[") && (body.endsWith("]") || line.trimEnd().endsWith("]")))) {
       const block = nginx && !open && NGINX_NAME.test(body) && lines[index + 1]?.trim() === "{";
       if (!block && !(open ? /^[;{}]+$/ : /^(?:[;{}()]+|<\/?[A-Za-z]+>|[a-z_]+[;{])$/).test(body)) text = "<redacted>";
     } else if (whole && hasValueSecret(whole.valueRaw)) {
@@ -930,7 +1229,8 @@ export function configView(text: string, size: string, lens: Lens, options: Read
   const maxValueEntries = Math.floor(budget(options.maxValues, 20000) / 2);
   const parsed = parseConfig(text, format, Math.min(maxEntries, maxValueEntries));
 
-  if (!parsed.entries && parsed.problemCount) {
+  // Its raw text would show lines that a file with pairs only counts as problems.
+  if (!parsed.pairs && parsed.problemCount) {
     const first = parsed.problems[0]!;
     lens.line(`${format} \u00b7 ${size} \u00b7 invalid document`);
     lens.line();
@@ -950,6 +1250,9 @@ export function configView(text: string, size: string, lens: Lens, options: Read
 
   let shown = 0;
   let cut = false;
+  const maxLines = budget(options.maxLines, 20000);
+  let shownLines = 0; // of the values with several lines
+  let allLines = 0;
   for (const section of parsed.sections) {
     if (!section.entries.length) continue;
     if (shown >= maxEntries) { cut = true; break; }
@@ -957,7 +1260,11 @@ export function configView(text: string, size: string, lens: Lens, options: Read
     for (const entry of section.entries) {
       if (shown >= maxEntries || !lens.take(2)) { cut = true; break; }
       shown += 1;
-      rows.push(`| ${cellText(entry.key)} | ${valueCell(entry)} |`);
+      const size = entry.more ? entry.more.length + (entry.value ? 1 : 0) : 0;
+      const part = Math.min(size, Math.max(1, maxLines - shownLines));
+      shownLines += part;
+      allLines += size;
+      rows.push(`| ${cellText(entry.key)} | ${valueCell(entry, section.name, part || 1)} |`);
     }
     if (rows.length) {
       if (section.name !== null) {
@@ -970,6 +1277,11 @@ export function configView(text: string, size: string, lens: Lens, options: Read
       lens.line();
     }
     if (cut) break;
+  }
+  if (shownLines < allLines) {
+    lens.truncated = true;
+    lens.line(`Showing ${shownLines.toLocaleString("en-US")} of ${allLines.toLocaleString("en-US")} lines of values with several lines.`);
+    lens.line();
   }
   if (shown < parsed.entries) cut = true;
   if (cut) {

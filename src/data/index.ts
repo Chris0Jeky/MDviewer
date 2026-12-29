@@ -88,7 +88,7 @@ export function toReadable(text: string, kind: DataKind, options: ReadableOption
       // Report the tolerant parser's first error: it can get past valid JSONC prefixes.
       problems.push(parsed.problem);
       lens.line(`Line ${parsed.problem.line}, column ${parsed.problem.column}: ${cellText(parsed.problem.message)}`);
-      lens.line(); lens.line(fence(text));
+      lens.line(); invalidText(text, options, lens);
     }
   } else {
     const records: { parsed: ParseResult; source: string; line: number }[] = [];
@@ -178,6 +178,14 @@ function problemLines(problems: readonly Problem[]): string[] {
   return lines;
 }
 
+/** The raw text of an invalid document, within the line budget of plain text. */
+function invalidText(text: string, options: ReadableOptions, lens: Lens): void {
+  const preview = linePrefix(text, budget(options.maxLines, 20000), 1);
+  lens.truncated = preview.shown < preview.total;
+  lens.line(fence(lens.truncated ? preview.text : text));
+  if (lens.truncated) { lens.line(); lens.line(`Showing ${preview.shown.toLocaleString("en-US")} of ${preview.total.toLocaleString("en-US")} lines.`); }
+}
+
 function structured(text: string, kind: "yaml" | "toml" | "csv", options: ReadableOptions, lens: Lens): Readable {
   let problems: Problem[];
   const format = kind === "csv" && /\.tsv$/i.test(options.fileName ?? "") ? "TSV" : kind.toUpperCase();
@@ -223,7 +231,7 @@ function structured(text: string, kind: "yaml" | "toml" | "csv", options: Readab
     lens.line(`${format} · ${size(text)} · ${invalid ? "invalid document" : documents > 1 ? count(documents, "document") : cellText(shape(values[0]!))}${unchecked}${invalid ? "" : leftOut(result.comments)}`); lens.line();
     if (invalid) {
       for (const line of problemLines(problems)) { lens.line(line); lens.line(); }
-      lens.line(fence(text));
+      invalidText(text, options, lens);
     } else {
       lens.total = values.reduce((n, value) => n + lens.count(value), 0);
       if (values.length === 1) render(values[0]!);
