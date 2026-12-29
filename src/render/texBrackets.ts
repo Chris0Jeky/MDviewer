@@ -26,9 +26,9 @@ export const TEX_MACROS = { "\\R": "\\mathbb{R}", "\\eps": "\\varepsilon" };
 const LOWERED = String.raw`(?<![A-Za-z])[A-Za-z]_[\w\\]|[\w)}\]]_\{`;
 const RAISED_OR_LOWERED = new RegExp(String.raw`[\w)}\]]\^[\w{(\\*+-]|${LOWERED}`);
 /** Code, an address, a link, a regular expression (`\d+`), or pandoc's raised text (`R^2^`, `n^th^ `), but not `x^2+y^2`. */
-const CODE = /`|:\/\/|\]\([^()]*[./#][^()]*\)|(?<!\\)(?:\\\\)*\\[dDsSwWbB](?![A-Za-z])|\^\d+\^|\^[+-]?\w+\^(?=[\s=<>,.;:)\]/|]|$)/;
+const CODE = /`|:\/\/|\]\([^()]*[./#][^()]*\)|(?<!\\)(?:\\\\)*\\[dDsSwWbB](?![A-Za-z])|\^\d+\^|\^[^\s^{}\\]+\^(?=[\s=<>,.;:)\]/|]|$)/;
 /** A class name or share (`App\Models`, `CORP\ann`), but not `mg\sin\theta` or `np\geq5`. */
-const NAMES = /^\s*(?!\d*[A-Za-z]{1,3}\\(?:sin|cos|tan|cot|ln|[gln]eq?|cdot|times|approx)[\\\d])(?:\\\\){0,2}(?=[\w.-]*?[A-Za-z]{2})[\w.-]+(?:\\[\w.-]+)+\s*$/;
+const NAMES = /^\s*(?!(?:[A-Za-z]{1,3}-)?\d*[A-Za-z]{1,3}\\(?:(?:sin|cos|tan|cot|ln|times)[\\\d]|(?:[gln]eq?|cdot|approx|equiv)[\\\d-]))(?:\\\\){0,2}(?=[\w.-]*?[A-Za-z]{2})[\w.-]+(?:\\[\w.-]+)+\s*$/;
 /** `C:\Users`, but neither `f:\mathbb{R}` nor `A:\Omega`. */
 const PATH = /(?:^|[^A-Za-z])[A-Za-z]:\\(?![a-z]+[{(^_ ]|(?:Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)(?![A-Za-z]))[\w .-]+(?:\\|$)/;
 /** A `%` hides the rest of its line from TeX, and with it the closing mark: `%APPDATA%\Code`. */

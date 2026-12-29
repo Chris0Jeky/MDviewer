@@ -52,6 +52,7 @@ describe("math between \\( \\) and \\[ \\]", () => {
     ["The force is \\(mg\\sin\\theta\\), \\(kT\\ln2\\), \\(2ab\\cos\\gamma\\), \\(np\\geq5\\)", ["(mg\\sin\\theta)", "(kT\\ln2)", "(2ab\\cos\\gamma)", "(np\\geq5)"]],
     ["\\(x^2+y^2=r^2\\) of \\(r\\), \\(\\sqrt{x^2+y^2}\\), \\(x^2y^3\\), \\(e^{x^2+y^2}\\)", ["(x^2+y^2=r^2)", "(r)", "(\\sqrt{x^2+y^2})", "(x^2y^3)", "(e^{x^2+y^2})"]],
     ["\\[a^2+b^2=c^2\\]", ["[a^2+b^2=c^2]"]],
+    ["\\(xy\\geq-1\\), \\(ad-bc\\neq0\\), \\(pq\\equiv1\\), \\(x^*y^*=1\\), \\(f^-1=g^-1\\)", ["(xy\\geq-1)", "(ad-bc\\neq0)", "(pq\\equiv1)", "(x^*y^*=1)", "(f^-1=g^-1)"]],
     ["\\[ E^2=p^2c^2+m^2c^4 \\]", ["[E^2=p^2c^2+m^2c^4]"]],
     ["\\(f(x)=x^3-3x^2+2\\), \\(x_i^2+x_j^2\\), \\(kg\\cdot m^2/s^2\\), \\(x^TAx^T\\)", ["(f(x)=x^3-3x^2+2)", "(x_i^2+x_j^2)", "(kg\\cdot m^2/s^2)", "(x^TAx^T)"]],
     ["\\(Var[X] = E[X^2] - E[X]^2\\)", ["(Var[X] = E[X^2] - E[X]^2)"]],
@@ -75,7 +76,7 @@ describe("math between \\( \\) and \\[ \\]", () => {
     "\\[..\\docs\\readme.md\\]", "\\[App\\Models\\User::class\\]", "\\[R^2 = 0.95, p \\< 0.001\\]",
     "\\[Program Files\\My_App\\bin\\]", "\\[HKCU\\Control Panel\\Desktop_Settings\\]", "\\[{app}\\bin\\]", "\\[D:\\my_app\\src\\]", "\\(see D:\\my_app\\)", "\\[D:\\my_app\\]",
     "\\[see CORP\\svc_sql\\]", "\\[CORP\\svc_sql, CORP\\svc_web\\]", "\\[Key: HKLM\\Software\\My_App\\]", "\\[src\\my_app\\main.py:12\\]", "\\[App\\Models\\User::find_all\\]", "\\[~\\my_app\\src\\]",
-    "\\[app\\cos\\tmp\\]", "\\[releases\\beta\\]", "\\[src\\ne\\]", "\\(n^th^ = 1, m^st^ = 2\\)", "\\[R^2 = 0.95, p \\> .05\\]", "\\(x_1 \\> 0\\)", "\\[R^2^ = 0.95, n = 40\\]", "\\[χ^2^(1) = 4.2, p = .04\\]",
+    "\\[app\\cos\\tmp\\]", "\\[releases\\beta\\]", "\\[src\\ne\\]", "\\(n^th^ = 1, m^st^ = 2\\)", "\\[M^+^, m/z = 245\\]", "\\[Na^+^ 140, K^+^ 4, pH = 7\\]", "\\[y = x^0.5^\\]", "\\[db\\times-2020.csv\\]", "\\[R^2 = 0.95, p \\> .05\\]", "\\(x_1 \\> 0\\)", "\\[R^2^ = 0.95, n = 40\\]", "\\[χ^2^(1) = 4.2, p = .04\\]",
     "\\(Mon - Fri\\)", "\\(Alt+F4\\)", "\\(2016 - 2020\\)", "\\[ Yes = 1, No = 0 \\]",
     // What the readable views of data files wrote before.
     "name \\(2\\)", "\\(50%\\)", "\\(~5\\)", "\\(#3\\)", "\\(R&D\\)", "\\($5\\)", "\\(2020\\)", "\\(EU\\)", "\\(v2\\)", "\\(at 5 pm\\)", "# Release \\(v2\\)",
