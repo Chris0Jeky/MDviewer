@@ -933,9 +933,14 @@ separate readiness promise that still prepares all sixteen common workspace gram
 Reader-first, workspace-first and concurrent handoffs reuse the same engine; failed engine
 or workspace preparation does not permanently cache a rejection.
 
+`labelLanguage` (`src/render/codeLabels.ts`) reads the label first: a file name counts as its extension's language, a
+language with a file as that language (`ts:src/app.ts`), `diff-js` as a diff, and names for output that is no code
+(`output`, `tree`, `none`) as plain text, so they raise no warning. Each of the 67 grammars is its own chunk, loaded
+when a document asks for it. Cover: `tests/code-labels.test.ts`.
+
 Grammar modules with optional embedded languages also await the existing common workspace
 set before rendering. With the pinned grammar bundle this applies to Markdown, Ruby
-(through its HAML member), Vue, Svelte and LaTeX. It preserves previously available embedded
+(through its HAML member), Vue, Svelte, LaTeX, F# and Erlang. It preserves previously available embedded
 syntax colors without adding a separate language resolver. Workspace preparation bypasses
 this compatibility step, avoiding a dependency on its own readiness promise.
 
