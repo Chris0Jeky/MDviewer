@@ -55,6 +55,7 @@ describe("note boxes of other tools", () => {
     ["> [!info] <!-- id: x -->\n> B", ["note | Info | B"]],
     [":::info Use {name}\nBody\n:::", ["note | Use {name} | Body"]],
     [":::note[a]{b c}\nBody\n:::", ["note | [a]{b c} | Body"]],
+    [":::info [a] and [b]\nBody\n:::", ["note | [a] and [b] | Body"]],
     // GitHub's own form keeps its text.
     ["> [!NOTE] Some text\n> and more", ["note | Note | Some text and more"]],
     ["> [!TIP]\n> Body", ["tip | Tip | Body"]],
@@ -94,7 +95,7 @@ describe("note boxes of other tools", () => {
   });
 
   it("each field after a title belongs to its own line, whatever the title leaves open", async () => {
-    for (const title of ["**A", "`A", "[a", "$a", "A"]) {
+    for (const title of ["**A", "`A", "[a", "$a", "<!-- a", "A"]) {
       const text = `> [!info] ${title}\n> k:: one\n> k:: two\n> k:: three\n`;
       const { document: shown } = await renderReaderDocument(text, DEFAULT_SETTINGS);
       expect([...shown.querySelectorAll("[data-am-line]")].map(field => `${field.getAttribute("data-am-line")} ${field.textContent}`), title)
@@ -115,6 +116,23 @@ describe("note boxes of other tools", () => {
     const root = document.createElement("div");
     root.innerHTML = renderMarkdown(md, lines).html;
     for (const words of ["a {b}", "c <d>", "!!! note", "e {f}", "Use {name}", "{.g}", "[h]{i=\"j\"}"]) expect(root.textContent).toContain(words);
+  });
+
+  it("a field on an indented line under a title stays one, and a code mark in the title ends there", async () => {
+    for (const text of ["> [!info] T\n>   k:: one\n> k:: two\n", "> [!info] use `x\n> k:: one\n> k:: two` c\n"]) {
+      const { document: shown } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+      expect([...shown.querySelectorAll("[data-am-line]")].map(field => field.getAttribute("data-am-line")), text).toEqual(["2", "3"]);
+      expect(parseActionable(text).controls.map(control => control.line), text).toEqual([2, 3]);
+    }
+  });
+
+  it("takes time in step with the length of one long line", () => {
+    for (const line of [`:::info {${"a=bb".repeat(3_000)}"`, `:::info {${"aa=".repeat(3_000)}`, `:::info {${".a ".repeat(3_000)}`, `:::info ${"[".repeat(9_000)}]`, `> [!info] ${"<!-- a -->".repeat(3_000)} T`]) {
+      const started = performance.now();
+      createMarkdown(null, DEFAULT_SETTINGS).render(line);
+      proseLines(line);
+      expect(performance.now() - started, line.slice(0, 20)).toBeLessThan(2_000);
+    }
   });
 
   it.each(["!!! note\n    a\n", ":::info[", "> [!info] a\n\n", "!!! note a ", "!!! note\n", ":::info{", ":::info[]{}\na\n:::\n"])(

@@ -18,7 +18,7 @@ import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { attributeLists } from "./attributes";
 import { footnotes } from "./footnotes";
-import { calloutOf, otherCallouts } from "./callouts";
+import { ALERT_MARKER, calloutOf, otherCallouts } from "./callouts";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
@@ -169,9 +169,6 @@ const GITHUB_ALERTS = {
   caution: { classes: ["caution", "danger"], title: "Caution" },
 } as const;
 type GithubAlertKind = keyof typeof GITHUB_ALERTS;
-const ALERT_MARKER = /^[ \t]*\[!([a-z]+)\]([-+]?)(?=$|[ \t\r\n])/i;
-/** Written as GitHub's own help writes it. Any other spelling, kind or fold sign is Obsidian's, whose first line is a title. */
-const GITHUB_ALERT = /^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)$/;
 
 /** Turns a quote into the box of its kind. */
 function dress(open: Token, kind: string): void {
@@ -183,45 +180,6 @@ function dress(open: Token, kind: string): void {
 /** The title is a flex row: its text goes into one element, or each word in bold is a column of its own. */
 function wrapTitle(title: Token, TokenClass: new (type: string, tag: string, nesting: Token["nesting"]) => Token): void {
   title.children = [new TokenClass("callout_text_open", "span", 1), ...title.children!, new TokenClass("callout_text_close", "span", -1)];
-}
-
-/**
- * Obsidian's title, the rest of the marker's line in `> [!info] My title` and `> [!note]- My title`, becomes a paragraph
- * of its own before its words are read, so what follows keeps its lines even if a bold run in the title is not closed.
- */
-function calloutTitles(md: MarkdownIt): void {
-  md.core.ruler.after("block", "obsidian_titles", (state) => {
-    const { tokens } = state;
-    const out: Token[] = [];
-    for (let index = 0; index < tokens.length; index++) {
-      const open = tokens[index]!;
-      out.push(open);
-      const inline = tokens[index + 2];
-      if (open.type !== "blockquote_open" || tokens[index + 1]!.type !== "paragraph_open" || !inline) continue;
-      const newline = inline.content.indexOf("\n");
-      const line = newline < 0 ? inline.content : inline.content.slice(0, newline);
-      const match = ALERT_MARKER.exec(line);
-      const title = match ? line.slice(match[0].length).trim() : "";
-      if (!match || !calloutOf(match[1]!) || (!match[2] && GITHUB_ALERT.test(match[1]!)) || /^(?:<!--.*?-->\s*)*$/.test(title)) continue;
-      open.meta = { kind: match[1]!.toLowerCase() };
-      const [paragraph, end] = [tokens[index + 1]!, tokens[index + 3]!];
-      const parts = [["paragraph_open", "p", 1], ["inline", "", 0], ["paragraph_close", "p", -1]] as const;
-      const [titleOpen, titleInline, titleClose] = parts.map(([type, tag, nesting]) => new state.Token(type, tag, nesting));
-      for (const token of [titleOpen!, titleInline!, titleClose!]) [token.block, token.level] = [true, paragraph.level];
-      titleOpen!.attrSet("class", CLASSES.calloutTitle);
-      titleInline!.level = inline.level;
-      titleInline!.content = title;
-      titleInline!.children = [];
-      out.push(titleOpen!, titleInline!, titleClose!);
-      if (newline >= 0) {
-        inline.content = inline.content.slice(newline + 1);
-        for (const token of [paragraph, inline]) if (token.map) token.map = [token.map[0] + 1, token.map[1]];
-        out.push(paragraph, inline, end);
-      }
-      index += 3;
-    }
-    state.tokens = out;
-  });
 }
 
 /**
@@ -432,7 +390,6 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   };
   md.use(taskLists)
     .use(actionableGlyphs)
-    .use(calloutTitles)
     .use(githubAlerts)
     .use(replacements)
     .use(wwwLinks);

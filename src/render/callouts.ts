@@ -4,7 +4,7 @@
  *
  * - Docusaurus, VitePress and Quarto: `:::info`, `:::note[My title]`, `::: details More`, `::: {.callout-tip}`.
  * - MkDocs: `!!! note "My title"`, `??? tip` and `???+ tip`, with the text indented by four spaces.
- * - Obsidian: `> [!info] My title`, with a `-` or `+` for a folded one (`calloutTitles` in markdown.ts reads these).
+ * - Obsidian: `> [!info] My title`, with a `-` or `+` for a folded one (`githubAlerts` in markdown.ts turns the quote into the box).
  *
  * A folded box is shown open: nothing is hidden, on the screen as on paper.
  *
@@ -52,7 +52,19 @@ export function isDefaultTitle(title: string): boolean {
 const TITLE = /(?:^|\s)title=(?:"([^"]*)"|'([^']*)'|([^\s"']+))/;
 
 /** An attribute list at the end of a title. Any other words in braces belong to the title. */
-const ATTRIBUTES = /\{((?:\s*(?:[#.][\w-]+|[\w-]+=(?:"[^"{}]*"|'[^'{}]*'|[^\s"'{}]+)))+)\s*\}\s*$/;
+const ATTRIBUTE = String.raw`(?:[#.][\w-]+|[\w-]+=(?:"[^"{}]*"|'[^'{}]*'|[^\s"'{}]+))`;
+const ATTRIBUTES = new RegExp(String.raw`\{\s*(${ATTRIBUTE}(?:\s+${ATTRIBUTE})*)\s*\}\s*$`);
+
+/** The words of a title that one pair of brackets encloses: `[My title]`, not `[a] and [b]`. */
+function bracketed(text: string): string | undefined {
+  if (!text.startsWith("[") || !text.endsWith("]")) return undefined;
+  let depth = 0;
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === "[") depth++;
+    else if (text[at] === "]" && --depth === 0) return at === text.length - 1 ? text.slice(1, at) : undefined;
+  }
+  return undefined;
+}
 
 /** What follows the colons of a container that opens a box, or undefined. `whole` leaves everything in the title. */
 function containerBox(params: string, whole = false): { callout: Callout; title: string } | undefined {
@@ -64,7 +76,7 @@ function containerBox(params: string, whole = false): { callout: Callout; title:
   const attributes = whole ? null : ATTRIBUTES.exec(rest);
   const text = rest.slice(0, attributes?.index).trim();
   const named = TITLE.exec(attributes?.[1] ?? "")?.slice(1).find((value) => value !== undefined);
-  return { callout, title: text ? (/^\[(.*)\]$/.exec(text)?.[1] ?? text).trim() : named ?? "" };
+  return { callout, title: text ? (bracketed(text) ?? text).trim() : named ?? "" };
 }
 
 /** A line that opens such a box; the app's own four with a plain title are containers of their own. */
@@ -72,6 +84,49 @@ export const opensBox = (line: string): boolean => {
   const params = /^ {0,3}:{3,}(.*)$/.exec(line)?.[1];
   return params !== undefined && containerBox(params) !== undefined;
 };
+
+export const ALERT_MARKER = /^[ \t]*\[!([a-z]+)\]([-+]?)(?=$|[ \t\r\n])/i;
+/** Written as GitHub's own help writes it. Any other spelling, kind or fold sign is Obsidian's, whose first line is a title. */
+const GITHUB_ALERT = /^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)$/;
+
+/**
+ * Obsidian's title, the rest of the marker's line in `> [!info] My title` and `> [!note]- My title`, becomes a paragraph
+ * of its own before its words are read, so what follows keeps its lines even if a bold run in the title is not closed.
+ */
+function calloutTitles(md: MarkdownIt): void {
+  md.core.ruler.after("block", "obsidian_titles", (state) => {
+    const { tokens } = state;
+    const out: Token[] = [];
+    for (let index = 0; index < tokens.length; index++) {
+      const open = tokens[index]!;
+      out.push(open);
+      const inline = tokens[index + 2];
+      if (open.type !== "blockquote_open" || tokens[index + 1]!.type !== "paragraph_open" || !inline) continue;
+      const newline = inline.content.indexOf("\n");
+      const line = newline < 0 ? inline.content : inline.content.slice(0, newline);
+      const match = ALERT_MARKER.exec(line);
+      const title = match ? line.slice(match[0].length).trim() : "";
+      if (!match || !calloutOf(match[1]!) || (!match[2] && GITHUB_ALERT.test(match[1]!)) || title.replace(/<!--.*?-->/g, "").trim() === "") continue;
+      open.meta = { kind: match[1]!.toLowerCase() };
+      const [paragraph, end] = [tokens[index + 1]!, tokens[index + 3]!];
+      const parts = [["paragraph_open", "p", 1], ["inline", "", 0], ["paragraph_close", "p", -1]] as const;
+      const [titleOpen, titleInline, titleClose] = parts.map(([type, tag, nesting]) => new state.Token(type, tag, nesting));
+      for (const token of [titleOpen!, titleInline!, titleClose!]) [token.block, token.level] = [true, paragraph.level];
+      titleOpen!.attrSet("class", CLASSES.calloutTitle);
+      titleInline!.level = inline.level;
+      titleInline!.content = title;
+      titleInline!.children = [];
+      out.push(titleOpen!, titleInline!, titleClose!);
+      if (newline >= 0) {
+        inline.content = inline.content.slice(newline + 1).trimStart();
+        for (const token of [paragraph, inline]) if (token.map) token.map = [token.map[0] + 1, token.map[1]];
+        out.push(paragraph, inline, end);
+      }
+      index += 3;
+    }
+    state.tokens = out;
+  });
+}
 
 /** `!!! note "My title"`: the kind, words for the style sheet that are passed over, and the title. `""` is no title. */
 const ADMONITION = /^(?:!!!|\?\?\?\+?)[ \t]+([a-z]+)(?:[ \t]+[a-z-]+)*(?:[ \t]+"([^"]*)")?[ \t]*$/i;
@@ -113,12 +168,13 @@ const admonition = (enabled: () => boolean): BlockRule => (state, start, end, si
 };
 
 /**
- * Install the containers and MkDocs' boxes, after the app's own `:::` kinds. `isData` says that the text comes from a
+ * Install the titles of quotes, the containers and MkDocs' boxes, after the app's own `:::` kinds. `isData` says that the text comes from a
  * data file, for its readable view: it is escaped for the blocks that Markdown itself knows, so MkDocs' boxes are off,
  * and nothing is taken out of a title.
  */
 export function otherCallouts(md: MarkdownIt, isData: () => boolean = () => false): void {
   const plugin = container as unknown as (md: MarkdownIt, name: string, options: { validate: (params: string) => boolean }) => void;
+  calloutTitles(md);
   plugin(md, "callout", { validate: (params) => containerBox(params) !== undefined });
   md.block.ruler.before("fence", "admonition", admonition(() => !isData()));
   // Before the attribute lists are read: `{title="My title"}` is the title, not a tooltip.
