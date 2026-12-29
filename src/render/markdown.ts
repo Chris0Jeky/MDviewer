@@ -29,7 +29,7 @@ import type { HighlighterCore } from "shiki/core";
 import type { Settings } from "../app/settings";
 import { ATTRS, CLASSES } from "../app/dom";
 import { PAGE_COMMENTS } from "./commentColors";
-import { CODE_THEME_PAIRS, isSupportedLanguage, shikiLanguage } from "./highlight";
+import { CODE_THEME_PAIRS, MAX_COLOURED_LINE, isSupportedLanguage, shikiLanguage } from "./highlight";
 import { registerKatex, tagKatexErrors } from "./math";
 import { settleRawHtml } from "./rawHtml";
 import { sanitizeRenderedHtml } from "./sanitize";
@@ -445,7 +445,8 @@ export function installMarkdownHighlighter(
       themes: { light: pair.light, dark: pair.dark },
       defaultColor: "light", // inline light color → vector PDF is correct with zero extra CSS
       cssVariablePrefix: "--shiki-",
-      ...{ colorReplacements }, // spread: the plugin's type leaves it out, but it passes every option on to Shiki
+      // Spread: the plugin's type leaves these out, but it passes every option on to Shiki.
+      ...{ colorReplacements, tokenizeMaxLineLength: MAX_COLOURED_LINE },
       transformers,
       // Unknown languages fall back to plain text instead of throwing. "text" is a
       // Shiki special language (always available); the option type only lists real

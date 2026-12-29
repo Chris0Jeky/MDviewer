@@ -23,6 +23,13 @@ export interface CodeThemePair {
 }
 
 /**
+ * Longer lines of code stay without colours: minified files, data in base64, a dump on one line. A single search of a
+ * grammar's pattern over such a line can take seconds and cannot be stopped (Shiki's limit of time per line is checked
+ * only between searches): `html2canvas.min.js` held the page for 47 s, 40 kB of base64 in a shell command for 34 s.
+ */
+export const MAX_COLOURED_LINE = 1_000;
+
+/**
  * The six selectable code-theme families, each a Shiki { light, dark } pair. The
  * names match the bundled `@shikijs/themes/*` modules imported in `create()` below;
  * if you add a pair here you must also add its theme imports there.
