@@ -2102,7 +2102,8 @@ function offerFolder(source: LinkSource, href: string, message: string): void {
 }
 
 /** Open a relative Markdown link or `@path` import from the active document. */
-async function followRelativeLink(href: string): Promise<void> {
+async function followRelativeLink(address: string): Promise<void> {
+  const href = address.replace(/^([^#]*\.\w+)(?::\d+){1,2}(?=#|$)/, "$1"); // `notes.md:12`: the file, without the line
   const source = docs.saveTarget();
   if (!native.available || !source?.binding) {
     report(native.available ? "Local links open for documents opened from their file (Open, or drop the file)."

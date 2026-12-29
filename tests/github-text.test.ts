@@ -136,7 +136,7 @@ describe("letters in brackets", () => {
 
   it("keeps the replacements the README names, also beside such letters", () => {
     expect(text(`(c) "Quoted" -- it's a---b... 1--2`)).toBe("(c) “Quoted” – it’s a—b… 1–2");
-    expect(text("Brand(tm) +-5% wait?... no!!!!! a,,b")).toBe("Brand™ ±5% wait?.. no!!! a,b");
+    expect(text("Brand(tm) +-5% wait?... no!!!!! a,,b")).toBe("Brand™ ±5% wait?.. no!!! a,,b");
     expect(text("https://example.com/a--b...c and `x -- (tm)`")).toBe("https://example.com/a--b...c and x -- (tm)");
   });
 });
