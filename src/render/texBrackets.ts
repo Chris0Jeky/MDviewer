@@ -25,10 +25,10 @@ const COMMAND = /(?<!\\)(?:\\\\)*\\[A-Za-z]{2,}/;
 export const TEX_MACROS = { "\\R": "\\mathbb{R}", "\\eps": "\\varepsilon" };
 const LOWERED = String.raw`(?<![A-Za-z])[A-Za-z]_[\w\\]|[\w)}\]]_\{`;
 const RAISED_OR_LOWERED = new RegExp(String.raw`[\w)}\]]\^[\w{(\\*+-]|${LOWERED}`);
-/** Code, an address, a link, a regular expression (`\d+`), or pandoc's raised text (`R^2^`), which TeX cannot read. */
-const CODE = /`|:\/\/|\]\([^()]*[./#][^()]*\)|(?<!\\)(?:\\\\)*\\[dDsSwWbB](?![A-Za-z])|\^[^\s^{}\\]+\^/;
+/** Code, an address, a link, a regular expression (`\d+`), or pandoc's raised text (`R^2^`, `n^th^ `), but not `x^2+y^2`. */
+const CODE = /`|:\/\/|\]\([^()]*[./#][^()]*\)|(?<!\\)(?:\\\\)*\\[dDsSwWbB](?![A-Za-z])|\^\d+\^|\^[+-]?\w+\^(?=[\s=<>,.;:)\]/|]|$)/;
 /** A class name or share (`App\Models`, `CORP\ann`), but not `mg\sin\theta` or `np\geq5`. */
-const NAMES = /^\s*(?!\d*[A-Za-z]{1,3}\\(?:sin|cos|tan|cot|ln|[gln]eq?|cdot|times|approx)(?![A-Za-z]))(?:\\\\){0,2}(?=[\w.-]*?[A-Za-z]{2})[\w.-]+(?:\\[\w.-]+)+\s*$/;
+const NAMES = /^\s*(?!\d*[A-Za-z]{1,3}\\(?:sin|cos|tan|cot|ln|[gln]eq?|cdot|times|approx)[\\\d])(?:\\\\){0,2}(?=[\w.-]*?[A-Za-z]{2})[\w.-]+(?:\\[\w.-]+)+\s*$/;
 /** `C:\Users`, but neither `f:\mathbb{R}` nor `A:\Omega`. */
 const PATH = /(?:^|[^A-Za-z])[A-Za-z]:\\(?![a-z]+[{(^_ ]|(?:Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)(?![A-Za-z]))[\w .-]+(?:\\|$)/;
 /** A `%` hides the rest of its line from TeX, and with it the closing mark: `%APPDATA%\Code`. */
@@ -39,7 +39,7 @@ const withPercent = (content: string): string => content.replace(/(?<=\d)%/g, "\
 const isText = (content: string): boolean =>
   CODE.test(content) || NAMES.test(content) || PATH.test(content) || hidesItsEnd(content) || (content.includes("\\(") && !/\\(?:text|mbox)/.test(content));
 /** Words: a remark in brackets, or data. Capitals alone can be points (`ABCD`), and an index or a function has a name. */
-const WORDS = /(?<![A-Za-z])[A-Z][a-z]{2,}(?![A-Za-z({_^])|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{4,}|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{2,}[\s,;\d]+(?=[A-Z]*[a-z])[A-Za-z]{2,}/;
+const WORDS = /(?<![A-Za-z])[A-Z][a-z]{2,}(?![A-Za-z([{_^])|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{4,}|(?<![A-Za-z])(?=[A-Z]*[a-z])[A-Za-z]{2,}[\s,;\d]+(?=[A-Z]*[a-z])[A-Za-z]{2,}/;
 const hasWords = (content: string): boolean =>
   WORDS.test(RAISED_OR_LOWERED.test(content) ? content.replace(/(?<=[_^])\{[^{}]*\}|(?<![A-Za-z])[A-Za-z]+(?=\()/g, "") : content);
 /** Signs that TeX reads as its own, or not at all. */

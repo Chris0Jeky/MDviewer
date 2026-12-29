@@ -416,7 +416,7 @@ function retargetTocIntoHeadings(nav: Element, root: ParentNode): void {
     else byText.set(text, { list: [heading], next: 0 });
   }
   for (const link of broken) {
-    const bucket = byText.get((link.textContent ?? "").trim());
+    const bucket = byText.get(headingText(link));
     if (!bucket) continue;
     while (bucket.next < bucket.list.length && taken.has(bucket.list[bucket.next]!.id)) bucket.next++;
     const heading = bucket.list[bucket.next];
@@ -566,7 +566,7 @@ function spellFormulas(root: HTMLElement): void {
   for (const part of Array.from(root.querySelectorAll<HTMLElement>(".mfrac, .sqrt")).reverse()) { // the inner ones first
     if (part.classList.contains("mfrac")) {
       if (!part.querySelector(".frac-line")) continue; // a binomial
-      const rows = Array.from(part.querySelector(".vlist")!.children, (row) => (row.textContent ?? "").replace(/\u200b/g, "")).filter(Boolean);
+      const rows = Array.from(part.querySelector(".vlist")?.children ?? [], (row) => (row.textContent ?? "").replace(/\u200b/g, "")).filter(Boolean);
       const spelled = rows.reverse().map((row) => (/^(?:[\d.]+|\p{L}+)$/u.test(row) ? row : `(${row})`));
       if (spelled.length === 2) part.textContent = spelled.join("/");
     } else {

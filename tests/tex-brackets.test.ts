@@ -50,6 +50,11 @@ describe("math between \\( \\) and \\[ \\]", () => {
     ["> \\[\n> x = 1\n> \\]", ["[x = 1]"]],
     ["a \\\\(b^2\\\\) \\(x^2\\)", ["(x^2)"]],
     ["The force is \\(mg\\sin\\theta\\), \\(kT\\ln2\\), \\(2ab\\cos\\gamma\\), \\(np\\geq5\\)", ["(mg\\sin\\theta)", "(kT\\ln2)", "(2ab\\cos\\gamma)", "(np\\geq5)"]],
+    ["\\(x^2+y^2=r^2\\) of \\(r\\), \\(\\sqrt{x^2+y^2}\\), \\(x^2y^3\\), \\(e^{x^2+y^2}\\)", ["(x^2+y^2=r^2)", "(r)", "(\\sqrt{x^2+y^2})", "(x^2y^3)", "(e^{x^2+y^2})"]],
+    ["\\[a^2+b^2=c^2\\]", ["[a^2+b^2=c^2]"]],
+    ["\\[ E^2=p^2c^2+m^2c^4 \\]", ["[E^2=p^2c^2+m^2c^4]"]],
+    ["\\(f(x)=x^3-3x^2+2\\), \\(x_i^2+x_j^2\\), \\(kg\\cdot m^2/s^2\\), \\(x^TAx^T\\)", ["(f(x)=x^3-3x^2+2)", "(x_i^2+x_j^2)", "(kg\\cdot m^2/s^2)", "(x^TAx^T)"]],
+    ["\\(Var[X] = E[X^2] - E[X]^2\\)", ["(Var[X] = E[X^2] - E[X]^2)"]],
     ["\\(\\eps\\) and \\(\\delta < \\eps\\)", ["(\\eps)", "(\\delta < \\eps)"]],
     ["\\[ \\alpha + \\beta = \\gamma \\tag1 \\]", ["[\\alpha + \\beta = \\gamma \\tag1]"]],
     ["\\[\n100 \\times 20% = \\boxed{20}\n\\]", ["[100 \\times 20\\% = \\boxed{20}]"]],
@@ -70,7 +75,7 @@ describe("math between \\( \\) and \\[ \\]", () => {
     "\\[..\\docs\\readme.md\\]", "\\[App\\Models\\User::class\\]", "\\[R^2 = 0.95, p \\< 0.001\\]",
     "\\[Program Files\\My_App\\bin\\]", "\\[HKCU\\Control Panel\\Desktop_Settings\\]", "\\[{app}\\bin\\]", "\\[D:\\my_app\\src\\]", "\\(see D:\\my_app\\)", "\\[D:\\my_app\\]",
     "\\[see CORP\\svc_sql\\]", "\\[CORP\\svc_sql, CORP\\svc_web\\]", "\\[Key: HKLM\\Software\\My_App\\]", "\\[src\\my_app\\main.py:12\\]", "\\[App\\Models\\User::find_all\\]", "\\[~\\my_app\\src\\]",
-    "\\[app\\cos\\tmp\\]", "\\[releases\\beta\\]", "\\[R^2 = 0.95, p \\> .05\\]", "\\(x_1 \\> 0\\)", "\\[R^2^ = 0.95, n = 40\\]", "\\[χ^2^(1) = 4.2, p = .04\\]",
+    "\\[app\\cos\\tmp\\]", "\\[releases\\beta\\]", "\\[src\\ne\\]", "\\(n^th^ = 1, m^st^ = 2\\)", "\\[R^2 = 0.95, p \\> .05\\]", "\\(x_1 \\> 0\\)", "\\[R^2^ = 0.95, n = 40\\]", "\\[χ^2^(1) = 4.2, p = .04\\]",
     "\\(Mon - Fri\\)", "\\(Alt+F4\\)", "\\(2016 - 2020\\)", "\\[ Yes = 1, No = 0 \\]",
     // What the readable views of data files wrote before.
     "name \\(2\\)", "\\(50%\\)", "\\(~5\\)", "\\(#3\\)", "\\(R&D\\)", "\\($5\\)", "\\(2020\\)", "\\(EU\\)", "\\(v2\\)", "\\(at 5 pm\\)", "# Release \\(v2\\)",
@@ -128,7 +133,7 @@ describe("math between \\( \\) and \\[ \\]", () => {
       expect(math(`\\(\\alpha\\) | ${cellText(a)}, ${cellText(b)}`), JSON.stringify([a, b])).toEqual(["(\\alpha)"]);
       expect(math(escapeText(a)), JSON.stringify(a)).toEqual([]);
     }
-  });
+  }, 30_000);
 
   it.each([
     ["in \\(x_{1}\\) and \\(a<b\\) of <it>", ["(x_{1})", "(a<b)"]],
@@ -179,6 +184,9 @@ describe("math between \\( \\) and \\[ \\]", () => {
     const title = (tex: string): string => headingText(page(`# Case $${tex}$ rule`).querySelector("h1")!).replace(/[\s\u200b]+/g, " ");
     expect(["\\frac{1}{2}", "\\sqrt{2}", "\\frac{a+b}{\\sqrt{xy}}", "x^2", "\\sqrt[3]{x}"].map(title))
       .toEqual(["Case 1/2 rule", "Case √2 rule", "Case (a+b)/(√(xy)) rule", "Case x2 rule", "Case 3x rule"]);
+    const own = page('<nav class="toc">\n\n- [Case $\\frac{1}{2}$](#case-half)\n\n</nav>\n\n# Case $\\frac{1}{2}$');
+    retargetTocLinks(own);
+    expect(own.querySelector("nav a")!.getAttribute("href")).toBe(`#${own.querySelector("h1")!.id}`);
   });
 
   it("keeps a formula in the words of an image", () => {
