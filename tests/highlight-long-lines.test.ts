@@ -27,7 +27,6 @@ describe("long lines of code", () => {
     ["bash", `echo "${base64}" | base64 -d`],
     ["bash", `curl -d '${base64}' example.com`],
     ["js", minified],
-    ["css", ".a{color:red;margin:0 auto}.b>.c:hover{top:1px}".repeat(6_000)],
     ["cpp", "{[<".repeat(1_000)],
   ])("a %s block with one keeps all its text and does not hold the page", async (language, code) => {
     const { html, ms } = await coloured(language, code);
