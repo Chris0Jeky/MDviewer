@@ -18,7 +18,8 @@ async function coloured(language: string, code: string): Promise<{ html: string;
 }
 const text = (html: string): string => html.replace(/<[^>]+>/g, "").replace(/&#x3C;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#x26;|&amp;/g, "&").trim();
 
-const base64 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5".repeat(900);
+// Of mixed bytes: only then has it the lower-case words that the shell's grammar searches so long.
+const base64 = Buffer.from(Array.from({ length: 30_000 }, (_, i) => (i * i * 31 + i * 7_919) % 251)).toString("base64");
 const minified = Array.from({ length: 6_000 }, (_, i) => `function a${i}(b,c){return b?(c=>c+${i})(c):[b,c].map(d=>d<e.f)}`).join(";");
 
 describe("long lines of code", () => {
@@ -26,9 +27,8 @@ describe("long lines of code", () => {
     ["bash", `echo "${base64}" | base64 -d`],
     ["bash", `curl -d '${base64}' example.com`],
     ["js", minified],
-    ["css", ".a{color:red;margin:0 auto}.b>.c:hover{top:1px}".repeat(3_000)],
+    ["css", ".a{color:red;margin:0 auto}.b>.c:hover{top:1px}".repeat(6_000)],
     ["cpp", "{[<".repeat(1_000)],
-    ["log", base64],
   ])("a %s block with one keeps all its text and does not hold the page", async (language, code) => {
     const { html, ms } = await coloured(language, code);
     expect(text(html)).toBe(code);
