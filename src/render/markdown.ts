@@ -420,6 +420,13 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   return md;
 }
 
+/**
+ * Longer lines of code stay without colours: minified files, data in base64, a dump on one line. A single search of a
+ * grammar's pattern over such a line can take seconds and cannot be stopped (Shiki's limit of time per line is checked
+ * only between searches): `html2canvas.min.js` held the page for 47 s, 40 kB of base64 in a shell command for 34 s.
+ */
+export const MAX_COLOURED_LINE = 1_000;
+
 /** Attach synchronous code highlighting to an existing parser without reparsing. */
 export function installMarkdownHighlighter(
   md: MarkdownIt,
@@ -445,7 +452,8 @@ export function installMarkdownHighlighter(
       themes: { light: pair.light, dark: pair.dark },
       defaultColor: "light", // inline light color → vector PDF is correct with zero extra CSS
       cssVariablePrefix: "--shiki-",
-      ...{ colorReplacements }, // spread: the plugin's type leaves it out, but it passes every option on to Shiki
+      // Spread: the plugin's type leaves these out, but it passes every option on to Shiki.
+      ...{ colorReplacements, tokenizeMaxLineLength: MAX_COLOURED_LINE },
       transformers,
       // Unknown languages fall back to plain text instead of throwing. "text" is a
       // Shiki special language (always available); the option type only lists real

@@ -915,6 +915,8 @@ Other source tokens must reach 3:1, except the few colours that the bundled them
 (listed in the test). Nord has no light side: `CodeThemePair.sourceLight` lends its source pane `light-plus`
 in Light and Sepia, while rendered blocks keep Nord's own dark background. Coverage: `tests/contrast.test.ts`.
 
+**Long lines.** A line of code of `MAX_COLOURED_LINE` (1,000) characters or more stays without colours in the reader, the pages and the PDF, and a source line of `HIGHLIGHT_MAX_LINE` (3,000) in the editor, where a paragraph is often one line. One search of a grammar's pattern over such a line can take seconds on the page's own thread, and Shiki's time limit cannot stop it: `html2canvas.min.js` took 47 s. The lines around keep their colours, unless the long line itself opens or closes a string or comment of several lines; a `[!code ++]` mark at the end of a long line does nothing and stays visible. There is no limit yet for a block with many lines just below 1,000. Cover: `tests/highlight-long-lines.test.ts`.
+
 ## 15. Reader-only syntax-engine admission
 
 The continuous reader parses once with `createMarkdown(null, settings)`. It inspects actual
