@@ -77,6 +77,8 @@ export interface RecoveryUiOptions {
   /** The open text documents, or `null` while a mode transition owns them. */
   list: () => RecoveryDocument[] | null;
   report: (message: string) => void;
+  /** The message on screen now, which may be another feature's: a shell has one place for all of them. */
+  shown: () => string;
   /** Another action owns the documents: Restore waits. */
   busy: () => boolean;
   /** Open a copy as a new unsaved document and return its key; `null` when it was refused (and said so). */
@@ -144,14 +146,17 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   announce.setAttribute("aria-atomic", "true");
   document.body.append(notice, panel, announce);
 
-  /** In the browser a pause can end by itself: then that is said too, so its message does not stay behind. */
-  let saidPause = false;
+  /** What was said of the pause under way. In the browser one can end by itself, and its message must not stay behind. */
+  let saidPause: string | null = null;
   const writer = new RecoveryWriter({
     host: options.host,
     list: options.list,
     onCondition: condition => {
-      if (saidPause && (condition.kind === "on" || condition.kind === "off")) report(condition.kind === "on" ? words.on : words.off);
-      if (condition.kind !== "paused") saidPause = false;
+      // Not over another message, such as a save that failed.
+      if (options.host.browser && saidPause !== null && options.shown() === saidPause && (condition.kind === "on" || condition.kind === "off")) {
+        report(condition.kind === "on" ? words.on : words.off);
+      }
+      if (condition.kind !== "paused") saidPause = null;
       // Recovery states are never silent: a pause or a failed deletion is reported.
       if (condition.kind === "deletion-failed") report(words.deletionFailed);
       else if (condition.kind === "paused") reportPause(condition.reason);
@@ -163,8 +168,11 @@ export function mountRecoveryUi(options: RecoveryUiOptions): RecoveryUi {
   });
 
   function reportPause(reason: PausedReason): void {
-    saidPause = options.host.browser === true;
-    report([words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" "));
+    const message = [words.paused[reason], reason === "full" && writer.offers.length ? words.makeRoom : null].filter(Boolean).join(" ");
+    // Said once: the offers can change many times during one pause.
+    if (message === saidPause) return;
+    saidPause = message;
+    report(message);
   }
   function hideNotice(): void {
     const hadFocus = notice.contains(document.activeElement);

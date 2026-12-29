@@ -46,7 +46,8 @@ and lose it when the last one closes.
   off, never by a write. Two open documents with exactly the same text end their copies together when one is downloaded: the
   text is in the file.
 - **Versions.** Anything that changes the stored format raises the database version. Version 2 (27 December 2026) ended
-  the expiry. An older MDviewer that is still open then cannot open the database: it pauses, says so, and never misreads or deletes what the newer one wrote. A damaged record is
+  the expiry. An older MDviewer that is still open then cannot open the database: it pauses, says so, and never misreads or deletes what the newer one wrote. It cannot
+  delete its own copy either: text saved in it afterwards is offered once more when its tab is closed. A damaged record is
   counted, never opened, and erased.
 - **Storage that is blocked, full, missing or does not answer** (10 seconds, 30 for a change) pauses recovery with a message
   in the toolbar. Editing does not depend on it.

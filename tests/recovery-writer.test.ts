@@ -237,6 +237,20 @@ describe("recovery writer (R3)", () => {
     expect(t.writer.current).toEqual({ kind: "on" });
   });
 
+  it("on Windows a pause ends only with Retry, also when the text is shortened or another document closed", async () => {
+    const long = { key: "k1", name: "a.md", text: "a long text", dirty: true };
+    const t = setup({}, [long, { ...long, key: "k2" }]);
+    await t.writer.start();
+    t.host.stageResult = { outcome: "refused", code: "capacity" };
+    await vi.advanceTimersByTimeAsync(1_100);
+    t.host.stageResult = null;
+    t.open.docs = [{ ...long, text: "short" }];
+    t.writer.touch();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.writer.current).toEqual({ kind: "paused", reason: "capacity" });
+    expect(t.host.published).toEqual([]);
+  });
+
   it("shows recovery as off when another Windows session turned it off, not as a failed write", async () => {
     const t = setup({}, [{ key: "k1", name: "a.md", text: "one", dirty: true }]);
     await t.writer.start();
@@ -1018,6 +1032,41 @@ describe("recovery writer (R3)", () => {
       await vi.advanceTimersByTimeAsync(8_000);
       expect(fails).toBe(1);
       expect(latest(t.host)?.documents.map(doc => doc.text)).toEqual(["short"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("goes on copying when a copy was deleted here, although the text left is longer than what was refused", async () => {
+      const t = setupTabs({}, [mine]);
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      t.host.commitResult = { outcome: "full" };
+      const next = { ...mine, key: "k2", name: "b.md", text: "waiting" };
+      t.open.docs = [mine, next];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "full" });
+      t.host.commitResult = null;
+      t.open.docs = [{ ...mine, dirty: false }, { ...next, text: "waiting, and grown meanwhile" }];
+      t.writer.touch();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["b.md"]);
+      expect(t.writer.current).toEqual({ kind: "on" });
+    });
+
+    it("room made in another tab ends a pause after the storage once did not answer", async () => {
+      const t = setupTabs({}, [mine]);
+      t.host.stageResult = { outcome: "refused", code: "full" };
+      await t.writer.start();
+      await vi.advanceTimersByTimeAsync(1_100);
+      const { status } = t.look;
+      t.look.status = async () => ({ ...await status(), state: "unavailable", persisted: false });
+      await t.changed(true);
+      expect(t.writer.current).toEqual({ kind: "paused", reason: "unavailable" });
+      t.look.status = status;
+      t.host.stageResult = null;
+      await t.changed(true);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(names(latest(t.host))).toEqual(["a.md"]);
       expect(t.writer.current).toEqual({ kind: "on" });
     });
 

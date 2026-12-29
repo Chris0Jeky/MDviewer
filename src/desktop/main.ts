@@ -110,6 +110,7 @@ const recovery: RecoveryUi | null = native.recovery ? mountRecoveryUi({
     return [{ key, name, text, dirty, from: before && recoveryKeys.get(before) }];
   })),
   report: message => report(message),
+  shown: () => notice.textContent,
   busy: () => changingMode || nativeSaveBusy || !!app?.exportState.busy,
   open: doc => {
     if (app) {

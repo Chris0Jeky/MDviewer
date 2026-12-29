@@ -153,7 +153,8 @@ export class RecoveryWriter {
     this.host.onChange?.(room => {
       this.freed += 1;
       if (this.stuck) void this.retry();
-      else if (!room) void this.refresh();
+      // A status that failed once does not end the waiting for room.
+      else if (!room || this.status?.state === "unavailable") void this.refresh();
     });
   }
 
