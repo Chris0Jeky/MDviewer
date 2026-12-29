@@ -368,6 +368,20 @@ describe("the delimiter of a .csv file", () => {
   });
 });
 
+describe("invalid documents", () => {
+  it.each([["json", '{"a": }'], ["yaml", "a: [1"], ["toml", "a = "]] as const)("cuts the raw text of invalid %s at the line budget", (kind, first) => {
+    const text = `${first}\r\n${"x\r\n".repeat(20_000)}`;
+    const cut = toReadable(text, kind);
+    expect(cut.truncated).toBe(true);
+    expect(cut.markdown).toMatch(/\nx\n```\n\nShowing 20,000 of 20,001 lines\.\n$/);
+    expect(cut.problems.length).toBeGreaterThan(0);
+    const all = toReadable(text, kind, { maxLines: 20_001 });
+    expect(all.truncated).toBe(false);
+    expect(all.markdown).not.toContain("Showing");
+    expect(toReadable(`${first}\n\n`, kind, { maxLines: 2 }).markdown).toContain(`\`\`\`\n${first}\n\n\n\`\`\``); // whole, as it was
+  });
+});
+
 describe("blank lines in CSV and TSV", () => {
   it.each(["\r\n", "\n", "\r"])("are not rows, wherever they are (%j)", ending => {
     const text = ["", "a,b", "", "1,2", "", "", "3,4", "", ""].join(ending);

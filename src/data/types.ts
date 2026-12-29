@@ -5,7 +5,7 @@ export interface ReadableOptions {
   timeZone?: string;
   maxValues?: number;
   maxRecords?: number;
-  /** Text-shaped kinds (plain text, source code, diff): lines shown before the view is cut (default 20,000). */
+  /** Text-shaped kinds (plain text, source code, diff) and invalid documents: lines shown before the view is cut (default 20,000). */
   maxLines?: number;
 }
 
