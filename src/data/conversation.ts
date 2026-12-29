@@ -148,13 +148,14 @@ export function conversationOverview(lens: Lens, records: readonly (JsonValue | 
     }
     const stamp = timestamp(record);
     if (stamp) stamps.push(stamp);
-    // Claude Code writes one reply as several records, a content part in each, which all repeat its id and
-    // its usage so far: the last one holds the reply's own total.
+    // Claude Code writes one reply as several records, a content part in each, whose `message` repeats its id and
+    // its usage so far: the last one holds the reply's own total. Another session may use the same ids again.
     const found = (record === msg ? [record] : [record, msg]).flatMap(holder => {
       const usage = member(holder, "usage");
       return usage?.kind === "object" ? [usage] : [];
     });
-    if (found.length) usages.set(string(member(msg, "id")) ?? index, found);
+    const id = record === msg ? undefined : string(member(msg, "id"));
+    if (found.length) usages.set(id ? JSON.stringify([id, string(member(record, "sessionId"))]) : index, found);
   }
   const tokens = { input_tokens: [] as string[], output_tokens: [] as string[] };
   for (const usage of [...usages.values()].flat()) {

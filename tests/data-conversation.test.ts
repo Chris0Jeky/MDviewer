@@ -116,6 +116,15 @@ describe("conversation layout and fidelity", () => {
     expect(jsonl).toContain("8 turns: 2 user, 6 assistant");
   });
 
+  it("counts every usage where an id is not Claude Code's, is empty, or comes from another session", () => {
+    const reply = (id: string, rest: object = {}): unknown => ({ ...rest, message: { id, role: "assistant", content: "a", usage: { input_tokens: 10, output_tokens: 1 } } });
+    const flat = (id: string): unknown => ({ id, role: "assistant", content: "a", usage: { input_tokens: 10, output_tokens: 1 } });
+    const total = (...log: unknown[]): string | undefined => /tokens: input\\_tokens: (\d+)/.exec(toReadable(log.map(record => JSON.stringify(record)).join("\n"), "jsonl").markdown)?.[1];
+    expect(total(flat("x"), flat("x"))).toBe("20");
+    expect(total(reply(""), reply(""))).toBe("20");
+    expect(total(reply("m", { sessionId: "a" }), reply("m", { sessionId: "a" }), reply("m", { sessionId: "b" }))).toBe("20");
+  });
+
   it("summarises and collapses tools and thinking; suppresses image data", () => {
     const result = view([user, { role: "assistant", content: [
       { type: "text", text: "# Heading\n\n**Bold**" },
