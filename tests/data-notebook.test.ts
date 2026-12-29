@@ -1111,6 +1111,13 @@ describe("rich notebook outputs", () => {
       expect(warnings).toEqual([]);
     });
 
+    it("shows words in angle brackets, and one cell's do not reach the next", () => {
+      const { root } = show([cell("Run git push <remote> now, Array<T>.", {}), cell("Notes on <details>.\n\nrest", {}), cell("last", {})]);
+      expect(textOf(root)).toContain("Run git push <remote> now, Array<T>.");
+      expect(textOf(root)).toContain("Notes on <details>.");
+      expect(root.querySelector("details")).toBeNull();
+    });
+
     it("does not multiply one large image without end", () => {
       const large = PNG_B64.slice(0, 80) + "A".repeat(999_920);
       const { markdown } = toReadable(notebook([cell("![](attachment:a.png)\n".repeat(100), { "a.png": { "image/png": large } })]), "notebook", { fileName: "many.ipynb" });

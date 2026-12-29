@@ -27,6 +27,9 @@ On the website now; in the Windows app with the next release.
 - Text in braces, such as `/users/{id}` or `{1, 2, 3}`, is no longer removed from the page, and
   `{1,3}` after a code block's language highlights those lines. Two headings with the same `{#id}` no
   longer stop the document from showing: the later one gets a numbered id [#522].
+- Words that vanished or changed on the page stay as typed: placeholders and types in angle brackets (`<your-name>`,
+  `Array<T>`), text after a mention of a tag such as `<details>` in a sentence, options and paths (`--help`, `../docs`, `main..HEAD`),
+  `a,,b`, and `^[a-z]` in a regular expression or `^[1]` as a citation. Links to a line of a file (`render.ts:12`) keep their address [#582].
 - Section links written for GitHub, such as `#1-set-up` or `#-features`, reach numbered, emoji, small and repeated
   headings. "(c)" and "(r)" stay letters, `www.example.com` is a link, and code blocks marked `zsh`, `golang`,
   `jsonc`, `console`, `patch` and the like have their colours [#531].

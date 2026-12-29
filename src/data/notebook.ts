@@ -1,7 +1,7 @@
 import type { Token } from "markdown-it";
 import { DEFAULT_SETTINGS } from "../app/settings";
 import { createMarkdown } from "../render/markdown";
-import { CELL_BOUNDARY, LIVE, tagEnd } from "../render/rawHtml";
+import { CELL_BOUNDARY, LIVE, showPlaceholders, tagEnd } from "../render/rawHtml";
 import { cellText, fence } from "./escape";
 import { texSpanEnd } from "../render/texBrackets";
 import { parseJson, type JsonValue } from "./json";
@@ -1111,6 +1111,7 @@ function cellClosers(lines: readonly string[]): string[] {
   if (!/[<`~$:]/.test(source)) return [];
   const probeLine = source.split("\n").length + 1;
   const tokens = BOUNDARY_PARSER.parse(`${source}\n\n${BOUNDARY_PROBE}`, {});
+  showPlaceholders(tokens); // words need no closing tag
   const state: HtmlScanState = { stack: [], rawTag: null };
   let containerDepth = 0;
   const coversProbe = (token: Token): boolean => !!token.map && token.map[0] <= probeLine && probeLine < token.map[1];

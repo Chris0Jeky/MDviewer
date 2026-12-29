@@ -102,6 +102,29 @@ export const githubSlug = (s: string): string =>
 const typedText = (tokens: Token[]): string =>
   tokens.filter((t) => ["text", "text_special", "code_inline", "math_inline", "math_block"].includes(t.type)).map((t) => t.content).join("");
 
+// What has to be typed again letter by letter keeps its signs: options of commands, paths, ranges.
+/** Beside a number or alone, and not in `C++-style`, `g++-12` or the frame of a table drawn in signs. */
+const PLUS_MINUS = /(?<![+\p{L}\p{N}])\+-(?=\s?[$€£.]?\d)|(?<=\d\s?)\+-(?=\s?\d)|(?<=\s)\+-(?=\s)/gu;
+/** Three dots after a word, and not a path (`../docs`), a range (`0..n`, `main...dev`) or a spread (`...props`). */
+const ELLIPSIS = /(?<![./\\])\.{3}(?![./\\\p{Script=Latin}\d_])/gu;
+/** Between two words or numbers, and not the option of a command: `--help`, `"--all"`, `key=--value`. */
+const DASH = /([\p{L}\p{M}\p{N}.,;:!?)\]%€£°”’»》」』]|[\p{L}\p{N}.,!?]["'])--(?=[\p{L}\p{N}("'“‘«《「『[$€£§°])/gu;
+/** The same where the words before or after are in bold, code or a link of their own, or on the next line. */
+const DASH_AT_START = /^--(?=[\p{L}\p{N}("'“‘«])/u;
+const DASH_AT_END = /(?<=[\p{L}\p{M}\p{N}.,;:!?)\]%"'”’»])--$/u;
+
+function dashesBesideMarks(children: Token[]): void {
+  children.forEach((child, at) => {
+    if (child.type !== "text" || !/^--|--$/.test(child.content)) return;
+    const before = children[at - 1];
+    const after = children[at + 1];
+    const closed = before && (/_close$|^(?:code_inline|math_inline|footnote_ref)$/.test(before.type) || (before.type === "html_inline" && before.content.startsWith("</")));
+    const opens = after && (/_open$|break$|^(?:code_inline|math_inline)$/.test(after.type) || (after.type === "html_inline" && !after.content.startsWith("</")));
+    if (closed) child.content = child.content.replace(DASH_AT_START, "–");
+    if (opens) child.content = child.content.replace(DASH_AT_END, "–");
+  });
+}
+
 /**
  * Names of emoji (`:rocket:`), as on GitHub, and the typographer's replacements (dashes, ellipsis, `+-`, `(tm)`, long runs of `?`, `!` and `,`), as
  * markdown-it makes them but without `(c)` and `(r)`: in lettered lists and legal text those are letters.
@@ -125,19 +148,20 @@ function replacements(md: MarkdownIt): void {
         if (child.type !== "text" || autolink) continue;
         child.content = (code ? child.content : nameEmoji(child.content))
           .replace(/\(tm\)/gi, "™")
-          .replace(/\+-/g, "±")
-          .replace(/\.{2,}/g, "…")
+          .replace(PLUS_MINUS, "±")
+          .replace(ELLIPSIS, "…")
           .replace(/([?!])…/g, "$1..")
-          .replace(/([?!]){4,}/g, "$1$1$1")
-          .replace(/,{2,}/g, ",")
-          .replace(/(^|[^-])---(?=[^-]|$)/gm, "$1—")
+          .replace(/([?!]){4,}/g, "$1$1$1") // and a run of commas stays: `a,,b`
+          .replace(/(^|[^-+|])---(?=[^-+|]|$)/gm, "$1—")
           .replace(/(^|\s)--(?=\s|$)/gm, "$1–")
-          .replace(/(^|[^-\s])--(?=[^-\s]|$)/gm, "$1–");
+          .replace(DASH, "$1–");
       }
+      dashesBesideMarks(token.children);
       if (typed === undefined) return;
       // A formula or a footnote number is on the page in another form than its source.
       const differs = typed !== githubSlug(typedText(token.children)) || token.children.some((t) => /^(?:math_inline|math_block|footnote_ref)$/.test(t.type));
       if (differs) heading!.attrSet(ATTRS.githubSlug, typed);
+      else if (token.children.some((t) => t.type === "html_inline")) heading!.attrSet(ATTRS.githubSlug, typed); // GitHub leaves `<remote>` out
     });
   });
 }
@@ -158,6 +182,17 @@ function wwwLinks(md: MarkdownIt): void {
     },
     normalize: (match) => { match.url = `http://${match.url}`; },
   });
+}
+
+/**
+ * `[render.ts:12](render.ts:12)`, as coding assistants point to a line of a file. Read as an address, what stands before
+ * the colon is a scheme, and the sanitizer took it away. Not `example.com:8080`.
+ */
+const LINE_IN_FILE = /^[\w.-]+\.(?!(?:com|org|net|edu|gov|io|dev|app|local|localhost)\b)[a-z]\w*(?::\d+){1,2}$/i;
+
+function fileLineLinks(md: MarkdownIt): void {
+  const normalize = md.normalizeLink;
+  md.normalizeLink = (url) => normalize(LINE_IN_FILE.test(url) ? `./${url}` : url);
 }
 
 /** Container-callout flavours; each becomes a `:::name` fenced block. */
@@ -399,6 +434,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   md.use(taskLists)
     .use(actionableGlyphs)
     .use(githubAlerts)
+    .use(fileLineLinks)
     .use(replacements)
     .use(wwwLinks)
     .use(cjkEmphasis);

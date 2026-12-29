@@ -1,5 +1,5 @@
 /**
- * Footnotes through markdown-it-footnote, with one rule of our own: the plugin's `footnote_tail`, which moves
+ * Footnotes through markdown-it-footnote, with two rules of our own. A regular expression is no note. And the plugin's `footnote_tail`, which moves
  * the notes to the end, copies the whole document once for every note. This one appends to it. The app's parser
  * (markdown.ts) and the actionable parser (actionable.ts) both use it.
  */
@@ -13,8 +13,22 @@ interface Notes {
   list?: Array<{ label?: string; count?: number; content?: string; tokens?: Token[] }>;
 }
 
+/** `^[a-z]+$` in a regular expression, or `^[1]` as a citation. A note (`^[See the appendix.]`) is in words. */
+const NO_NOTE = [
+  /\^\[(?:\^|\d{1,3}(?:[,;–-]\d{1,3}){0,20}\]|(?:[^\]\s\p{L}\p{N}$\\`<(]|\w-\w|\\[^a-z\s]){0,20}(?:a-z|A-Z|0-9|\\[dsw])(?!\s?[a-z]{2}))/uy,
+  /\^\[[^\]\s]{1,80}\](?:\+|\{\d)/y, // repeated
+  /\^\[[^\]\s\p{L}]{1,20}\](?:[*?$]|\[(?!\^))/uy, // so is this, without a word in it
+];
+
 export function footnotes(md: MarkdownIt): void {
   md.use(footnote);
+  md.inline.ruler.before("footnote_inline", "caret_bracket", (state, silent) => {
+    if (state.src[state.pos] !== "^") return false;
+    if (!NO_NOTE.some(pattern => { pattern.lastIndex = state.pos; return pattern.test(state.src); })) return false;
+    if (!silent) state.pending += "^";
+    state.pos++;
+    return true;
+  });
   md.core.ruler.at("footnote_tail", state => {
     const notes = (state.env as { footnotes?: Notes }).footnotes;
     if (!notes) return;
