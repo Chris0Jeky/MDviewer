@@ -10,6 +10,7 @@
  */
 import MarkdownItCtor, { type Token } from "markdown-it";
 import container from "markdown-it-container";
+import { otherCallouts } from "./callouts";
 import katexPlugin from "@vscode/markdown-it-katex";
 import { footnotes } from "./footnotes";
 import { displayMath } from "./mathBlock";
@@ -134,6 +135,7 @@ function blockParser(): InstanceType<typeof MarkdownItCtor> {
     for (const name of ["note", "tip", "warning", "danger"]) {
       parser.use(container as unknown as (md: InstanceType<typeof MarkdownItCtor>, name: string) => void, name);
     }
+    otherCallouts(parser);
   }
   return parser;
 }

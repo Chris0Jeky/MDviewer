@@ -87,6 +87,7 @@ Export click → capture document id/name/text and settings NOW
 | Words in place of a local image that did not load | `src/render/missingImage.ts` | `tests/desktop-local-images.test.ts`, `tests/app-fence-languages.test.ts` |
 | Bold beside Chinese, Japanese and Korean | `src/render/cjkEmphasis.ts` | `tests/cjk-emphasis.test.ts`, spec §4 |
 | Mermaid preparation and graceful failure | `src/render/mermaid.ts` | `tests/mermaid.test.ts`, `tests/mermaid-names.test.ts` |
+| Note boxes of Obsidian, Docusaurus, VitePress, Quarto and MkDocs | `src/render/callouts.ts`, `githubAlerts` in `src/render/markdown.ts` | `tests/callouts.test.ts`, spec §4 |
 | TOC placement, unique float identity, source preparation | `src/render/buildSource.ts` | `tests/buildSource.test.ts`, `tests/footnote-targets.test.ts`, `tests/footnote-content.test.ts` |
 | Generated footnote destinations after preview | `src/paginate/footnoteLinks.ts` | `tests/footnote-targets.test.ts`, `tests/e2e/footnote-targets.spec.ts` |
 | Paged.js lifecycle, handlers, CSS, in-context measurement, shrink (Tier 3) and split (Tier 4) tiers, repeated table headers, completeness audit and recovery | `src/paginate/{paginate,handler,cssBuilder,measure,shrinkToFit,tableColumns,floatOverflow,brokenWord,repeatHeader,footnoteRoom}.ts` | `tests/paginate-completeness.test.ts`, `tests/{repeat-header,footnote-room,table-columns}.test.ts`, `tests/e2e/{table-header,tall-table-cells,page-end-words}.spec.ts`, `tests/e2e/nocutoff.spec.ts`, `tests/e2e/pagination-completeness.spec.ts` |

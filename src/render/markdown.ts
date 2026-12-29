@@ -20,6 +20,7 @@ import { cjkEmphasis } from "./cjkEmphasis";
 import { attributeLists } from "./attributes";
 import { labelLanguage } from "./codeLabels";
 import { footnotes } from "./footnotes";
+import { ALERT_MARKER, calloutOf, otherCallouts } from "./callouts";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
 import {
   transformerNotationHighlight,
@@ -176,14 +177,26 @@ const GITHUB_ALERTS = {
   caution: { classes: ["caution", "danger"], title: "Caution" },
 } as const;
 type GithubAlertKind = keyof typeof GITHUB_ALERTS;
-const GITHUB_ALERT_MARKER = /^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=$|[ \t\r\n])/i;
+
+/** Turns a quote into the box of its kind. */
+function dress(open: Token, kind: string): void {
+  open.attrJoin("class", calloutOf(kind)!.classes);
+  open.attrSet("data-alert", kind);
+  open.tag = "div";
+}
+
+/** The title is a flex row: its text goes into one element, or each word in bold is a column of its own. */
+function wrapTitle(title: Token, TokenClass: new (type: string, tag: string, nesting: Token["nesting"]) => Token): void {
+  title.children = [new TokenClass("callout_text_open", "span", 1), ...title.children!, new TokenClass("callout_text_close", "span", -1)];
+}
 
 /**
  * GitHub alerts: a blockquote whose first line is `[!NOTE]` (also TIP, IMPORTANT,
  * WARNING, CAUTION) becomes the same `.callout` shape as a `:::note` container —
  * a `<div>` with a `.callout-title` — with the marker (and the line break after
  * it) removed and the rest of the quote kept as the body, inline Markdown intact.
- * A body on the marker's own line (`> [!NOTE] text`) is kept too. Ordinary
+ * A body on the marker's own line (`> [!NOTE] text`) is kept too, but the title of
+ * Obsidian's form is a paragraph of its own by now (`calloutTitles`). Ordinary
  * blockquotes, unknown markers, and markers that do not lead the quote's first
  * paragraph are untouched.
  */
@@ -201,6 +214,13 @@ function githubAlerts(md: MarkdownIt): void {
       out.push(open);
       if (open.type !== "blockquote_open") continue; // `open` is any token until here
       alertStack.push(false);
+      const titled = open.meta as { kind: string } | null;
+      if (titled) {
+        alertStack[alertStack.length - 1] = true;
+        dress(open, titled.kind);
+        wrapTitle(tokens[index + 2]!, state.Token);
+        continue;
+      }
       const inline = tokens[index + 2];
       if (tokens[index + 1]?.type !== "paragraph_open" || inline?.type !== "inline" || !inline.children) continue;
 
@@ -211,12 +231,13 @@ function githubAlerts(md: MarkdownIt): void {
         prefix += children[leading]!.content;
         leading++;
       }
-      const match = GITHUB_ALERT_MARKER.exec(prefix);
+      const match = ALERT_MARKER.exec(prefix);
       // The raw source must carry the marker too: an escaped `\[!NOTE]` or `&#91;!NOTE]`
       // decodes to the same text but is a quoted literal, not an alert.
-      if (!match || !GITHUB_ALERT_MARKER.test(inline.content)) continue;
-      const kind = match[1]!.toLowerCase() as GithubAlertKind;
-      const alert = GITHUB_ALERTS[kind];
+      const callout = match && ALERT_MARKER.test(inline.content) ? calloutOf(match[1]!) : undefined;
+      if (!match || !callout) continue;
+      const kind = match[1]!.toLowerCase();
+      const alert = Object.hasOwn(GITHUB_ALERTS, kind) ? GITHUB_ALERTS[kind as GithubAlertKind] : undefined;
       alertStack[alertStack.length - 1] = true;
 
       const rest = prefix
@@ -232,16 +253,9 @@ function githubAlerts(md: MarkdownIt): void {
         children.splice(0, leading + 1);
         if (inline.map) inline.map = [inline.map[0] + 1, inline.map[1]];
       }
-      inline.content = inline.content.replace(
-        /^[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/i,
-        "",
-      );
+      inline.content = inline.content.replace(/^[ \t]*\[![a-z]+\][-+]?[ \t]*(?:\r?\n)?/i, "");
 
-      const classes = [CLASSES.callout, ...alert.classes.map((name) => `${CLASSES.callout}-${name}`)].join(" ");
-      const existingClass = open.attrGet("class");
-      open.attrSet("class", existingClass ? `${existingClass} ${classes}` : classes);
-      open.attrSet("data-alert", kind);
-      open.tag = "div";
+      dress(open, kind);
 
       const level = open.level + 1;
       const titleOpen = new state.Token("paragraph_open", "p", 1);
@@ -251,9 +265,9 @@ function githubAlerts(md: MarkdownIt): void {
       const titleInline = new state.Token("inline", "", 0);
       titleInline.block = true;
       titleInline.level = level;
-      titleInline.content = alert.title;
+      titleInline.content = alert?.title ?? callout.name;
       const titleText = new state.Token("text", "", 0);
-      titleText.content = alert.title;
+      titleText.content = titleInline.content;
       titleInline.children = [titleText];
       const titleClose = new state.Token("paragraph_close", "p", -1);
       titleClose.block = true;
@@ -407,6 +421,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
     });
   }
 
+  otherCallouts(md, () => !md.options.typographer); // off in a data file's view, see there
   registerKatex(md);
 
   if (hl) installMarkdownHighlighter(md, hl, settings);
