@@ -34,7 +34,7 @@ import { dropCrowdingHyphen, overflowFromHyphen } from "./brokenWord";
 import { overflowFromCrossingRow } from "./crossingRow";
 import { carryMergedCells, overflowFromGrowingCell, overflowFromMergedCells, recordCells } from "./mergedCells";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
-import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
+import { fitWideMath, markOverTallSplittable, markWideTables, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
 import { holdColumns, releaseColumns, restoreColumns } from "./tableColumns";
 import { PAGEDJS, CLASSES } from "../app/dom";
 
@@ -102,6 +102,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
 
         /** Pre-layout: fit wide math, measure in context, then Tier 3 shrink and Tier 4 split marking. */
         async afterParsed(parsed: ParentNode): Promise<void> {
+          markWideTables(parsed);
           if (areaProvider) {
             const area = areaProvider();
             await fitWideMath(parsed, area);

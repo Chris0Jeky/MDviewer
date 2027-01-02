@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ATTRS } from "../src/app/dom";
 import { SHRINK_LIMIT, type PageArea } from "../src/paginate/measure";
-import { shrinkToFit } from "../src/paginate/shrinkToFit";
+import { markWideTables, shrinkToFit } from "../src/paginate/shrinkToFit";
 
 // Regression pin for Tier-3 shrink-to-fit (src/paginate/shrinkToFit.ts).
 // jsdom has no layout engine, so the natural height is stubbed through the
@@ -71,5 +71,24 @@ describe("nested layout probes", () => {
       expect(root.querySelector("figure")!.getAttribute(ATTRS.shrunk)).toBe("0.907");
       expect(root.querySelector("pre")!.hasAttribute(ATTRS.shrunk)).toBe(false);
     } finally { layout.mockRestore(); }
+  });
+});
+
+describe("markWideTables", () => {
+  const table = (...rows: number[]): string =>
+    `<table><thead>${rows.map((cells) => `<tr>${"<th>h</th>".repeat(cells)}</tr>`).join("")}</thead><tbody><tr>${"<td>c</td>".repeat(20)}</tr></tbody></table>`;
+
+  it("marks a table by the most cells in a row of its own header", () => {
+    const root = document.createElement("div");
+    root.innerHTML = [table(6), table(7), table(1, 9), table(10), table(13), table(14), `<table><tbody><tr>${"<td>c</td>".repeat(9)}</tr></tbody></table>`].join("");
+    markWideTables(root);
+    expect(Array.from(root.querySelectorAll("table"), (one) => one.getAttribute("data-mdv-wide"))).toEqual([null, "7", "7", "10", "10", "14", null]);
+  });
+
+  it("keeps a header inside a cell apart", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>${table(8)}</td></tr></tbody></table>`;
+    markWideTables(root);
+    expect(Array.from(root.querySelectorAll("table"), (one) => one.getAttribute("data-mdv-wide"))).toEqual([null, "7"]);
   });
 });

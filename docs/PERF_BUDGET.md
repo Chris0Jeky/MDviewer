@@ -82,6 +82,27 @@ The dev target shows the same scaling curve (per-rung wall within ~40%,
 dominated by run-to-run load variance rather than the target) — layout
 dominates, not module loading — so the ladder is valid on either target.
 
+## Long tables (2027-01-02)
+
+Machine: a 4-vCPU Linux container, headless Chromium (Playwright), production bundle. Main is `f3c56924`. Load is
+time from opening the file to pagination settled, one run each. "Rows" are tables of three short columns.
+
+| Input | Pages | Main | After |
+| --- | --- | --- | --- |
+| 1,500 rows | 56 | 35.2 s | 2.8 s |
+| 3,000 rows | 112 | not measured | 5.9 s |
+| 6,000 rows | 223 | not measured | 15.1 s |
+| ladder, 101 kB | 67 | 4.9 s | 3.6 s |
+| ladder, 251 kB | 168 | 19.4 s | 8.2 s |
+| ladder, 501 kB | 335 | 65.7 s | 19.8 s |
+| ladder, 1.0 MB | 665 | not measured | 64.7 s |
+
+The smaller type of wide tables was `table:has(> thead > tr > :nth-child(7)) :is(th, td)` in `print.css`. For every
+cell Chromium looked at the table's rows again, and Paged.js forces about 27 style and layout passes a page: 2.4 of
+the 2.5 seconds that measuring a table of 3,000 rows took once. The columns are now counted once, before layout
+(`markWideTables`), and pages, cell sizes and type are the same to a tenth of a pixel. Firefox was not affected
+(800 rows: 3 s before and after).
+
 ## Authoring hotspots (2026-12-20)
 
 Machine: a 4-vCPU, 15 GB Linux container, headless Chromium (Playwright), production

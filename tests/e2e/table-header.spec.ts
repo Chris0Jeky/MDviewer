@@ -238,6 +238,14 @@ test.describe("a split table repeats its header (#498)", () => {
     expect(stalls).toEqual([]);
   });
 
+  // A style rule that counted the header's cells was evaluated for every cell at every step: this took over a minute.
+  test("a table of 2,000 rows shows in time", async ({ page }) => {
+    await page.goto("/");
+    await loadMarkdownIntoApp(page, `| Run | Time | Result |\n| --- | ---: | --- |\n${numbered(2000).map((name) => `| ${name} | 7 ms | passed |`).join("\n")}\n`, "long-table.md");
+    expect(await waitForPagination(page)).toBeGreaterThan(50);
+    await expect(page.locator("#paged-output .pagedjs_page_content tbody tr")).toHaveCount(2000);
+  });
+
   test("a header taller than a quarter of the page is not repeated", async ({ page }) => {
     await page.goto("/");
     const header = Array.from({ length: 16 }, (_, line) => `part ${line + 1}`).join("<br>");
