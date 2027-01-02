@@ -26,8 +26,8 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
-import { browserSplitsTables, FLEX_ROWS_ATTR, roomForEdge } from "./flexRows";
-import { chooseColumns, pinColumns, restoreColumns } from "./tableColumns";
+import { browserSplitsTables, FLEX_ROWS_ATTR } from "./flexRows";
+import { chooseColumns, mergesRows, pinColumns, restoreColumns } from "./tableColumns";
 
 /** Marks a keep-whole block that may break across pages (print.css relaxes break-inside). */
 export const SPLITTABLE_ATTR = "data-mdv-splittable";
@@ -371,7 +371,7 @@ function markOverTallParts(content: ParentNode, area: PageArea): void {
         seen.add(table);
         // A page that goes on in a row has no cell in place of one that spans into it from a row above, so
         // widths by column would go to the wrong cells.
-        if (table.querySelector("[rowspan]")) return;
+        if (mergesRows(table)) return;
         const clone = clones[at]!.closest("table")!;
         const widths = chooseColumns(clone);
         if (!widths) return;
@@ -381,12 +381,12 @@ function markOverTallParts(content: ParentNode, area: PageArea): void {
       });
       if (!splits) {
         for (const [table, clone] of [[block, probes[index]!.probe] as const, ...parts.map((part, at) => [part, clones[at]!] as const)]) {
-          if (!(table instanceof HTMLTableElement) || !(clone instanceof HTMLTableElement) || table.querySelector("[rowspan]")) continue;
+          if (!(table instanceof HTMLTableElement) || !(clone instanceof HTMLTableElement) || mergesRows(table)) continue;
           if (!tallerThanPage(clone, area)) continue;
           const inOnePiece = clone.parentElement!.closest("td, th") || getComputedStyle(clone).float !== "none" || Array.from(clone.rows).some((row) => tallerThanPage(row, area));
           const widths = inOnePiece && (columns.get(table) ?? chooseColumns(clone));
           if (!widths) continue;
-          columns.set(table, roomForEdge(widths));
+          columns.set(table, widths);
           flex.push(table);
         }
       }

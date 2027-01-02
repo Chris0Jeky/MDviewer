@@ -105,6 +105,11 @@ export function shareWidths(natural: number[], words: number[], hard: number[], 
   return natural.map((width, index) => width + gains[index]! - (spares[index]! / spare) * moved);
 }
 
+/** Whether a cell of this table, not of one inside it, reaches into the next row. */
+export function mergesRows(table: HTMLTableElement): boolean {
+  return Array.from(table.rows).some((row) => Array.from(row.cells).some((cell) => cell.rowSpan !== 1));
+}
+
 /** Pin a table's columns, a clone's or before layout a source's. The widths take the place of its own `<colgroup>`. */
 export function pinColumns(table: HTMLElement, widths: string): void {
   table.querySelectorAll(":scope > colgroup").forEach((group) => group.remove());
@@ -123,6 +128,8 @@ export function restoreColumns(rendered: Node): void {
     const started = table.querySelector(":scope > colgroup") !== null;
     if (table.hasAttribute(FLEX_ROWS_ATTR)) {
       const row = start!.closest("tr");
+      // Not the caption's width, which would be one endless line, nor one the document wrote.
+      table.style.width = `${widths.reduce((sum, one) => sum + parseFloat(one), 0)}px`;
       sizeCells(started && row?.closest("table") === table ? [row] : table.rows, widths);
     }
     if (!started) table.prepend(columnGroup(table.ownerDocument, widths));

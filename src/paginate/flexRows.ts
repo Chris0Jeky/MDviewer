@@ -26,23 +26,15 @@ export function browserSplitsTables(doc: Document): boolean {
 }
 
 /**
- * The column widths with a pixel more for the first, from the widest: its cells draw both their lines, and of two
- * collapsed ones a cell has half. Without it a word that just fitted broke.
+ * Give the cells of these rows the widths of the columns they span. The first of a row draws both its lines, and of
+ * two collapsed ones a cell has half, so it stands a pixel outside: a word that just fitted would break otherwise.
  */
-export function roomForEdge(widths: string): string {
-  const px = widths.split(" ").map(parseFloat);
-  px[px.indexOf(Math.max(...px))]! -= 1;
-  px[0]! += 1;
-  return px.map((width) => `${width}px`).join(" ");
-}
-
-/** Give the cells of these rows the widths of the columns they span. */
 export function sizeCells(rows: Iterable<HTMLTableRowElement>, widths: string[]): void {
   for (const row of rows) {
     let column = 0;
     for (const cell of row.cells) {
       const width = widths.slice(column, column + cell.colSpan).reduce((sum, one) => sum + parseFloat(one), 0);
-      cell.style.width = `${width}px`;
+      cell.style.width = `${width + (column === 0 ? 1 : 0)}px`;
       column += cell.colSpan;
     }
   }
