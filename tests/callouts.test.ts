@@ -32,7 +32,18 @@ describe("note boxes of other tools", () => {
     ["::::info\n:::tip[In]\na\n:::\nb\n::::", ["note | Info | In a / b", "tip | In | a"]],
     ["- item\n\n  :::danger\n  Body\n  :::", ["danger | Danger | Body"]],
     [":::note\nBody\n:::", ["note | Note | Body"]],
+    ["::: {#tip-one .callout-tip title=\"T\"}\nBody\n:::", ["tip | T | Body"]],
+    ["::: {title='T' .callout-warning collapse=\"true\"}\nBody\n:::", ["warning | T | Body"]],
+    ["::: callout-note\nBody\n:::", ["note | Note | Body"]],
+    ["::: {.callout-note}\n## Own *heading*\n\nBody\n\n## Second\n:::", ["note | Own heading | Body / Second"]],
+    ["::: {.callout-note title=\"T\"}\n## Heading\n:::", ["note | T | Heading"]],
+    [":::note\n## Heading\n:::", ["note | Note | Heading"]],
+    // Around a part of a text
+    ["::: {.column width=\"50%\"}\n::: note\nBody\n:::\n:::", ["note | Note | Body"]],
+    ["::: code-group\n!!! tip\n    Body\n:::", ["tip | Tip | Body"]],
     // MkDocs
+    ["=== \"Python\"\n\n    Body\n\n=== \"C `x`\"\n    - a\n    - b\n\nAfter", ["| Python | Body", "| C x | a b"]],
+    ["===+ \"Open\"\n\n    !!! note\n        In\n", ["| Open | Note In", "note | Note | In"]],
     ["!!! note \"My title\"\n    Body\n\n    Second", ["note | My title | Body / Second"]],
     ["!!! warning\n    Body\nAfter", ["warning | Warning | Body"]],
     ["??? tip \"Folded\"\n\n    Body", ["tip | Folded | Body"]],
@@ -68,6 +79,32 @@ describe("note boxes of other tools", () => {
     "::: info, not a box?\nBody", ":::info:::\nBody", "::: warning.\nBody", ":::infoé\nBody",
   ])("leaves %j as it was", text => expect(boxes(text)).toEqual([]));
 
+  it("reads Markdown in a title, whoever wrote it, and turns no word of it into a control", () => {
+    for (const text of [":::note[A **b** `c`]\nBody\n:::", ":::tip A **b** `c`\nBody\n:::", "::: info A **b** `c`\nBody\n:::", "!!! bug \"A **b** `c`\"\n    Body", "::: {.callout-tip}\n### A **b** `c`\nBody\n:::", "> [!info] A **b** `c`\n> Body"]) {
+      const title = render(text).querySelector(".callout-title")!;
+      expect(title.innerHTML, text).toBe("<span>A <strong>b</strong> <code>c</code></span>");
+    }
+    expect(parseActionable(":::note k:: v\n- [ ] a\n:::").controls.map(control => control.line)).toEqual([2]);
+  });
+
+  it("shows what stands between the marks that other tools put around a part of a text, and nothing of the marks", () => {
+    for (const [text, expected] of [
+      [":::: {.columns}\n::: {.column width=\"40%\"}\nLeft\n:::\n::: {.column width=\"60%\"}\nRight\n:::\n::::\nAfter", "Left Right After"],
+      ["::: {.panel-tabset}\n## One\na\n## Two\nb\n:::", "One a Two b"],
+      ["::: code-group\n\n```js\nlet a\n```\n\n:::", "let a"],
+      ["- item\n\n  ::: {.small}\n  text\n  :::\n- next", "item text next"],
+      ["Before\n::: {#fig .wide}\ntext\n:::\nafter", "Before text after"],
+      ["::: raw\n:::", ""],
+    ] as const) expect(render(text).textContent!.replace(/\s+/g, " ").trim(), text).toBe(expected);
+    for (const text of ["::: {.column}\nnot closed", "::: unknown\nBody\n:::", "::: {not attributes}\nBody\n:::", "::: {.a}\n::: {.b}\ntext\n:::", "> ::: {.a}\n> text\n\n:::", "::: raw material\nBody\n:::"])
+      expect(render(text).textContent, text).toContain(":::");
+  });
+
+  it("keeps lines of what stands in them", () => {
+    const text = "::: {.column}\n- [ ] one\n:::\n\n=== \"T\"\n\n    - [ ] two\n\n- [ ] three\n";
+    expect(parseActionable(text).controls.map(control => control.line)).toEqual([2, 7, 9]);
+  });
+
   it("keeps the marks out of the text, and what follows out of the box", () => {
     const root = render("!!! note \"T\"\n    Body\n\n    ```js\n    x\n    ```\n\nAfter\n\n:::info\na\n:::\n\nLast");
     expect(root.textContent!.replace(/\s+/g, " ").trim()).toBe("T Body x After Info a Last");
@@ -77,7 +114,7 @@ describe("note boxes of other tools", () => {
 
   it("shows a title as text, and lets no markup through", () => {
     const root = render(":::info[<img src=x onerror=a> & \"b\"]\nBody\n:::\n\n!!! note \"<b>x</b>\"\n    Body");
-    expect([...root.querySelectorAll(".callout-title")].map(title => title.innerHTML)).toEqual(["&lt;img src=x onerror=a&gt; &amp; \"b\"", "&lt;b&gt;x&lt;/b&gt;"]);
+    expect([...root.querySelectorAll(".callout-title")].map(title => title.innerHTML)).toEqual(["<span>&lt;img src=x onerror=a&gt; &amp; “b”</span>", "<span>&lt;b&gt;x&lt;/b&gt;</span>"]);
   });
 
   it("keeps lines and controls: the same blocks for the page and for what a click changes", async () => {
@@ -136,7 +173,7 @@ describe("note boxes of other tools", () => {
     }
   });
 
-  it.each(["!!! note\n    a\n", ":::info[", "> [!info] a\n\n", "!!! note a ", "!!! note\n", ":::info{", ":::info[]{}\na\n:::\n"])(
+  it.each(["!!! note\n    a\n", ":::info[", "> [!info] a\n\n", "!!! note a ", "!!! note\n", ":::info{", ":::info[]{}\na\n:::\n", "::: {.a}\n", "::: {.a}\na\n:::\n", "::: raw\n\n", "=== \"a\"\n    b\n", "::: {.callout-tip}\n# a\n:::\n"])(
     "takes time in step with the length of %j over and over", piece => {
       const started = performance.now();
       render(piece.repeat(4_000));

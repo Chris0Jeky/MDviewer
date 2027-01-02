@@ -18,7 +18,7 @@ import container from "markdown-it-container";
 import { actionableGlyphs, taskLists } from "./actionableGlyphs";
 import { cjkEmphasis } from "./cjkEmphasis";
 import { attributeLists } from "./attributes";
-import { labelLanguage } from "./codeLabels";
+import { codeTitle, labelLanguage } from "./codeLabels";
 import { footnotes } from "./footnotes";
 import { ALERT_MARKER, calloutOf, otherCallouts } from "./callouts";
 import { fromHighlighter } from "@shikijs/markdown-it/core";
@@ -344,12 +344,12 @@ function lineNumbers(): ShikiTransformer {
 
 /**
  * Keep aliases such as cs/js intact while matching preparation's label rules. A braced label
- * (`{python}`, `{r, echo=FALSE}`) names its language when we bundle it, else nothing.
+ * (`{python}`, `{.python}`, `{r, echo=FALSE}`) names its language when we bundle it, else nothing.
  */
 function normalizeFenceLabel(language: string): string {
   const label = language.toLowerCase().replace(/^language-/, "");
   if (!label.startsWith("{")) return labelLanguage(label);
-  const braced = /^\{([a-z][^,}]*)/.exec(label)?.[1] ?? "";
+  const braced = /^\{\.?([a-z][^,}]*)/.exec(label)?.[1] ?? "";
   return isSupportedLanguage(braced) ? braced : "";
 }
 
@@ -367,6 +367,13 @@ function boundLineRanges(meta: string, code: string): string {
     }
     return `{${[...lines].join(",")}}`;
   });
+}
+
+/** A title in a block's attribute list (`js {title="app.js"}`), which would only be a tooltip there. */
+function takeTitle(token: Token): string | undefined {
+  const title = String(token.attrGet("title") ?? "").trim();
+  if (title) token.attrs = token.attrs!.filter(([name]) => name !== "title");
+  return title || undefined;
 }
 
 function fenceLanguage(md: MarkdownIt, info: string): string {
@@ -442,19 +449,7 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
   for (const name of CALLOUTS) {
     // @types/markdown-it-container bundles its own (older) markdown-it types, so the
     // plugin's `md` parameter is nominally a different MarkdownIt — cast to our plugin type.
-    md.use(container as unknown as MarkdownItPlugin, name, {
-      render(tokens: Token[], idx: number): string {
-        const t = tokens[idx];
-        if (t && t.nesting === 1) {
-          const info = t.info.trim().slice(name.length).trim();
-          const title = (md.options.typographer ? nameEmoji(info) : info) || name[0]!.toUpperCase() + name.slice(1);
-          return `<div class="${CLASSES.callout} ${CLASSES.callout}-${name}"><p class="${CLASSES.calloutTitle}">${md.utils.escapeHtml(
-            title,
-          )}</p>\n`;
-        }
-        return "</div>\n";
-      },
-    });
+    md.use(container as unknown as MarkdownItPlugin, name);
   }
 
   otherCallouts(md, () => !md.options.typographer); // off in a data file's view, see there
@@ -474,7 +469,10 @@ export function createMarkdown(hl: HighlighterCore | null, settings: Settings): 
       return `<pre><code class="language-mermaid">${md.utils.escapeHtml(token?.content ?? "")}</code></pre>\n`;
     }
     if (language === "math") return md.renderer.rules.math_block!(tokens, idx, options, env, self);
-    return codeFence(tokens, idx, options, env, self);
+    // Not in a data file's view: what stands after a fence there is ours.
+    const title = md.options.typographer && token ? takeTitle(token) ?? codeTitle(md.utils.unescapeAll(token.info)) : undefined;
+    const html = codeFence(tokens, idx, options, env, self);
+    return title ? html.replace("<pre", () => `<pre data-title="${md.utils.escapeHtml(title)}"`) : html;
   };
 
   return md;

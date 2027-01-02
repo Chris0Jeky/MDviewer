@@ -36,7 +36,8 @@ export function attributeLists(md: MarkdownIt): void {
     const markLine = (text: string): string => text.replace(WHOLE, `$1${OPEN}$2${CLOSE}`);
     for (const token of tokens) {
       // `js{1,3}`, `r{echo=FALSE}`: what is in the braces is not part of the language.
-      if (token.type === "fence") token.info = token.info.replace(/^(\s*[^\s{]+)(?=\{)/, "$1 ");
+      // Pandoc's `{.python .numberLines}` begins with the language.
+      if (token.type === "fence") token.info = token.info.replace(/^(\s*[^\s{]+)(?=\{)/, "$1 ").replace(/^\s*\{\s*\.([\w+#-]+)(?:\s+([^{}]+))?\}\s*$/, (_, language: string, rest?: string) => rest ? `${language} {${rest.trim()}}` : language);
       token.info = mark(token.info);
       if (token.type !== "inline") continue;
       token.content = markLine(token.content);

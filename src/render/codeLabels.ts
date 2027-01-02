@@ -34,3 +34,21 @@ export function labelLanguage(label: string): string {
   if (label.startsWith("diff-")) return "diff";
   return fileLanguage(label) ?? label;
 }
+
+const TITLE = /(?:^|[\s{])(?:title|filename|file)=(?:"([^"]*)"|'([^']*)'|([^\s"'{}]+))/;
+
+/**
+ * The file or title that an author gives a block of code: `js title="src/app.js"` (Docusaurus, MkDocs), `{.python
+ * filename="run.py"}` (Quarto), `js [config.js]` (VitePress) and `ts:src/app.ts` (chat assistants).
+ */
+export function codeTitle(info: string): string | undefined {
+  const named = TITLE.exec(info)?.slice(1).find((value) => value !== undefined);
+  if (named !== undefined) return named.trim() || undefined;
+  const [label = ""] = info.trim().split(/\s+/, 1);
+  const rest = info.trim().slice(label.length).trim();
+  const tab = /^(?:\{[\d,-]*\}\s*)?\[([^[\]]+)\]/.exec(rest)?.[1]?.trim();
+  if (tab) return tab;
+  const [, language = "", file] = /^([a-z][a-z\d+#-]*):((?!:|\/\/)\S*[./]\S*)$/i.exec(label) ?? [];
+  const name = language.toLowerCase();
+  return language.length > 1 && (isSupportedLanguage(name) || PLAIN_LABELS.has(name)) ? file : undefined;
+}
