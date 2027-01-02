@@ -362,6 +362,11 @@
   unicode-bidi: isolate;
 }
 
+/* Firefox and Safari align an item as its list is read, so Arabic below an English item started at the left. */
+.doc li:not([align]) {
+  text-align: inherit;
+}
+
 /* Spacing between the letters pulls joined Arabic letters apart. */
 .doc :is(h5[dir="rtl"], h6[dir="rtl"], [dir="rtl"] :is(h5, h6):not([dir="ltr"])) {
   letter-spacing: normal;

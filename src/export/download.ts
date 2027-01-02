@@ -143,6 +143,25 @@ async function waitForClonedFonts(document: Document, deadline: number, signal: 
 }
 
 /**
+ * A page is one column that Paged.js filled to its end, and what no longer fits stands in the next column, beside the
+ * sheet. The copy rounds some blocks to 1/64 px more, which took the last paragraph of an exactly full page out of the PDF. So
+ * the copy's column gets a pixel more, and up to a line while something still stands outside that does not in the preview.
+ */
+export function keepPageInOneColumn(sheet: HTMLElement, sourceSheet: HTMLElement): void {
+  const columnOf = (root: HTMLElement): HTMLElement | null => root.querySelector<HTMLElement>(`.${PAGEDJS.pageContentClass}`);
+  const [column, source] = [columnOf(sheet), columnOf(sourceSheet)];
+  if (!column || !source || column.clientHeight === 0) return;
+  const style = column.ownerDocument.defaultView!.getComputedStyle(column);
+  const [height, margin] = [parseFloat(style.height), parseFloat(style.marginBottom) || 0]; // as `unzoomShrunkBlocks` left them
+  // At last one pixel again: then it is too wide, not too long.
+  for (const room of [1, 4, 12, 24, 1]) {
+    column.style.setProperty("height", `${height + room}px`, "important");
+    column.style.setProperty("margin-bottom", `${margin - room}px`, "important"); // the footnotes below stay where they are
+    if (column.scrollWidth <= source.scrollWidth) return;
+  }
+}
+
+/**
  * html2canvas measures its cloned target after onclone. Remove screen-only
  * ancestor scaling/clipping there, not on the live preview. Do not touch any
  * transform inside a sheet: those can be part of the no-slice layout itself.
@@ -430,6 +449,7 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         unzoomShrunkBlocks(sheet);
         unzoomFittedMath(sheet);
         writeHyphens(sheet);
+        keepPageInOneColumn(sheet, page);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
         holdMarkersInClippedBoxes(sheet);
