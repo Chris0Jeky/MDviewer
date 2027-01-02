@@ -24,6 +24,7 @@ import type { PagedFlow } from "pagedjs";
 import { PAGEDJS, PREVIEW_ZOOM_VAR } from "../app/dom";
 import { setPaginationHost } from "./handler";
 import { repairFootnoteLinks } from "./footnoteLinks";
+import { droppedCells } from "./mergedCells";
 import { SPLITTABLE_ATTR, SPLITTABLE_SELECTOR } from "./shrinkToFit";
 
 /**
@@ -220,7 +221,9 @@ export function auditPagination(source: ParentNode, host: HTMLElement): Paginati
   for (const el of host.querySelectorAll<HTMLElement>("[data-ref]")) {
     rendered.set(el.dataset.ref!, (rendered.get(el.dataset.ref!) ?? "") + ownText(el));
   }
-  for (const el of source.querySelectorAll<HTMLElement>("[data-ref]")) {
+  // Paged.js changes the rows of its source, and may leave a cell out of it.
+  const dropped = droppedCells(source).flatMap((cell) => [cell, ...cell.querySelectorAll<HTMLElement>("[data-ref]")]);
+  for (const el of [...source.querySelectorAll<HTMLElement>("[data-ref]"), ...dropped]) {
     const text = ownText(el);
     if (!text || rendered.get(el.dataset.ref!)?.includes(text)) continue;
     return { problem: "content was left unrendered", atomicId: atomicIdOf(el) };

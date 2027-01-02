@@ -6,6 +6,8 @@
  * next cell arrived, and text that had fitted ran over the page's end, where nothing looked for it again.
  */
 
+import { PAGEDJS } from "../app/dom";
+
 /** On a source table: the widths of its columns in px, for every piece Paged.js makes of it. */
 const COLUMNS_ATTR = "data-mdv-columns";
 /** On a laid-out clone while it is measured: print.css keeps its words whole and its pictures at full size. */
@@ -118,13 +120,17 @@ export function restoreColumns(rendered: Node): void {
   }
 }
 
+const held: Array<{ table: HTMLTableElement; group: HTMLElement; style: string | null }> = [];
+
 /**
  * Keep the columns of the tables that are about to be cut at `overflow` at the widths they have now. The browser
  * sized them to all rows it was given, and sizes them again when those after the cut are gone: a row that stayed
- * could get a narrower column, more lines and no room, and nothing looked for it again.
+ * could get a narrower column, more lines and no room, and nothing looked for it again. `releaseColumns` decides
+ * after the cut which tables need this.
  */
 export function holdColumns(overflow: Range | null | undefined): void {
   const cut = overflow?.startContainer.childNodes[overflow.startOffset] ?? overflow?.startContainer;
+  held.length = 0;
   const start = cut instanceof Element ? cut.parentElement : cut?.parentElement;
   for (let table = start?.closest("table"); table; table = table.parentElement?.closest("table")) {
     if (table.hasAttribute(COLUMNS_ATTR) || table.style.tableLayout === "fixed" || table.querySelector(":scope > colgroup")) continue;
@@ -142,8 +148,25 @@ export function holdColumns(overflow: Range | null | undefined): void {
       continue;
     }
     Array.from(group.children as HTMLCollectionOf<HTMLElement>).forEach((column, index) => { column.style.width = `${widths[index]!}px`; });
+    held.push({ table, group, style: table.getAttribute("style") });
     table.style.width = `${whole}px`;
     table.style.tableLayout = "fixed";
+  }
+}
+
+/** The page is cut: give its tables the columns that suit the rows that stayed, where they still fit the page. */
+export function releaseColumns(): void {
+  for (const { table, group, style } of held.splice(0)) {
+    const page = table.closest(`.${PAGEDJS.pageContentClass}`)?.getBoundingClientRect();
+    if (!page) continue;
+    const fixed = table.getAttribute("style")!;
+    group.remove();
+    if (style === null) table.removeAttribute("style");
+    else table.setAttribute("style", style);
+    const boxes = table.getClientRects();
+    if (boxes.length === 1 && boxes[0]!.left < page.right && boxes[0]!.bottom <= page.bottom) continue;
+    table.prepend(group);
+    table.setAttribute("style", fixed);
   }
 }
 

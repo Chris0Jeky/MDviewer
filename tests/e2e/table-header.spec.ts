@@ -164,22 +164,61 @@ test.describe("a split table repeats its header (#498)", () => {
     expect(stalls).toEqual([]);
   });
 
-  // The browser sizes the columns again when the rows after the page's end are gone: a row that stayed took more lines.
-  test("the rows that stay on a page keep their columns when the table is cut", async ({ page }) => {
+  // Paged.js fills the row that starts a page after an earlier one with more cells, and lost the cells that had no place there.
+  test("a page that begins below two merged cells and a wide one keeps every cell", async ({ page }) => {
     const stalls = watchStalls(page);
     await page.goto("/");
+    const rows = Array.from({ length: 60 }, (_, row) => row === 0 ? "" : `<tr><td>task ${row};</td><td>status ${row};</td></tr>`).join("");
+    await paginateTable(page, `<table><tbody><tr><td rowspan="60">Area</td><td rowspan="60">Owner</td><td colspan="2">Summary</td></tr>${rows}</tbody></table>\n\nAfter.\n`);
+    const sheets = await page.evaluate(() => Array.from(document.querySelectorAll("#paged-output .pagedjs_page_content")).map((sheet) =>
+      Array.from(sheet.querySelectorAll("tr"), (row) => Array.from(row.cells, (cell) => cell.textContent).join("|"))));
+    expect(sheets.length).toBeGreaterThan(1);
+    for (const sheet of sheets.slice(1)) expect(sheet[0]).toMatch(/^Area\|Owner\|task \d+;\|status \d+;$/);
+    expect(sheets.flat().join("|").match(/status \d+;/g)).toEqual(Array.from({ length: 59 }, (_, row) => `status ${row + 1};`));
+    expect(stalls).toEqual([]);
+  });
+
+  // With one of its rows left on the page, the long name made that row too tall, and Firefox moved the whole table away.
+  test("a merged cell whose text needs more than the rows that stay begins on the next page", async ({ page }) => {
+    const stalls = watchStalls(page);
+    const name = "A name of several words for these rows. ".repeat(5);
     const rows = [
-      ...Array.from({ length: 8 }, (_, row) => `<tr><td style="height:100px">row ${row}</td><td>x</td></tr>`),
-      `<tr><td>row 8</td><td>Words that fill the second column. Words that fill the second column. Words that fill.</td></tr>`,
-      `<tr><td style="height:100px">row 9</td><td>${"Words that fill the second column and go on for some lines more. ".repeat(20)}</td></tr>`,
+      ...numbered(23).map((row) => `<tr><td>${row}</td><td>x</td></tr>`),
+      `<tr><td rowspan="12" style="width:120px">${name}</td><td>x</td></tr>`,
+      ...numbered(11).map(() => "<tr><td>x</td></tr>"),
     ];
-    await paginateTable(page, `<table><tbody>${rows.join("")}</tbody></table>\n\nAfter.\n`);
-    const first = await page.evaluate(() => Array.from(document.querySelectorAll("#paged-output .pagedjs_page_content")).map((sheet) =>
-      Array.from(sheet.querySelectorAll("td:first-child"), (cell) => Math.round(cell.getBoundingClientRect().width))));
-    expect(first.map((page) => page.length)).toEqual([expect.any(Number), expect.any(Number)]);
-    expect(first.flat()).toHaveLength(10);
-    // The last row, alone on its page, decides how narrow the first column is.
-    expect(new Set(first.flat()).size, JSON.stringify(first)).toBe(1);
+    for (const space of [0, 24, 72]) {
+      await page.goto("/");
+      const pages = await paginateTable(page, `<div style="height:${space + 1}px">x</div>\n\n<table><tbody>${rows.join("")}</tbody></table>\n\nAfter.\n`);
+      expect(pages.map((one) => one.rows.length).reduce((sum, one) => sum + one), `${space} px above`).toBe(35);
+      for (const one of pages) expect(one.past, `${space} px above, page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
+    }
+    expect(stalls).toEqual([]);
+  });
+
+  // The browser sizes the columns again when the rows after the page's end are gone: a row that stayed took more lines.
+  test("the rows that stay on a page fit it when the table is cut, and keep columns that suit them", async ({ page }) => {
+    const stalls = watchStalls(page);
+    const long = "Words that fill the second column and go on for some lines more. ".repeat(20);
+    const heldTables = (): Promise<boolean[]> => page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#paged-output table"), (one) => one.style.tableLayout === "fixed"));
+    for (const times of [2, 3, 4]) {
+      const tight = [
+        ...numbered(23).map((row) => `| ${row} | |`),
+        `| row 24 | ${"Some words of a note that says what this one can do and what it cannot do here, and why. ".repeat(times)} |`,
+        "| a_name_that_is_much_longer_than_all_the_others_above_it_and_wide | |",
+        "| row 26 | x |",
+      ];
+      await page.goto("/");
+      const pages = await paginateTable(page, `| Name | Note |\n| --- | --- |\n${tight.join("\n")}\n`);
+      expect(pages.flatMap((one) => one.rows)).toHaveLength(26);
+      for (const one of pages) expect(one.past, `page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
+    }
+
+    // With room to spare the first page has its own columns, not those of the long row that left it.
+    await page.goto("/");
+    const roomy = [...Array.from({ length: 6 }, (_, row) => `<tr><td style="height:120px">row ${row}</td><td>x</td></tr>`), `<tr><td style="height:300px">row 6</td><td>${long}</td></tr>`];
+    expect((await paginateTable(page, `<table><tbody>${roomy.join("")}</tbody></table>\n\nAfter.\n`)).flatMap((one) => one.rows)).toHaveLength(7);
+    expect(await heldTables()).toEqual([false, false]);
     expect(stalls).toEqual([]);
   });
 
@@ -188,11 +227,11 @@ test.describe("a split table repeats its header (#498)", () => {
     const stalls = watchStalls(page);
     await page.goto("/");
     const cell = "height:10px;padding:0;font-size:8px;line-height:10px";
-    const table = `<table><tbody>${Array.from({ length: 70 }, (_, row) => `<tr><td style="${cell}">row ${row}</td></tr>`).join("")}</tbody></table>`;
+    const table = `<table><tbody><tr><td style="height:450px">row</td></tr>${Array.from({ length: 24 }, (_, row) => `<tr><td style="${cell}">row ${row}</td></tr>`).join("")}</tbody></table>`;
     // One of these steps of half a pixel ends a row there, whatever its height comes to.
     const markdown = Array.from({ length: 24 }, (_, step) => `<div style="height:${400 + step / 2}px;margin:0">spacer</div>\n\n${table}\n\n<div style="break-after:page"></div>`).join("\n\n");
     const pages = await paginateTable(page, `${markdown}\n\nAfter.\n`);
-    expect(pages.flatMap((one) => one.rows)).toHaveLength(24 * 70);
+    expect(pages.flatMap((one) => one.rows)).toHaveLength(24 * 25);
     for (const one of pages) expect(one.past, `page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
     expect(stalls).toEqual([]);
   });

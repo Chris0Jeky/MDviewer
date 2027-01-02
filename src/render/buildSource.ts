@@ -560,7 +560,9 @@ export function headingText(heading: HTMLElement): string {
 
 /** What a heading is called in the contents and the outline: its words, or else what its picture shows (`# ![Logo](logo.png)`). */
 export function contentsText(heading: HTMLElement): string {
-  return headingText(heading) || Array.from(heading.querySelectorAll("img"), (img) => img.alt.trim()).filter(Boolean).join(" ");
+  const words = headingText(heading);
+  if (/[^\p{Cf}\s]/u.test(words)) return words; // soft hyphens and direction marks alone show nothing
+  return Array.from(heading.querySelectorAll("img"), (img) => img.alt.trim()).filter(Boolean).join(" ");
 }
 
 /**
