@@ -481,7 +481,7 @@ function wrapTocTitle(link: HTMLAnchorElement): void {
 
 /**
  * Synthesize `nav.toc > ol > li > a.toc-link[href="#id"] > span.toc-text` from the h1–h3 ids.
- * Returns null when there are no usable headings. Headings are nested by level so the TOC
+ * Returns null when no heading has words. Headings are nested by level so the TOC
  * mirrors document structure; the header-anchor permalink (if any) is ignored — we link to
  * the heading id directly.
  */
@@ -502,7 +502,10 @@ function buildTocFromHeadings(root: ParentNode): Element | null {
 
   for (const heading of headings) {
     const id = heading.getAttribute("id");
-    if (!id) continue;
+    const label = contentsText(heading);
+    // An entry without words has no height until it gets its page number after the layout, and then it
+    // pushes the last block of the page off the sheet.
+    if (!id || !label) continue;
     const level = Number(heading.tagName.slice(1)); // 1 | 2 | 3
 
     // Pop deeper/equal levels so we attach under the right parent.
@@ -517,7 +520,7 @@ function buildTocFromHeadings(root: ParentNode): Element | null {
     if (pagedSafeTocHref(`#${id}`)) a.className = CLASSES.tocLink;
     const text = document.createElement("span");
     text.className = CLASSES.tocText;
-    text.textContent = headingText(heading);
+    text.textContent = label;
     a.appendChild(text);
     li.appendChild(a);
     parent.list.appendChild(li);
@@ -531,7 +534,7 @@ function buildTocFromHeadings(root: ParentNode): Element | null {
   // Drop empty nested lists left behind by leaf headings.
   nav.querySelectorAll("ol:empty").forEach((ol) => ol.remove());
 
-  return nav;
+  return rootList.childElementCount ? nav : null;
 }
 
 const HEADER_ANCHOR_SELECTOR = `a.${CLASSES.headerAnchor}, a.header-anchor`;
@@ -553,6 +556,11 @@ export function headingText(heading: HTMLElement): string {
     if (anchor.previousSibling && !/[\p{L}\p{N}]/u.test(anchor.textContent ?? "")) anchor.remove();
   });
   return (copy.textContent ?? "").trim();
+}
+
+/** What a heading is called in the contents and the outline: its words, or else what its picture shows (`# ![Logo](logo.png)`). */
+export function contentsText(heading: HTMLElement): string {
+  return headingText(heading) || Array.from(heading.querySelectorAll("img"), (img) => img.alt.trim()).filter(Boolean).join(" ");
 }
 
 /**

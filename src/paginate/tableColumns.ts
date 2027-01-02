@@ -118,6 +118,35 @@ export function restoreColumns(rendered: Node): void {
   }
 }
 
+/**
+ * Keep the columns of the tables that are about to be cut at `overflow` at the widths they have now. The browser
+ * sized them to all rows it was given, and sizes them again when those after the cut are gone: a row that stayed
+ * could get a narrower column, more lines and no room, and nothing looked for it again.
+ */
+export function holdColumns(overflow: Range | null | undefined): void {
+  const cut = overflow?.startContainer.childNodes[overflow.startOffset] ?? overflow?.startContainer;
+  const start = cut instanceof Element ? cut.parentElement : cut?.parentElement;
+  for (let table = start?.closest("table"); table; table = table.parentElement?.closest("table")) {
+    if (table.hasAttribute(COLUMNS_ATTR) || table.style.tableLayout === "fixed" || table.querySelector(":scope > colgroup")) continue;
+    const count = Math.max(0, ...Array.from(table.rows, (row) => Array.from(row.cells).reduce((sum, cell) => sum + cell.colSpan, 0)));
+    const group = columnGroup(table.ownerDocument, new Array<string>(count).fill(""));
+    table.prepend(group);
+    // A table that the browser has split has a box for each part.
+    const width = (element: Element): number => element.getClientRects()[0]?.width ?? 0;
+    const widths = Array.from(group.children, width);
+    const whole = width(table);
+    const used = widths.reduce((sum, one) => sum + one, 0);
+    // Spaces or borders stand between the columns too, but little of the width.
+    if (!(used > 0) || used > whole + 1 || used < whole * 0.9) {
+      group.remove();
+      continue;
+    }
+    Array.from(group.children as HTMLCollectionOf<HTMLElement>).forEach((column, index) => { column.style.width = `${widths[index]!}px`; });
+    table.style.width = `${whole}px`;
+    table.style.tableLayout = "fixed";
+  }
+}
+
 function columnGroup(doc: Document, widths: string[]): HTMLElement {
   const group = doc.createElement("colgroup");
   for (const width of widths) {

@@ -145,6 +145,58 @@ test.describe("a split table repeats its header (#498)", () => {
     expect(stalls).toEqual([]);
   });
 
+  // Paged.js went back to the last row with a cell for each column: each page held one row, and the document was refused.
+  test("a table with merged cells breaks before the row that leaves the page", async ({ page }) => {
+    const stalls = watchStalls(page);
+    await page.goto("/");
+    // Three rows of a group fill a page, and the next group begins with a row of merged cells.
+    const rows = Array.from({ length: 5 }, (_, group) => [
+      `<tr><th rowspan="3">Group ${group}</th><td colspan="3" style="height:290px">row ${group}.0</td></tr>`,
+      `<tr><td style="height:290px">row ${group}.1</td><td>x</td><td>Notes</td></tr>`,
+      `<tr><td colspan="2" style="height:290px">row ${group}.2</td><td>y</td></tr>`,
+    ]).flat();
+    await paginateTable(page, `# Table\n\n<table><tbody><tr><th colspan="2">Feature</th><th>Mark</th><th>Notes</th></tr>\n${rows.join("\n")}</tbody></table>\n\nAfter.\n`);
+    const sheets = await page.evaluate(() => Array.from(document.querySelectorAll("#paged-output .pagedjs_page_content")).map((sheet) =>
+      Array.from(sheet.querySelectorAll("tr"), (row) => ({ name: /row \d\.\d/.exec(row.textContent!)?.[0], columns: Array.from(row.cells).map((cell) => cell.getBoundingClientRect().right).at(-1)! - row.closest("table")!.getBoundingClientRect().right }))));
+    expect(sheets.flat().map((row) => row.name).filter(Boolean)).toEqual(Array.from({ length: 15 }, (_, row) => `row ${Math.floor(row / 3)}.${row % 3}`));
+    expect(sheets.length, "full pages").toBeLessThan(7);
+    for (const row of sheets.flat()) expect(Math.abs(row.columns), `${row.name} fills its table`).toBeLessThan(2);
+    expect(stalls).toEqual([]);
+  });
+
+  // The browser sizes the columns again when the rows after the page's end are gone: a row that stayed took more lines.
+  test("the rows that stay on a page keep their columns when the table is cut", async ({ page }) => {
+    const stalls = watchStalls(page);
+    await page.goto("/");
+    const rows = [
+      ...Array.from({ length: 8 }, (_, row) => `<tr><td style="height:100px">row ${row}</td><td>x</td></tr>`),
+      `<tr><td>row 8</td><td>Words that fill the second column. Words that fill the second column. Words that fill.</td></tr>`,
+      `<tr><td style="height:100px">row 9</td><td>${"Words that fill the second column and go on for some lines more. ".repeat(20)}</td></tr>`,
+    ];
+    await paginateTable(page, `<table><tbody>${rows.join("")}</tbody></table>\n\nAfter.\n`);
+    const first = await page.evaluate(() => Array.from(document.querySelectorAll("#paged-output .pagedjs_page_content")).map((sheet) =>
+      Array.from(sheet.querySelectorAll("td:first-child"), (cell) => Math.round(cell.getBoundingClientRect().width))));
+    expect(first.map((page) => page.length)).toEqual([expect.any(Number), expect.any(Number)]);
+    expect(first.flat()).toHaveLength(10);
+    // The last row, alone on its page, decides how narrow the first column is.
+    expect(new Set(first.flat()).size, JSON.stringify(first)).toBe(1);
+    expect(stalls).toEqual([]);
+  });
+
+  // Firefox moved the whole table to the next column when the rows that were to stay ended within a pixel of the page's end.
+  test("a table that ends at the very end of a page stays there", async ({ page }) => {
+    const stalls = watchStalls(page);
+    await page.goto("/");
+    const cell = "height:10px;padding:0;font-size:8px;line-height:10px";
+    const table = `<table><tbody>${Array.from({ length: 70 }, (_, row) => `<tr><td style="${cell}">row ${row}</td></tr>`).join("")}</tbody></table>`;
+    // One of these steps of half a pixel ends a row there, whatever its height comes to.
+    const markdown = Array.from({ length: 24 }, (_, step) => `<div style="height:${400 + step / 2}px;margin:0">spacer</div>\n\n${table}\n\n<div style="break-after:page"></div>`).join("\n\n");
+    const pages = await paginateTable(page, `${markdown}\n\nAfter.\n`);
+    expect(pages.flatMap((one) => one.rows)).toHaveLength(24 * 70);
+    for (const one of pages) expect(one.past, `page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
+    expect(stalls).toEqual([]);
+  });
+
   test("a header taller than a quarter of the page is not repeated", async ({ page }) => {
     await page.goto("/");
     const header = Array.from({ length: 16 }, (_, line) => `part ${line + 1}`).join("<br>");

@@ -30,7 +30,8 @@ export function overflowFromCrossingRow(overflow: Range | undefined, rendered: E
     const priority = content.style.getPropertyPriority("height");
     if (moved) content.style.setProperty("height", "1000000px", "important");
     const rows = Array.from(table.rows).filter((row) => row.parentElement?.tagName !== "THEAD");
-    const row = rows.find((row) => row.getBoundingClientRect().bottom > end);
+    // What stays must leave room for the table's last border, or Firefox moves it to the next column again.
+    const row = rows.find((row) => row.getBoundingClientRect().bottom > (moved ? page.bottom - TOLERANCE_PX : end));
     if (moved) content.style.setProperty("height", height, priority);
     if (!row || (moved && row === rows[0])) continue; // a header needs a row below it
     const range = rendered.ownerDocument.createRange();

@@ -11,11 +11,14 @@
  *   filter(content)         -> undo Paged.js's bogus "undisplayed" marks (restoreDisplayedElements).
  *   afterParsed(parsed)     -> (async) fit wide display math, in-context heights, Tier-3 shrink,
  *                              Tier-4 split marking, then index the source refs (indexSourceRefs).
- *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts), and keep
- *                              the browser's own "Details" off a continued section.
+ *   onPageLayout() / renderNode(..) -> repeat a continued table's header (repeatHeader.ts) and its merged
+ *                              cells (mergedCells.ts), and keep the browser's own "Details" off a
+ *                              continued section.
  *   renderNode(..)          -> keep the columns of a table with a row over several pages (tableColumns.ts).
  *   beforePageLayout(..) / renderNode(..) -> keep notes and text from cutting each other (footnoteRoom.ts).
- *   onOverflow(..)          -> find the overflow of a float (floatOverflow.ts); break before a row that runs over the page's end (crossingRow.ts),
+ *   onOverflow(..)          -> find the overflow of a float (floatOverflow.ts) and of a table with merged cells
+ *                              (mergedCells.ts); break before a row that runs over the page's end (crossingRow.ts);
+ *                              hold the columns of the table that is cut (tableColumns.ts),
  *                              and take that header off a page it leaves no room on; break a word
  *                              where the browser hyphenated it (brokenWord.ts).
  *   afterOverflowRemoved(..) -> take Paged.js's hyphen back where it has no room (brokenWord.ts).
@@ -28,9 +31,10 @@ import { capCarriedNotes, keepNotedLineWhole } from "./footnoteRoom";
 import { FLOAT_SELECTOR, overflowFromFloat } from "./floatOverflow";
 import { dropCrowdingHyphen, overflowFromHyphen } from "./brokenWord";
 import { overflowFromCrossingRow } from "./crossingRow";
+import { carryMergedCells, overflowFromMergedCells } from "./mergedCells";
 import { dropCrowdingHeaders, repeatTableHeaders, type OverflowFinder } from "./repeatHeader";
 import { fitWideMath, markOverTallSplittable, recordSourceHeights, shrinkToFit } from "./shrinkToFit";
-import { restoreColumns } from "./tableColumns";
+import { holdColumns, restoreColumns } from "./tableColumns";
 import { PAGEDJS, CLASSES } from "../app/dom";
 
 /** Set by registerHandlersOnce: how the handler reads the current printable area. */
@@ -126,6 +130,7 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
             this.pageStart = false;
             this.headers = repeatTableHeaders(rendered, source);
             hideContinuedSummaries(rendered);
+            carryMergedCells(source);
           }
           restoreColumns(rendered);
           keepNotedLineWhole(rendered); // Paged.js's own handlers ran first: the notes are placed
@@ -137,11 +142,16 @@ export async function registerHandlersOnce(area: () => PageArea): Promise<void> 
           bounds: DOMRect,
           layout: OverflowFinder,
         ): Range | null | undefined {
-          const seen = this.floats ? overflowFromFloat(overflow, rendered, bounds, layout) : overflow;
+          const seen = overflowFromMergedCells(this.floats ? overflowFromFloat(overflow, rendered, bounds, layout) : overflow, rendered);
           const found = overflowFromHyphen(overflowFromCrossingRow(seen, rendered), rendered);
           const withoutHeaders = dropCrowdingHeaders(this.headers, found, rendered, bounds, layout);
-          if (withoutHeaders === undefined) return found === overflow ? undefined : found ?? null;
-          return overflowFromHyphen(overflowFromCrossingRow(withoutHeaders ?? undefined, rendered), rendered) ?? null;
+          if (withoutHeaders === undefined) {
+            holdColumns(found);
+            return found === overflow ? undefined : found ?? null;
+          }
+          const last = overflowFromHyphen(overflowFromCrossingRow(overflowFromMergedCells(withoutHeaders ?? undefined, rendered), rendered), rendered);
+          holdColumns(last);
+          return last ?? null;
         }
 
         /** The page is cut, and Paged.js has written its hyphen there. */

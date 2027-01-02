@@ -22,7 +22,7 @@ import { mountMenu, type MenuEntry } from "./shell/menu";
 import { statusParts } from "./shell/status";
 import { selectionRange } from "./reader/sourcemap";
 import { expandedProjects, setLibraryOpener } from "./library";
-import { headingText, retargetSectionLinks } from "../render/buildSource";
+import { contentsText, retargetSectionLinks } from "../render/buildSource";
 import { imageName, markUnloaded } from "../render/missingImage";
 import { renderReaderDocument } from "./render";
 import { LocalImages } from "./localImages";
@@ -885,9 +885,11 @@ async function createDocument(text = ""): Promise<void> {
 
 function buildOutline(): void {
   for (const heading of content.querySelectorAll<HTMLElement>("h1[id],h2[id],h3[id]")) {
+    const label = contentsText(heading);
+    if (!label) continue;
     const link = document.createElement("a");
     link.href = `#${encodeURIComponent(heading.id)}`;
-    link.textContent = headingText(heading);
+    link.textContent = label;
     link.dataset.level = heading.tagName;
     outline.append(link);
   }
