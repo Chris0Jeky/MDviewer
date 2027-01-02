@@ -84,9 +84,9 @@ On the website now; in the Windows app with the next release.
   preview, and the hyphens at line ends are there [#551].
 - Bullets and numbers of lists in Download PDF have the size and place they have in the preview. Bullets were too big and
   touched the words, and numbers stood below their line [#585].
-- Download PDF keeps the last lines of a page that is exactly full. They could be missing [#PRNUM].
+- Download PDF keeps the last lines of a page that is exactly full. They could be missing [#587].
 - In Firefox and Safari, an Arabic or Hebrew item in an English list starts at the right, beside its bullet, and an
-  English one in an Arabic list at the left [#PRNUM].
+  English one in an Arabic list at the left [#587].
 - Links in Download PDF can be clicked: web and mail addresses, the contents list, footnotes and links to a section
   of the document [#558].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went
