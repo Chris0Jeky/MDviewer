@@ -17,3 +17,18 @@ test("a code block with its own class keeps the highlighter's look", async ({ pa
   expect(await look(0)).toMatchObject({ shiki: true });
   expect(await look(1)).toEqual(await look(0));
 });
+
+test("the name of a code block stands above it once, also where the block runs on over a page", async ({ page }) => {
+  await page.goto("/");
+  const lines = Array.from({ length: 90 }, (_, i) => `line ${i}`).join("\n");
+  await loadMarkdownIntoApp(page, `# Code\n\n\`\`\`text title="${"a/long/folder/".repeat(12)}notes.txt"\n${lines}\n\`\`\`\n`, "code.md");
+  expect(await waitForPagination(page)).toBeGreaterThan(1);
+  const parts = await page.locator("#paged-output pre").evaluateAll((blocks) => blocks.map((pre) => {
+    const title = getComputedStyle(pre, "::before");
+    return { shown: title.content !== "none", lines: title.content === "none" ? 0 : Math.round(parseFloat(title.height) / parseFloat(title.lineHeight)), wide: pre.scrollWidth > pre.clientWidth };
+  }));
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts[0]).toEqual({ shown: true, lines: expect.any(Number), wide: false });
+  expect(parts[0]!.lines).toBeGreaterThan(1);
+  expect(parts.slice(1)).toEqual(parts.slice(1).map(() => ({ shown: false, lines: 0, wide: false })));
+});

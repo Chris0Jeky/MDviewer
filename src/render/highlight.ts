@@ -240,7 +240,7 @@ export function isSupportedLanguage(lang: string): boolean {
 export function findFenceLanguages(src: string): string[] {
   const seen = new Set<string>();
   const languages: string[] = [];
-  const fenceRe = /^[ \t]*(?:`{3,}|~{3,})[ \t]*([^\s`{]+)/gm;
+  const fenceRe = /^[ \t]*(?:`{3,}|~{3,})[ \t]*(?:\{[ \t]*\.)?([^\s`{}]+)/gm; // `js`, `{.js .wide}`
   let match: RegExpExecArray | null;
   while ((match = fenceRe.exec(src)) !== null) {
     const id = normalizeLanguageId(match[1] ?? "");

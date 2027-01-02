@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/app/settings";
 import { renderReaderDocument } from "../src/desktop/render";
 import { labelLanguage } from "../src/render/codeLabels";
-import { ensureLang, getHighlighter } from "../src/render/highlight";
-import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdownTokens } from "../src/render/markdown";
+import { ensureLang, findFenceLanguages, getHighlighter } from "../src/render/highlight";
+import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, renderMarkdown, renderMarkdownTokens } from "../src/render/markdown";
 
 const fence = (label: string, code: string): string => `\`\`\`${label}\n${code}\n\`\`\`\n`;
 
@@ -21,6 +21,35 @@ async function pages(label: string, code: string): Promise<{ colours: number; te
   const colours = new Set([...root.querySelectorAll<HTMLElement>("pre span[style]")].map(span => span.getAttribute("style")));
   return { colours: colours.size, text: root.querySelector("pre")!.textContent!.trim(), warnings: warnings.map(warning => warning.message) };
 }
+
+describe("the name above a code block", () => {
+  const title = (label: string, markdown = createMarkdown(null, DEFAULT_SETTINGS)): string | null => {
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdown(markdown, `\`\`\`${label}\nx\n\`\`\`\n`).html;
+    return root.querySelector("pre")!.getAttribute("data-title");
+  };
+
+  it.each([
+    ['js title="src/a b.js"', "src/a b.js"], ["js title='a.js' {1,3}", "a.js"], ["js title=a.js", "a.js"], ["js {1} title=\"a.js\" showLineNumbers", "a.js"],
+    ['js {title="a.js"}', "a.js"], ['{.python filename="run.py"}', "run.py"], ['{.python .numberLines title="T"}', "T"], ["markdown file=plan.md", "plan.md"],
+    ["js [config.js]", "config.js"], ["ts {2} [config.ts]", "config.ts"], ["ts:src/app.ts", "src/app.ts"], ['js title="<b> & \\"c"', "<b> &"],
+    ["js", null], ["js {1}", null], ['js title=""', null], ["js subtitle=\"a\"", null], ["app.ts", null], ["c:\\a\\b.py", null], ["js [a] [b", "a"], ["http://a.b", null], ["python:3.11", null], ["ts:app.ts", "app.ts"], ["ts:src/app.ts:10-20", "src/app.ts:10-20"], ["mermaid title=\"a\"", null],
+  ])("%s shows %j", (label, expected) => expect(title(label)).toBe(expected));
+
+  it("is no tooltip as well, and stays out of a data file's view", () => {
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdown(createMarkdown(null, DEFAULT_SETTINGS), '```js {title="a.js"}\nx\n```').html;
+    expect(root.querySelector("[title]")).toBeNull();
+    expect(title('js title="a.js"', createMarkdown(null, DEFAULT_SETTINGS).set({ typographer: false }))).toBeNull();
+  });
+
+  it("is there with colours, in the pages and in the reader", async () => {
+    const text = '```js title="a.js"\nlet a = 1\n```\n';
+    const { document: shown } = await renderReaderDocument(text, DEFAULT_SETTINGS);
+    expect(shown.querySelector("pre.shiki")?.getAttribute("data-title")).toBe("a.js");
+    expect(shown.querySelector("pre")!.textContent!.trim()).toBe("let a = 1");
+  });
+});
 
 describe("the label of a code block", () => {
   it.each([
@@ -94,6 +123,20 @@ describe("the label of a code block", () => {
     const blocks = [...shown.querySelectorAll("pre")];
     expect(blocks.map(block => block.textContent!.trim())).toEqual(["const a = 1;", "local a = 1", "a"]);
     expect(blocks.slice(0, 2).map(block => block.querySelectorAll("span[style]").length > 1)).toEqual([true, true]);
+  });
+
+  it("reads Pandoc's list, which begins with the language", async () => {
+    expect((await pages("{.python .numberLines}", "def f(): return 1")).colours).toBeGreaterThan(2);
+    expect((await pages('{.haskell filename="a.hs"}', "let a = 1")).warnings).toEqual([]);
+    expect(findFenceLanguages("```{.haskell .wide}\n```\n```{.lua}\n```")).toEqual(["haskell", "lua"]);
+  });
+
+  it("takes time in step with the length of what follows it", () => {
+    for (const label of [`{.a${" ".repeat(100_000)}x`, `js ${"title=".repeat(20_000)}`, `js ${"[a".repeat(50_000)}`, `ts:${"a/".repeat(50_000)}!`, `ts:${"a.".repeat(50_000)}!`]) {
+      const started = performance.now();
+      createMarkdown(null, DEFAULT_SETTINGS).render(fence(label, "x"));
+      expect(performance.now() - started, label.slice(0, 12)).toBeLessThan(1_000);
+    }
   });
 
   it("takes time in step with the length of a label", () => {

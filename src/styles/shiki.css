@@ -69,6 +69,20 @@
   min-height: 1.55em;
 }
 
+/* The file or title that the author gave a block (markdown.ts). Not again where the block runs on over a page. */
+pre[data-title]:not([data-split-from])::before {
+  content: attr(data-title);
+  display: block;
+  margin: -0.85em -1em 0.85em;
+  padding: 0.45em 1em;
+  border-bottom: 1px solid rgba(128, 136, 150, 0.35);
+  font-family: var(--doc-mono, monospace);
+  font-weight: 600;
+  opacity: 0.8;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* -----------------------------------------------------------------------------
  * SCREEN — no dark swap, deliberately. Every app theme keeps Shiki's inline
  * light colors on the page sheets, because the sheets are white in every theme
@@ -171,6 +185,10 @@
 .shiki.with-line-numbers {
   counter-reset: shiki-line;
   padding-left: 3.2em;
+}
+
+.shiki.with-line-numbers[data-title]::before {
+  margin-left: -3.2em;
 }
 
 .shiki.with-line-numbers .line {
