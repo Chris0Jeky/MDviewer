@@ -43,11 +43,12 @@ interface Painted {
   marker: HTMLElement;
   padding: number;
   scale: number;
-  /** Where the marker's own box belongs, or the right end and the top of its letters. */
+  /** Where the marker's own box belongs, or the right end and the top of its letters: from the item's left and from its first line. */
   left: number;
   top: number;
-  /** What the item begins with and how far below its top, or the height of an item that begins with nothing. */
-  start: { part: Node; below: number } | undefined;
+  /** What the item begins with, how far below the item's top, and whether that is not the line of a list inside it. */
+  start: { part: Node; below: number; own: boolean } | undefined;
+  /** Of an item that begins with nothing. */
   height: number | undefined;
 }
 
@@ -128,7 +129,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     return Array.from(range.getClientRects?.() ?? []).find((rect) => rect.width > 0)?.top;
   };
 
-  // Everything is measured before anything is written, so a page is laid out three times and not for each item.
+  // Everything is measured before anything is written, so a page is laid out a few times and not for each item.
   const painted: Painted[] = [];
   for (const item of items) {
     const style = view.getComputedStyle(item);
@@ -173,7 +174,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     marker.style.cssText = css.join(";");
     // Of an item that begins with another list, the inner one owns the line.
     const own = (words ? words.parentElement : start as Element | null)?.closest("li") === item;
-    painted.push({ item, marker, padding, scale, left, top, start: own && start && startTop !== undefined ? { part: start, below: startTop - box.top } : undefined, height: startTop === undefined ? box.height : undefined });
+    painted.push({ item, marker, padding, scale, left: left - box.left, top: top - (startTop ?? box.top), start: start && startTop !== undefined ? { part: start, below: startTop - box.top, own } : undefined, height: startTop === undefined ? box.height : undefined });
   }
   for (const { item, marker } of painted) {
     item.append(marker);
@@ -184,13 +185,17 @@ export function paintListMarkers(sheet: HTMLElement): void {
   // item. What follows must stay where it is.
   const lower = painted.map(({ item, start, height }) => {
     const box = firstBox(item);
-    return start ? start.below - ((topOf(start.part) ?? NaN) - box.top) : height === undefined ? 0 : height - box.height;
+    if (start) return start.own ? start.below - ((topOf(start.part) ?? NaN) - box.top) : 0;
+    return height === undefined ? 0 : height - box.height;
   });
   painted.forEach(({ item, padding, scale }, index) => {
     if (Math.abs(lower[index]!) > 0.01) item.style.setProperty("padding-top", `${padding + lower[index]! / scale}px`, "important");
   });
-  const moves = painted.map(({ marker, scale, left, top }) => {
+  // Measured again, since Firefox may have put other lines into the next column by now.
+  const moves = painted.map(({ item, marker, scale, start, ...from }) => {
     const number = marker.textContent !== "";
+    const at = firstBox(item);
+    const [left, top] = [at.left + from.left, (start ? topOf(start.part) ?? NaN : at.top) + from.top];
     const box = marker.getBoundingClientRect(); // measured at its origin, whatever that is
     return { left: (left - (number ? box.right : box.left)) / scale, top: (top - (number ? topOf(marker) ?? NaN : box.top)) / scale };
   });
