@@ -100,8 +100,11 @@ time from opening the file to pagination settled, one run each. "Rows" are table
 The smaller type of wide tables was `table:has(> thead > tr > :nth-child(7)) :is(th, td)` in `print.css`. For every
 cell Chromium looked at the table's rows again, and Paged.js forces about 27 style and layout passes a page: 2.4 of
 the 2.5 seconds that measuring a table of 3,000 rows took once. The columns are now counted once, before layout
-(`markWideTables`), and pages, cell sizes and type are the same to a tenth of a pixel. Firefox was not affected
+(`markWideTables`, `src/render/headerCells.ts`), and pages, cell sizes and type are the same to a tenth of a pixel. Firefox was not affected
 (800 rows: 3 s before and after).
+
+The desktop reader had the same kind of rule for tables of six or more columns. It now marks the table's box
+(`wrapTables`), and opens 3,000 rows in 0.9 s instead of 19.8 s with six columns, and in 0.7 s instead of 3.7 s with three.
 
 ## Authoring hotspots (2026-12-20)
 

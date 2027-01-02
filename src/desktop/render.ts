@@ -5,6 +5,7 @@ import { createMarkdown, installMarkdownHighlighter, parsedFenceLanguages, rende
 import { retargetSectionLinks, retargetTocLinks } from "../render/buildSource";
 import { applyDirection } from "../render/direction";
 import { renderAllMermaid } from "../render/mermaid";
+import { headerCells } from "../render/headerCells";
 import { sanitizeRenderedHtml } from "../render/sanitize";
 import type { Settings } from "../app/settings";
 import { CLASSES, ATTRS } from "../app/dom";
@@ -130,7 +131,7 @@ const PENDING = "reader-pending";
 function wrapTables(root: HTMLElement): void {
   for (const table of root.querySelectorAll("table")) {
     const wrapper = window.document.createElement("div");
-    wrapper.className = "reader-table";
+    wrapper.className = headerCells(table) >= 6 ? "reader-table is-wide" : "reader-table";
     const range = table.getAttribute("data-src");
     if (range) wrapper.setAttribute("data-src", range);
     // Its first column is on the right, so the box has to start there.

@@ -35,8 +35,9 @@ On the website now; in the Windows app with the next release.
 - A document with a page full of footnotes is no longer refused at some zoom levels and display scales,
   and footnotes longer than a page continue on the next one instead of being cut off. Page totals now
   count the pages that hold only footnotes [#503].
-- Documents with long tables show much sooner in Chrome, Edge and the Windows app: a table of 1,500 rows in 3 seconds
-  instead of 35, a 500 kB report in 20 instead of 65 [#590].
+- Documents with long tables show much sooner in Chrome, Edge and the Windows app: the pages of a table of 1,500 rows
+  in 3 seconds instead of 35, and of a 500 kB report in 20 instead of 65. The desktop reader opens them faster too
+  [#590].
 - Footnotes keep all they say in the PDF. Only the first paragraph used to be printed, and a note cited in a
   heading or in another note could be missing. Notes with a list, table or code are now listed at the end of
   the document. Contents entries no longer lose words when a heading holds a link or a footnote [#524].

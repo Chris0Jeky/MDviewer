@@ -26,6 +26,7 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
+import { headerCells } from "../render/headerCells";
 import { browserSplitsTables, FLEX_ROWS_ATTR } from "./flexRows";
 import { chooseColumns, mergesRows, pinColumns, restoreColumns } from "./tableColumns";
 
@@ -263,8 +264,9 @@ function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: 
  */
 export function markWideTables(content: ParentNode): void {
   for (const table of content.querySelectorAll("table")) {
-    const cells = Math.max(0, ...Array.from(table.tHead?.rows ?? [], (row) => row.cells.length));
+    const cells = headerCells(table);
     if (cells >= 7) table.setAttribute(WIDE_ATTR, cells >= 14 ? "14" : cells >= 10 ? "10" : "7");
+    else table.removeAttribute(WIDE_ATTR); // a document's own HTML can carry it
   }
 }
 

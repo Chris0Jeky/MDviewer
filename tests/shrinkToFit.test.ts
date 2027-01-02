@@ -80,9 +80,9 @@ describe("markWideTables", () => {
 
   it("marks a table by the most cells in a row of its own header", () => {
     const root = document.createElement("div");
-    root.innerHTML = [table(6), table(7), table(1, 9), table(10), table(13), table(14), `<table><tbody><tr>${"<td>c</td>".repeat(9)}</tr></tbody></table>`].join("");
+    root.innerHTML = [table(6), table(7), table(1, 9), table(10), table(13), table(14), table(3).replace("<table>", `<table data-mdv-wide="14">`), table(3).replace("<tbody>", `<thead><tr>${"<th>h</th>".repeat(9)}</tr></thead><tbody>`), `<table><tbody><tr>${"<td>c</td>".repeat(9)}</tr></tbody></table>`].join("");
     markWideTables(root);
-    expect(Array.from(root.querySelectorAll("table"), (one) => one.getAttribute("data-mdv-wide"))).toEqual([null, "7", "7", "10", "10", "14", null]);
+    expect(Array.from(root.querySelectorAll("table"), (one) => one.getAttribute("data-mdv-wide"))).toEqual([null, "7", "7", "10", "10", "14", null, "7", null]);
   });
 
   it("keeps a header inside a cell apart", () => {

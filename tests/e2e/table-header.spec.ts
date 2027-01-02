@@ -238,6 +238,23 @@ test.describe("a split table repeats its header (#498)", () => {
     expect(stalls).toEqual([]);
   });
 
+  test("type and padding get smaller from seven, ten and fourteen columns", async ({ page }) => {
+    await page.goto("/");
+    const table = (columns: number): string => [`| ${numbered(columns).join(" | ")} |`, `|${" --- |".repeat(columns)}`, `| ${numbered(columns).join(" | ")} |`, ""].join("\n");
+    await loadMarkdownIntoApp(page, `Text\n\n${[6, 7, 9, 10, 13, 14].map(table).join("\n")}`, "columns.md");
+    await waitForPagination(page);
+    const sizes = await page.locator("#paged-output .pagedjs_page_content").evaluateAll((contents) => {
+      const style = (el: Element): CSSStyleDeclaration => getComputedStyle(el);
+      const body = parseFloat(style(contents[0]!.querySelector("p")!).fontSize);
+      return contents.flatMap((content) => Array.from(content.querySelectorAll("td:first-child"), (cell) => {
+        const { fontSize, paddingLeft } = style(cell);
+        return [parseFloat(fontSize) / body, parseFloat(paddingLeft) / parseFloat(fontSize)].map((value) => value.toFixed(2)).join(" ");
+      }));
+    });
+    expect(sizes.slice(1)).toEqual(["0.82 0.40", "0.82 0.40", "0.72 0.40", "0.72 0.40", "0.64 0.40"]);
+    expect(parseFloat(sizes[0]!), "six columns keep the usual size").toBeGreaterThan(0.9);
+  });
+
   // A style rule that counted the header's cells was evaluated for every cell at every step: this took over a minute.
   test("a table of 2,000 rows shows in time", async ({ page }) => {
     await page.goto("/");

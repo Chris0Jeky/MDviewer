@@ -157,3 +157,9 @@ describe("reader syntax highlighting admission", () => {
   });
 
 });
+
+it("the reader's box of a table with six or more columns is marked wide", async () => {
+  const table = (columns: number): string => ["a", "---", "b"].map((cell) => `|${` ${cell} |`.repeat(columns)}`).join("\n");
+  const { document } = await renderReaderDocument(`${table(5)}\n\n${table(6)}\n`, DEFAULT_SETTINGS);
+  expect(Array.from(document.querySelectorAll(".reader-table"), (box) => box.classList.contains("is-wide"))).toEqual([false, true]);
+});

@@ -205,19 +205,19 @@ table[data-mdv-flex-rows] > tbody + * > tr > * {
  * that counted the header's cells: Chromium evaluated it again for every cell, at each of
  * the 27 measurements a page takes, and a table of 1,500 rows took 35 seconds (3 without).
  * -------------------------------------------------------------------------- */
-.doc table[data-mdv-wide] {
+:is(.doc, .pagedjs_footnote_area) table[data-mdv-wide] {
   font-size: 0.82em;
 }
 
-.doc table[data-mdv-wide="10"] {
+:is(.doc, .pagedjs_footnote_area) table[data-mdv-wide="10"] {
   font-size: 0.72em;
 }
 
-.doc table[data-mdv-wide="14"] {
+:is(.doc, .pagedjs_footnote_area) table[data-mdv-wide="14"] {
   font-size: 0.64em;
 }
 
-.doc table[data-mdv-wide] :is(th, td) {
+:is(.doc, .pagedjs_footnote_area) table[data-mdv-wide] :is(th, td) {
   padding: 0.3em 0.4em;
 }
 
