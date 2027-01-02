@@ -26,11 +26,15 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
+import { headerCells } from "../render/headerCells";
 import { browserSplitsTables, FLEX_ROWS_ATTR } from "./flexRows";
 import { chooseColumns, mergesRows, pinColumns, restoreColumns } from "./tableColumns";
 
 /** Marks a keep-whole block that may break across pages (print.css relaxes break-inside). */
 export const SPLITTABLE_ATTR = "data-mdv-splittable";
+
+/** On a source table with many columns: print.css sets it in smaller type. */
+const WIDE_ATTR = "data-mdv-wide";
 
 /** Outermost keep-whole blocks, as stamped by buildSource.stampAtomicBlocks. */
 const ATOMIC_SELECTOR = "[data-mdv-atomic-id]";
@@ -251,6 +255,18 @@ function fittedTableMathScales(table: HTMLElement, blocks: HTMLElement[], area: 
     return fits() ? scales : unzoomed;
   } finally {
     detach();
+  }
+}
+
+/**
+ * Mark the tables that print.css gives a smaller type: seven, ten or fourteen cells in a row of the header.
+ * Before anything is measured, so that heights and pages use the same size.
+ */
+export function markWideTables(content: ParentNode): void {
+  for (const table of content.querySelectorAll("table")) {
+    const cells = headerCells(table);
+    if (cells >= 7) table.setAttribute(WIDE_ATTR, cells >= 14 ? "14" : cells >= 10 ? "10" : "7");
+    else table.removeAttribute(WIDE_ATTR); // a document's own HTML can carry it
   }
 }
 
@@ -480,7 +496,7 @@ function attachProbes(
 ): { probes: Array<{ probe: HTMLElement; first: HTMLElement | undefined }>; detach: () => void } {
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
-  host.setAttribute("data-mdv-measure", ""); // print.css sizes wide tables here as on the sheet
+  host.setAttribute("data-mdv-measure", "");
   Object.assign(host.style, {
     position: "absolute",
     visibility: "hidden",
