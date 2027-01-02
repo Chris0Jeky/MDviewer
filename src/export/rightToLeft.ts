@@ -91,7 +91,7 @@ export function markLatinRuns(sheet: HTMLElement): void {
 const BULLETS: Record<string, string> = { disc: "•", circle: "◦", square: "▪" };
 
 /** The number the browser shows on each item. Paged.js's own count leaves out `reversed` and an earlier `value`. */
-function listNumbers(sheet: HTMLElement): Map<Element, number> {
+export function listNumbers(sheet: HTMLElement): Map<Element, number> {
   const numbers = new Map<Element, number>();
   for (const list of sheet.querySelectorAll("ol")) {
     const items = Array.from(list.children).filter((item): item is HTMLLIElement => item.localName === "li");

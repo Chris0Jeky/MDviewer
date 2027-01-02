@@ -82,6 +82,8 @@ On the website now; in the Windows app with the next release.
   file is somewhat smaller too, with exactly the same pixels [#547, #551, #552].
 - Download PDF no longer prints a hyphenated word over its neighbours or breaks a line in another place than the
   preview, and the hyphens at line ends are there [#551].
+- Bullets and numbers of lists in Download PDF have the size and place they have in the preview. Bullets were too big and
+  touched the words, and numbers stood below their line [#585].
 - Links in Download PDF can be clicked: web and mail addresses, the contents list, footnotes and links to a section
   of the document [#558].
 - In Firefox, a document with a table that runs over a page shows its pages again, instead of "Something went

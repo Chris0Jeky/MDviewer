@@ -18,6 +18,7 @@ import { getDownloadDestination } from "./destination";
 import { addLinks, linkAreas } from "./links";
 import { writeHyphens } from "./hyphens";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
+import { holdMarkersInClippedBoxes, paintListMarkers } from "./listMarkers";
 import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
 import { addPackedPage, packPage } from "./pageImage";
@@ -431,7 +432,9 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         writeHyphens(sheet);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
+        holdMarkersInClippedBoxes(sheet);
         paintRtlListMarkers(sheet);
+        paintListMarkers(sheet); // after it, which moves lines in Firefox
         paintSectionMarkers(sheet);
         markLatinRuns(sheet);
         prepared = true;
