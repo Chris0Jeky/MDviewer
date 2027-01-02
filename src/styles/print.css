@@ -124,6 +124,56 @@ table[data-mdv-columns] {
   border-inline: 1px inset transparent;
 }
 
+/* A table whose rows run over pages in a browser that keeps tables in one piece (flexRows.ts). Its cells have the
+ * widths of their columns, and each line between two cells is drawn by one of them, as collapsed borders are. */
+table[data-mdv-flex-rows] {
+  display: block;
+  max-width: none;
+  border-inline: 0;
+}
+
+table[data-mdv-flex-rows] > * {
+  display: block;
+}
+
+table[data-mdv-flex-rows] > colgroup {
+  display: none;
+}
+
+table[data-mdv-flex-rows] > * > tr:not([hidden]) {
+  display: flex;
+}
+
+/* A height is the least one for a row or cell of a table, but the whole one for a flex box: the text ran over. */
+table[data-mdv-flex-rows],
+table[data-mdv-flex-rows] > *,
+table[data-mdv-flex-rows] > * > tr,
+table[data-mdv-flex-rows] > * > tr > * {
+  height: auto !important;
+  max-height: none !important;
+}
+
+table[data-mdv-flex-rows] > * > tr > * {
+  flex: none;
+  min-width: 0 !important;
+  max-width: none !important;
+  box-sizing: border-box !important;
+}
+
+table[data-mdv-flex-rows] > * > tr > *:first-child {
+  margin-inline-start: -1px;
+}
+
+table[data-mdv-flex-rows] > * > tr > * + * {
+  border-inline-start-width: 0 !important;
+}
+
+table[data-mdv-flex-rows] > * > tr + tr > *,
+table[data-mdv-flex-rows] > thead + * > tr > *,
+table[data-mdv-flex-rows] > tbody + * > tr > * {
+  border-top-width: 0 !important;
+}
+
 /* While the columns of a table with a long row are chosen (tableColumns.ts): what each column holds at its
  * least with words whole, inline code too, and pictures at their own size. `keep-all` holds a Chinese, Japanese
  * or Korean name together, and a width in percent says nothing about what a column needs. */

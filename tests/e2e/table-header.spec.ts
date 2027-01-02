@@ -179,22 +179,25 @@ test.describe("a split table repeats its header (#498)", () => {
   });
 
   // With one of its rows left on the page, the long name made that row too tall, and Firefox moved the whole table away.
-  test("a merged cell whose text needs more than the rows that stay begins on the next page", async ({ page }) => {
-    const stalls = watchStalls(page);
-    const name = "A name of several words for these rows. ".repeat(5);
-    const rows = [
-      ...numbered(23).map((row) => `<tr><td>${row}</td><td>x</td></tr>`),
-      `<tr><td rowspan="12" style="width:120px">${name}</td><td>x</td></tr>`,
-      ...numbered(11).map(() => "<tr><td>x</td></tr>"),
-    ];
-    for (const space of [0, 24, 72]) {
-      await page.goto("/");
-      const pages = await paginateTable(page, `<div style="height:${space + 1}px">x</div>\n\n<table><tbody>${rows.join("")}</tbody></table>\n\nAfter.\n`);
-      expect(pages.map((one) => one.rows.length).reduce((sum, one) => sum + one), `${space} px above`).toBe(35);
-      for (const one of pages) expect(one.past, `${space} px above, page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
-    }
-    expect(stalls).toEqual([]);
-  });
+  for (const groups of ["one body", "a body of its own", "a body of its own under a caption"]) {
+    test(`a merged cell in ${groups} whose text needs more than the rows that stay begins on the next page`, async ({ page }) => {
+      const stalls = watchStalls(page);
+      const name = "A name of several words for these rows. ".repeat(5);
+      const rows = [
+        ...numbered(23).map((row) => `<tr><td>${row}</td><td>x</td></tr>`),
+        groups === "one body" ? "" : "</tbody><tbody>",
+        `<tr><td rowspan="12" style="width:120px">${name}</td><td>x</td></tr>`,
+        ...numbered(11).map(() => "<tr><td>x</td></tr>"),
+      ];
+      for (const space of [0, 24, 72]) {
+        await page.goto("/");
+        const pages = await paginateTable(page, `<div style="height:${space + 1}px">x</div>\n\n<table>${groups.endsWith("caption") ? "<caption>Groups</caption>" : ""}<tbody>${rows.join("")}</tbody></table>\n\nAfter.\n`);
+        expect(pages.map((one) => one.rows.length).reduce((sum, one) => sum + one), `${space} px above`).toBe(35);
+        for (const one of pages) expect(one.past, `${space} px above, page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
+      }
+      expect(stalls).toEqual([]);
+    });
+  }
 
   // The browser sizes the columns again when the rows after the page's end are gone: a row that stayed took more lines.
   test("the rows that stay on a page fit it when the table is cut, and keep columns that suit them", async ({ page }) => {
@@ -226,12 +229,11 @@ test.describe("a split table repeats its header (#498)", () => {
   test("a table that ends at the very end of a page stays there", async ({ page }) => {
     const stalls = watchStalls(page);
     await page.goto("/");
-    const cell = "height:10px;padding:0;font-size:8px;line-height:10px";
-    const table = `<table><tbody><tr><td style="height:450px">row</td></tr>${Array.from({ length: 24 }, (_, row) => `<tr><td style="${cell}">row ${row}</td></tr>`).join("")}</tbody></table>`;
-    // One of these steps of half a pixel ends a row there, whatever its height comes to.
-    const markdown = Array.from({ length: 24 }, (_, step) => `<div style="height:${400 + step / 2}px;margin:0">spacer</div>\n\n${table}\n\n<div style="break-after:page"></div>`).join("\n\n");
+    const table = ["| Run | Time |", "| --- | --- |", ...numbered(30).map((row) => `| ${row} | x |`)].join("\n");
+    // One of these steps of a third of a pixel ends a row there.
+    const markdown = Array.from({ length: 12 }, (_, step) => `<div style="height:${308 + step * 0.37}px;margin:0">spacer</div>\n\n${table}\n\n<div style="break-after:page"></div>`).join("\n\n");
     const pages = await paginateTable(page, `${markdown}\n\nAfter.\n`);
-    expect(pages.flatMap((one) => one.rows)).toHaveLength(24 * 25);
+    expect(await page.locator("#paged-output .pagedjs_page_content tbody tr").count()).toBe(12 * 30);
     for (const one of pages) expect(one.past, `page ${one.page}: the table ends inside the page`).toBeLessThanOrEqual(2);
     expect(stalls).toEqual([]);
   });

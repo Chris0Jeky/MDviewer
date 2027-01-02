@@ -7,6 +7,8 @@
  */
 
 import { PAGEDJS } from "../app/dom";
+import { boxOfWholeTable } from "./crossingRow";
+import { FLEX_ROWS_ATTR, sizeCells } from "./flexRows";
 
 /** On a source table: the widths of its columns in px, for every piece Paged.js makes of it. */
 const COLUMNS_ATTR = "data-mdv-columns";
@@ -103,6 +105,11 @@ export function shareWidths(natural: number[], words: number[], hard: number[], 
   return natural.map((width, index) => width + gains[index]! - (spares[index]! / spare) * moved);
 }
 
+/** Whether a cell of this table, not of one inside it, reaches into the next row. */
+export function mergesRows(table: HTMLTableElement): boolean {
+  return Array.from(table.rows).some((row) => Array.from(row.cells).some((cell) => cell.rowSpan !== 1));
+}
+
 /** Pin a table's columns, a clone's or before layout a source's. The widths take the place of its own `<colgroup>`. */
 export function pinColumns(table: HTMLElement, widths: string): void {
   table.querySelectorAll(":scope > colgroup").forEach((group) => group.remove());
@@ -110,13 +117,22 @@ export function pinColumns(table: HTMLElement, widths: string): void {
   table.setAttribute(COLUMNS_ATTR, widths);
 }
 
-/** Give the tables around a node just put on the page their columns, if they are pinned. */
+/** Give the tables around a node just put on the page, and those it brought along, their columns, if they are pinned. */
 export function restoreColumns(rendered: Node): void {
+  const pinned = `table[${COLUMNS_ATTR}]`;
   const start = rendered instanceof Element ? rendered : rendered.parentElement;
-  for (let table = start?.closest(`table[${COLUMNS_ATTR}]`); table; table = table.parentElement?.closest(`table[${COLUMNS_ATTR}]`)) {
-    if (table.querySelector(":scope > colgroup")) continue;
+  const tables = rendered instanceof Element ? Array.from(rendered.querySelectorAll<HTMLTableElement>(pinned)) : [];
+  for (let table = start?.closest<HTMLTableElement>(pinned); table; table = table.parentElement?.closest<HTMLTableElement>(pinned)) tables.push(table);
+  for (const table of tables) {
     const widths = table.getAttribute(COLUMNS_ATTR)!.split(" ");
-    table.prepend(columnGroup(table.ownerDocument, widths));
+    const started = table.querySelector(":scope > colgroup") !== null;
+    if (table.hasAttribute(FLEX_ROWS_ATTR)) {
+      const row = start!.closest("tr");
+      // Not the caption's width, which would be one endless line, nor one the document wrote.
+      table.style.width = `${widths.reduce((sum, one) => sum + parseFloat(one), 0)}px`;
+      sizeCells(started && row?.closest("table") === table ? [row] : table.rows, widths);
+    }
+    if (!started) table.prepend(columnGroup(table.ownerDocument, widths));
   }
 }
 
@@ -163,8 +179,8 @@ export function releaseColumns(): void {
     group.remove();
     if (style === null) table.removeAttribute("style");
     else table.setAttribute("style", style);
-    const boxes = table.getClientRects();
-    if (boxes.length === 1 && boxes[0]!.left < page.right && boxes[0]!.bottom <= page.bottom) continue;
+    const box = boxOfWholeTable(table);
+    if (box && box.left < page.right && box.bottom <= page.bottom) continue;
     table.prepend(group);
     table.setAttribute("style", fixed);
   }

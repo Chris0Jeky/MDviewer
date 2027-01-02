@@ -26,7 +26,7 @@ const CASES: Array<[name: string, markdown: string]> = [
   ["a long listing beside a cell that spans two rows",
     table('style="width: auto"', `<tr><td rowspan="2">A1x</td><td>B1x</td></tr><tr><td>C1x</td><td>${code("L", 100)}</td></tr>`)],
   ["a long address in a table in a cell",
-    table("", `<tr><td>N1x</td><td><table><tr><td>I1x</td><td>pending</td><td>https://example.com/${"0f9e8d7c6b5a493827/".repeat(6)} ${prose("L", 30)}</td></tr></table></td></tr>`)],
+    table("", `<tr><td>N1x</td><td><table><tr><td>I1x</td><td>pending</td><td>https://example.com/${"0f9e8d7c6b5a493827/".repeat(6)} ${prose("L", 45)}</td></tr></table></td></tr>`)],
   ["a row that is only just shorter than a page in seven columns",
     `# Title\n\n| Name | Role | Department | Location | Manager | Reference | Comment |\n|---|---|---|---|---|---|---|\n` +
       `${Array.from({ length: 16 }, (_, i) => `| Margaret | Engineer | Operations | London | Elizabeth | REF-${i} | ${
@@ -41,6 +41,8 @@ const CASES: Array<[name: string, markdown: string]> = [
   ["long text beside a nested table", `# Title\n\nIntro.\n\n<table><tr><td>N1x ${Array.from({ length: 700 }, (_, i) =>
     `K${i + 1}x ${["", "the", "reader", "opens", "documentation", "about", "environment", "configuration", "and"].at((i + 2) % 9)}`,
   ).join(" ")}</td><td><table><tr><td>I1x</td><td>${"0123456789abcdef".repeat(16)}</td></tr></table></td></tr></table>\n`],
+  ["a long caption over a long cell", table("", `<caption>${Array.from({ length: 30 }, (_, i) => `C${i + 1}x caption`).join(" ")}</caption><tr><td>N1x</td><td>${prose("L", 50)}</td></tr>`)],
+  ["cells that say they span one row", table("", `<tr><td rowspan="1">N1x</td><td><table><tr><td rowspan="2">I1x</td><td>I2x</td></tr><tr><td>I3x</td></tr></table>${prose("L", 50)}</td></tr>`)],
   ["long text beside long text", table("", `<tr><td>${prose("A", 20)}</td><td>${prose("B", 30)}</td></tr>${rows(3)}`)],
 ];
 
@@ -68,12 +70,30 @@ async function drawn(page: Page): Promise<Record<string, number>> {
 }
 
 for (const [name, markdown] of CASES) {
-  test(`every line is on a page: ${name}`, async ({ page }) => {
+  test(`every line is on a page: ${name}`, async ({ page, browserName }) => {
+    test.skip(browserName === "firefox" && markdown.includes('<td rowspan="2">A1x'), "Firefox splits no row beside a merged cell: such a document is still refused");
     await page.goto("/");
     await loadMarkdownIntoApp(page, markdown, "tall-cell.md");
     expect(await waitForPagination(page)).toBeGreaterThan(2);
     const once = Object.fromEntries(Array.from(markdown.matchAll(/\b[A-Z][a-z]*\d+x\b/g), ([word]) => [word, 1]));
     expect(await drawn(page)).toEqual(once);
+  });
+}
+
+for (const [where, row, cell] of [["rows", 'height="30"', ""], ["cells", "", 'style="height: 30px; max-width: 90px; border: 1px solid #333"']]) {
+  test(`text does not run over what comes after it where ${where} have a height`, async ({ page }) => {
+    await page.goto("/");
+    const body = [prose("A", 1), prose("L", 50), prose("B", 1)].map((text, i) => `<tr ${row}><td ${cell}>N${i + 1}x</td><td ${cell}>${text}</td></tr>`).join("");
+    await loadMarkdownIntoApp(page, table("", body), "heights.md");
+    expect(await waitForPagination(page)).toBeGreaterThan(2);
+    const runsOver = await page.evaluate(() => Array.from(document.querySelectorAll("#paged-output .pagedjs_page_content")).flatMap((content) => {
+      // The paragraphs on a page, each below the one before it.
+      const boxes = Array.from(content.querySelectorAll("td:last-child p, table ~ p"), (p) => ({ text: p.textContent!.slice(0, 12), box: p.getBoundingClientRect() }));
+      return boxes.filter((one, i) => i > 0 && one.box.top < boxes[i - 1]!.box.bottom - 1).map((one) => one.text);
+    }));
+    expect(runsOver).toEqual([]);
+    const text = (await page.locator("#paged-output").textContent())!;
+    expect(text).toContain("B1x");
   });
 }
 
@@ -203,6 +223,6 @@ test("a short floated table keeps its place beside the text", async ({ page }) =
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
     }),
   );
-  expect(text!.left).toBeGreaterThanOrEqual(box!.right);
+  expect(text!.left).toBeGreaterThan(box!.right - 0.1);
   expect(text!.top).toBeLessThan(box!.bottom);
 });

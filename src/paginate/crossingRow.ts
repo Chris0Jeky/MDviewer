@@ -9,6 +9,7 @@
  */
 
 import { PAGEDJS } from "../app/dom";
+import { FLEX_ROWS_ATTR } from "./flexRows";
 
 const TOLERANCE_PX = 1;
 
@@ -19,12 +20,11 @@ export function overflowFromCrossingRow(overflow: Range | undefined, rendered: E
   const page = content?.getBoundingClientRect();
   if (!content || !page || !(page.height > 0) || !rendered.lastChild) return overflow;
   const end = page.bottom + TOLERANCE_PX;
-  for (const table of rendered.querySelectorAll("table")) {
-    // A table that the browser did split has a box for each part.
-    const boxes = table.getClientRects();
-    if (boxes.length !== 1) continue;
-    const moved = boxes[0]!.left >= page.right;
-    if (moved ? !mayStartHere(table, rendered, page) : boxes[0]!.bottom <= end) continue;
+  for (const table of rendered.querySelectorAll(`table:not([${FLEX_ROWS_ATTR}])`) as NodeListOf<HTMLTableElement>) {
+    const box = boxOfWholeTable(table);
+    if (!box) continue;
+    const moved = box.left >= page.right;
+    if (moved ? !mayStartHere(table, rendered, page) : box.bottom <= end) continue;
     const rows = Array.from(table.rows).filter((row) => row.parentElement?.tagName !== "THEAD");
     // What stays must leave room for the table's last border, or Firefox moves it to the next column again.
     const find = (): HTMLTableRowElement | undefined => rows.find((row) => row.getBoundingClientRect().bottom > (moved ? page.bottom - TOLERANCE_PX : end));
@@ -37,6 +37,15 @@ export function overflowFromCrossingRow(overflow: Range | undefined, rendered: E
     return range;
   }
   return overflow;
+}
+
+/** The box of a table that the browser did not split, or null where it has one for each part. */
+export function boxOfWholeTable(table: HTMLTableElement): { left: number; bottom: number } | null {
+  // Firefox counts a caption as a box of its own.
+  const parts = table.caption ? [table.tHead, ...table.tBodies, table.tFoot].filter((part) => part !== null) : [table];
+  const boxes = parts.flatMap((part) => Array.from(part.getClientRects()));
+  if (!boxes[0] || boxes.length > parts.length || boxes.some((box) => Math.abs(box.left - boxes[0]!.left) > TOLERANCE_PX)) return null;
+  return { left: boxes[0].left, bottom: Math.max(...boxes.map((box) => box.bottom)) };
 }
 
 /** Measure in one endless column, where a table stands where it would have started. */

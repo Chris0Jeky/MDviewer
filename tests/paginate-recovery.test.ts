@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PREVIEW_ZOOM_VAR } from "../src/app/dom";
+import { recordCells } from "../src/paginate/mergedCells";
 import {
   auditPagination,
   paginate,
@@ -229,6 +230,14 @@ describe("auditPagination unrendered text", () => {
   it("sees a tail lost inside one plain text node", () => {
     const source = html('<ul data-mdv-atomic-id="atomic-4"><li data-ref="1">alpha beta gamma delta</li></ul>');
     const host = html(page('<ul><li data-ref="1">alpha beta</li></ul>'));
+    expect(auditPagination(source, host)?.problem).toBe("content was left unrendered");
+  });
+
+  it("sees a table cell that the layout dropped from its source and its pages", () => {
+    const source = html('<table><tr data-ref="1"><td data-ref="2">a</td><td data-ref="3">b <b data-ref="4">c</b></td></tr></table>');
+    const host = html(page('<table><tr data-ref="1"><td data-ref="2">a</td></tr></table>'));
+    recordCells(source);
+    source.querySelectorAll("td")[1]!.remove();
     expect(auditPagination(source, host)?.problem).toBe("content was left unrendered");
   });
 
