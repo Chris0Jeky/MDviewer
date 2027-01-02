@@ -121,6 +121,9 @@ On the website now; in the Windows app with the next release.
 - A table cell longer than a page, such as a long listing or a long comment in a CSV file, continues on the
   next pages. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
   `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
+- Some ordinary documents no longer end in "could not place the whole document": one with an empty heading (a lone
+  `#`), a long table with merged cells, a long table whose widest text comes late, and in Firefox a table that ends at
+  the very end of a page. A cell merged over several rows is shown again on the page where its rows continue [#588].
 
 ## [1.0.0] — 2026-12-24
 

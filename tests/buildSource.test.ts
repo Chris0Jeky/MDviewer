@@ -153,6 +153,18 @@ describe("injectToc", () => {
     }
   });
 
+  it("names a heading that is a picture by its text, and leaves one without words out", () => {
+    const entries = (html: string): string[] => {
+      const root = rootOf(html);
+      injectToc(root, settings({ showToc: true }));
+      return [...root.querySelectorAll("nav.toc a")].map((a) => `${a.getAttribute("href")} ${a.textContent}`);
+    };
+    expect(entries('<h1 id="logo"><img src="l.png" alt="Logo"></h1><h2 id="sec-"></h2><h3 id="c">C</h3><h2 id="i"><img src="i.png"> </h2><h2 id="d">D <img src="d.png" alt="x"></h2>'))
+      .toEqual(["#logo Logo", "#c C", "#d D"]);
+    expect(entries('<h1 id="sec-"></h1><p>Text</p>')).toEqual([]);
+    expect(entries('<h1 id="a">&shy;</h1><h2 id="b">&#8206; &#8288;</h2><h2 id="e">👩&zwj;💻</h2>')).toHaveLength(1);
+  });
+
   // BUG-7: the synthesized TOC used to be prepended before the first element, landing
   // ABOVE the document title. The deterministic rule is "immediately after the first h1".
   describe("placement of a synthesized TOC", () => {

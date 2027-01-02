@@ -743,3 +743,16 @@ test.describe("stacked headings keep with their text", () => {
     expect(await missingInOrder(page, markdown)).toEqual([]);
   });
 });
+
+// Its entry in the contents had no height until it got a page number, after the layout, and then it pushed the last
+// block of the page off the sheet. A "#" that is not finished yet is enough, while someone is writing.
+for (const contents of ["", "[[toc]]\n\n"]) test(`a heading without words does not stop the document${contents && ", nor in contents of its own"}`, async ({ page }) => {
+  await page.goto("/");
+  const words = "A paragraph of words that goes on for a line or two, so that the pages fill up with it. ".repeat(2);
+  for (const heading of ["#", "##"]) {
+    await loadMarkdownIntoApp(page, `# Title\n\n${contents}${heading}\n\n${`${words}\n\n`.repeat(40)}end of ${heading}\n`, "empty.md");
+    await expect(page.locator("#paged-output, #error-card:visible").filter({ hasText: /end of|went wrong/ }).first()).toContainText(`end of ${heading}`);
+    await waitForPagination(page);
+    await expect(page.locator("#error-card")).toBeHidden();
+  }
+});

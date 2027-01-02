@@ -25,13 +25,10 @@ export function overflowFromCrossingRow(overflow: Range | undefined, rendered: E
     if (boxes.length !== 1) continue;
     const moved = boxes[0]!.left >= page.right;
     if (moved ? !mayStartHere(table, rendered, page) : boxes[0]!.bottom <= end) continue;
-    // In one endless column the table stands where it would have started.
-    const height = content.style.getPropertyValue("height");
-    const priority = content.style.getPropertyPriority("height");
-    if (moved) content.style.setProperty("height", "1000000px", "important");
     const rows = Array.from(table.rows).filter((row) => row.parentElement?.tagName !== "THEAD");
-    const row = rows.find((row) => row.getBoundingClientRect().bottom > end);
-    if (moved) content.style.setProperty("height", height, priority);
+    // What stays must leave room for the table's last border, or Firefox moves it to the next column again.
+    const find = (): HTMLTableRowElement | undefined => rows.find((row) => row.getBoundingClientRect().bottom > (moved ? page.bottom - TOLERANCE_PX : end));
+    const row = moved ? inOneColumn(content, find) : find();
     if (!row || (moved && row === rows[0])) continue; // a header needs a row below it
     const range = rendered.ownerDocument.createRange();
     range.selectNode(row);
@@ -40,6 +37,16 @@ export function overflowFromCrossingRow(overflow: Range | undefined, rendered: E
     return range;
   }
   return overflow;
+}
+
+/** Measure in one endless column, where a table stands where it would have started. */
+export function inOneColumn<T>(content: HTMLElement, measure: () => T): T {
+  const height = content.style.getPropertyValue("height");
+  const priority = content.style.getPropertyPriority("height");
+  content.style.setProperty("height", "1000000px", "important");
+  const result = measure();
+  content.style.setProperty("height", height, priority);
+  return result;
 }
 
 /** Whether a table in the next column is one that may be split, and the first thing there. */

@@ -628,6 +628,11 @@
   color: var(--doc-fg);
 }
 
+/* An entry without words (`[[toc]]` above an empty heading) has the height it will have with its page number. */
+.doc a.toc-link .toc-text:empty::before {
+  content: "\200b";
+}
+
 .doc a.toc-link:hover {
   color: var(--doc-link);
 }
