@@ -22,6 +22,17 @@ const LISTS = `# Lists
 
 - ## Heading in a list
 
+- one
+-
+- two
+- <!-- todo -->
+- ***
+- three
+
+1. one
+2.
+3. after an empty one
+
 <ol type="a"><li>alpha</li><li>beta</li></ol>
 <ol type="I" start="4"><li>roman</li></ol>
 <ol reversed><li>two</li><li>one</li></ol>
@@ -34,16 +45,17 @@ interface Box { left: number; right: number; top: number; bottom: number }
  * too low for its line. Each marker of the PDF must cover the place it covers in the preview.
  */
 test("Download PDF puts bullets and numbers where the preview has them", async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: 3 });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1500 }, deviceScaleFactor: 3 });
   const page = await context.newPage();
   await page.goto("/");
   await loadMarkdownIntoApp(page, LISTS, "lists.md");
   await waitForPagination(page);
 
-  // Left of each item, from its first line's top to that line's bottom, as fractions of the sheet.
+  // Left of each item with words, and its first words, from that line's top to its bottom, as fractions of the sheet.
   const gutters = await page.evaluate(() => {
-    const paper = document.querySelector("#paged-output .pagedjs_page")!.getBoundingClientRect();
-    return Array.from(document.querySelectorAll<HTMLElement>("#paged-output .doc > h1, #paged-output .doc li:not(.toc li)"), (item) => {
+    const sheet = document.querySelector("#paged-output .pagedjs_page")!;
+    const paper = sheet.getBoundingClientRect();
+    return Array.from(sheet.querySelectorAll<HTMLElement>(".doc > h1, .doc li:not(.toc li)")).filter((item) => item.textContent!.trim()).flatMap((item) => {
       const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
       while (walker.nextNode() && !(walker.currentNode as Text).data.trim());
       const range = document.createRange();
@@ -51,14 +63,15 @@ test("Download PDF puts bullets and numbers where the preview has them", async (
       const line = range.getBoundingClientRect();
       // Of the title, its first letter: the picture of the preview has an edge of its own.
       const left = item.getBoundingClientRect().left - paper.left + (item.localName === "h1" ? paper.width * 0.045 : 0);
-      return {
-        text: (walker.currentNode as Text).data.trim(),
-        left: (left - paper.width * 0.045) / paper.width, right: (left - 0.5) / paper.width,
-        top: (line.top - paper.top) / paper.height, bottom: (line.bottom - paper.top) / paper.height,
-      };
+      const text = (walker.currentNode as Text).data.trim();
+      const row = { top: (line.top - paper.top) / paper.height, bottom: (line.bottom - paper.top) / paper.height };
+      return [
+        { text: `the marker before "${text}"`, left: (left - paper.width * 0.045) / paper.width, right: (left - 0.5) / paper.width, ...row },
+        { text: `"${text}"`, left: (line.left - paper.left) / paper.width - 0.003, right: (line.left - paper.left) / paper.width + 0.03, ...row },
+      ];
     });
   });
-  expect(gutters.map(({ text }) => text)).toHaveLength(19);
+  expect(gutters).toHaveLength(2 * 21);
 
   const preview = await page.locator("#paged-output .pagedjs_page").first().screenshot();
   const downloading = page.waitForEvent("download");
@@ -98,11 +111,13 @@ test("Download PDF puts bullets and numbers where the preview has them", async (
   const [shown, drawn] = [await inkOf(preview), await inkOf(sheet!.png)];
   const edge = drawn[0]!.left - shown[0]!.left;
   gutters.forEach(({ text }, index) => {
-    if (index === 0) return;
-    for (const side of ["left", "right", "top", "bottom"] as const) {
+    if (index < 2) return;
+    // Of the words, only where they begin.
+    for (const side of index % 2 ? ["left", "top"] as const : ["left", "right", "top", "bottom"] as const) {
       const off = drawn[index]![side] - shown[index]![side] - (side === "left" || side === "right" ? edge : 0);
-      expect.soft(Math.abs(off), `${side} of the marker before "${text}"`).toBeLessThan(1.25);
+      expect.soft(Math.abs(off), `${side} of ${text}`).toBeLessThan(1.25);
     }
   });
   await context.close();
 });
+

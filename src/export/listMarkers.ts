@@ -1,8 +1,8 @@
 /**
  * The markers of left-to-right lists, where the browser has them. html2canvas-pro draws its own: a bullet
- * half as wide again that touches the words, and a number two pixels too low. So the disposable clone gets
- * the browser's as ordinary boxes and text in a layer of their own, where they move nothing, and the
- * renderer's are switched off. Right-to-left lists: `paintRtlListMarkers`.
+ * half as wide again that touches the words, and a number two pixels too low. So in the disposable clone each
+ * item holds its marker as an ordinary box or text, out of the flow, where what hides, fades or covers the
+ * item does the same to it. Right-to-left lists: `paintRtlListMarkers`.
  */
 
 import { listNumbers } from "./rightToLeft";
@@ -30,21 +30,23 @@ export function numeral(type: string, number: number): string | undefined {
   return letterCase === "upper" ? text.toUpperCase() : text;
 }
 
-const FONT = ["font-family", "font-weight", "font-style", "font-variant-numeric", "letter-spacing"] as const;
-
 /** How far the letters of a font reach above and below the baseline. */
 interface Reach { ascent: number; descent: number }
+
+/** An empty marker keeps the line that an item without words has; the renderer takes it for none at all. */
+const UNSEEN = '"\\200b"';
 
 interface Painted {
   item: HTMLElement;
   marker: HTMLElement;
-  top: number;
   padding: number;
   scale: number;
-  /** Where the letters of a number start. */
-  letters: number | undefined;
-  /** What the item begins with, and how far below its top. */
+  /** Where the marker's own box belongs, or the right end and the top of its letters. */
+  left: number;
+  top: number;
+  /** What the item begins with and how far below its top, or the height of an item that begins with nothing. */
   start: { part: Node; below: number } | undefined;
+  height: number | undefined;
 }
 
 /** The first words of an item, if they stand on a line of ordinary text. */
@@ -79,20 +81,14 @@ export function paintListMarkers(sheet: HTMLElement): void {
     return reach;
   };
 
-  const layer = doc.createElement("div");
-  layer.setAttribute("aria-hidden", "true");
-  layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0";
-  sheet.append(layer);
-  const origin = layer.getBoundingClientRect();
   const range = doc.createRange();
-
   const topOf = (part: Node | null): number | undefined => {
     if (!part) return undefined;
     range.selectNodeContents(part);
     return Array.from(range.getClientRects?.() ?? []).find((rect) => rect.width > 0)?.top;
   };
 
-  // Everything is measured before anything is written, so a page is laid out twice and not for each item.
+  // Everything is measured before anything is written, so a page is laid out three times and not for each item.
   const painted: Painted[] = [];
   for (const item of items) {
     const style = view.getComputedStyle(item);
@@ -103,7 +99,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     if (style.direction === "rtl" || style.display !== "list-item" || style.listStylePosition === "inside"
       || (style.listStyleImage && style.listStyleImage !== "none") || (shape === undefined && number === undefined)) continue;
     const box = item.getBoundingClientRect();
-    if (box.width === 0) continue;
+    if (box.width === 0 || item.closest('[style*="rotate" i]')) continue; // the renderer turns its own with the words
     const scale = box.width / item.offsetWidth || 1; // not 1 in a block shrunk to fit the page
     const padding = parseFloat(style.paddingTop) || 0;
     const { ascent, descent } = reachOf(style);
@@ -113,54 +109,57 @@ export function paintListMarkers(sheet: HTMLElement): void {
     const words = firstWords(item);
     const start = words ?? item.firstElementChild;
     const startTop = topOf(start);
+    const picture = words ? null : item.querySelector(":scope > img:first-child, :scope > :is(p, a):first-child > img:first-child");
     const baseline = words && startTop !== undefined
       ? startTop + reachOf(view.getComputedStyle(words.parentElement!)).ascent * scale
-      : box.top + ((parseFloat(style.borderTopWidth) || 0) + padding + (line + ascent - descent) / 2) * scale;
+      : picture ? picture.getBoundingClientRect().bottom : box.top + ((parseFloat(style.borderTopWidth) || 0) + padding + (line + ascent - descent) / 2) * scale;
 
     const marker = doc.createElement("span");
     marker.dataset.rasterListMarker = "";
-    let [left, top] = [box.left - origin.left, baseline - origin.top];
-    const css = ["position:absolute;display:block;box-sizing:border-box;margin:0;padding:0", `visibility:${style.visibility}`];
+    marker.setAttribute("aria-hidden", "true");
+    const css = ["position:absolute;display:block;box-sizing:border-box;margin:0;padding:0;left:0;top:0;text-indent:0;float:none"];
+    let [left, top] = [box.left, baseline];
     if (shape === undefined) {
       marker.textContent = `${number}. `;
-      const width = line * scale * 20;
-      left -= width;
-      top -= ((line + ascent - descent) / 2) * scale;
-      css.push("border:0;text-align:right;text-indent:0;white-space:pre", `width:${width}px`, `color:${style.color}`,
-        `font-size:${parseFloat(style.fontSize) * scale}px`, `line-height:${line * scale}px`, ...FONT.map((name) => `${name}:${style.getPropertyValue(name)}`));
+      top -= ascent * scale;
+      css.push("border:0;width:max-content;white-space:pre", `line-height:${line}px`);
     } else {
       // Size and place as in Chromium; the others differ by less than a pixel.
       const outline = type === "circle" ? 1 : 0; // half of it lies outside the shape
-      const size = (Math.max(Math.floor((Math.floor((ascent * 2) / 3) + 1) / 2), 2) + outline) * scale;
+      const size = Math.max(Math.floor((Math.floor((ascent * 2) / 3) + 1) / 2), 2) + outline;
       left -= (Math.floor((ascent * 2) / 3) + 7 + outline / 2) * scale;
-      top -= (ascent / 3) * scale + size / 2;
-      css.push(shape, `width:${size}px;height:${size}px`, outline ? `border:${scale}px solid ${style.color}` : `border:0;background:${style.color}`);
+      top -= (ascent / 3 + size / 2) * scale;
+      css.push(shape, `width:${size}px;height:${size}px`, outline ? "border:1px solid currentcolor" : `border:0;background:${style.color}`);
     }
-    css.push(`left:${left}px;top:${top}px`);
     marker.style.cssText = css.join(";");
     // Of an item that begins with another list, the inner one owns the line.
     const own = (start instanceof view.Element ? start : start?.parentElement)?.closest("li") === item;
-    painted.push({
-      item, marker, top, padding, scale,
-      letters: shape === undefined ? baseline - ascent * scale : undefined,
-      start: own && start && startTop !== undefined ? { part: start, below: startTop - box.top } : undefined,
-    });
+    painted.push({ item, marker, padding, scale, left, top, start: own && start && startTop !== undefined ? { part: start, below: startTop - box.top } : undefined, height: startTop === undefined ? box.height : undefined });
   }
-  if (painted.length === 0) layer.remove();
   for (const { item, marker } of painted) {
-    layer.append(marker);
-    item.style.setProperty("list-style-type", "none", "important");
+    item.append(marker);
+    // Only from a place inside it can a box that cuts its content off cut off the marker too.
+    if (item.closest('[style*="overflow" i]') && view.getComputedStyle(item).position === "static") item.style.position = "relative";
+    item.style.setProperty("list-style-type", UNSEEN, "important");
   }
 
-  // Firefox makes a line with a bullet a little higher than one without, and Safari moves a listing that
-  // begins an item. And letters of the same font start at the same height, to the fraction of a pixel.
-  const moves = painted.map(({ item, marker, start, letters }) => ({
-    item: start ? start.below - ((topOf(start.part) ?? NaN) - item.getBoundingClientRect().top) : 0,
-    marker: letters === undefined ? 0 : letters - (topOf(marker) ?? NaN),
-  }));
-  painted.forEach(({ item, marker, top, padding, scale }, index) => {
-    const move = moves[index]!;
-    if (Math.abs(move.item) > 0.01) item.style.setProperty("padding-top", `${padding + move.item / scale}px`, "important");
-    if (Math.abs(move.marker) > 0.01) marker.style.top = `${top + move.marker}px`;
+  // Firefox makes a line with a bullet a little higher than one without, and Safari moves a listing that begins an
+  // item. What follows must stay where it is.
+  const lower = painted.map(({ item, start, height }) => {
+    const box = item.getBoundingClientRect();
+    return start ? start.below - ((topOf(start.part) ?? NaN) - box.top) : height === undefined ? 0 : height - box.height;
+  });
+  painted.forEach(({ item, padding, scale }, index) => {
+    if (Math.abs(lower[index]!) > 0.01) item.style.setProperty("padding-top", `${padding + lower[index]! / scale}px`, "important");
+  });
+  const moves = painted.map(({ marker, scale, left, top }) => {
+    const number = marker.textContent !== "";
+    const box = marker.getBoundingClientRect(); // measured at its origin, whatever that is
+    return { left: (left - (number ? box.right : box.left)) / scale, top: (top - (number ? topOf(marker) ?? NaN : box.top)) / scale };
+  });
+  painted.forEach(({ marker }, index) => {
+    const { left, top } = moves[index]!;
+    if (Number.isFinite(left)) marker.style.left = `${left}px`;
+    if (Number.isFinite(top)) marker.style.top = `${top}px`;
   });
 }
