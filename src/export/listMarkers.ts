@@ -30,6 +30,8 @@ export function numeral(type: string, number: number): string | undefined {
   return letterCase === "upper" ? text.toUpperCase() : text;
 }
 
+const BLOCK = "p, li, div, pre, blockquote, h1, h2, h3, h4, h5, h6, dt, dd, figure, figcaption";
+
 /** How far the letters of a font reach above and below the baseline. */
 interface Reach { ascent: number; descent: number }
 
@@ -49,14 +51,22 @@ interface Painted {
   height: number | undefined;
 }
 
-/** The first words of an item, if they stand on a line of ordinary text. */
-function firstWords(item: HTMLElement): Text | undefined {
-  const walker = item.ownerDocument.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+/** What stands on the first line of an item: its words, if they are ordinary text, or the picture before them. */
+function firstLine(item: HTMLElement): { words?: Text; picture?: Element } {
+  const walker = item.ownerDocument.createTreeWalker(item, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let picture: Element | undefined;
   while (walker.nextNode()) {
-    const text = walker.currentNode as Text;
-    if (text.data.trim()) return text.parentElement!.closest(".katex, svg, table, sup, sub") ? undefined : text;
+    const node = walker.currentNode as Element | Text;
+    if ("matches" in node) {
+      if (node.matches("hr, table, svg")) return { picture };
+      if (node.matches("img")) picture ??= node;
+    } else if (node.data.trim()) {
+      const parent = node.parentElement!;
+      const sameLine = !picture || picture.closest(BLOCK) === parent.closest(BLOCK);
+      return sameLine && !parent.closest(".katex, sup, sub") ? { words: node } : { picture };
+    }
   }
-  return undefined;
+  return { picture };
 }
 
 export function paintListMarkers(sheet: HTMLElement): void {
@@ -106,10 +116,9 @@ export function paintListMarkers(sheet: HTMLElement): void {
     const line = parseFloat(style.lineHeight) || ascent + descent;
 
     // It stands on the line of the item's first words, or else on the item's own first line.
-    const words = firstWords(item);
+    const { words, picture } = firstLine(item);
     const start = words ?? item.firstElementChild;
     const startTop = topOf(start);
-    const picture = words ? null : item.querySelector(":scope > img:first-child, :scope > :is(p, a):first-child > img:first-child");
     const baseline = words && startTop !== undefined
       ? startTop + reachOf(view.getComputedStyle(words.parentElement!)).ascent * scale
       : picture ? picture.getBoundingClientRect().bottom : box.top + ((parseFloat(style.borderTopWidth) || 0) + padding + (line + ascent - descent) / 2) * scale;
@@ -133,7 +142,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     }
     marker.style.cssText = css.join(";");
     // Of an item that begins with another list, the inner one owns the line.
-    const own = (start instanceof view.Element ? start : start?.parentElement)?.closest("li") === item;
+    const own = (words ? words.parentElement : start as Element | null)?.closest("li") === item;
     painted.push({ item, marker, padding, scale, left, top, start: own && start && startTop !== undefined ? { part: start, below: startTop - box.top } : undefined, height: startTop === undefined ? box.height : undefined });
   }
   for (const { item, marker } of painted) {
