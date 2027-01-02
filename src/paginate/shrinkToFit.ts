@@ -26,6 +26,7 @@
 import type { PageArea } from "./measure";
 import { SHRINK_LIMIT } from "./measure";
 import { ATTRS } from "../app/dom";
+import { browserSplitsTables, FLEX_ROWS_ATTR, roomForEdge } from "./flexRows";
 import { chooseColumns, pinColumns, restoreColumns } from "./tableColumns";
 
 /** Marks a keep-whole block that may break across pages (print.css relaxes break-inside). */
@@ -344,15 +345,18 @@ export function markOverTallSplittable(content: ParentNode, area: PageArea): voi
  * taller than a page itself (a long listing in a table cell). Nothing could then break it: Paged.js left
  * the rest of it in a hidden overflow column, or stopped. Mark each such part splittable too.
  *
- * A table with such a row keeps its column widths on every page (tableColumns.ts).
+ * A table with such a row keeps its column widths on every page (tableColumns.ts). Where the browser keeps tables in
+ * one piece, its rows become flex boxes (flexRows.ts), and so do those of a long table that floats or is in a cell.
  */
 function markOverTallParts(content: ParentNode, area: PageArea): void {
+  const splits = browserSplitsTables(document);
   const blocks = Array.from(content.querySelectorAll<HTMLElement>(`${ATOMIC_SELECTOR}[${SPLITTABLE_ATTR}]`))
-    .filter((el) => holdsLongPart.has(el));
+    .filter((el) => holdsLongPart.has(el) || !splits);
   if (blocks.length === 0) return;
   const { probes, detach } = attachProbes(blocks, area);
   const tall: HTMLElement[] = [];
   const columns = new Map<HTMLTableElement, string>();
+  const flex: HTMLTableElement[] = [];
   try {
     blocks.forEach((block, index) => {
       // The clone holds the same parts in the same document order.
@@ -375,6 +379,17 @@ function markOverTallParts(content: ParentNode, area: PageArea): void {
         pinColumns(clone, widths);
         restoreColumns(clone);
       });
+      if (!splits) {
+        for (const [table, clone] of [[block, probes[index]!.probe] as const, ...parts.map((part, at) => [part, clones[at]!] as const)]) {
+          if (!(table instanceof HTMLTableElement) || !(clone instanceof HTMLTableElement) || table.querySelector("[rowspan]")) continue;
+          if (!tallerThanPage(clone, area)) continue;
+          const inOnePiece = clone.parentElement!.closest("td, th") || getComputedStyle(clone).float !== "none" || Array.from(clone.rows).some((row) => tallerThanPage(row, area));
+          const widths = inOnePiece && (columns.get(table) ?? chooseColumns(clone));
+          if (!widths) continue;
+          columns.set(table, roomForEdge(widths));
+          flex.push(table);
+        }
+      }
       parts.forEach((part, at) => {
         if (!tallerThanPage(clones[at]!, area)) return;
         tall.push(part);
@@ -386,6 +401,7 @@ function markOverTallParts(content: ParentNode, area: PageArea): void {
   }
   for (const part of tall) part.setAttribute(SPLITTABLE_ATTR, "tier4");
   for (const [table, widths] of columns) pinColumns(table, widths);
+  for (const table of flex) table.setAttribute(FLEX_ROWS_ATTR, "");
 }
 
 /**

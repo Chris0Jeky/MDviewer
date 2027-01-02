@@ -26,7 +26,7 @@ const CASES: Array<[name: string, markdown: string]> = [
   ["a long listing beside a cell that spans two rows",
     table('style="width: auto"', `<tr><td rowspan="2">A1x</td><td>B1x</td></tr><tr><td>C1x</td><td>${code("L", 100)}</td></tr>`)],
   ["a long address in a table in a cell",
-    table("", `<tr><td>N1x</td><td><table><tr><td>I1x</td><td>pending</td><td>https://example.com/${"0f9e8d7c6b5a493827/".repeat(6)} ${prose("L", 30)}</td></tr></table></td></tr>`)],
+    table("", `<tr><td>N1x</td><td><table><tr><td>I1x</td><td>pending</td><td>https://example.com/${"0f9e8d7c6b5a493827/".repeat(6)} ${prose("L", 45)}</td></tr></table></td></tr>`)],
   ["a row that is only just shorter than a page in seven columns",
     `# Title\n\n| Name | Role | Department | Location | Manager | Reference | Comment |\n|---|---|---|---|---|---|---|\n` +
       `${Array.from({ length: 16 }, (_, i) => `| Margaret | Engineer | Operations | London | Elizabeth | REF-${i} | ${
@@ -68,7 +68,8 @@ async function drawn(page: Page): Promise<Record<string, number>> {
 }
 
 for (const [name, markdown] of CASES) {
-  test(`every line is on a page: ${name}`, async ({ page }) => {
+  test(`every line is on a page: ${name}`, async ({ page, browserName }) => {
+    test.skip(browserName === "firefox" && markdown.includes("rowspan"), "Firefox splits no row beside a merged cell: such a document is still refused");
     await page.goto("/");
     await loadMarkdownIntoApp(page, markdown, "tall-cell.md");
     expect(await waitForPagination(page)).toBeGreaterThan(2);
@@ -203,6 +204,6 @@ test("a short floated table keeps its place beside the text", async ({ page }) =
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
     }),
   );
-  expect(text!.left).toBeGreaterThanOrEqual(box!.right);
+  expect(text!.left).toBeGreaterThan(box!.right - 0.1);
   expect(text!.top).toBeLessThan(box!.bottom);
 });

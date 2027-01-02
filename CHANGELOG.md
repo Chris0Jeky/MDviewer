@@ -120,10 +120,13 @@ On the website now; in the Windows app with the next release.
   now broken between syllables [#568, #569].
 - A table cell longer than a page, such as a long listing or a long comment in a CSV file, continues on the
   next pages. Its last lines used to be missing from the preview and the PDF, or the document did not show. Long tables with
-  `align="left"` or `align="right"` show whole too. Firefox still refuses most of these documents [#568].
+  `align="left"` or `align="right"` show whole too, in Firefox as well [#568, #589].
 - Some ordinary documents no longer end in "could not place the whole document": one with an empty heading (a lone
   `#`), a long table with merged cells, a long table whose widest text comes late, and in Firefox a table that ends at
   the very end of a page. A cell merged over several rows is shown again on the page where its rows continue [#588].
+- Firefox shows documents whose table has a cell longer than a page, a long table that floats or stands in a cell, or a
+  long table with a caption. They ended in "could not place the whole document". A table that also merges cells over
+  several rows is still refused there if one of its rows is longer than a page [#589].
 
 ## [1.0.0] — 2026-12-24
 

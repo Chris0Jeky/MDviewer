@@ -54,10 +54,11 @@ export function overflowFromGrowingCell(overflow: Range | undefined, rendered: E
   const content = rendered.closest<HTMLElement>(`.${PAGEDJS.pageContentClass}`);
   const page = content?.getBoundingClientRect();
   if (!table?.querySelector("[rowspan]") || !content || !page || !(page.height > 0) || !rendered.lastChild) return overflow;
-  const rows = Array.from(first.parentElement!.children).filter((row) => row instanceof HTMLTableRowElement);
+  const group = first.parentElement!;
+  const rows = Array.from(group.children).filter((row) => row instanceof HTMLTableRowElement);
   const find = (): number => {
     let cut = rows.indexOf(first);
-    for (let index = cut - 1; index > 0; index -= 1) {
+    for (let index = cut - 1; index >= (group.previousElementSibling?.tagName === "TBODY" ? 0 : 1); index -= 1) {
       const { top } = rows[index]!.getBoundingClientRect();
       const end = Math.max(rows[cut - 1]!.getBoundingClientRect().bottom, page.bottom - TOLERANCE_PX);
       if (Array.from(rows[index]!.cells).some((cell) => (cell.rowSpan === 0 || index + cell.rowSpan > cut) && top + neededHeight(cell) > end)) cut = index;
