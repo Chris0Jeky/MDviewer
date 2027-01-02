@@ -51,13 +51,18 @@ interface Painted {
   height: number | undefined;
 }
 
-/** Whether a box around an item, or the item itself, cuts off what reaches out of it. Every sheet has an `overflow: visible`. */
+/** Whether a box cuts off what is in the item, but not what is placed from a box outside it, as a marker is. */
 function isCutOff(item: HTMLElement, view: Window): boolean {
-  for (let box = item.closest('[style*="overflow" i]'); box; box = box.parentElement?.closest('[style*="overflow" i]') ?? null) {
-    if (view.getComputedStyle(box).overflow !== "visible") return true;
+  for (let box: HTMLElement | null = item; box; box = box.parentElement) {
+    const { overflow, position } = view.getComputedStyle(box);
+    if (position !== "static") return false;
+    if (overflow !== "visible") return true;
   }
   return false;
 }
+
+/** An item that runs on in the next column has a box in each; its marker stands at the first. */
+const firstBox = (item: HTMLElement): DOMRect => item.getClientRects?.()[0] ?? item.getBoundingClientRect();
 
 /** The width of a box as it was laid out, before a block is shrunk to fit: `offsetWidth` without its rounding. */
 function laidOutWidth(style: CSSStyleDeclaration): number {
@@ -122,7 +127,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     const number = shape === undefined && place !== undefined ? numeral(type, place) : undefined;
     if (style.direction === "rtl" || style.display !== "list-item" || style.listStylePosition === "inside"
       || (style.listStyleImage && style.listStyleImage !== "none") || (shape === undefined && number === undefined)) continue;
-    const box = item.getBoundingClientRect();
+    const box = firstBox(item);
     if (box.width === 0 || item.closest('[style*="rotate" i]')) continue; // the renderer turns its own with the words
     const scale = box.width / (laidOutWidth(style) || item.offsetWidth || box.width); // not 1 in a block shrunk to fit the page
     const padding = parseFloat(style.paddingTop) || 0;
@@ -162,14 +167,14 @@ export function paintListMarkers(sheet: HTMLElement): void {
   for (const { item, marker } of painted) {
     item.append(marker);
     // Only from a place inside it can a box that cuts its content off cut off the marker too.
-    if (isCutOff(item, view) && view.getComputedStyle(item).position === "static") item.style.position = "relative";
+    if (item.closest('[style*="overflow" i]:not(.paged-output)') && isCutOff(item, view)) item.style.position = "relative";
     item.style.setProperty("list-style-type", UNSEEN, "important");
   }
 
   // Firefox makes a line with a bullet a little higher than one without, and Safari moves a listing that begins an
   // item. What follows must stay where it is.
   const lower = painted.map(({ item, start, height }) => {
-    const box = item.getBoundingClientRect();
+    const box = firstBox(item);
     return start ? start.below - ((topOf(start.part) ?? NaN) - box.top) : height === undefined ? 0 : height - box.height;
   });
   painted.forEach(({ item, padding, scale }, index) => {

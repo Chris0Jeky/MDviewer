@@ -432,8 +432,8 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         writeHyphens(sheet);
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
-        paintRtlListMarkers(sheet);
         paintListMarkers(sheet);
+        paintRtlListMarkers(sheet); // after it, which may make an item the box that positions count from
         paintSectionMarkers(sheet);
         markLatinRuns(sheet);
         prepared = true;

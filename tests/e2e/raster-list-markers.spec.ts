@@ -48,6 +48,8 @@ const STYLED = `# Styled lists
 <ol type="a" style="text-transform:uppercase"><li>one</li><li>two</li></ol>
 <div style="overflow:hidden"><ul><li>inside a box that cuts off</li></ul></div>
 
+<div style="columns:2"><ul><li>An item of so many words that it takes several lines and goes on in the second of the two columns here, and that is why it has two boxes and not one.</li><li>beta</li></ul></div>
+
 - outer
   1. inner
 `;
@@ -58,7 +60,7 @@ interface Box { left: number; right: number; top: number; bottom: number }
  * The library draws markers of its own: a bullet half as wide again that touches the words, and a number
  * too low for its line. Each marker of the PDF must cover the place it covers in the preview.
  */
-for (const [name, lists, count] of [["of every kind", LISTS, 20], ["with styles of the author", STYLED, 9]] as const) test(`Download PDF puts bullets and numbers of lists ${name} where the preview has them`, async ({ browser }) => {
+for (const [name, lists, count] of [["of every kind", LISTS, 20], ["with styles of the author", STYLED, 11]] as const) test(`Download PDF puts bullets and numbers of lists ${name} where the preview has them`, async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1500 }, deviceScaleFactor: 3 });
   const page = await context.newPage();
   await page.goto("/");
