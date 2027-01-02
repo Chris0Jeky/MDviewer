@@ -30,6 +30,16 @@ describe("list markers in Download PDF", () => {
     expect([...sheet.querySelectorAll("li")].map((item) => item.style.getPropertyPriority("list-style-type"))).toEqual(["important", "important", "", "important", "important", "", "", ""]);
   });
 
+  it("an item holds what stands in it only where a box cuts it off", () => {
+    document.body.innerHTML = `<div id="sheet" style="overflow:visible"><ul style="list-style-type:disc"><li>Free</li></ul>
+      <div style="overflow:hidden"><ul style="list-style-type:disc"><li>Cut off</li></ul></div></div>`;
+    const sheet = document.getElementById("sheet")!;
+    for (const item of sheet.querySelectorAll("li")) item.getBoundingClientRect = () => new DOMRect(40, 0, 200, 20);
+    paintListMarkers(sheet);
+    // A positioned item would take a badge or an Arabic marker that belongs to a box farther out.
+    expect([...sheet.querySelectorAll("li")].map((item) => item.style.position)).toEqual(["", "relative"]);
+  });
+
   it("adds nothing to a page without lists", () => {
     document.body.innerHTML = `<div id="sheet"><p>Text</p></div>`;
     const before = document.body.innerHTML;

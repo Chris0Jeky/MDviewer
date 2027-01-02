@@ -51,6 +51,20 @@ interface Painted {
   height: number | undefined;
 }
 
+/** Whether a box around an item, or the item itself, cuts off what reaches out of it. Every sheet has an `overflow: visible`. */
+function isCutOff(item: HTMLElement, view: Window): boolean {
+  for (let box = item.closest('[style*="overflow" i]'); box; box = box.parentElement?.closest('[style*="overflow" i]') ?? null) {
+    if (view.getComputedStyle(box).overflow !== "visible") return true;
+  }
+  return false;
+}
+
+/** The width of a box as it was laid out, before a block is shrunk to fit: `offsetWidth` without its rounding. */
+function laidOutWidth(style: CSSStyleDeclaration): number {
+  const around = style.boxSizing === "border-box" ? [] : [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth];
+  return [style.width, ...around].reduce((sum, width) => sum + (parseFloat(width) || 0), 0);
+}
+
 /** What stands on the first line of an item: its words, if they are ordinary text, or the picture before them. */
 function firstLine(item: HTMLElement): { words?: Text; picture?: Element } {
   const walker = item.ownerDocument.createTreeWalker(item, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
@@ -58,7 +72,7 @@ function firstLine(item: HTMLElement): { words?: Text; picture?: Element } {
   while (walker.nextNode()) {
     const node = walker.currentNode as Element | Text;
     if ("matches" in node) {
-      if (node.matches("hr, table, svg")) return { picture };
+      if (node.matches("br, hr, table, svg")) return { picture };
       if (node.matches("img")) picture ??= node;
     } else if (node.data.trim()) {
       const parent = node.parentElement!;
@@ -110,7 +124,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
       || (style.listStyleImage && style.listStyleImage !== "none") || (shape === undefined && number === undefined)) continue;
     const box = item.getBoundingClientRect();
     if (box.width === 0 || item.closest('[style*="rotate" i]')) continue; // the renderer turns its own with the words
-    const scale = box.width / item.offsetWidth || 1; // not 1 in a block shrunk to fit the page
+    const scale = box.width / (laidOutWidth(style) || item.offsetWidth || box.width); // not 1 in a block shrunk to fit the page
     const padding = parseFloat(style.paddingTop) || 0;
     const { ascent, descent } = reachOf(style);
     const line = parseFloat(style.lineHeight) || ascent + descent;
@@ -126,7 +140,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     const marker = doc.createElement("span");
     marker.dataset.rasterListMarker = "";
     marker.setAttribute("aria-hidden", "true");
-    const css = ["position:absolute;display:block;box-sizing:border-box;margin:0;padding:0;left:0;top:0;text-indent:0;float:none"];
+    const css = ["position:absolute;display:block;box-sizing:border-box;margin:0;padding:0;left:0;top:0;text-indent:0;text-transform:none;float:none"];
     let [left, top] = [box.left, baseline];
     if (shape === undefined) {
       marker.textContent = `${number}. `;
@@ -148,7 +162,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
   for (const { item, marker } of painted) {
     item.append(marker);
     // Only from a place inside it can a box that cuts its content off cut off the marker too.
-    if (item.closest('[style*="overflow" i]') && view.getComputedStyle(item).position === "static") item.style.position = "relative";
+    if (isCutOff(item, view) && view.getComputedStyle(item).position === "static") item.style.position = "relative";
     item.style.setProperty("list-style-type", UNSEEN, "important");
   }
 

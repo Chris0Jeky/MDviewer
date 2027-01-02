@@ -42,17 +42,27 @@ const LISTS = `# Lists
 <ol reversed><li>two</li><li>one</li></ol>
 `;
 
+const STYLED = `# Styled lists
+
+<ul style="display:flex;gap:40px"><li>I</li><li>it</li><li>fit</li></ul>
+<ol type="a" style="text-transform:uppercase"><li>one</li><li>two</li></ol>
+<div style="overflow:hidden"><ul><li>inside a box that cuts off</li></ul></div>
+
+- outer
+  1. inner
+`;
+
 interface Box { left: number; right: number; top: number; bottom: number }
 
 /**
  * The library draws markers of its own: a bullet half as wide again that touches the words, and a number
  * too low for its line. Each marker of the PDF must cover the place it covers in the preview.
  */
-test("Download PDF puts bullets and numbers where the preview has them", async ({ browser }) => {
+for (const [name, lists, count] of [["of every kind", LISTS, 20], ["with styles of the author", STYLED, 9]] as const) test(`Download PDF puts bullets and numbers of lists ${name} where the preview has them`, async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1500 }, deviceScaleFactor: 3 });
   const page = await context.newPage();
   await page.goto("/");
-  await loadMarkdownIntoApp(page, LISTS, "lists.md");
+  await loadMarkdownIntoApp(page, lists, "lists.md");
   await waitForPagination(page);
 
   // Left of each item with words, and its first words, from that line's top to its bottom, as fractions of the sheet.
@@ -77,7 +87,7 @@ test("Download PDF puts bullets and numbers where the preview has them", async (
       ];
     });
   });
-  expect(gutters).toHaveLength(2 * 20);
+  expect(gutters).toHaveLength(2 * count);
 
   const preview = await page.locator("#paged-output .pagedjs_page").first().screenshot();
   const downloading = page.waitForEvent("download");
