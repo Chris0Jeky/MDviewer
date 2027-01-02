@@ -88,6 +88,17 @@ function firstLine(item: HTMLElement): { words?: Text; picture?: Element } {
   return { picture };
 }
 
+/**
+ * Only from a place inside it can a box that cuts its content off cut off a marker too. Before any marker is placed,
+ * since this changes where positions count from.
+ */
+export function holdMarkersInClippedBoxes(sheet: HTMLElement): void {
+  const view = sheet.ownerDocument.defaultView;
+  if (!view) return;
+  const clipped = Array.from(sheet.querySelectorAll<HTMLElement>('[style*="overflow" i] li, li[style*="overflow" i]')).filter((item) => isCutOff(item, view));
+  for (const item of clipped) item.style.position = "relative";
+}
+
 export function paintListMarkers(sheet: HTMLElement): void {
   const doc = sheet.ownerDocument;
   const view = doc.defaultView;
@@ -166,8 +177,6 @@ export function paintListMarkers(sheet: HTMLElement): void {
   }
   for (const { item, marker } of painted) {
     item.append(marker);
-    // Only from a place inside it can a box that cuts its content off cut off the marker too.
-    if (item.closest('[style*="overflow" i]:not(.paged-output)') && isCutOff(item, view)) item.style.position = "relative";
     item.style.setProperty("list-style-type", UNSEEN, "important");
   }
 

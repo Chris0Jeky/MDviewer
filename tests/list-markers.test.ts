@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { numeral, paintListMarkers } from "../src/export/listMarkers";
+import { holdMarkersInClippedBoxes, numeral, paintListMarkers } from "../src/export/listMarkers";
 
 describe("the number on a list item", () => {
   it.each([
@@ -32,12 +32,12 @@ describe("list markers in Download PDF", () => {
 
   it("an item holds what stands in it only where a box cuts it off", () => {
     document.body.innerHTML = `<div id="sheet" style="overflow:visible"><ul style="list-style-type:disc"><li>Free</li></ul>
-      <div style="overflow:hidden"><ul style="list-style-type:disc"><li>Cut off</li></ul></div></div>`;
+      <div style="overflow:hidden"><ul style="list-style-type:disc"><li>Cut off</li></ul></div>
+      <div style="overflow:hidden;position:relative"><ul><li>Already held</li></ul></div></div>`;
     const sheet = document.getElementById("sheet")!;
-    for (const item of sheet.querySelectorAll("li")) item.getBoundingClientRect = () => new DOMRect(40, 0, 200, 20);
-    paintListMarkers(sheet);
+    holdMarkersInClippedBoxes(sheet);
     // A positioned item would take a badge or an Arabic marker that belongs to a box farther out.
-    expect([...sheet.querySelectorAll("li")].map((item) => item.style.position)).toEqual(["", "relative"]);
+    expect([...sheet.querySelectorAll("li")].map((item) => item.style.position)).toEqual(["", "relative", ""]);
   });
 
   it("adds nothing to a page without lists", () => {
