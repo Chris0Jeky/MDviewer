@@ -111,7 +111,7 @@ On the website now; in the Windows app with the next release.
 - More of what documentation sites write shows as meant. Titles of note boxes have their bold text, code and links, a
   heading that opens a Quarto note is its title, and MkDocs tabs (`=== "Python"`) are boxes, one below the other, not
   code blocks. The marks around columns, tab sets and code groups (`::: {.column}`, `::: code-group`) no longer stand in
-  the text. A code block shows the file it names: `title="app.js"`, `filename=`, `[app.js]` or `ts:src/app.ts` [#PRNUM].
+  the text. A code block shows the file it names: `title="app.js"`, `filename=`, `[app.js]` or `ts:src/app.ts` [#586].
 - Closed sections (`<details>`) are open on the pages and in the PDF. Front matter with keys such as `date created:`, or
   in Hugo's `+++` form, is no longer a giant heading. Save as PDF suggests the document's name, and links in the preview
   open in a new tab; one to a file says why it cannot open, and no longer prints as an address of this website [#538].
