@@ -48,7 +48,7 @@ export function codeTitle(info: string): string | undefined {
   const rest = info.trim().slice(label.length).trim();
   const tab = /^(?:\{[\d,-]*\}\s*)?\[([^[\]]+)\]/.exec(rest)?.[1]?.trim();
   if (tab) return tab;
-  const [, language = "", file] = /^([a-z][a-z\d+#-]*):((?!:|\/\/)\S*[./]\S*)$/i.exec(label) ?? [];
+  const [, language = "", file = ""] = /^([a-z][a-z\d+#-]*):((?!:|\/\/)\S+)$/i.exec(label) ?? [];
   const name = language.toLowerCase();
-  return language.length > 1 && (isSupportedLanguage(name) || PLAIN_LABELS.has(name)) ? file : undefined;
+  return language.length > 1 && (isSupportedLanguage(name) || PLAIN_LABELS.has(name)) && /\.[a-z]\w*$/i.test(file) ? file : undefined;
 }

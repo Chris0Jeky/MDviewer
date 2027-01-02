@@ -33,7 +33,7 @@ describe("the name above a code block", () => {
     ['js title="src/a b.js"', "src/a b.js"], ["js title='a.js' {1,3}", "a.js"], ["js title=a.js", "a.js"], ["js {1} title=\"a.js\" showLineNumbers", "a.js"],
     ['js {title="a.js"}', "a.js"], ['{.python filename="run.py"}', "run.py"], ['{.python .numberLines title="T"}', "T"], ["markdown file=plan.md", "plan.md"],
     ["js [config.js]", "config.js"], ["ts {2} [config.ts]", "config.ts"], ["ts:src/app.ts", "src/app.ts"], ['js title="<b> & \\"c"', "<b> &"],
-    ["js", null], ["js {1}", null], ['js title=""', null], ["js subtitle=\"a\"", null], ["app.ts", null], ["c:\\a\\b.py", null], ["js [a] [b", "a"], ["http://a.b", null], ["mermaid title=\"a\"", null],
+    ["js", null], ["js {1}", null], ['js title=""', null], ["js subtitle=\"a\"", null], ["app.ts", null], ["c:\\a\\b.py", null], ["js [a] [b", "a"], ["http://a.b", null], ["python:3.11", null], ["ts:app.ts", "app.ts"], ["mermaid title=\"a\"", null],
   ])("%s shows %j", (label, expected) => expect(title(label)).toBe(expected));
 
   it("is no tooltip as well, and stays out of a data file's view", () => {
@@ -129,6 +129,14 @@ describe("the label of a code block", () => {
     expect((await pages("{.python .numberLines}", "def f(): return 1")).colours).toBeGreaterThan(2);
     expect((await pages('{.haskell filename="a.hs"}', "let a = 1")).warnings).toEqual([]);
     expect(findFenceLanguages("```{.haskell .wide}\n```\n```{.lua}\n```")).toEqual(["haskell", "lua"]);
+  });
+
+  it("takes time in step with the length of what follows it", () => {
+    for (const label of [`{.a${" ".repeat(100_000)}x`, `js ${"title=".repeat(20_000)}`, `js ${"[a".repeat(50_000)}`, `ts:${"a/".repeat(50_000)}!`, `ts:${"a.".repeat(50_000)}!`]) {
+      const started = performance.now();
+      createMarkdown(null, DEFAULT_SETTINGS).render(fence(label, "x"));
+      expect(performance.now() - started, label.slice(0, 12)).toBeLessThan(1_000);
+    }
   });
 
   it("takes time in step with the length of a label", () => {

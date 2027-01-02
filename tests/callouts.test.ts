@@ -38,6 +38,9 @@ describe("note boxes of other tools", () => {
     ["::: {.callout-note}\n## Own *heading*\n\nBody\n\n## Second\n:::", ["note | Own heading | Body / Second"]],
     ["::: {.callout-note title=\"T\"}\n## Heading\n:::", ["note | T | Heading"]],
     [":::note\n## Heading\n:::", ["note | Note | Heading"]],
+    [":::note {.wide}\nBody\n:::", ["note | Note | Body"]],
+    ["::: tip {title=\"T\"}\nBody\n:::", ["tip | T | Body"]],
+    ["::: {.callout-note}\n## Press <kbd>Q</kbd> <!-- omit in toc -->\nBody\n:::", ["note | Press Q  | Body"]],
     // Around a part of a text
     ["::: {.column width=\"50%\"}\n::: note\nBody\n:::\n:::", ["note | Note | Body"]],
     ["::: code-group\n!!! tip\n    Body\n:::", ["tip | Tip | Body"]],
@@ -95,9 +98,16 @@ describe("note boxes of other tools", () => {
       ["- item\n\n  ::: {.small}\n  text\n  :::\n- next", "item text next"],
       ["Before\n::: {#fig .wide}\ntext\n:::\nafter", "Before text after"],
       ["::: raw\n:::", ""],
+      ["::: code-group\n```md\n:::\n```\n~~~~\n:::\n~~~\n~~~~\n:::\n\n# After", "::: ::: ~~~ After"],
+      ["::::: {.columns}\n::: {.column}\na\n:::\n:::\nb", "a b"],
+      ["::: {.column}\n- ::: note\n  x\n  :::\n- b\n:::", "Note x b"],
     ] as const) expect(render(text).textContent!.replace(/\s+/g, " ").trim(), text).toBe(expected);
     for (const text of ["::: {.column}\nnot closed", "::: unknown\nBody\n:::", "::: {not attributes}\nBody\n:::", "::: {.a}\n::: {.b}\ntext\n:::", "> ::: {.a}\n> text\n\n:::", "::: raw material\nBody\n:::"])
       expect(render(text).textContent, text).toContain(":::");
+  });
+
+  it("keeps every line of marks that nothing closes", () => {
+    expect(render("::: raw\n".repeat(3_000)).textContent!.match(/::: raw/g)).toHaveLength(3_000);
   });
 
   it("keeps lines of what stands in them", () => {

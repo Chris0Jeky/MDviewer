@@ -202,28 +202,32 @@ const MAX_LOOKED_AT = 2_000_000;
 const wrapper = (enabled: () => boolean): BlockRule => {
   const lookedAt = new WeakMap<object, number>();
   return (state, start, end, silent) => {
-    const marks = (line: number): { length: number; params: string } | undefined => {
-      if (state.sCount[line]! - state.blkIndent >= 4) return undefined;
-      const at = state.bMarks[line]! + state.tShift[line]!;
-      if (!state.src.startsWith(":::", at)) return undefined;
-      const text = state.src.slice(at, state.eMarks[line]);
-      const length = /^:+/.exec(text)![0].length;
-      return { length, params: text.slice(length).trim() };
-    };
-    const open = marks(start);
-    if (!open || !WRAPPER.test(open.params) || !enabled()) return false;
+    const lineOf = (line: number): string | undefined => state.sCount[line]! - state.blkIndent >= 4 ? undefined
+      : state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]);
+    const params = /^:{3,}(.*)$/.exec(lineOf(start) ?? "")?.[1];
+    if (params === undefined || !WRAPPER.test(params) || !enabled()) return false;
     const looked = lookedAt.get(state.env as object) ?? 0;
-    let line = start + 1;
-    for (let inside = 0; line < end && looked + line - start < MAX_LOOKED_AT; line++) {
-      if (state.sCount[line]! < state.blkIndent && !state.isEmpty(line)) line = end;
-      const mark = line < end ? marks(line) : undefined;
-      if (!mark) continue;
-      if (mark.params) inside++;
+    let [line, inside, closed, fence] = [start + 1, 0, false, ""];
+    for (; line < end && looked + line - start < MAX_LOOKED_AT; line++) {
+      if (state.sCount[line]! < state.blkIndent && !state.isEmpty(line)) break;
+      const text = lineOf(line) ?? "";
+      const ticks = /^(?:`{3,}(?=[^`]*$)|~{3,})/.exec(text)?.[0];
+      if (fence) {
+        if (ticks?.startsWith(fence) && !text.slice(ticks.length).trim()) fence = "";
+        continue; // marks in a block of code are code
+      }
+      if (ticks) fence = ticks;
+      const mark = /^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*:{3,}(.*)$/.exec(text)?.[1];
+      if (mark === undefined) continue;
+      if (mark.trim()) inside++;
       else if (inside) inside--;
-      else if (mark.length >= open.length) break;
+      else {
+        closed = true; // as in Pandoc, by a mark of any length
+        break;
+      }
     }
-    if (state.env) lookedAt.set(state.env as object, looked + Math.min(line, end) - start);
-    if (line >= end || !marks(line)) return false;
+    if (state.env) lookedAt.set(state.env as object, looked + line - start);
+    if (!closed) return false;
     if (silent) return true;
 
     const [endBefore, parentBefore] = [state.lineMax, state.parentType];
@@ -236,6 +240,9 @@ const wrapper = (enabled: () => boolean): BlockRule => {
     return true;
   };
 };
+
+/** What of a title shows as it is written. */
+interface TitleMeta { literal: "all" | "html" | undefined }
 
 /** The app's own containers and those of other tools, whose titles are read in one place. */
 const BOX_OPEN = /^(?:container_(?:note|tip|warning|danger|callout)|admonition)_open$/;
@@ -259,32 +266,31 @@ export function otherCallouts(md: MarkdownIt, isData: () => boolean = () => fals
       const token = tokens[index]!;
       out.push(token);
       if (!BOX_OPEN.test(token.type)) continue;
-      const own = /^container_(note|tip|warning|danger)_open$/.exec(token.type)?.[1];
-      const { callout, title, quarto } = (own ? { callout: calloutOf(own)!, title: token.info.trim().slice(own.length).trim() }
-        : token.meta ?? containerBox(token.info, isData())!) as { callout: Callout; title: string; quarto?: true };
+      const { callout, title, quarto } = (token.meta ?? containerBox(token.info, isData())!) as { callout: Callout; title: string; quarto?: true };
       token.meta = { callout };
       token.info = "";
-      let words = title;
+      let [words, literal]: [string, TitleMeta["literal"]] = [title, isData() ? "all" : "html"];
       if (quarto && !title && tokens[index + 1]?.type === "heading_open") {
         words = tokens[index + 2]!.content;
+        literal = undefined; // it was Markdown all along
         index += 3;
       }
       if (token.type === "admonition_open" && !words) continue; // `""` asks for none
       const parts = titleTokens(state.Token, words || callout.name, token.level + 1);
-      parts[1].meta = { literal: isData() };
+      parts[1].meta = { literal } satisfies TitleMeta;
       out.push(...parts);
     }
     state.tokens = out;
   });
   md.core.ruler.after("inline", "callout_title_text", ({ tokens, Token: TokenClass }) => {
     for (const token of tokens) {
-      const meta = token.type === "inline" ? token.meta as { literal: boolean } | null : null;
+      const meta = token.type === "inline" ? token.meta as TitleMeta | null : null;
       if (!meta) continue;
-      if (meta.literal) {
+      if (meta.literal === "all") {
         token.children = [new TokenClass("callout_words", "", 0)]; // no text token: words in braces are no attributes
         token.children[0]!.content = token.content;
       }
-      for (const child of token.children!) if (child.type === "html_inline") child.type = "text";
+      if (meta.literal) for (const child of token.children!) if (child.type === "html_inline") child.type = "text";
       // The title is a flex row: its text goes into one element, or each word in bold is a column of its own.
       if (token.children!.length > 1) token.children = [new TokenClass("callout_text_open", "span", 1), ...token.children!, new TokenClass("callout_text_close", "span", -1)];
     }
