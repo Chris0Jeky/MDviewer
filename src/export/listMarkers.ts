@@ -42,6 +42,8 @@ interface Painted {
   item: HTMLElement;
   marker: HTMLElement;
   padding: number;
+  /** The height of a line. */
+  line: number;
   scale: number;
   /** Where the marker's own box belongs, or the right end and the top of its letters: from the item's left and from its first line. */
   left: number;
@@ -174,7 +176,7 @@ export function paintListMarkers(sheet: HTMLElement): void {
     marker.style.cssText = css.join(";");
     // Of an item that begins with another list, the inner one owns the line.
     const own = (words ? words.parentElement : start as Element | null)?.closest("li") === item;
-    painted.push({ item, marker, padding, scale, left: left - box.left, top: top - (startTop ?? box.top), start: start && startTop !== undefined ? { part: start, below: startTop - box.top, own } : undefined, height: startTop === undefined ? box.height : undefined });
+    painted.push({ item, marker, padding, line, scale, left: left - box.left, top: top - (startTop ?? box.top), start: start && startTop !== undefined ? { part: start, below: startTop - box.top, own } : undefined, height: startTop === undefined ? box.height : undefined });
   }
   for (const { item, marker } of painted) {
     item.append(marker);
@@ -182,14 +184,15 @@ export function paintListMarkers(sheet: HTMLElement): void {
   }
 
   // Firefox makes a line with a bullet a little higher than one without, and Safari moves a listing that begins an
-  // item. What follows must stay where it is.
+  // item. What follows must stay where it is. A larger step is a move to the next column.
   const lower = painted.map(({ item, start, height }) => {
     const box = firstBox(item);
     if (start) return start.own ? start.below - ((topOf(start.part) ?? NaN) - box.top) : 0;
     return height === undefined ? 0 : height - box.height;
   });
-  painted.forEach(({ item, padding, scale }, index) => {
-    if (Math.abs(lower[index]!) > 0.01) item.style.setProperty("padding-top", `${padding + lower[index]! / scale}px`, "important");
+  painted.forEach(({ item, padding, line, scale }, index) => {
+    const size = Math.abs(lower[index]!);
+    if (size > 0.01 && size < line * 1.5 * scale) item.style.setProperty("padding-top", `${padding + lower[index]! / scale}px`, "important");
   });
   // Measured again, since Firefox may have put other lines into the next column by now.
   const moves = painted.map(({ item, marker, scale, start, ...from }) => {
