@@ -18,6 +18,7 @@ import { getDownloadDestination } from "./destination";
 import { addLinks, linkAreas } from "./links";
 import { writeHyphens } from "./hyphens";
 import { paintFootnoteMarkers } from "./footnoteMarkers";
+import { paintListMarkers } from "./listMarkers";
 import { markLatinRuns, paintRtlListMarkers } from "./rightToLeft";
 import { captureLifecycleError, createOfflineCapture, offlineCaptureController } from "./offlineCapture";
 import { addPackedPage, packPage } from "./pageImage";
@@ -432,6 +433,7 @@ async function capturePage(html2canvas: typeof Html2Canvas, page: HTMLElement, s
         offline?.validate();
         paintFootnoteMarkers(sheet, page);
         paintRtlListMarkers(sheet);
+        paintListMarkers(sheet);
         paintSectionMarkers(sheet);
         markLatinRuns(sheet);
         prepared = true;

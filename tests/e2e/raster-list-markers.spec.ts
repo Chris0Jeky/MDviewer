@@ -1,0 +1,108 @@
+import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { loadMarkdownIntoApp, waitForPagination } from "../helpers/pagedDom";
+import { readRasterPdf } from "../helpers/rasterPdf";
+
+const LISTS = `# Lists
+
+- Bullet with words
+  - Circle below it
+    - Square below that
+- **Bold** first
+- \`code\` first
+
+1. First
+2. Second
+   1. Inner
+9. Third
+
+98. ninety-eight
+99. ninety-nine
+100. hundred
+
+- ## Heading in a list
+
+<ol type="a"><li>alpha</li><li>beta</li></ol>
+<ol type="I" start="4"><li>roman</li></ol>
+<ol reversed><li>two</li><li>one</li></ol>
+`;
+
+interface Box { left: number; right: number; top: number; bottom: number }
+
+/**
+ * The library draws markers of its own: a bullet half as wide again that touches the words, and a number
+ * too low for its line. Each marker of the PDF must cover the place it covers in the preview.
+ */
+test("Download PDF puts bullets and numbers where the preview has them", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: 3 });
+  const page = await context.newPage();
+  await page.goto("/");
+  await loadMarkdownIntoApp(page, LISTS, "lists.md");
+  await waitForPagination(page);
+
+  // Left of each item, from its first line's top to that line's bottom, as fractions of the sheet.
+  const gutters = await page.evaluate(() => {
+    const paper = document.querySelector("#paged-output .pagedjs_page")!.getBoundingClientRect();
+    return Array.from(document.querySelectorAll<HTMLElement>("#paged-output .doc > h1, #paged-output .doc li:not(.toc li)"), (item) => {
+      const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode() && !(walker.currentNode as Text).data.trim());
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      const line = range.getBoundingClientRect();
+      // Of the title, its first letter: the picture of the preview has an edge of its own.
+      const left = item.getBoundingClientRect().left - paper.left + (item.localName === "h1" ? paper.width * 0.045 : 0);
+      return {
+        text: (walker.currentNode as Text).data.trim(),
+        left: (left - paper.width * 0.045) / paper.width, right: (left - 0.5) / paper.width,
+        top: (line.top - paper.top) / paper.height, bottom: (line.bottom - paper.top) / paper.height,
+      };
+    });
+  });
+  expect(gutters.map(({ text }) => text)).toHaveLength(19);
+
+  const preview = await page.locator("#paged-output .pagedjs_page").first().screenshot();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const path = test.info().outputPath("lists.pdf");
+  await (await downloading).saveAs(path);
+  const [sheet] = readRasterPdf(await readFile(path));
+
+  const inkOf = (png: Buffer): Promise<Box[]> => page.evaluate(async ({ data, gutters }) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    return gutters.map(({ left, right, top, bottom }) => {
+      const [x, y] = [Math.floor(left * canvas.width), Math.floor(top * canvas.height)];
+      const [width, height] = [Math.ceil(right * canvas.width) - x, Math.ceil(bottom * canvas.height) - y];
+      const pixels = context.getImageData(x, y, width, height).data;
+      const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i]! + pixels[i + 1]! + pixels[i + 2]! > 384) continue;
+        const [column, row] = [(i / 4) % width, Math.floor(i / 4 / width)];
+        box.left = Math.min(box.left, column);
+        box.right = Math.max(box.right, column + 1);
+        box.top = Math.min(box.top, row);
+        box.bottom = Math.max(box.bottom, row + 1);
+      }
+      // In layout pixels of an A4 sheet.
+      const [across, down] = [794 / canvas.width, 1123 / canvas.height];
+      return { left: (x + box.left) * across, right: (x + box.right) * across, top: (y + box.top) * down, bottom: (y + box.bottom) * down };
+    });
+  }, { data: `data:image/png;base64,${png.toString("base64")}`, gutters });
+
+  const [shown, drawn] = [await inkOf(preview), await inkOf(sheet!.png)];
+  const edge = drawn[0]!.left - shown[0]!.left;
+  gutters.forEach(({ text }, index) => {
+    if (index === 0) return;
+    for (const side of ["left", "right", "top", "bottom"] as const) {
+      const off = drawn[index]![side] - shown[index]![side] - (side === "left" || side === "right" ? edge : 0);
+      expect.soft(Math.abs(off), `${side} of the marker before "${text}"`).toBeLessThan(1.25);
+    }
+  });
+  await context.close();
+});

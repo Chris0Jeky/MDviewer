@@ -219,6 +219,7 @@ The foundation section 6 tree remains the map for unchanged modules. These curre
 | --- | --- |
 | `src/paginate/footnoteLinks.ts` | Generated destination repair, called only after preview resolves |
 | `src/export/footnoteMarkers.ts` | Clone-only default footnote numeral paint and baseline/layout preservation |
+| `src/export/listMarkers.ts` | Clone-only bullets and numbers of left-to-right lists, at the browser's size and place |
 | `src/export/rightToLeft.ts` | Clone-only list markers and Latin runs of right-to-left text |
 | `src/render/direction.ts` | `dir` on the blocks that need it, once per render |
 | `src/export/offlineCapture.ts` | Offline controller predicate, owned `srcdoc` destination, source CSS-order plan and clone adoption |
