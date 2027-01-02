@@ -50,5 +50,5 @@ export function codeTitle(info: string): string | undefined {
   if (tab) return tab;
   const [, language = "", file = ""] = /^([a-z][a-z\d+#-]*):((?!:|\/\/)\S+)$/i.exec(label) ?? [];
   const name = language.toLowerCase();
-  return language.length > 1 && (isSupportedLanguage(name) || PLAIN_LABELS.has(name)) && /\.[a-z]\w*$/i.test(file) ? file : undefined;
+  return language.length > 1 && (isSupportedLanguage(name) || PLAIN_LABELS.has(name)) && /\.[a-z]\w*(?::\d+(?:-\d+)?){0,2}$/i.test(file) ? file : undefined;
 }

@@ -75,7 +75,7 @@ function containerBox(params: string, whole = false): { callout: Callout; title:
   // `{.callout-tip title="T"}`, `{#tip-one .callout-tip}`, `callout-tip`
   const list = /^\s*\{([^{}]*)\}\s*$/.exec(params)?.[1];
   const quarto = list === undefined ? /^\s*callout-([a-z]+)\s*$/i.exec(params) : /(?:^|\s)\.callout-([a-z]+)(?=\s|$)/i.exec(list);
-  const [, kind = "", rest = ""] = quarto ?? /^\s*([a-z]+)((?:[\s[{].*)?)$/i.exec(params) ?? [];
+  const [, kind = "", rest = ""] = quarto ?? /^\s*([a-z]+)((?:[\s[{].*)?)$/is.exec(params) ?? [];
   const callout = calloutOf(kind);
   if (!callout) return undefined;
   if (quarto) return { callout, title: TITLE.exec(list ?? "")?.slice(1).find((value) => value !== undefined) ?? "", quarto: true };
@@ -204,20 +204,20 @@ const wrapper = (enabled: () => boolean): BlockRule => {
   return (state, start, end, silent) => {
     const lineOf = (line: number): string | undefined => state.sCount[line]! - state.blkIndent >= 4 ? undefined
       : state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]);
-    const params = /^:{3,}(.*)$/.exec(lineOf(start) ?? "")?.[1];
+    const params = /^:{3,}(.*)$/s.exec(lineOf(start) ?? "")?.[1];
     if (params === undefined || !WRAPPER.test(params) || !enabled()) return false;
     const looked = lookedAt.get(state.env as object) ?? 0;
     let [line, inside, closed, fence] = [start + 1, 0, false, ""];
     for (; line < end && looked + line - start < MAX_LOOKED_AT; line++) {
       if (state.sCount[line]! < state.blkIndent && !state.isEmpty(line)) break;
-      const text = lineOf(line) ?? "";
-      const ticks = /^(?:`{3,}(?=[^`]*$)|~{3,})/.exec(text)?.[0];
       if (fence) {
-        if (ticks?.startsWith(fence) && !text.slice(ticks.length).trim()) fence = "";
+        const text = state.src.slice(state.bMarks[line], state.eMarks[line]).trim();
+        if (text.startsWith(fence) && text === text[0]!.repeat(text.length)) fence = "";
         continue; // marks in a block of code are code
       }
-      if (ticks) fence = ticks;
-      const mark = /^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*:{3,}(.*)$/.exec(text)?.[1];
+      const text = (lineOf(line) ?? "").replace(/^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+/, ""); // what an item begins with
+      fence = /^(?:`{3,}(?=[^`]*$)|~{3,})/.exec(text)?.[0] ?? "";
+      const mark = /^:{3,}(.*)$/s.exec(text)?.[1];
       if (mark === undefined) continue;
       if (mark.trim()) inside++;
       else if (inside) inside--;

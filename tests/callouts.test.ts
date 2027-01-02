@@ -39,6 +39,7 @@ describe("note boxes of other tools", () => {
     ["::: {.callout-note title=\"T\"}\n## Heading\n:::", ["note | T | Heading"]],
     [":::note\n## Heading\n:::", ["note | Note | Heading"]],
     [":::note {.wide}\nBody\n:::", ["note | Note | Body"]],
+    [":::note a\u2028b\nBody\n:::", ["note | a\u2028b | Body"]],
     ["::: tip {title=\"T\"}\nBody\n:::", ["tip | T | Body"]],
     ["::: {.callout-note}\n## Press <kbd>Q</kbd> <!-- omit in toc -->\nBody\n:::", ["note | Press Q  | Body"]],
     // Around a part of a text
@@ -99,6 +100,8 @@ describe("note boxes of other tools", () => {
       ["Before\n::: {#fig .wide}\ntext\n:::\nafter", "Before text after"],
       ["::: raw\n:::", ""],
       ["::: code-group\n```md\n:::\n```\n~~~~\n:::\n~~~\n~~~~\n:::\n\n# After", "::: ::: ~~~ After"],
+      ["::: {.column}\n- ```md\n  :::\n  ```\n- b\n:::\nafter", "::: b after"],
+      ["::: {.column}\n1.  ~~~\n    :::\n    ~~~\n:::\n\n```\n:::\n```\n\nafter", "::: ::: after"],
       ["::::: {.columns}\n::: {.column}\na\n:::\n:::\nb", "a b"],
       ["::: {.column}\n- ::: note\n  x\n  :::\n- b\n:::", "Note x b"],
     ] as const) expect(render(text).textContent!.replace(/\s+/g, " ").trim(), text).toBe(expected);

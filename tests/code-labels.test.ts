@@ -33,7 +33,7 @@ describe("the name above a code block", () => {
     ['js title="src/a b.js"', "src/a b.js"], ["js title='a.js' {1,3}", "a.js"], ["js title=a.js", "a.js"], ["js {1} title=\"a.js\" showLineNumbers", "a.js"],
     ['js {title="a.js"}', "a.js"], ['{.python filename="run.py"}', "run.py"], ['{.python .numberLines title="T"}', "T"], ["markdown file=plan.md", "plan.md"],
     ["js [config.js]", "config.js"], ["ts {2} [config.ts]", "config.ts"], ["ts:src/app.ts", "src/app.ts"], ['js title="<b> & \\"c"', "<b> &"],
-    ["js", null], ["js {1}", null], ['js title=""', null], ["js subtitle=\"a\"", null], ["app.ts", null], ["c:\\a\\b.py", null], ["js [a] [b", "a"], ["http://a.b", null], ["python:3.11", null], ["ts:app.ts", "app.ts"], ["mermaid title=\"a\"", null],
+    ["js", null], ["js {1}", null], ['js title=""', null], ["js subtitle=\"a\"", null], ["app.ts", null], ["c:\\a\\b.py", null], ["js [a] [b", "a"], ["http://a.b", null], ["python:3.11", null], ["ts:app.ts", "app.ts"], ["ts:src/app.ts:10-20", "src/app.ts:10-20"], ["mermaid title=\"a\"", null],
   ])("%s shows %j", (label, expected) => expect(title(label)).toBe(expected));
 
   it("is no tooltip as well, and stays out of a data file's view", () => {
