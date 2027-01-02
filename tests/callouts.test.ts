@@ -102,6 +102,7 @@ describe("note boxes of other tools", () => {
       ["::: code-group\n```md\n:::\n```\n~~~~\n:::\n~~~\n~~~~\n:::\n\n# After", "::: ::: ~~~ After"],
       ["::: {.column}\n- ```md\n  :::\n  ```\n- b\n:::\nafter", "::: b after"],
       ["::: {.column}\n1.  ~~~\n    :::\n    ~~~\n:::\n\n```\n:::\n```\n\nafter", "::: ::: after"],
+      ["::: code-group\n```md\n:::tip\n- step\n\n    ```bash\n    x\n    ```\n:::\n```\n:::\n\nafter", ":::tip - step ```bash x ``` ::: after"],
       ["::::: {.columns}\n::: {.column}\na\n:::\n:::\nb", "a b"],
       ["::: {.column}\n- ::: note\n  x\n  :::\n- b\n:::", "Note x b"],
     ] as const) expect(render(text).textContent!.replace(/\s+/g, " ").trim(), text).toBe(expected);
